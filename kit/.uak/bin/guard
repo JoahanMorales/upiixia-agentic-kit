@@ -112,7 +112,389 @@ norm_cmd() { # sets cmd
 # The command runs text as code (sh -c, bash -x -c, $SHELL -c, eval, ssh, xargs, a here-string, a pipe into a
 # shell): its quoted text is code, not prose. Why (audit): `bash -x -c "cat .env …"`, `bash <<< "…"` and
 # `echo "…" | bash` passed, because their quotes were read as a message.
+# UAK-412: also su -c, --command and --session-command (su -c "git push --force" me passed, 2026-12-15), read as bash -c
+# is; and the ways other programs run a text that sets one of the five names (UAK_HUMAN, UAK_KEEP_AI_LINE,
+# UAK_DIRECT_MAIN, UAK_NOW, UAK_TEST_CLOCK), or that a text gets into a file a shell reads when it starts. ASCR gets
+# those names, for assigns. Both are read on the command's own words (one awk: quotes, here-documents, redirections, the
+# text of bash -c, eval, ssh, $( ) and the like up to 6 deep), so a message, a search or a here-document that only
+# mentions such a form changes nothing. The carriers: rg --pre and --hostname-bin; sed's e command and s///e; tar -I,
+# -F, --to-command, --checkpoint-action, --use-compress-program and its other command options; sort
+# --compress-program; zip -TT; awk's system() and its pipes; tmux and screen; docker, podman and nerdctl -e and the
+# command they run; kubectl exec -- CMD; gh alias set; parallel; entr; find -exec; and >( ) of a shell. The startup
+# files: su_file below, written by a redirection, tee, cp, mv, install, ln, dd of= or sed -i.
+# HONEST LIMIT: what a file holds (sed -f, awk -f), programs not named here (at, crontab, vim -c '!…', the code of
+# python or perl), a startup file that only a glob or another command's variable names, a name spelled in $'\x55…'.
+# A su text glued to its option (--command=TEXT, -cTEXT) is no word of its own, so the first reading (rcmd is still
+# the whole command) gets it again as one more line.
+# Cost: a case for a command with neither a name nor su; else one awk, linear. An awk that fails refuses.
 runs_code() {
+  local rcn= rct rce=$'\001uak-rc-end'
+  case "$1" in
+    *UAK_HUMAN*|*UAK_KEEP_AI_LINE*|*UAK_DIRECT_MAIN*|*UAK_NOW*|*UAK_TEST_CLOCK*) rcn=1;;
+    su[[:space:]]*|*[!A-Za-z0-9_-]su[[:space:]]*|*\\nsu[[:space:]]*) rcn=1;;   # \n: the payload's newline, two characters
+    *[\"\'\\]*)   # a name spelled with quotes or a backslash inside
+      case "$1" in *U*) case "$1" in *_*)
+        if [ "${#1}" -le "$SHORT" ]; then rct=${1//[\"\'\\]/}; else rct=$(printf '%s' "$1" | tr -d "\"'\\\\"); fi   # kit-lint: ok (at most SHORT chars)
+        case "$rct" in *UAK_HUMAN*|*UAK_KEEP_AI_LINE*|*UAK_DIRECT_MAIN*|*UAK_NOW*|*UAK_TEST_CLOCK*) rcn=1;; esac;;
+      esac;; esac;;
+  esac
+  if [ -n "$rcn" ]; then
+    rct=$(printf '%s' "$1" | awk 'BEGIN { RS = "\001"; SQ = sprintf("%c", 39); B = sprintf("%c", 92); DQ = sprintf("%c", 34)
+        NF5 = split("UAK_HUMAN UAK_KEEP_AI_LINE UAK_DIRECT_MAIN UAK_NOW UAK_TEST_CLOCK", FIVE, " ")
+        SETS = "(^|[^A-Za-z0-9_-])(export|declare|typeset|readonly|read|local|setenv|set|-v)[ \t]" }
+      function base(w) { sub(/^.*\//, "", w); return w }
+      function hit(x) { if (!(x in GOT)) { GOT[x] = 1; NAMES = NAMES " " x } }
+      # The names a text sets: NAME=, NAME+=, or NAME after a word that sets; any: a mention is enough.
+      function names(t, any,   x) {
+        for (x = 1; x <= NF5; x++) if (index(t, FIVE[x])) {
+          if (t ~ ("(^|[^A-Za-z0-9_])" FIVE[x] "[+]?=")) hit(FIVE[x])
+          else if ((any || t ~ SETS) && t ~ ("(^|[^A-Za-z0-9_])" FIVE[x] "([^A-Za-z0-9_]|$)")) hit(FIVE[x])
+        }
+      }
+      function queue(t, d, ps) { if (t != "" && d <= 6) { Q[++QN] = t; QD[QN] = d; QP[QN] = ps } }
+      # Words are built in pieces (a string grown a character at a time costs its length squared).
+      function add(c) {
+        inw = 1; wb = wb c
+        if (++wl >= 256) { wm = wm wb; wb = ""; wl = 0; if (++wk >= 64) { wa = wa wm; wm = ""; wk = 0 } }
+      }
+      function word(   w) { w = wa wm wb; wa = ""; wm = ""; wb = ""; wl = 0; wk = 0; inw = 0; return w }
+      function join(k, a, z,   o, p, c) {
+        for (; a <= z; a++) { p = p " " WW[k, a]; if (++c >= 200) { o = o p; p = ""; c = 0 } }
+        return o p
+      }
+      function endw(   w) {
+        if (!inw) return
+        w = word()
+        if (red == "o") { TG[K] = TG[K] w "\n"; red = ""; used = 1; return }
+        if (red == "i") { red = ""; used = 1; return }
+        if (red == "s") { IN[K] = IN[K] w "\n"; red = ""; used = 1; return }
+        if (red == "h") { HD[++HN] = w; HK[HN] = K; HT[HN] = hdash; HQ[HN] = wq; red = ""; used = 1; return }
+        if (NW[K] == 0) {
+          if (w == "{") { deep++; return }
+          if (w == "}" || w == "fi" || w == "done" || w == "esac") { if (deep > 0) deep--; return }
+          if (w == "if" || w == "while" || w == "until") { deep++; return }
+          if (w == "then" || w == "else" || w == "elif" || w == "do" || w == "!") return
+          if (w == "for" || w == "case" || w == "select") deep++
+        }
+        WW[K, ++NW[K]] = w; used = 1
+      }
+      function endc(cut) {
+        endw(); red = ""
+        if (used) { K++; NW[K] = 0; used = 0 }
+        if (cut && deep == 0) pid++
+        PID[K] = pid; PS[K] = ps0; DP[K] = dep0
+      }
+      # The index of the ) that closes the $( whose text starts at i (n + 1: never closed).
+      function close_(i, n,   d, c, s) {
+        d = 1; s = 0
+        for (; i <= n; i++) {
+          c = C[i]
+          if (s == 1) { if (c == SQ) s = 0 }
+          else if (c == B) i++
+          else if (s == 2) { if (c == DQ) s = 0 }
+          else if (c == SQ) s = 1
+          else if (c == DQ) s = 2
+          else if (c == "(") d++
+          else if (c == ")" && --d == 0) return i
+        }
+        return n + 1
+      }
+      # substr(s, i, l), a short one from the characters: the awk of macOS reads s from its start for each substr.
+      function part(s, i, l,   o) { if (l > 200) return substr(s, i, l); for (; l > 0; l--) o = o C[i++]; return o }
+      # A substitution at i ($( or a backtick): its text is read later as commands → the index of its last character.
+      function subst(s, i, n,   j) {
+        if (C[i] == "`") { for (j = i + 1; j <= n && C[j] != "`"; j++) if (C[j] == B) j++; queue(part(s, i + 1, j - i - 1), dep0 + 1, ""); return j }
+        j = close_(i + 2, n); queue(part(s, i + 2, j - i - 2), dep0 + 1, ""); return j
+      }
+      # The bodies of the here-documents of the line that ends at i → the index of the last character read.
+      function bodies(s, i, n,   h, a, e, t, l, j) {
+        for (h = 1; h <= HN; h++) {
+          a = i + 1; l = length(HD[h])
+          while (i < n) {
+            t = i + 1; for (e = t; e <= n && C[e] != "\n"; e++) ;
+            i = e
+            if (HT[h]) while (t < e && C[t] == "\t") t++
+            if (e - t == l && part(s, t, l) == HD[h]) break
+            t = 0
+          }
+          e = (t ? t : n + 1) - 1
+          if (e >= a) {
+            IN[HK[h]] = IN[HK[h]] part(s, a, e - a + 1)
+            if (!HQ[h]) for (j = a; j <= e; j++) {
+              if (C[j] == B) j++
+              else if (C[j] == "`" || (C[j] == "$" && C[j + 1] == "(")) j = subst(s, j, e)
+            }
+          }
+        }
+        HN = 0
+        return i
+      }
+      function scan(s,   n, i, c, x, st, j) {
+        n = split(s, C, ""); C[n + 1] = ""; C[n + 2] = ""; st = 0; deep = 0; pid++; HN = 0; red = ""; wq = 0; used = 0
+        K++; NW[K] = 0; PID[K] = pid; PS[K] = ps0; DP[K] = dep0
+        for (i = 1; i <= n; i++) {
+          c = C[i]
+          if (st == 1) { if (c == SQ) st = 0; else add(c); continue }
+          if (st == 3) {
+            if (c == SQ) st = 0
+            else if (c == B && i < n) { x = C[++i]; add(x == "t" ? "\t" : x == "r" ? " " : x) }
+            else add(c)
+            continue
+          }
+          if (c == "`" || (c == "$" && C[i + 1] == "(")) { add("$"); i = subst(s, i, n); continue }
+          if (st == 2) {
+            if (c == DQ) st = 0
+            else if (c == B && i < n) { x = C[++i]; if (x == "$" || x == "`" || x == DQ || x == B) add(x); else if (x != "\n") { add(B); add(x) } }
+            else add(c)
+            continue
+          }
+          if (!inw) wq = 0
+          if (c == B) { if (i < n) { x = C[++i]; if (x != "\n") { add(x); wq = 1 } }; continue }
+          if (c == SQ) { st = 1; add(""); wq = 1; continue }
+          if (c == DQ) { st = 2; add(""); wq = 1; continue }
+          if (c == "$" && C[i + 1] == SQ) { st = 3; add(""); i++; continue }
+          if (c == "$" && C[i + 1] == DQ) { st = 2; add(""); i++; continue }
+          if (c == " " || c == "\t") { endw(); continue }
+          if (c == "\n") { endc(1); if (HN) i = bodies(s, i, n); continue }
+          if (c == ";") { endc(1); continue }
+          if (c == "(") { endc(0); deep++; continue }
+          if (c == ")") { endc(0); if (deep > 0) deep--; PID[K] = pid; continue }
+          if (c == "|") { if (C[i + 1] == "|") { endc(1); i++ } else { endc(0); if (C[i + 1] == "&") i++ }; continue }
+          if (c == "&" && C[i + 1] != ">") { endc(1); continue }
+          if (c == "<" || c == ">" || c == "&") {
+            if (inw && wa wm == "" && wb ~ /^[0-9]+$/ && !wq) word(); else endw()
+            if (c == "&") { i++; c = ">" }
+            x = C[i + 1]
+            if (x == "(") { j = close_(i + 2, n); queue(part(s, i + 2, j - i - 2), dep0 + 1, c == ">" ? "1" : ""); add("$"); i = j; continue }
+            if (c == ">") {
+              if (x == ">" || x == "|") i++
+              else if (x == "&") { i++; if (C[i + 1] ~ /[0-9-]/) { while (C[i + 1] ~ /[0-9-]/) i++; continue } }
+              red = "o"; continue
+            }
+            if (x == "<" && C[i + 2] == "<") { red = "s"; i += 2; continue }
+            if (x == "<") { red = "h"; hdash = (C[i + 2] == "-"); i += 1 + hdash; continue }
+            if (x == "&") { i++; while (C[i + 1] ~ /[0-9-]/) i++; continue }
+            if (x == ">") { red = "o"; i++; continue }
+            red = "i"; continue
+          }
+          if (c == "#" && !inw) { while (i < n && C[i + 1] != "\n") i++; continue }
+          add(c)
+        }
+        endc(1); if (HN) bodies(s, n, n)
+      }
+      # A file a shell reads when it starts (or logs in, or enters a folder: direnv), by its name; a brace or a glob too.
+      function su_file(w) {
+        w = tolower(w)
+        if (w ~ /(^|[\/=])\.(bashrc|bash_profile|bash_login|bash_logout|bash_aliases|profile|zshrc|zshenv|zprofile|zlogin|zlogout|kshrc|mkshrc|shrc|shinit|cshrc|tcshrc|login|logout|envrc|xprofile|xsessionrc|xsession|xinitrc|pam_environment)$/) return 1
+        if (w ~ /(^|\/)config\.fish$|\/fish\/(conf\.d|functions)\/|\/environment\.d\/|\.ssh\/(environment|rc)$/) return 1
+        if (w ~ /\/etc\/(profile|environment|bashrc|bash\.bashrc|zshrc|zshenv|zprofile|zlogin|csh\.cshrc|csh\.login)$|\/etc\/(profile\.d|zsh|bash|fish)\//) return 1
+        return w ~ /(^|\/)\.[^\/]*[{*?[][^\/]*$/ && w ~ /(bash|zsh|prof|login|env|rc)/
+      }
+      function shell(b) { return b ~ /^((ba|z|da|k|mk|a|fi)?sh|\$[{]?(SHELL|BASH)[}]?)$/ }
+      function sdel(i, d, n) { while (i <= n && S[i] != d) { if (S[i] == B) i++; i++ } return i }
+      function line_(i, n) { while (i <= n && S[i] != "\n") i++; return i }
+      # A sed script that runs text: the command e, or the flag e of s.
+      function sedx(t,   n, i, c, d) {
+        n = split(t, S, ""); i = 1
+        while (i <= n) {
+          c = S[i]
+          if (c == "/" || c == B) { if (c == B) c = S[++i]; i = sdel(i + 1, c, n) + 1; while (i <= n && S[i] ~ /[IM]/) i++; continue }
+          if (c == "e") return 1
+          if (c == "s" || c == "y") {
+            d = S[i + 1]; i = sdel(sdel(i + 2, d, n) + 1, d, n) + 1
+            while (i <= n && S[i] ~ /[A-Za-z0-9]/) { if (c == "s" && S[i] == "e") return 1; if (S[i] == "w") i = line_(i, n); else i++ }
+            continue
+          }
+          if (c ~ /[aicrRwW#]/) { i = line_(i, n); continue }
+          if (c ~ /[btT:]/) { while (i <= n && S[i] != "\n" && S[i] != ";") i++; continue }
+          i++
+        }
+        return 0
+      }
+      # An awk program that runs text: system(), or a pipe outside its strings and regular expressions.
+      function awkx(t) {
+        gsub(/"([^"\\]|\\.)*"/, "\"\"", t); gsub(/\/([^\/\\\n]|\\.)*\//, "//", t); gsub(/\|\|/, "", t)
+        return t ~ /(^|[^A-Za-z0-9_])system[ \t]*\(/ || index(t, "|")
+      }
+      # The command of record k from its word j on. in_: its words are reached through a program main does not read.
+      function run(k, j, in_,   m, w, b, x, y, t, d) {
+        m = NW[k]; d = DP[k]; if (d) in_ = 1
+        while (j <= m) {
+          w = WW[k, j]; b = base(w)
+          if (w ~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/) { if (in_) names(substr(w, 1, 64), 0); j++; continue }
+          if (b == "env") {
+            for (j++; j <= m && (w = WW[k, j]) ~ /^-/; j++) {
+              if (w ~ /^(-[0iv]*S|--split-string$)/) {
+                if (w ~ /S$|string$/) j++; else { sub(/^-[0iv]*S/, "", w); WW[k, j] = w }
+                queue(join(k, j, m), d + 1, ""); j = m
+              } else if (w ~ /^--split-string=/) { queue(substr(w, 16) " " join(k, j + 1, m), d + 1, ""); j = m }
+              else if (w ~ /^-[0iv]*[uC]$|^--(unset|chdir)$/) j++
+            }
+            continue
+          }
+          if (b ~ /^(command|exec|nohup|time|setsid|builtin|nice|ionice|stdbuf|sudo|doas|timeout|xargs|busybox|toybox)$/) {
+            for (j++; j <= m && (w = WW[k, j]) ~ /^-/; j++)
+              if ((b == "nice" && w == "-n") || (b == "timeout" && w ~ /^-[sk]$/) || (b == "stdbuf" && w ~ /^-[ioe]$/) || (b == "exec" && w == "-a") || (b == "ionice" && w ~ /^-[cn]$/) || (b == "sudo" && w ~ /^-[ugCDRTUhp]$/) || (b == "doas" && w ~ /^-[uC]$/) || (b == "xargs" && w ~ /^-[InLPsdEa]$/)) j++
+            if (b == "timeout") j++
+            continue
+          }
+          if (b == "uak" && WW[k, j + 1] == "q") { j += 2; continue }
+          if (b == "q" && j < m) { j++; continue }
+          if (b == "uak" && WW[k, j + 1] == "red") { for (x = j + 2; x <= m && WW[k, x] != "--"; x++) ; if (x < m) { j = x + 1; continue } }
+          break
+        }
+        if (j > m) return
+        PR[k] = b
+        if (shell(b)) {
+          for (x = j + 1; x <= m && (w = WW[k, x]) ~ /^[-+]./ && w != "--"; x++) {
+            if (w ~ /^-[A-Za-z]*c[A-Za-z]*$/) { for (x++; x <= m && WW[k, x] ~ /^-/; x++) ; queue(WW[k, x], d + 1, ""); return }
+            if (w ~ /^[-+][oO]$|^--(rc|init-)file$/) x++
+            if (w ~ /^-[A-Za-z]*s[A-Za-z]*$/) { queue(IN[k], d + 1, ""); RI[k] = 1; return }
+          }
+          if (x > m || WW[k, x] ~ /^(-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)$/) { queue(IN[k], d + 1, ""); RI[k] = 1; return }
+          w = base(WW[k, x]); if (w == "uak" || w == "q") { WW[k, x] = w; run(k, x, in_) }
+          return
+        }
+        if (b == "eval" || b == "trap") { queue(join(k, j + 1, b == "trap" ? j + 1 : m), d + 1, ""); return }
+        if (b == "source" || b == ".") { if (WW[k, j + 1] ~ /^(-|\/dev\/)/) queue(IN[k], d + 1, ""); return }
+        if (b == "watch" || b == "ssh") {
+          for (x = j + 1; x <= m && (w = WW[k, x]) ~ /^-/; x++) if (w ~ (b == "ssh" ? "^-[bcDEeFIiJLlmOopQRSWw]$" : "^(-n|--interval)$")) x++
+          if (b == "ssh") { x++; if (x > m) queue(IN[k], d + 1, "") }
+          queue(join(k, x, m), d + 1, ""); return
+        }
+        if (b == "script") { for (x = j + 1; x < m; x++) if (WW[k, x] ~ /^-[A-Za-z]*c$|^--command$/) queue(WW[k, x + 1], d + 1, ""); return }
+        if (b == "su") {
+          for (x = j + 1; x <= m; x++) {
+            w = WW[k, x]; t = ""; y = 0
+            if (w ~ /^--(c|co|com|comm|comma|comman|command|se|ses|sess|sessi|sessio|session|session-[a-z]*)$/ || w ~ /^-[lmpfP]*c$/) { t = WW[k, ++x]; y = 1 }
+            else if (w ~ /^--(c|se)[a-z-]*=/) { t = substr(w, index(w, "=") + 1); ATT = ATT t "\n"; y = 1 }
+            else if (w ~ /^-[lmpfP]*c/) { t = substr(w, index(w, "c") + 1); ATT = ATT t "\n"; y = 1 }
+            else if (w ~ /^-[lmpfP]*[sgGw]$|^--(shell|group|supp-group|whitelist-environment)$/) x++
+            if (y) { SU = 1; queue(t, d + 1, "") }
+          }
+          return
+        }
+        if (b == "find") { for (x = j + 1; x < m; x++) if (WW[k, x] ~ /^-(exec|ok)(dir)?$/) run(k, x + 1, 1); PR[k] = b; return }
+        if (b == "git") { for (x = j + 1; x < m; x++) if (WW[k, x] ~ /^(foreach|--exec|-x)$/) queue(WW[k, x + 1], d + 1, ""); return }
+        if (b == "rg") { for (x = j + 1; x <= m; x++) if (WW[k, x] ~ /^--(pre|hostname-bin)(=|$)/) { names(join(k, j + 1, m), 0); return }; return }
+        if (b ~ /^(g|s)?sed$/) {
+          t = ""; y = 0
+          for (x = j + 1; x <= m; x++) {
+            w = WW[k, x]
+            if (w ~ /^-[nErsuz]*e$|^--expression$/) { t = t WW[k, ++x] "\n"; y = 1 }
+            else if (w ~ /^-[nErsuz]*e/) { t = t substr(w, index(w, "e") + 1) "\n"; y = 1 }
+            else if (w ~ /^--expression=/) { t = t substr(w, 14) "\n"; y = 1 }
+            else if (w ~ /^(-[nErsuz]*f|--file)$/) { if (WW[k, ++x] ~ /^(-|\/dev\/stdin)$/) t = t IN[k]; y = 1 }
+            else if (w ~ /^-l$/) x++
+            else if (w !~ /^-./ && !y) { t = w; y = 1 }
+          }
+          if (t != "" && sedx(t)) names(t, 0)
+          return
+        }
+        if (b ~ /^(g|bsd)?tar$/) {
+          for (x = j + 1; x <= m; x++) {
+            w = WW[k, x]
+            if (w ~ /^--(checkpoint-a|to-c|us|rsh|rm|inf|new-v)/ || w ~ /^-[A-Za-z]*[IF]/ || (x == j + 1 && w ~ /^[A-Za-z]*[IF][A-Za-z]*$/)) { names(join(k, j + 1, m), 0); return }
+          }
+          return
+        }
+        if (b ~ /^g?sort$/) { for (x = j + 1; x <= m; x++) if (WW[k, x] ~ /^--co/) names(WW[k, x] " " WW[k, x + 1], 0); return }
+        if (b == "zip") { for (x = j + 1; x <= m; x++) if (WW[k, x] ~ /^-[A-Za-z]*TT|^--unzip-c/) names(WW[k, x] " " WW[k, x + 1], 0); return }
+        if (b ~ /^([gmn]|original-|bwk)?awk$/) {
+          y = 0
+          for (x = j + 1; x <= m; x++) {
+            w = WW[k, x]
+            if (w ~ /^(-[Fv]|--assign|--field-separator)$/) x++
+            else if (w ~ /^(-f|--file)$/) { x++; y = 1 }
+            else if (w ~ /^(-e|--source)$/) { if (awkx(WW[k, ++x])) names(join(k, j + 1, m), 0); y = 1 }
+            else if (w ~ /^--source=/) { if (awkx(w)) names(join(k, j + 1, m), 0); y = 1 }
+            else if (w !~ /^-./) { if (!y && awkx(w)) names(join(k, j + 1, m), 0); break }
+          }
+          return
+        }
+        if (b == "tmux" || b == "screen" || b == "byobu") { names(join(k, j + 1, m), 0); return }
+        if (b ~ /^(docker|podman|nerdctl|docker-compose|podman-compose|kubectl|oc)$/) {
+          y = 0
+          for (x = j + 1; x <= m; x++) {
+            w = WW[k, x]
+            if (w ~ /^(exec|run|create)$/) y = 1
+            if (!y) continue
+            if (w == "--") { run(k, x + 1, 1); break }
+            if (b != "kubectl" && b != "oc") {
+              if (w ~ /^-[a-z]*e$|^--env$/) { names(WW[k, ++x], 1); continue }
+              if (w ~ /^-[a-z]*e|^--env=/) { names(w, 1); names(substr(w, index(w, "e") + 1), 1); continue }
+            }
+            if (base(w) ~ /^(env|su)$/ || shell(base(w))) { run(k, x, 1); break }
+          }
+          PR[k] = b; return
+        }
+        if (b == "gh") { if (WW[k, j + 1] == "alias" && WW[k, j + 2] == "set") names(join(k, j + 3, m), 0); return }
+        if (b == "entr" || b == "parallel") {
+          for (x = j + 1; x <= m && (w = WW[k, x]) ~ /^-/; x++) {
+            if (b == "entr" && w ~ /s/) { names(join(k, x + 1, m), 0); return }
+            if (b == "parallel" && w ~ /^(-[jnNLPISa]|--(jobs|colsep|max-args|arg-file|sshlogin|delay|timeout|joblog|results|tmpdir|workdir|wd|retries))$/) x++
+          }
+          if (b == "parallel" && (x > m || WW[k, x] ~ /^:::/)) {
+            if (x > m) { RI[k] = 1; names(IN[k], 0) }
+            for (x++; x <= m; x++) queue(WW[k, x], d + 1, "")
+          } else if (WW[k, x] ~ /[ \t\n;|&]/) queue(join(k, x, m), d + 1, "")
+          else run(k, x, 1)
+          PR[k] = b; return
+        }
+      }
+      # Does record k write a startup file? sv: the command names one somewhere, so a target held in a variable is one.
+      function writes(k,   n, x, T, b, m, w) {
+        n = split(TG[k], T, "\n")
+        for (x = 1; x <= n; x++) if (T[x] != "" && (su_file(T[x]) || (sv && index(T[x], "$")))) return 1
+        b = PR[k]; m = NW[k]
+        if (b ~ /^(cp|mv|install|ln)$/) return m > 1 && (su_file(WW[k, m]) || (sv && index(WW[k, m], "$")))
+        if (b == "sed" || b == "gsed" || b == "perl") { for (x = 1; x <= m; x++) if (WW[k, x] ~ /^(-[A-Za-z]*i|--in-place)/) break; if (x > m) return 0 }
+        else if (b != "tee" && b != "dd") return 0
+        for (x = 1; x <= m; x++) { w = WW[k, x]; if (b == "dd" && w !~ /^of=/) continue; if (su_file(w) || (sv && w ~ /^(of=)?\$/)) return 1 }
+        return 0
+      }
+      # The names record k gives as text that will run: each word and each line of its here-document but the comments.
+      function gives(k,   m, x, y, n, w, L, all) {
+        m = NW[k]; all = join(k, 1, m)
+        if (!HASN(all) && !HASN(IN[k])) return
+        for (x = 1; x <= m; x++) {
+          w = WW[k, x]; if (w ~ /^[ \t]*#/ || !HASN(w)) continue
+          names(w, 0)
+          for (y = 1; y <= NF5; y++) if ((w == FIVE[y] && (all ~ SETS || index(all, "%"))) || (length(w) < 200 && w ~ ("^[A-Za-z_][A-Za-z0-9_]*=" FIVE[y] "$"))) hit(FIVE[y])
+        }
+        n = split(IN[k], L, "\n")
+        for (x = 1; x <= n; x++) if (L[x] !~ /^[ \t]*#/ && HASN(L[x])) names(L[x], index(L[x], "$"))
+      }
+      function HASN(t) { return index(t, "UAK_") }
+      { text = text (NR > 1 ? " " : "") $0 }
+      END {
+        gsub(/\\n/, "\n", text); K = 0; QN = 0; pid = 0; queue(text, 0, ""); f = 1
+        for (q = 1; q <= QN; q++) {
+          dep0 = QD[q]; ps0 = QP[q]; scan(Q[q]); Q[q] = ""
+          for (k = f; k <= K; k++) if (NW[k]) run(k, 1, 0)
+          f = K + 1
+        }
+        for (k = 1; k <= K && !sv; k++) if (PR[k] !~ /^(git|gh|uak|[efz]?grep|rg)$/) for (x = 1; x <= NW[k]; x++) if (su_file(WW[k, x])) { sv = 1; break }
+        for (k = 1; k <= K; k++) {
+          if (writes(k)) { all = 1; WP[PID[k]] = 1 }
+          else if (RI[k] && PS[k]) all = 1
+          else if (RI[k] && PR[k] == "parallel") WP[PID[k]] = 1
+        }
+        for (k = 1; k <= K; k++) {
+          if (PR[k] ~ /^(git|gh|uak)$/) continue
+          if ((PID[k] in WP) || (all && PR[k] !~ /^([efz]?grep|rg)$/)) gives(k)
+        }
+        printf "%s%s\n%s%s", SU ? "su" : "-", NAMES, ATT, "\001uak-rc-end"
+      }' 2>/dev/null)
+    case "$rct" in *"$rce") rct=${rct%"$rce"};; *) block "$swfail";; esac
+    rcn=${rct%%"$NL"*} rct=${rct#*"$NL"}
+    case "$rcn" in *UAK_*) ASCR="${ASCR-} ${rcn#* } ";; esac
+    if [ -n "$rct" ] && [ "$code" = no ] && [ "$rcmd" = "$1" ] && [ "$cmd" = "$1" ]; then
+      cmd=$cmd$NL$rct rcmd=$rcmd$NL$rct
+      [ -z "$swt" ] || swm=$swm$NL$rct
+    fi
+    case "$rcn" in -) ;; *) return 0;; esac
+  fi
   # Each branch of the pattern needs one of these words: most commands have none, and grep is a process.
   case "$1" in *sh*|*SH*|*eval*|*xargs*|*'<<<'*) ;; *) return 1;; esac
   grep -Eq '(^|[[:space:]/])((ba|z|da)?sh|\$\{?(SHELL|BASH|shell|bash)\}?)([[:space:]]+-[A-Za-z]+)*[[:space:]]+-[A-Za-z]*c([[:space:]]|$)|(^|[[:space:]])(eval|ssh|xargs)([[:space:]]|$)|<<<|\|[[:space:]]*(sudo[[:space:]]+)?([^[:space:]]*/)?((ba|z|da)?sh|\$\{?(SHELL|BASH)\}?)([[:space:]]|$)' <<< "$1"
@@ -816,6 +1198,15 @@ assigns() { # $1 NAME, $2 words → 0 when they set NAME; assigns -m NAME SEGMEN
     return
   fi
   local want=" $1 "
+  # UAK-412: the names another program's own shell-out sets, or a startup file gets (ASCR, from runs_code). check_bash
+  # clears what it found when the whole command has a mention shape (rg …, echo … >> ~/.bashrc): the question of a
+  # dynamic word is not cleared, so it is asked there, and the clock is refused here.
+  if [ -n "${ASCR-}" ]; then
+    case "$ASCR" in *UAK_NOW*|*UAK_TEST_CLOCK*) block "UAK_NOW/UAK_TEST_CLOCK set the uak clock; only the test suite sets them. Run the command without it.";; esac
+    case "$dyn" in *"file a shell reads when it starts"*) ;; *)
+      dyn="${dyn:+$dyn Also: }this command gives$ASCR""to a program that runs text as commands, or writes it into a file a shell reads when it starts, so what runs there acts with a person's authority or past the kit's hooks. Run it only if the human asked for exactly this.";;
+    esac
+  fi
   if [ "$2" != "${ASW-}" ]; then
     local t=$2 x y n v bd bo st=c cm= ev=0 ea= sk=0 pos=0 o= shc= gb= ac= lb='{' rb='}' five=' UAK_HUMAN UAK_KEEP_AI_LINE UAK_DIRECT_MAIN UAK_NOW UAK_TEST_CLOCK '
     ASW=$2 ASN=' ' ASNE=' '
@@ -989,10 +1380,10 @@ assigns() { # $1 NAME, $2 words → 0 when they set NAME; assigns -m NAME SEGMEN
     done
     case $st in so) ASGEN=1;; o) [ "$cm" != sh ] || [ -n "$shc" ] || ASGEN=1;; esac
   fi
-  case "$ASN" in *"$want"*) return 0;; esac
+  case "$ASN${ASCR-}" in *"$want"*) return 0;; esac
   return 1
 }
-# Human-only commands (UAK_HUMAN: plan, allow, retire, register-reviewer, handover of others' tasks, a human
+# Human-only commands (UAK_HUMAN: plan, allow, retire, register-reviewer, land, handover of others' tasks, a human
 # integrate) need the human's yes. Claude Code (`guard bash claude`): "ask", so the prompt shows even for an
 # allow-listed `bash .uak/bin/uak`. Harnesses without "ask": blocked; the human runs it in their own terminal.
 # Why (Hacktoberfest second autopsy): an agent prefixed UAK_HUMAN to record a human's approval and merge.
