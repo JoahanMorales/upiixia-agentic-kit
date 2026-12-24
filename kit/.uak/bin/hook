@@ -344,7 +344,7 @@ start_native_tree() { # DEADLINE PIDS...: end these native programs and what is 
   # so is what is below a git that ended before it was opened; no other process is ended for it.
   # DEADLINE bounds the wait. A PowerShell that hangs is not signalled (it is a native program too) and does no harm later.
   left=$((by - SECONDS))
-  if [ "$left" -gt 0 ] && IFS= read -r -t "$left" x < <(KILL_PIDS=$ids KILL_BORN=$born MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' powershell -NoProfile -NonInteractive -Command '$ErrorActionPreference = 0; $t = [Diagnostics.Stopwatch]::StartNew()
+  if [ "$left" -gt 0 ] && read -r -t "$left" x < <(KILL_PIDS=$ids KILL_BORN=$born MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' powershell -NoProfile -NonInteractive -Command '$ErrorActionPreference = 0; $t = [Diagnostics.Stopwatch]::StartNew()
     $last = [long]$env:KILL_BORN * 10 + 116444736000000000
     $pin = @{}; $born = @{}; $up = @{}; $roots = @()
     function Pin($i) {
@@ -381,7 +381,7 @@ start_native_tree() { # DEADLINE PIDS...: end these native programs and what is 
   for p in $of; do
     ! start_native_winpid "${p%:*}" || [ "$NWP" != "${p#*:}" ] || set -- "$@" /PID "$NWP"
   done
-  [ "$#" -eq 0 ] || IFS= read -r -t 2 x < <(MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' taskkill /F "$@" < /dev/null > /dev/null 2>&1; echo)
+  [ "$#" -eq 0 ] || read -r -t 2 x < <(MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' taskkill /F "$@" < /dev/null > /dev/null 2>&1; echo)
   return 0
 }
 start_more() { # PIDS...: their children that are not among them

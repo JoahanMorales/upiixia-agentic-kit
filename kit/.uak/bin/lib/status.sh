@@ -1177,7 +1177,7 @@ kit_latest_ask() {
           x=; { IFS= read -r x < "/proc/$v/winpid"; } 2> /dev/null || :
           case "$x" in ''|*[!0-9]*|0*) ;; *) p="$p $v:$x" n="$n $x";; esac
         done
-        if [ -n "$p" ] && ! IFS= read -r -t 10 x < <(KILL_PIDS=$n KILL_BORN=$u MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' powershell -NoProfile -NonInteractive -Command '$ErrorActionPreference = 0; $t = [Diagnostics.Stopwatch]::StartNew()
+        if [ -n "$p" ] && ! read -r -t 10 x < <(KILL_PIDS=$n KILL_BORN=$u MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' powershell -NoProfile -NonInteractive -Command '$ErrorActionPreference = 0; $t = [Diagnostics.Stopwatch]::StartNew()
           $last = [long]$env:KILL_BORN * 10 + 116444736000000000
           $pin = @{}; $born = @{}; $up = @{}; $roots = @()
           function Pin($i) {
@@ -1215,7 +1215,7 @@ kit_latest_ask() {
             x=; { IFS= read -r x < "/proc/${v%:*}/winpid"; } 2> /dev/null || :
             [ "$x" != "${v#*:}" ] || set -- "$@" /PID "$x"
           done
-          [ "$#" -eq 0 ] || IFS= read -r -t 2 x < <(MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' taskkill /F "$@" < /dev/null > /dev/null 2>&1; echo) || :
+          [ "$#" -eq 0 ] || read -r -t 2 x < <(MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' taskkill /F "$@" < /dev/null > /dev/null 2>&1; echo) || :
         fi
       fi
       for v in $l; do case "$w" in *" $v "*) ;; *) kill -TERM "$v" 2> /dev/null;; esac; done
