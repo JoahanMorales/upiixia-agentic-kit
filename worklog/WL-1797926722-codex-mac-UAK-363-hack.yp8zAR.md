@@ -6,7 +6,7 @@
 - Why: The local launcher missed the pre-smoke kit_hashes.py step of the PR workflow. No product or test change was needed.
 - Failing: Previous smoke exit 1 after 236 result lines: test_hints_whoami missing from known-files.txt in test_smoke_leftover_kit_test.
 - Commands: python3 scripts/kit_hashes.py and --check, then test_smoke_leftover_kit_test.py --case the_real_suite_without_its_helper_leaves_out_every_file_that_needs_it
-- Next: Another agent reviews https://github.com/JoahanMorales/upiixia-agentic-kit/pull/382; run .uak/bin/smoke
+- Next: Integrated in main: unknown (recorded by JoahanMorales)
 
 ## History
 - 1797926722 | CLAIMED | codex-mac | claim; next: the first `case "$CMD" in` of `unknown_hint`, next to the `agents)` line; lessons shown #52,#24,#23,#15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
@@ -25,3 +25,4 @@
 - 1798104310 | CLAIMED | codex-mac | heartbeat; lease until 1798118710 | Harness: codex | Model: gpt-6.3-astra
 - 1798106184 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/382; evidence: macOS, Python 3.12 at 3d19f7d0fac668466c92eb82fbf0f59f667602cf. The whoami, roles and events cases, existing unknown-command tests and CLI spelling regressions passed. kit_lint passed. GitHub Actions runs the full suites. · red at 1ebaf53: FAIL whoami_names_the_identity_sources (Expected: UAK_AGENT in the shell and the worktree .uak-env, got ''); reviewer: - | Harness: codex | Model: gpt-6.3-astra
 - 1798110334 | REVIEW | kit-r1 | review; approve; SHA 3d19f7d0fac668466c92eb82fbf0f59f667602cf; reviewer kit-r1 (checks running) | Harness: claude-code | Model: claude-opus-5-6
+- 1798123697 | INTEGRATED | JoahanMorales | integrate; recorded by JoahanMorales; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/382; merged unknown; proof ancestry; Merge-Commit unknown: no merge of UAK-363 on main: the first commit with this tip is another task's merge and none names UAK-363 | Harness: unknown | Model: unknown
