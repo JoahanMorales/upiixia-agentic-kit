@@ -1,12 +1,12 @@
 # worklog/WL-1797989186-codex-mac-UAK-424-hack.wdY9cS.md · UAK-424
 
 ## Live summary
-- Done: Pushed 1ca9175ac. Two signal tests with 24 launches and 15 setup trust cases passed.
+- Done: macOS, Python 3.12 at 8cca1425265e527faee7200e2ce11c2f1ea8507d. The signal and trust suites passed on macOS, alongside the SIGTERM child-process regression and a simultaneous-start test that retained a single server. kit_lint passed. GitHub Actions runs the full suites. · red at 857fa31: FAIL a_signal_at_any_point_ends_with_zero: AssertionError: SIGTERM at port: expected exit 0, got -2: y", line 24, in sen
 - Decision: Record the signal and let the watcher stop the server while cleanup runs once.
 - Why: Interrupting startup and cleanup gave exit -2 in both new cases. Windows skips these POSIX cases.
 - Failing: No focused failures. CI estimates pending the first job logs.
 - Commands: RED_OK at 857fa314c, Verify, kit_lint, region check, git diff --check and hooks passed.
-- Next: Serial package queue PID 43341 follows 28917. Check isolated logs, open a draft only after PACKAGE_PASS, measure CI and request review from joahanmorales-11.
+- Next: Another agent reviews https://github.com/JoahanMorales/upiixia-agentic-kit/pull/393; run .uak/bin/smoke
 
 ## History
 - 1797989186 | CLAIMED | codex-mac | claim; next: Read the current criteria, cover them with focused tests, then verify the package in the serial Mac queue.; lessons shown #99,#83,#44,#15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
@@ -16,3 +16,4 @@
 - 1798063274 | CLAIMED | codex-mac | heartbeat; lease until 1798077674 | Harness: codex | Model: gpt-6.3-astra
 - 1798093173 | CLAIMED | codex-mac | heartbeat; lease until 1798107573 | Harness: codex | Model: gpt-6.3-astra
 - 1798104274 | CLAIMED | codex-mac | heartbeat; lease until 1798118674 | Harness: codex | Model: gpt-6.3-astra
+- 1798107483 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/393; evidence: macOS, Python 3.12 at 8cca1425265e527faee7200e2ce11c2f1ea8507d. The signal and trust suites passed on macOS, alongside the SIGTERM child-process regression and a simultaneous-start test that retained a single server. kit_lint passed. GitHub Actions runs the full suites. · red at 857fa31: FAIL a_signal_at_any_point_ends_with_zero: AssertionError: SIGTERM at port: expected exit 0, got -2: y", line 24, in sen; reviewer: - | Harness: codex | Model: gpt-6.3-astra
