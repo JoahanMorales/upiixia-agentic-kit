@@ -951,32 +951,7 @@ TESTS = [an_orphan_shell_with_a_reused_parent_pid_survives_the_kill, a_native_gi
          the_version_check_ends_its_git_the_same_way, posix_signals_are_the_same]
 
 
-def probe():   # taken out again by the next commit: what each protective line of the script holds, on the real tools
-    import shutil
-    import tempfile
-    kit = Path(__file__).resolve().parents[2]
-    for name, old, new, case in (
-            ("birth", "if ($born[$i] -ge $born[$u])", "if ($born[$i])", "an_older_process_with_the_parents_pid_is_not_its_child"),
-            ("last", "if ($born[$i] -and $born[$i] -le $last)", "if ($born[$i])", "a_stranger_with_the_pid_of_an_ended_git_lives"),
-            ("held", "if ($held.ContainsKey($i)) { $up", "if ($i) { $up", "a_stranger_with_the_pid_of_an_ended_child_lives"),
-            ("lock", "if ($t) { $c", "if (1) { $c", "an_older_process_with_the_parents_pid_is_not_its_child")):
-        d = Path(tempfile.mkdtemp(prefix="uak-probe-")) / "kit"
-        shutil.copytree(kit, d)
-        for f in ("hook", "lib/status.sh"):
-            q = d / ".uak/bin" / f
-            t = q.read_bytes().decode("utf-8")
-            assert t.count(old) == 1, (name, f)
-            q.write_bytes(t.replace(old, new).encode("utf-8"))
-        out = subprocess.run([sys.executable, __file__, "--package", str(d), "--case", case], capture_output=True, text=True,
-                             env=dict(os.environ, KILL_TEST_NO_PROBE="1")).stdout
-        for l in out.splitlines():
-            if re.match("PASS|FAIL|MEASURED", l):
-                print("PROBE without %s: %s" % (name, l[:500]), flush=True)
-
-
 def main():
-    if os.name == "nt" and not os.environ.get("KILL_TEST_NO_PROBE"):
-        probe()
     return run_cases(TESTS, "KILL_TREE_NATIVE_WINDOWS", "uak-kill-native-")
 
 
