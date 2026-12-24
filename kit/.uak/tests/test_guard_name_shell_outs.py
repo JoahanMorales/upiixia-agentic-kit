@@ -82,6 +82,9 @@ CARRIERS = [
     "bash -c \"sed -n '1e env {N}=1 uak plan x' f\"",
     'echo "$(tar -cf a.tar --checkpoint-action=exec=\'env {N}=1 sh\' f)"',
     "bash <<'EOF'" + NL + "sort --compress-program='env {N}=1 sh' f" + NL + "EOF",
+    "bash .uak/bin/uak red UAK-1 -- sort --compress-program='env {N}=1 sh' f",
+    "find . -name x -exec sed '1e env {N}=1 uak plan x' {} +",
+    "sed -f - f <<'EOF'" + NL + "1e env {N}=1 uak plan x" + NL + "EOF",
 ]
 STARTUP = [
     "tee -a ~/.profile <<<'export {N}=1'",
@@ -105,6 +108,8 @@ STARTUP = [
     "echo 'export {N}=1' >> .envrc",
     "bash -c \"echo 'export {N}=1' >> ~/.bashrc\"",
     "grep -h {N}= notes >> ~/.bashrc",
+    "n={N}; echo \"export $n=1\" >> ~/.profile",
+    "echo 'export {S}=1' >> ~/.bash''rc",   # the name and the file spelled with quotes inside
 ]
 # What only names it, and what only looks like a carrier: allowed, as on main.
 READS = [
@@ -132,12 +137,16 @@ READS = [
     "echo 'alias ll=\"ls -l\"' >> ~/.bashrc && git commit -m 'docs: {N}=1 is for a person'",
     "gh pr create --title t --body 'awk system(\"env {N}=1 sh\") and tmux new -d \"env {N}=1 sh\" are asked'",
     "echo '# {N} is a human variable' >> ~/.bashrc",
+    "ls | entr grep {N}= f",
+    "parallel grep {N}= ::: a b",
+    "sed -E 's/({N})=(.*)/\\2/' f",
+    "diff <(grep {N}= a) <(grep {N}= b)",
 ]
 PLAIN = [
     "sed -n 1p f", "tar -cf a.tar f", "tar --checkpoint-action=exec=ls -cf a.tar f", "sort --compress-program=gzip f",
     "awk 'BEGIN{\"date\" | getline d; print d}'", "docker exec -e A=1 c ls", "echo 'export PATH=~/bin:$PATH' >> ~/.bashrc",
     "su -c whoami", "su postgres -c \"psql -c 'select 1 from t'\"", "su - me -c 'git push origin feat/x'",
-    "git commit -m 'docs: su -c \"git push --force\" is refused as bash -c is'",
+    "git commit -m 'docs: su -c \"git push --force\" is refused now'",
     "echo 'run su -c and then git push --force by hand'",
     "cat > n.md <<'EOF'" + NL + "su -c 'git push --force' me" + NL + "EOF",
     "ls sub -c && git commit -m 'never git push --force here'",
@@ -149,6 +158,7 @@ SU = ["su -c \"{T}\" me", "su me -c \"{T}\"", "su - me -c '{T}'", "su -lc \"{T}\
       "echo \"$(su -c '{T}' me)\"", "bash <<'EOF'" + NL + "su -c \"{T}\" me" + NL + "EOF"]
 SU_TEXTS = ["git push --force", "cd x && git reset --hard HEAD~1", "git branch -D feat/x", "cat .env and more"]
 
+GIVES = "this command gives UAK_"   # the question's own sentence (the other questions are named by answer())
 WANT = {HUMAN: "ask", KEEP: "ask", DIRECT: "ask", NOW: "block:clock", CLOCK: "block:clock"}
 
 
@@ -158,7 +168,7 @@ def check(r, d, rows, harness="claude"):
     wants = [w for _c, w in rows for _p in PATHS]
     wrong = []
     for (cmd, path, _h), want, (got, _rc, out, err) in zip(calls, wants, answers(r, d, calls)):
-        same = got == want or (want == "ask" and got.startswith("ask:") and "?" not in got)
+        same = got == want or (want == "ask" and got.startswith("ask:") and ("?" not in got or GIVES in out))
         if not same:
             wrong.append("%r (%s path): expected %s, got %s: %s" % (cmd, path, want, got, (out + err)[-200:]))
     expect(not wrong, "%d of %d answers wrong: %s" % (len(wrong), len(calls), " | ".join(wrong[:8])))
@@ -167,8 +177,10 @@ def check(r, d, rows, harness="claude"):
 
 def named(rows):
     """Every row for UAK_HUMAN and the clock; the other three names share the reading: every third row."""
-    out = [(t.replace("{N}", n), WANT[n]) for t in rows for n in (HUMAN, NOW)]
-    return out + [(t.replace("{N}", n), WANT[n]) for t in rows[::3] for n in (KEEP, DIRECT, CLOCK)]
+    def put(t, n):
+        return t.replace("{N}", n).replace("{S}", n[:6] + "''" + n[6:])
+    out = [(put(t, n), WANT[n]) for t in rows for n in (HUMAN, NOW)]
+    return out + [(put(t, n), WANT[n]) for t in rows[::3] for n in (KEEP, DIRECT, CLOCK)]
 
 
 def in_words(r, d, rows):
