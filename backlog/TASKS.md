@@ -6055,3 +6055,15 @@ and the sentence on 262,145 bytes; the rest stays. UAK-475 already waits for UAK
 UAK_HUMAN=NAME bash .uak/bin/uak plan docs/plans/v71-urgent.md --check
 UAK_HUMAN=NAME bash .uak/bin/uak plan docs/plans/v71-urgent.md
 ```
+
+## UAK-492 · The black box switch also stops the token publish, and no path of the machine is published (follow-up of UAK-352)
+
+- **Type:** follow-up
+- **Priority:** P1
+- **Depends on:** UAK-352
+- **Follow-up of:** UAK-352
+- **Paths:** kit/.uak/bin/bb#publish, kit/.uak/bin/tokens#publish_rows, kit/.uak/tests/test_claims_signer_identity.py, kit/.uak/tests/timings/test_claims_signer_identity.txt
+- **Freeze-Allowed:** no
+- **Acceptance:**
+  - The black box switch also stops the token publish, and no path of the machine is published
+- **Verify:** `python3 kit/.uak/tests/test_claims_signer_identity.py && python3 kit/.uak/tests/test_tokens_publish_reach.py`

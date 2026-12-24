@@ -683,3 +683,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798084930 | allow | JoahanMorales | test change: UAK-489 | Why: test_done_base_ref.py only (commit 2fcf2574f): the expected code is tests-unread
 - 1798085355 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-490 | Why: scope or criteria fixed before review
 - 1798087361 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-471 UAK-472 | Why: scope or criteria fixed before review
+- 1798088448 | UAK-492 | follow-up of UAK-352 by joahanmorales-11: The black box switch also stops the token publish, and no path of the machine is published | Why: same Paths, no scope change
