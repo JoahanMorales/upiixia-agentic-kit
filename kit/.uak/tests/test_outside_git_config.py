@@ -4,8 +4,8 @@ UAK-405 (2026-12-23): with log.showSignature=true and a signed commit, the text 
 commit's first file; that name is on neither side, "absent on both" is a match, and `uak integrate` recorded approved work that
 never landed as INTEGRATED (outside:content:1). With diff.ignoreSubmodules=all a submodule change was never compared.
 Every setting `git help -c` lists was then tried with seven values (2026-12-23, Git 2.34): those two and log.showRoot change
-what the function's Git commands answer. Beside them do submodule.NAME.ignore (config or .gitmodules), replace refs, grafts and
-GIT_SHALLOW_FILE. Each is held here, in the user's config and in the repository's where it is a setting:
+what the function's Git commands answer. Beside them do submodule.NAME.ignore (config or .gitmodules), replace refs, grafts,
+GIT_SHALLOW_FILE and, from Git 2.46 on, diff.external with diff.trustExitCode. Each is held here, in the user's config and in the repository's where it is a setting:
   - a_signed_commit_with_signatures_shown_is_no_false_yes, a_submodule_change_is_compared_whatever_the_config,
     a_first_commit_is_listed_whatever_the_config, a_rewritten_view_of_history_is_not_believed: work that did not land is
     refused with the name of its file;
@@ -28,6 +28,7 @@ SIGNATURES = "[log]\n\tshowSignature = true\n"
 SUBMODULES = "[diff]\n\tignoreSubmodules = all\n"
 ONE_SUBMODULE = '[submodule "lib"]\n\tignore = all\n'
 NO_ROOT = "[log]\n\tshowRoot = false\n"
+EXTERNAL = "[diff]\n\texternal = true\n\ttrustExitCode = true\n"  # a program that says "no difference": Git believes it from 2.46 on
 LEVELS = ("global", "repository")
 
 # Signs and verifies as Git asks a gpg to: a signature on stdout when it signs, what a person reads on stderr when it verifies.
@@ -256,8 +257,8 @@ def integrate_refuses_unlanded_signed_work(r):
 
 def landed_work_is_still_recorded(r):
     repo, bad = Board(r, "landed"), []
-    everything = SIGNATURES + SUBMODULES + ONE_SUBMODULE + NO_ROOT
-    for label, text in (("no setting", ""), ("log.showSignature", SIGNATURES), ("diff.ignoreSubmodules", SUBMODULES), ("both", SIGNATURES + SUBMODULES), ("all four", everything)):
+    everything = SIGNATURES + SUBMODULES + ONE_SUBMODULE + NO_ROOT + EXTERNAL
+    for label, text in (("no setting", ""), ("log.showSignature", SIGNATURES), ("diff.ignoreSubmodules", SUBMODULES), ("both", SIGNATURES + SUBMODULES), ("diff.external", EXTERNAL), ("all of them", everything)):
         for level in LEVELS if text else LEVELS[:1]:
             got = repo.ask_with(text, level, [(repo.signed, repo.all_landed, None), (repo.both, repo.all_landed, None), (repo.bumped, repo.merged, repo.root)])
             want = [(0, "outside:content:1", b""), (0, "outside:content:2", b""), (0, "ancestry", b"")]
@@ -275,7 +276,7 @@ def landed_work_is_still_recorded(r):
     rec = record(f, "HACK-001")
     expect(out.returncode == 0 and "State: INTEGRATED" in rec and "Integration-Proof: outside:content:1" in rec,
            "uak integrate of signed work that landed: rc %d %s\n%s" % (out.returncode, (out.stdout + out.stderr)[-700:], rec))
-    return "content and ancestry under nine configs, and uak integrate"
+    return "content and ancestry under eleven configs, and uak integrate"
 
 
 TESTS = [a_signed_commit_with_signatures_shown_is_no_false_yes, a_submodule_change_is_compared_whatever_the_config,
