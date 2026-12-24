@@ -254,8 +254,95 @@ def the_rule_is_the_black_boxes_own(r):
     return "%d values" % (len(RULE) + 3)
 
 
+def utf8_locale(r):
+    """A UTF-8 locale this machine has: C.UTF-8 on Linux and Git Bash, en_US.UTF-8 on macOS."""
+    for name in ("C.UTF-8", "en_US.UTF-8", "C.utf8", "en_US.utf8"):
+        probe = r.run([r.bash, "-c", "x=$(printf '\\303\\251'); printf %s ${#x}"], env={"LC_ALL": name}, allowed=None)
+        if probe.stdout == "1" and not probe.stderr:
+            return name
+    raise AssertionError("no UTF-8 locale here, so the case would prove nothing")
+
+
+# PROJECT.md as octal bytes for printf (never as text: the file of an editor that writes Latin-1), and bb's answer (on?).
+# \\363 is an accented o in Latin-1 and the first byte of a four-byte character in UTF-8, which these lines never complete.
+LATIN = [("at the end of the line above", r"Notas: revisi\363\nBlackbox: off\n", False),
+         ("at the end of the line above, CRLF", r"Notas: revisi\363\r\nBlackbox: off\r\n", False),
+         ("a two-byte start above", r"Notas: \303\nBlackbox: off\n", False),
+         ("three of four bytes above", r"Notas: \360\237\230\nBlackbox: off\n", False),
+         ("on each of three lines above", r"a\363\nb\351\nc\361\nBlackbox: off\n", False),
+         ("above, and no newline at the end of the file", r"Notas: revisi\363\nBlackbox: off", False),
+         ("earlier in the file", r"# Decisi\363\n\ntexto\nMode: sprint\nBlackbox: off\n", False),
+         ("inside an earlier line", r"# Decisi\363n de dise\361o\nBlackbox: off\n", False),
+         ("on the line, after the value", r"Mode: sprint\nBlackbox: off \363\nPace: auto\n", True),
+         ("on the line, before the value", r"Mode: sprint\nBlackbox: \363off\nPace: auto\n", True),
+         ("on the line, before the key", r"Mode: sprint\n\363Blackbox: off\nPace: auto\n", True),
+         ("a file that is wholly Latin-1", r"# Aplicaci\363n\n\nDise\361o: \341rbol\nRevisi\363\n- **Blackbox:** `off`\nSesi\363\nPace: auto\n", False),
+         ("above a box that is on", r"Notas: revisi\363\nBlackbox: on\n", True)]
+
+
+def a_latin1_byte_does_not_hide_the_switch(r):
+    """Review of UAK-472: in a UTF-8 shell `read` took the newline after an unfinished character, so the line
+    `Blackbox: off` was not seen; bin/bb reads under LC_ALL=C and said off, and Stop pushed the token counts."""
+    f = with_claims(r, "sw-latin")
+    w = f.worktrees[0]
+    stamp = common_of(r, w) / "uak-tokens.published"
+    (w / ".uak/bin/tokens").write_text("exit 0\n", encoding="utf-8")
+    name = utf8_locale(r)
+    wrong = []
+    for shape, octal, on in LATIN:
+        r.run([r.bash, "-c", 'printf "$1" > .uak/PROJECT.md', "_", octal], cwd=w)
+        for how in ({"LC_ALL": "", "LC_CTYPE": "", "LANG": name}, {"LC_ALL": name}):
+            e = env(f, r.scratch / "sw-latin-none", UAK_AGENT="", **how)
+            said = r.run([r.bash, ".uak/bin/bb", "status"], cwd=w, env=e, allowed=None).stdout
+            expect(said.startswith("BB: on" if on else "BB: off"), "%s: bb's own answer: %s" % (shape, said[:20]))
+            if stamp.exists():
+                stamp.unlink()
+            out = run_hook(r, w, e, "stop")
+            expect(out.stdout + out.stderr == "", "%s: Stop prints nothing: %r" % (shape, out.stdout + out.stderr))
+            if stamp.exists() != on:
+                wrong.append("%s (%s)" % (shape, "LANG" if how["LC_ALL"] == "" else "LC_ALL"))
+    expect(not wrong, "bb and the hook disagree with the byte " + "; ".join(wrong))
+    released(w)
+    return "%d files, by LANG and by LC_ALL" % len(LATIN)
+
+
+# tokens_publish as it stands in the hook, alone: what the reader sees, what the publish is started with, what is left.
+LOCALE = r"""
+set -u
+e=$(printf '\303\251')
+state() { local x=$e; printf '%s %s %s %s\n' "$1" "${#x}" "${LC_ALL-unset}" "$(env | grep '^LC_ALL=' || echo not-exported)"; }
+. "$1/bin/lib/config.sh"
+eval "read_it() $(declare -f uak_cfg_var | tail -n +2)"
+common_dir() { COMMON=.; }; fresh() { return 1; }; stamp() { :; }; start_detached() { state starts >&3; }
+eval "$(awk '/^tokens_publish\(\) \{/,/^\}/' "$1/bin/hook")"
+uak_cfg_var() { state reads >&3; read_it "$@"; }
+state before; exec 3>&1; tokens_publish; state after
+"""
+
+
+def the_locale_comes_back(r):
+    name = utf8_locale(r)
+    d = r.scratch / "sw-locale"
+    (d / ".uak").mkdir(parents=True)
+    script = d / "locale.sh"
+    script.write_bytes(LOCALE.encode("utf-8"))
+    for box in ("on", "off"):
+        (d / PROJECT).write_text("Blackbox: %s\n" % box, encoding="utf-8")
+        for unset, how in ((True, {"LANG": name}), (False, {"LC_ALL": name}), (False, {"LC_ALL": "", "LANG": name})):
+            cmd = ("unset LC_ALL LC_CTYPE; " if unset else "unset LC_CTYPE; ") + 'exec "$0" "$@"'
+            out = r.run([r.bash, "-c", cmd, r.bash, script.as_posix(), (r.package / ".uak").as_posix()], cwd=d,
+                        env=dict(how, UAK_BLACKBOX=""), allowed=None)
+            got = dict(l.split(" ", 1) for l in out.stdout.splitlines())
+            what = "box %s, %r: %s%s" % (box, how, out.stdout, out.stderr)
+            expect(got.get("before", "").startswith("1 "), "the shell reads UTF-8 before: " + what)
+            expect(got.get("reads", "").startswith("2 C"), "the value is read byte by byte: " + what)
+            expect(got.get("after") == got["before"], "the rest of the hook has its locale back: " + what)
+            expect(got.get("starts") == (got["before"] if box == "on" else None), "the publish starts with it too: " + what)
+    return "read in C, the caller's locale before, after and for the publish"
+
+
 TESTS = [off_in_the_file_publishes_nothing, off_by_the_variable_publishes_nothing, a_person_can_still_publish,
-         on_publishes_as_before, the_rule_is_the_black_boxes_own]
+         on_publishes_as_before, the_rule_is_the_black_boxes_own, a_latin1_byte_does_not_hide_the_switch, the_locale_comes_back]
 
 
 def main():
