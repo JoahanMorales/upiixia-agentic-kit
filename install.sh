@@ -838,8 +838,39 @@ ext_fetch() { # ext_fetch NAME URL COMMIT SUB TREE: prints the reason on failure
   fi
   [ -d "$ext_tmp" ] || { printf 'no temp dir'; return 1; }
   ( cd "$ext_tmp" && "$g" init -q fetch ) >/dev/null 2>&1 || { printf 'git init failed'; return 1; }
-  ( cd "$ext_tmp/fetch" && GIT_TERMINAL_PROMPT=0 "$g" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch -q --depth 1 "$2" "$3" ) >/dev/null 2>&1 \
-    || { printf 'could not fetch %s at %s (offline or refused)' "$2" "$(printf %.7s "$3")"; return 1; }
+  # The fetch has UAK_EXTERNAL_SKILLS_SECONDS (whole seconds; 60 when it is anything else): git's low-speed limit cuts a
+  # transfer that stalls, not a connection that is never answered, and an install waited on one for ever (UAK-476). macOS
+  # has no `timeout`: it runs in the background and is looked at until it ends or its time is over.
+  local lim=${UAK_EXTERNAL_SKILLS_SECONDS:-60} ext_pid='' ext_was='' ext_late='' ext_n=0 ext_t0=0
+  case "$lim" in ''|*[!0-9]*|???????*) lim=60;; esac
+  lim=$((10#$lim)); [ "$lim" -gt 0 ] || lim=60
+  # What ends it with every process below it is the hook's start_kill_tree, taken from the kit's bin/hook as it is: Git Bash
+  # needs all it knows (a git.exe takes no signal and its children are not in `ps`), and one copy of that is enough.
+  # Read before the fetch begins: at a Ctrl-C the installer removes its temporary folder while this subshell still ends the fetch.
+  tr -d '\r' < "$kit/.uak/bin/hook" |
+    awk '/^start_(children|tree|more|windows|native_winpid|native_tree|kill_tree)\(\) \{/ { on = 1 } on { print } /^}/ { on = 0 }' > "$ext_tmp/kill.sh"
+  . "$ext_tmp/kill.sh"
+  ext_cut() { ( set +eu; start_kill_tree "$ext_pid" ) >/dev/null 2>&1 || kill -KILL "$ext_pid" 2>/dev/null || true; }
+  # The fetch ignores the Ctrl-C (INT) and the HUP that its group gets: a git that ended first would leave its children with no
+  # parent to find them by. This subshell takes them: it ends the fetch, then itself by the same signal, so the installer
+  # stops too (its PID is the parent of the sh: bash 3.2 has no BASHPID).
+  # It asks $!, not ext_pid: a signal that comes between the launch and the line that keeps the PID finds the fetch as well.
+  ext_stop() { trap - INT TERM HUP; set +u; ext_pid=$!; [ "$ext_pid" = "$ext_was" ] || ext_cut; kill -s "$1" "$(exec sh -c 'echo "$PPID"')"; }
+  set +u; ext_was=$!; set -u   # with no background command before, bash 3.2 takes $! as unbound
+  trap 'ext_stop INT' INT; trap 'ext_stop TERM' TERM; trap 'ext_stop HUP' HUP
+  ( trap '' INT HUP; cd "$ext_tmp/fetch" && GIT_TERMINAL_PROMPT=0 "$g" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch -q --depth 1 "$2" "$3" ) >/dev/null 2>&1 </dev/null &
+  ext_pid=$!; ext_t0=$SECONDS
+  while kill -0 "$ext_pid" 2>/dev/null; do
+    # $$ is the installer: a signal to it alone does not reach this subshell.
+    kill -0 "$$" 2>/dev/null || { ext_cut; return 1; }
+    # SECONDS counts whole seconds: past the limit, not at it, so that the sentence is true.
+    [ $((SECONDS - ext_t0)) -le "$lim" ] || { ext_late=yes; ext_cut; break; }
+    if [ "$ext_n" -lt 20 ]; then sleep 0.1 2>/dev/null || sleep 1; else sleep 0.5 2>/dev/null || sleep 1; fi
+    ext_n=$((ext_n + 1))
+  done
+  trap - INT TERM HUP
+  [ -z "$ext_late" ] || { printf 'the fetch did not end within %s s (the network, or the remote, did not answer)' "$lim"; return 1; }
+  wait "$ext_pid" || { printf 'could not fetch %s at %s (offline or refused)' "$2" "$(printf %.7s "$3")"; return 1; }
   got=$(cd "$ext_tmp/fetch" && "$g" rev-parse "$3:$4" 2>/dev/null) || got=
   [ "$got" = "$5" ] || { printf 'tree %s is not the pinned %s' "${got:-missing}" "$5"; return 1; }
   mkdir -p "$ext_tmp/out"

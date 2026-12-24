@@ -162,7 +162,7 @@ def the_install_goes_on_without_the_skill(r):
     for base in BASES:
         expect(not (d / base / NAME).exists(), "no half-written folder in " + base)
     expect((d / ".claude/skills/landing-story/SKILL.md").is_file() and (d / ".uak/bin/uak").is_file(), "the rest is installed")
-    expect((d / ".githooks/pre-commit").is_file() and not (d / ".uak/INSTALLING").exists(), "the install came to its end")
+    expect((d / ".uak/githooks/pre-commit").is_file() and not (d / ".uak/INSTALLING").exists(), "the install came to its end")
     expect(not c["tmp"] and not list((d / ".uak").glob(".ext-tmp*")), "no temporary folder is left: %s" % c["tmp"])
     return "whole but for the skill"
 
