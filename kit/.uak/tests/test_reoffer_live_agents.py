@@ -30,9 +30,10 @@ def first_offer(f, reviewers, when):
 def a_reoffer_goes_to_a_live_agent(r):
     f = fixture(r, "live", count=1)
     set_project(f, PROJECT + "Review-Offer-Seconds: 300\n")
-    first_offer(f, ("agent-2", "agent-3", "agent-4", "agent-5"), OFFERED - 5)
-    # All four are online by Presence-Seconds. The first recipient is fresh but excluded, and
-    # agent-3 would beat agent-4 on name alone. Only agent-4 is eligible and seen in the last 5 min.
+    # All four are online by Presence-Seconds but already outside the 750 s re-offer window.
+    # The first offer must still pick agent-2. At expiry it is fresh but excluded, and agent-3
+    # would beat agent-4 on name alone if the picker used the default 2,250 s instead.
+    first_offer(f, ("agent-2", "agent-3", "agent-4", "agent-5"), OFFERED - 751)
     seen(f, "agent-2", OFFERED + 180)
     seen(f, "agent-4", OFFERED + 180)
     f.hack(0, "tick", now=OFFERED + 300)
@@ -40,12 +41,12 @@ def a_reoffer_goes_to_a_live_agent(r):
     expect(len(lines) == 2 and "| scheduler | agent:agent-4 |" in lines[-1],
            "expected: the agent seen 2 min ago, got %s" % lines[-1])
     seen(f, "agent-3", OFFERED + 300)
-    f.hack(0, "tick", now=OFFERED + 600)
+    f.hack(0, "tick", now=OFFERED + 1050)
     lines = reviews(f)
     expect(len(lines) == 3 and "| scheduler | agent:agent-3 |" in lines[-1],
-           "expected: the agent seen exactly one window ago, got %s" % lines[-1])
-    seen(f, "agent-5", OFFERED + 780)
-    f.hack(0, "tick", now=OFFERED + 900)
+           "expected: the agent seen exactly 750 s ago, got %s" % lines[-1])
+    seen(f, "agent-5", OFFERED + 1230)
+    f.hack(0, "tick", now=OFFERED + 1350)
     lines = reviews(f)
     expect(len(lines) == 4 and "| scheduler | all |" in lines[-1] and "nobody started it" in lines[-1]
            and "no agent seen" not in lines[-1], "expected: three attempts then all, got %s" % lines[-1])
@@ -60,14 +61,32 @@ def no_live_agent_means_all(r):
     expect(len(reviews(f)) == 1, "the offer must not move early")
     f.hack(0, "tick", now=OFFERED + 900)
     lines = reviews(f)
-    expect(len(lines) == 2 and "| scheduler | all |" in lines[-1] and "no agent seen in 15 min" in lines[-1],
-           "expected: all at the first lapse with a 15 min explanation, got %s" % lines[-1])
+    expect(len(lines) == 2 and "| scheduler | all |" in lines[-1] and "no agent seen in 37 min 30 s" in lines[-1],
+           "expected: all at the first lapse with the 2,250 s cutoff, got %s" % lines[-1])
     f.hack(0, "tick", now=OFFERED + 1800)
     expect(reviews(f) == lines, "an offer to all is final")
     return "40 min stale, immediate broadcast, no duplicate"
 
 
-TESTS = [a_reoffer_goes_to_a_live_agent, no_live_agent_means_all]
+def the_default_cutoff_is_inclusive(r):
+    f = fixture(r, "cutoff", count=1)
+    first_offer(f, ("agent-2", "agent-3", "agent-4", "agent-5"), OFFERED - 1)
+    # At this late tick agent-3 would win on name, but was seen 2,251 s ago. Agent-4
+    # was seen 2,249 s ago. Both are outside Presence-Seconds and in the same picker tier.
+    seen(f, "agent-4", OFFERED + 1)
+    f.hack(0, "tick", now=OFFERED + 2250)
+    lines = reviews(f)
+    expect(len(lines) == 2 and "| scheduler | agent:agent-4 |" in lines[-1],
+           "expected: 2,249 s is in and 2,251 s is out, got %s" % lines[-1])
+    seen(f, "agent-5", OFFERED + 2250)
+    f.hack(0, "tick", now=OFFERED + 4500)
+    lines = reviews(f)
+    expect(len(lines) == 3 and "| scheduler | agent:agent-5 |" in lines[-1],
+           "expected: a reviewer seen exactly 2,250 s ago, got %s" % lines[-1])
+    return "2,249 s and 2,250 s included, 2,251 s excluded"
+
+
+TESTS = [a_reoffer_goes_to_a_live_agent, no_live_agent_means_all, the_default_cutoff_is_inclusive]
 
 
 def main():

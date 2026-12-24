@@ -176,9 +176,12 @@ msg_pick_reviewer() {
 # Why (MLB hackathon, v5 week): median 55 min and p90 11 h from the review request to the verdict; 22 messages
 # were humans or agents asking around "who can review X?".
 msg_reoffer_reviews() {
-  local c= id= tip= owner= last= offer= lt= lto= who= n= offered= pr= lk= lu= age= note= seen_t= reviewer= live=
+  local c= id= tip= owner= last= offer= lt= lto= who= n= offered= pr= lk= lu= age= note= seen_t= reviewer= live= window=
   offer=$(coord_config Review-Offer-Seconds 900 2>/dev/null); case "$offer" in ''|*[!0-9]*) offer=900;; esac
   [ "$offer" -gt 0 ] && [ -f "$TX/$MSG_LOG" ] || return 0
+  # UAK-454: keep reviewers seen within 2.5 offer intervals (2,250 s by default).
+  # Only the activity cutoff changes. An unanswered offer still lapses after one interval.
+  window=$((10#$offer * 5 / 2))
   # One pass over the log for every task's review offers, and presence computed once. Why (audit, Oct 2026): 30 REVIEW
   # tasks on a 5,000-line log took 2 s per tick and 19 s when offers lapsed, inside the push transaction.
   awk -F' [|] ' '/^- [0-9]/ && $5 == "review" { print $6 "|" substr($1, 3) "|" $2 "|" $4 "|" $7 }' "$TX/$MSG_LOG" > "$TXROOT/review-offers"
@@ -214,10 +217,13 @@ msg_reoffer_reviews() {
       # keeping the full history for the note above and the usual eligibility and ranking in msg_pick_reviewer.
       if [ -z "$live" ]; then
         live="$TXROOT/seen-live"
-        awk -v now="$NOW" -v window="$offer" '$1 != "S" || now - $3 <= window' "$MSG_SEEN_CACHE" > "$live"
+        awk -v now="$NOW" -v window="$window" '$1 != "S" || now - $3 <= window' "$MSG_SEEN_CACHE" > "$live"
       fi
       reviewer=$(MSG_SEEN_CACHE="$live" MSG_PICK_EXCLUDE="$offered" msg_pick_reviewer "$owner" "$id")
-      [ -n "$reviewer" ] || note="no agent seen in $((offer / 60)) min"
+      if [ -z "$reviewer" ]; then
+        note="no agent seen in $((window / 60)) min"
+        [ "$((window % 60))" -eq 0 ] || note="$note $((window % 60)) s"
+      fi
     fi
     if [ -n "$reviewer" ]; then
       msg_append_as scheduler "agent:$reviewer" review "$id" "$id ready for review (reassigned: $note): $pr (SHA $tip). /uak-review $id. Not free? Leave it: it moves to another agent in $((offer / 60)) min."
