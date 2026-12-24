@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798075223
+Updated: 1798075424
 AVAILABLE: (56; last 12) ... UAK-469 UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-481 UAK-483 UAK-488 UAK-489 UAK-330 
 CLAIMED: (34; last 12) ... UAK-436 UAK-454 UAK-455 UAK-461 UAK-463 UAK-465 UAK-470 UAK-484 UAK-485 UAK-486 UAK-490 UAK-491 
 BLOCKED: -
@@ -12,7 +12,7 @@ CANCELLED: UAK-002 UAK-005 UAK-149
 Claims (first 24; status --task ID shows detail):
 UAK-346 | REVIEW | kit-a104 | until 1797683181
 UAK-357 | CLAIMED | codex-mac | until 1798073602 (EXPIRED: release --expired --read-summary TOKEN)
-UAK-359 | CLAIMED | codex-mac | until 1798075300
+UAK-359 | CLAIMED | codex-mac | until 1798075300 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-363 | CLAIMED | codex-mac | until 1798073589 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-386 | CLAIMED | codex-mac | until 1798080232
 UAK-391 | CLAIMED | codex-mac | until 1798073608 (EXPIRED: release --expired --read-summary TOKEN)
@@ -37,11 +37,11 @@ UAK-431 | CLAIMED | codex-mac | until 1798067496 (EXPIRED: release --expired --r
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798073795 | deadline lease/UAK-470/1798073583 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798073795 | deadline abandoned/UAK-470.lease/1798073583 | ABANDONED | UAK-470 abandoned: lease expired 3 min ago; Claim kept, nothing released.
 - 1798073795 | deadline abandoned/UAK-461.lease/1798073595 | ABANDONED | UAK-461 abandoned: lease expired 3 min ago; Claim kept, nothing released.
 - 1798075194 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-423 Paths: kit/.uak/bin/lib/regions.py#scan_end,#shell_regions,#heredoc_lines,#shell_context, kit/.uak/test
 - 1798075223 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-423 | Why: scope or criteria fixed before review
+- 1798075424 | deadline lease/UAK-359/1798075300 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
