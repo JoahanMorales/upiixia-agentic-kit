@@ -42,8 +42,22 @@ def check_both(r, name, paths, expected, owners=(), reads=None):
         assert got == want, "%s expected %r, got %r" % (marker, want, got)
 
 
+def lint_and_claim_check_the_same_names(r):
+    # A whole component (/name/) or a suffix (.lock/) is the literal part of the claim's shell pattern.
+    lib = r.package / ".uak/bin/lib"
+    claim = (lib / "backlog.sh").read_text(encoding="utf-8").split("check_owners() {", 1)[1]
+    globs = claim.split('case "/$path/" in', 1)[1].split(")", 1)[0].strip().split("|")
+    hint = (lib / "lint.sh").read_text(encoding="utf-8").split("lint_paths_hint() {", 1)[1]
+    names = hint.split("local shared='", 1)[1].split("'", 1)[0].split()
+    lint = {("*" if name.startswith("/") else "*/*") + name + "*" for name in names}
+    assert lint == set(globs), "shared names differ between lint and check_owners: %r" % (lint ^ set(globs))
+
+
 def a_shared_file_without_owner_warns(r):
-    shared = ["web/package-lock.json", "web/migrations/001.sql", ".github/workflows/build.yml", "web/yarn.lock"]
+    shared = ["web/package-lock.json", "web/migrations/001.sql", ".github/workflows/build.yml", "web/yarn.lock",
+              "web/npm-shrinkwrap.json", "web/lockfiles/build.txt", "web/bun.lockb", "web/pnpm-lock.yaml",
+              "web/go.sum", "web/gradle.lockfile", "web/db/migration/v1.sql", "web/contracts/api.json",
+              "web/types/a.ts", "web/shared-types/b.ts", ".gitlab-ci.yml", "azure-pipelines.yml"]
     check_both(r, "missing", "src/main.py, `web/package-lock.json`, " + ", ".join(shared[1:]), shared,
                owners=["web/other/package-lock.json"])
 
@@ -54,11 +68,14 @@ def an_owners_row_silences_it(r):
 
 
 def plain_files_never_warn(r):
-    check_both(r, "ordinary", "src/main.py, web/package-lock.json.bak, web/mytypes/user.ts, web/go.sum.txt", [],
+    # These kit paths are protected by the merge gate but accepted by check_owners without a row.
+    check_both(r, "ordinary", "src/main.py, web/package-lock.json.bak, web/mytypes/user.ts, web/go.sum.txt, "
+               ".uak/bin/lib/wait.sh, .uak/bin/lib/status.sh, .githooks/pre-commit, hackathon.md", [],
                reads="web/package-lock.json")
 
 
-TESTS = [a_shared_file_without_owner_warns, an_owners_row_silences_it, plain_files_never_warn]
+TESTS = [lint_and_claim_check_the_same_names, a_shared_file_without_owner_warns, an_owners_row_silences_it,
+         plain_files_never_warn]
 
 
 def main():
