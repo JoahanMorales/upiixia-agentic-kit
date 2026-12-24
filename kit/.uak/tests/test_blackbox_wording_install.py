@@ -167,7 +167,11 @@ def the_closing_text_says_who_the_commit_names(tmp, install):
     p.stop()
     counts = p.token_counts()
     expect(bool(counts) == ("token counts" in low), "token counts pushed by the Stop hook or not, and it says: " + text)
-    expect((p.dir.resolve().as_posix() in counts) == ("token counts (with this folder's path)" in low),
+    # Git Bash writes the same folder its own way (/tmp/..., not D:/...): asked of the shell that writes it.
+    here = p.run(shutil.which("bash") or "bash", "-c", "pwd -P").strip()
+    back = p.run(shutil.which("bash") or "bash", "-c", 'cd "$1" && { pwd -W 2>/dev/null || pwd -P; }', "sh", here, cwd=p.base).strip()
+    expect(Path(back).samefile(p.dir), "%s is the project's folder: %s" % (here, back))
+    expect(("Root: %s\n" % here in counts) == ("token counts (with this folder's path)" in low),
            "this folder's path is in them or not (%s), and it says: %s" % (counts[:200], text))
     released(p.dir)
     # The way out it names, taken as written, stops all three: the notes, the commands and the token counts.
@@ -221,18 +225,18 @@ HEAD, TAIL = b"# PROJECT \xc3\xa9 \xff\nMode: sprint  \n", b"\n\tPace: auto \\ `
 
 
 def turn_off(p, install, body, broken="", config=None):
-    """PROJECT.md after install.sh's own two functions, and what they said. broken: shell text run before them, which
+    """PROJECT.md after install.sh's own functions, and what they said. broken: shell text run before them, which
     makes one step fail; config: another text for the kit's reader."""
     script = install.read_text(encoding="utf-8")
-    parts = [re.search(r"(?ms)^%s\(\) \{.*?^\}" % name, script) for name in ("box_is_off", "box_turn_off")]
-    expect(all(parts), "install.sh has the two functions that turn it off")
+    parts = [re.search(r"(?ms)^%s\(\) \{.*?^\}" % name, script) for name in ("uc_python", "uc_own", "box_is_off", "box_turn_off")]
+    expect(all(parts), "install.sh has the two functions that turn it off, and the two that start a program")
     project, driver, kit = p.dir / ".uak/PROJECT.md", p.base / "driver.sh", install.parent / "kit"
     if config is not None:
         kit = p.base / "otherkit"
         (kit / ".uak/bin/lib").mkdir(parents=True, exist_ok=True)
         (kit / ".uak/bin/lib/config.sh").write_bytes(config.encode("utf-8"))
-    driver.write_bytes(("set -eu\ntarget=$1 keep=$2 kit=$3\n%s\n%s\nbox_is_off || box_turn_off || echo 'STILL ON'\n"
-                        % ("\n".join(m.group(0) for m in parts), broken)).encode("utf-8"))
+    driver.write_bytes(("set -eu\ntarget=$1 keep=$2 kit=$3 uc_py= uc_grp=%s\n%s\n%s\nbox_is_off || box_turn_off || echo 'STILL ON'\n"
+                        % ("" if WINDOWS else "yes", "\n".join(m.group(0) for m in parts), broken)).encode("utf-8"))
     project.write_bytes(body)
     said = p.run(shutil.which("bash") or "bash", driver.as_posix(), p.dir.as_posix(), (p.base / "tmp").as_posix(), kit.as_posix())
     return project.read_bytes(), said
@@ -326,7 +330,9 @@ def a_step_that_fails_leaves_the_file_whole(tmp, install):
     long = b"# PROJECT\nBlackbox: on\n" + lines
     # A limit of 8 KiB a file stands for the full disk of the temporary folder: the write that passes it fails, what came
     # before stays. The project's own disk has room: cp, the first step there, lifts the limit.
-    full = "trap '' XFSZ; ulimit -S -f 8; cp() { ulimit -S -f unlimited; /bin/cp \"$@\"; }"
+    # Each write that fails is counted by a line of ours, not by bash's: bash 5.3 says one failure twice.
+    full = ("trap '' XFSZ; ulimit -S -f 8; cp() { ulimit -S -f unlimited; /bin/cp \"$@\"; }\n"
+            "printf() { builtin printf \"$@\" && return 0; /bin/echo 'A WRITE FAILED' >&2; return 1; }")
     cases = [(name, long, broken, None) for name, broken in BROKEN]
     if not WINDOWS:
         cases += [("the disk is full", long, full, None), ("the disk is full at the added line", lines[:8191] + b"\n", full, None)]
@@ -341,8 +347,8 @@ def a_step_that_fails_leaves_the_file_whole(tmp, install):
         left = [x.name for x in (p.dir / ".uak").iterdir() if x.name.startswith("PROJECT.md.")]
         if got != body or not said.endswith("STILL ON\n") or p.box() != "on" or left:
             wrong.append("%s: %d bytes of %d, box %s, left %s, said %r" % (name, len(got), len(body), p.box(), left, said[-80:]))
-        elif said.count("\n") > 2:
-            wrong.append("%s: it goes on after the first failed write (%d lines)" % (name, said.count("\n")))
+        elif said.count("A WRITE FAILED") != (1 if broken == full else 0):
+            wrong.append("%s: it stops at the first failed write: %d failed" % (name, said.count("A WRITE FAILED")))
     expect(not wrong, "; ".join(wrong))
     # A new file takes the old one's place: another name of the old file (a hard link) keeps the old text.
     before = "ln \"$target/.uak/PROJECT.md\" \"$keep/second-name\""
