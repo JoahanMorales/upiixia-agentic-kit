@@ -1,5 +1,6 @@
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
+# ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 1798066143	heartbeat	UAK-484	75	contention	311000	codex-mac	codex
 1798066454	heartbeat	UAK-415	75	contention	315000	codex-mac	codex
 1798066770	heartbeat	UAK-394	0	-	165000	codex-mac	codex
@@ -11,3 +12,26 @@
 1798082823	lint	-	0	-	0	kit-lint	codex
 1798081556	msg	-	0	-	1277000	codex-mac	codex
 1798083774	lint	-	0	-	1000	kit-lint	codex
+1798086247	msg	-	75	contention	317000	codex-mac	codex
+1798090658	lint	-	0	-	0	kit-lint	codex
+1798090960	claim	UAK-469	0	-	22000	codex-mac	codex
+1798090980	msg	-	0	-	14000	codex-mac	codex
+1798090992	claim	UAK-389	0	-	20000	codex-mac	codex
+1798091007	msg	-	0	-	24000	codex-mac	codex
+1798091018	checkpoint	-	0	-	23000	codex-mac	codex
+1798091037	claim	UAK-361	75	contention	89000	codex-mac	codex
+1798091036	checkpoint	-	0	-	78000	codex-mac	codex
+1798091110	heartbeat	UAK-393	0	-	9000	codex-mac	codex
+1798091121	heartbeat	UAK-454	0	-	8000	codex-mac	codex
+1798091130	heartbeat	UAK-461	0	-	7000	codex-mac	codex
+1798091144	lint	-	0	-	1000	kit-lint	codex
+1798091138	heartbeat	UAK-415	0	-	9000	codex-mac	codex
+1798091148	heartbeat	UAK-394	0	-	8000	codex-mac	codex
+1798091158	heartbeat	UAK-406	0	-	8000	codex-mac	codex
+1798091168	heartbeat	UAK-470	0	-	9000	codex-mac	codex
+1798091179	heartbeat	UAK-431	0	-	10000	codex-mac	codex
+1798091189	heartbeat	UAK-429	0	-	9000	codex-mac	codex
+1798091200	heartbeat	UAK-436	0	-	9000	codex-mac	codex
+1798091211	heartbeat	UAK-386	0	-	9000	codex-mac	codex
+1798091211	claim	UAK-362	75	contention	1065000	codex-mac	codex
+1798091222	heartbeat	UAK-484	0	-	993000	codex-mac	codex
