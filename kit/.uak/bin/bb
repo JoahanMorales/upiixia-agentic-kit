@@ -61,7 +61,20 @@ clean() {
   if printf '%s' "$1" | grep -Eq -- "$SECRET_RE"; then return 0; fi
   printf '%s' "$1" | tr '\r\n\t|' '   /' | awk -v home="${HOME:-/nonexistent}" -v top="${top:-/nonexistent}" '
   {
-    s=$0
+    s=$0; n=4096
+    # A longer line is cut first: the patterns below start again at every letter, so their time is the square of the
+    # length (UAK-408: 4 s for 20,000 letters). The cut falls after a space, for no pattern holds one: a word at the cut
+    # goes whole, however long. The two folders may hold spaces: a cut inside one moves to before it, and again.
+    if (length(s)>n) {
+      s=substr(s,1,n+length(top)+length(home))
+      do {
+        while (n>0 && substr(s,n,1)!=" ") n--
+        m=n
+        for (i=m; i>0 && i>m-length(top)-length(home); i--)
+          if ((i+length(top)-1>m && substr(s,i,length(top))==top) || (i+length(home)-1>m && substr(s,i,length(home))==home)) n=i-1
+      } while (n<m)
+      s=substr(s,1,n)
+    }
     while ((i=index(s,top))>0) s=substr(s,1,i-1) "<repo>" substr(s,i+length(top))
     while ((i=index(s,home))>0) s=substr(s,1,i-1) "~" substr(s,i+length(home))
     gsub(/\/tmp\/[^ ]*/,"<tmp>",s); gsub(/\/private\/var\/[^ ]*/,"<tmp>",s)
@@ -112,8 +125,12 @@ publish() { # $1 file with black box lines (may be empty) · $2 ledger lines (op
   host=$( (hostname 2>/dev/null || uname -n) | cksum | awk '{print $1 % 100000}')
   day=$(date -u +%Y-%m-%d); rel="blackbox/$day-$host.md"; mrel="metrics/$day-$host.tsv"
   ok=1
+  # The commit on claims is signed as the claims transactions sign theirs (lib/tx.sh remote_setup): the checkout's
+  # user.name and user.email, else the agent and uak@localhost; GIT_AUTHOR_* and GIT_COMMITTER_* still win (UAK-352).
+  who=$(git config user.name 2>/dev/null || true); [ -n "$who" ] || who=${UAK_AGENT:-uak}
+  mail=$(git config user.email 2>/dev/null || true); [ -n "$mail" ] || mail=uak@localhost
   git -C "$tmp" init -q && git -C "$tmp" remote add origin "$url" &&
-    git -C "$tmp" config user.name "${UAK_AGENT:-uak}" && git -C "$tmp" config user.email uak@localhost || { rm -rf "$tmp"; return 1; }
+    git -C "$tmp" config user.name "$who" && git -C "$tmp" config user.email "$mail" || { rm -rf "$tmp"; return 1; }
   for attempt in 1 2 3 4; do
     if git -C "$tmp" ls-remote --exit-code --heads origin claims >/dev/null 2>&1; then
       git -C "$tmp" fetch -q --depth 1 origin refs/heads/claims && git -C "$tmp" checkout -q -B claims FETCH_HEAD || break
@@ -131,7 +148,8 @@ publish() { # $1 file with black box lines (may be empty) · $2 ledger lines (op
       ledger_merge "$tmp/$mrel" "$2" > "$tmp/ledger.new" && mv "$tmp/ledger.new" "$tmp/$mrel" || break
       git -C "$tmp" add "$mrel" || break
     fi
-    git -C "$tmp" commit -q -m "uak: blackbox +$nb, metrics +$nl" || break
+    # Never signed: with the person's identity, commit.gpgsign would ask for a passphrase from a background hook.
+    git -C "$tmp" commit -q --no-gpg-sign -m "uak: blackbox +$nb, metrics +$nl" || break
     if git -C "$tmp" push -q origin HEAD:refs/heads/claims 2>/dev/null; then ok=0; break; fi
     sleep "$attempt"
   done
