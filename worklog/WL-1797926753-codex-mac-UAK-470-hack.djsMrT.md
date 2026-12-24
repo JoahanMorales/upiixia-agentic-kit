@@ -1,12 +1,12 @@
 # worklog/WL-1797926753-codex-mac-UAK-470-hack.djsMrT.md · UAK-470
 
 ## Live summary
-- Done: macOS, Python 3.12 at 6426a05aeab839b4e3069e5c6b6a32f26391756d. Verify exited 0 (adopt_setup_commit, start_adopted, adopt_takes_over_nothing). setup_language passed including 10 screens at 1280 and 390 px in Chromium. Adoption publishes only recorded setup output and warns on untracked credential names. kit_lint passed. GitHub Actions runs the full suites. · red at 1ebaf53: FAIL placed_txt_lists_what_the_run_created_and_nothing_else (AssertionError: missing regular .uak/adopt/placed.txt)
-- Decision: Priority 1 per #2314. Preserve the adoption manifest and existing team files.
-- Why: The focused checks cover the task contract. Fable asked to put UAK-470 first and use GitHub for the complete suites.
-- Failing: No full package pass. No queue is running.
-- Commands: Task Verify, focused regressions and python3 scripts/kit_lint.py. Branch and hooks checked.
-- Next: Another agent reviews https://github.com/JoahanMorales/upiixia-agentic-kit/pull/370; run .uak/bin/smoke
+- Done: PR #370 pushed at 6426a05aeab839b4e3069e5c6b6a32f26391756d, Verify and neighbours passed. Review #2344 rejected this SHA.
+- Decision: Release for the amendment per #2341 and #2346, retaining the PR, branch and tests.
+- Why: The original publish instructions can include staged work or local file contents and fail on ignored, updated or deleted paths.
+- Failing: kit-r1 recorded six findings, reproduction on #370.
+- Commands: git diff --check; Verify; test_setup_language; kit_lint; gh pr view 370
+- Next: Reclaim UAK-470 after the amendment. Reproduce the six failures first. Keep changes inside amended Paths.
 
 ## History
 - 1797926753 | CLAIMED | codex-mac | claim; next: the line `push_cmd="git add -A && …"` of kit/.uak/bin/start (281) and the `GENERATED=` list of kit/.uak/bin/lib/adopt.sh (865): the record is written where the run copies its new files back; lessons shown #182,#181,#180,#174,#167,#164,#163,#44,#26,#15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
@@ -27,3 +27,4 @@
 - 1798104317 | CLAIMED | codex-mac | heartbeat; lease until 1798118717 | Harness: codex | Model: gpt-6.3-astra
 - 1798104713 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/370; evidence: macOS, Python 3.12 at 6426a05aeab839b4e3069e5c6b6a32f26391756d. Verify exited 0 (adopt_setup_commit, start_adopted, adopt_takes_over_nothing). setup_language passed including 10 screens at 1280 and 390 px in Chromium. Adoption publishes only recorded setup output and warns on untracked credential names. kit_lint passed. GitHub Actions runs the full suites. · red at 1ebaf53: FAIL placed_txt_lists_what_the_run_created_and_nothing_else (AssertionError: missing regular .uak/adopt/placed.txt); reviewer: -; reads changed: install.sh#block:adopt by UAK-462 (kit-a120); kit/.uak/tests/test_adopt_takes_over_nothing.py by UAK-478 (kit-a121) | Harness: codex | Model: gpt-6.3-astra
 - 1798105390 | REVIEW | kit-r1 | review; reject; SHA 6426a05aeab839b4e3069e5c6b6a32f26391756d; reviewer kit-r1; cause security (checks running) | Harness: claude-code | Model: claude-opus-5-6
+- 1798105478 | REVIEW | codex-mac | checkpoint; next: Reclaim UAK-470 after the amendment. Reproduce the six failures first. Keep changes inside amended Paths. | Harness: codex | Model: gpt-6.3-astra
