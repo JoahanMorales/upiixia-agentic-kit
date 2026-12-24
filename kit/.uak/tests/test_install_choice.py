@@ -138,7 +138,7 @@ class Case:
         sent = keys is None and wait_open  # a flag answered: nothing to type, just wait for the opener
         opened = False
         base = len(self.opens())
-        deadline = time.time() + 240
+        deadline = time.time() + 120
         try:
             while time.time() < deadline:
                 ready, _, _ = select.select([master], [], [], 0.2)

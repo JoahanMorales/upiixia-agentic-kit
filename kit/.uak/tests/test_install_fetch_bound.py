@@ -28,7 +28,7 @@ def stand_in(r, name, on_fetch):
     """A git that runs ON_FETCH when it is asked to fetch and is the real one for the rest; it writes down its PIDs."""
     path, pids = r.scratch / (name + ".sh"), r.scratch / (name + ".pids")
     real = shlex.quote(Path(r.git).as_posix())
-    path.write_bytes(("#!/usr/bin/env bash\ncase \" $* \" in *' fetch '*)\n  pids=%s\n  echo $$ >> \"$pids\"\n  %s;;\nesac\nexec %s \"$@\"\n"
+    path.write_bytes(("#!/usr/bin/env bash\ncase \" $* \" in *' fetch -q '*)\n  pids=%s\n  echo $$ >> \"$pids\"\n  %s;;\nesac\nexec %s \"$@\"\n"
                       % (shlex.quote(pids.as_posix()), on_fetch, real)).encode("utf-8"))
     path.chmod(0o755)
     return path, pids
