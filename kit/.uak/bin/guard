@@ -266,21 +266,47 @@ wizard_mentioned() { # $1 the command (heredocs dropped), $2 the same with quote
       }
       return "^" out "$"
     }
-    # Does the glob g match name? A long one (over 256 characters) is read token by token, with the places of name it may
-    # have reached, until none is left: as a regular expression 60,000 * took 13 s with the awk of busybox (UAK-485). There
-    # a [...] stands for any one character, so it says yes at least where the expression would.
-    function globm(name, g,    A, L, c, k, j, any) {
-      if (length(g) <= 256) return match(name, globre(g))
-      gsub(/\*\*+/, "*", g); L = length(name); A[0] = 1; for (j = 1; j <= L; j++) A[j] = 0
-      while (g != "") {
-        c = substr(g, 1, 1); k = 1; any = 0
-        if (c == "[") { k = index(g, "]"); if (!k) k = length(g) }
-        g = substr(g, k + 1)
-        if (c == "*") { for (j = 1; j <= L; j++) if (A[j - 1]) A[j] = 1; continue }
-        for (j = L; j > 0; j--) { A[j] = (A[j - 1] && (c == "?" || c == "[" || c == substr(name, j, 1))); if (A[j]) any = 1 }
-        A[0] = 0; if (!any) return 0
+    # What the expression of the glob g costs, about: its length, and with the awk of busybox the square of its longest
+    # [...] (4,096 characters in one: 4 s).
+    function gcost(g,    P, i, n, m, k) {
+      n = split(g, P, /\]/); m = 0
+      for (i = 1; i <= n; i++) if ((k = index(P[i], "[")) > 0 && length(P[i]) - k > m) m = length(P[i]) - k
+      return length(g) + m * m / 64
+    }
+    # A glob made short: each [...] is a ? (the names g matches it matches too), its end found as an expression finds it
+    # (a ] that comes first, or ends a [:name:], is not the end). One never closed is a [ alone, which stops the awk as g
+    # would; one with a [: [. or [= that awks read in more than one way gets the strict answer: a *, which matches, or the
+    # same stop while a wizard is live, when a command the awk cannot read is refused.
+    function shorter(g,    P, i, n, k, p, out, in_) {
+      n = split(g, P, /\]/); out = ""; in_ = 0
+      for (i = 1; i <= n; i++) {
+        p = P[i]
+        if (!in_) {
+          k = index(p, "["); if (length(out) <= 256) out = out (k ? substr(p, 1, k - 1) "?" : p (i < n ? "]" : ""))
+          if (!k) continue
+          in_ = 1; p = substr(p, k + 1); if (i < n && (p == "" || p == "^")) continue
+        }
+        if (i == n) return "["
+        if (p ~ /\[:[a-z]+:$/) continue
+        if (p ~ /\[[:.=]/) return live ? "[" : "*"
+        in_ = 0
       }
-      return A[L]
+      return out
+    }
+    # Does the glob g match name? As main reads it; but in one of over 256 characters a run of * is one * (the same names:
+    # 60,000 of them took 13 s with the awk of busybox, UAK-485), and past a sum of costs (GB: about 0.5 s with that awk)
+    # it is read made short. In it each character but * stands for one of the name and no two * stand side by side, so
+    # one still over 256 matches no name of up to 127. GL, GS, GC, GT: the last long glob, its two forms and its cost.
+    function globm(name, g) {
+      if (length(g) > 256) {
+        if (g != GL) { GL = g; gsub(/\*\*+/, "*", g); GS = g; GC = gcost(g); GT = "" }
+        g = GS
+        if (length(g) > 256) {
+          if (GB + GC <= 40000) GB += GC
+          else { if (GT == "") GT = shorter(g); g = GT; if (length(g) > 256) return 0 }
+        }
+      }
+      return match(name, globre(g))
     }
     function literal(g,    x) { x = g; gsub(/[*?\[\]]/, "", x); return length(x) }
     function isshell(w) { return w ~ /^(python[0-9.]*|py|pypy[0-9]*|env|nohup|exec|sudo|time|command|setsid|timeout|nice|stdbuf|xargs|run)$/ }
@@ -2091,6 +2117,80 @@ check_bash() {
     case "$lb_n" in ''|*[!0-9]*) block "$swfail";; esac
     [ "$lb_n" -le 16384 ] || block "this command is too long for the guard to read in time ($lb_n characters in one word; the limit here is 16384), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE."
   }
+  # SHT: $1, the words assigns is to read, refused by long_word only where one of the five names is in play. In a text
+  # with none of them (its backslashes dropped) assigns can find one thing, a name it cannot read (ASDYN), so a word of
+  # over 16,384 characters (a file as base64, JSON) is made short first, in one pass, with the same answer. What assigns
+  # asks of a word: whether what stands before its first = is a name, holds a $ or is a group of braces; its value the same
+  # way, up to three deep; a short last part of a path; and, in code, each piece between ; & | ( ) < >. So of each part
+  # between those signs, = and $ only the start is kept, with a sign for what makes it no name, and of the pieces in the
+  # middle those that may set a name. A group of braces, which may give one of the five, is kept as it is.
+  short_words() {
+    SHT=$1
+    [ "${#1}" -gt 16384 ] || return 0
+    SHT=$(printf '%s\n' "$1" | awk 'BEGIN { TOP = 16384 }
+      # {a,b} or {a..b} somewhere (one step a sign: as one expression mawk took the square of a row of {).
+      function group(s,    k) {
+        k = index(s, "{"); if (!k) return 0
+        s = substr(s, k + 1); if (!match(s, /[,.]/)) return 0
+        return index(substr(s, RSTART + 1), "}")
+      }
+      function part(s,    u, b, t, k) {
+        if (length(s) <= 64) return s
+        if (s ~ /^[-!]/) {   # an option, or a value after !: its letters, then the text that may be attached
+          match(s, /^[-!]+[A-Za-z0-9]*/); if (RLENGTH > 32) return s
+          k = RLENGTH; return substr(s, 1, k) part(substr(s, k + 1))
+        }
+        t = ""; if (index(s, "/")) { t = s; sub(/^.*\//, "", t); t = "/" (length(t) > 32 ? ":" : t) }
+        b = index(s, "["); u = b ? substr(s, 1, b - 1) : s
+        k = (!b && u ~ /[+]$/); if (k) u = substr(u, 1, length(u) - 1)
+        s = substr(u, 1, 32)
+        if (u ~ /[^A-Za-z0-9_{},.]/) s = s ":"
+        else if (index(u, "{") || index(u, "}")) { if (group(u)) return u (k ? "+" : "") (b ? "[:" : ""); s = s ":" }
+        else if (u ~ /[,.]/) s = s "."
+        return s (b ? "[:" : "") (t != "" ? t : k ? "+" : "")
+      }
+      function cut(w,    P, n, i, c, at, cur, eq, dol, any, out, ops, lost, sets, d1, e1, mid, nx) {
+        n = split(w, P, /[=$;&|()<>]/); at = 0; cur = part(P[1]); eq = dol = any = ops = lost = sets = 0; out = mid = ""
+        e1 = index(w, "="); d1 = index(w, "$")
+        for (i = 1; i < n; i++) {
+          at += length(P[i]) + 1; c = substr(w, at, 1)
+          if (c != "=" && c != "$") {
+            if (!ops++) out = cur c
+            else if (sets || group(cur)) mid = mid cur ";"
+            else lost = 1
+            cur = part(P[i + 1]); eq = dol = any = sets = 0; continue
+          }
+          if (c == "=") { eq++; dol = 0; if (eq == 1 && any) sets = 1 } else { dol++; any++ }
+          # Left out: what stands between two $ of one part, and past the third = all but the first $ and the last piece.
+          nx = (i < n - 1) ? substr(w, at + length(P[i + 1]) + 1, 1) : ";"
+          if ((nx == "$" && c == "$" && dol > 1) || (nx ~ /[=$]/ && eq > 3 && !(c == "$" && any == 1))) continue
+          cur = cur c part(P[i + 1])
+        }
+        if (!ops) return cur
+        if (lost) out = out ((d1 && (!e1 || d1 < e1)) ? "$;" (e1 ? "=;" : "") : (e1 ? "=;" : "") (d1 ? "$;" : ""))
+        return out mid cur
+      }
+      { L[NR] = $0; t = $0; gsub(/\\/, "", t); if (t ~ /UAK_(HUMAN|KEEP_AI_LINE|DIRECT_MAIN|NOW|TEST_CLOCK)/) named = 1 }
+      END { for (r = 1; r <= NR; r++) {
+          if (named || length(L[r]) <= TOP) { print L[r]; continue }
+          m = split(L[r], W, /[ \t]/)
+          for (j = 1; j <= m; j++) printf "%s%s", (j > 1 ? " " : ""), (length(W[j]) > TOP ? cut(W[j]) : W[j])
+          print "" }
+        printf "." }')
+    case "$SHT" in *"$NL.") SHT=${SHT%"$NL."};; *) block "$swfail";; esac
+    long_word "$SHT"
+  }
+  # NOC: $1 as hooks_path_off reads it. That one asks of each word whether git ends it, after any colon (*:*git), which
+  # under bash 3.2 takes the colons times the length (60 KB of ab: had no answer in 20 s) in a step no clock can stop.
+  # No colon means anything to it, so there each one of a long text is written as a comma, in one pass.
+  no_colons() {
+    NOC=$1
+    [ "${#1}" -gt 1024 ] && [ "${BASH_VERSINFO[0]}" -lt 4 ] || return 0
+    case "$1" in *:*) ;; *) return 0;; esac
+    NOC=$(printf '%s.' "$1" | tr : ,)
+    [ "${#NOC}" -eq "$((${#1} + 1))" ] || block "$swfail"
+    NOC=${NOC%.}
+  }
   # Before shell_words reads a text of over 32,768 characters a second time: up to 1.2 s in one awk under bash 3.2 (with
   # that of busybox), so there it starts only while a second is left.
   heavy() { [ "${#1}" -le 32768 ] || [ "${BASH_VERSINFO[0]}" -ge 4 ] || ((SECONDS<gb_end-1)) || too_late; }
@@ -2649,9 +2749,8 @@ UAK_SEGMENTS
   # (its own first pattern, asked here by in_turn: UAK-485; and what UAK-413 has it read without the key's name)
   hpx=$asb
   case "$asb" in *[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]*|*[Cc][Oo][Nn][Ff][Ii][Gg]*|*GIT_DIR=*|*GIT_COMMON_DIR=*|*--git-dir*|*difftool*|*filter-branch*) ;; *) in_turn "$asb" -c '[\$\{\}\*\?\[]' || hpx=;; esac
-  # (its patterns with two stars take the square of a word under bash 3.2: 60 KB of ab: had no answer in 20 s)
-  [ -z "$hpx" ] || [ "${BASH_VERSINFO[0]}" -ge 4 ] || long_word "$asb"
-  [ -z "$hpx" ] || ! hooks_path_off "$asb" "$cmd" "$swl" || block "$hpmsg"
+  [ -z "$hpx" ] || { no_colons "$asb"; hpx=$NOC; }
+  [ -z "$hpx" ] || ! hooks_path_off "$hpx" "$cmd" "$swl" || block "$hpmsg"
   hpk=
   if [ -n "$hpq" ] && [ "$hpq" != "$rcmd" ]; then
     set -f
@@ -2691,8 +2790,8 @@ UAK_SEGMENTS
       hpw+=$hpx$NL
     done <<< "$SW"
     turn 1000
-    [ "${BASH_VERSINFO[0]}" -ge 4 ] || long_word "$hpw"
-    ! hooks_path_off "$hpw" "$hpt" "$hpl" || block "$hpmsg"
+    no_colons "$hpw"
+    ! hooks_path_off "$NOC" "$hpt" "$hpl" || block "$hpmsg"
   done
   # The five names (UAK-326), read by assigns on the words of each segment. UAK_HUMAN, and the two variables that make
   # the kit's hooks wave a commit or a push through (UAK-295: `UAK_DIRECT_MAIN=1 git push` passed the guard and pre-push
@@ -2736,7 +2835,7 @@ UAK_SEGMENTS
         asb+=$asw$NL
       done <<< "$SW"
     fi
-    long_word "$asb"
+    short_words "$asb"; asb=$SHT
     while IFS= read -r asw; do
       [ -n "$asw" ] || continue
       turn "${#asw}"

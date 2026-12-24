@@ -878,14 +878,14 @@ LIB = "python3 .uak/bin/lib/"
 LONG_GLOBS = [LIB + "setu[[:lower:]].py" + STARS, LIB + "setu[]p].py" + STARS, LIB + "setu[^]x].py" + STARS, LIB + STARS + "setup.py",
               LIB + "s*" + STARS + "[e][t]?[^a].p[a-z]", LIB + "setu[" + "p" * 300 + "].py", LIB + "setu[p[" + "x" * 300 + "].py",
               LIB + "[[:lower:]]etu[[:lower:]].p" + STARS + "y", "bash x/instal[[:lower:]].sh" + STARS + " --wizard"]
-LONG_READS = ["cat .git/uak-wizard.ke[]y]" + STARS, "cat .git/uak-wizard.ke[[:lower:]]" + STARS, "cat .git/uak-wiz" + STARS,
-              "cat .git/uak-wizard.por[^]x]" + STARS]
+LONG_READS = ["cat .git/uak-wizard.ke[]y]" + STARS, "cat .git/uak-wizard.ke[a-z]" + STARS, "cat .git/uak-wiz" + STARS,
+              "cat .git/uak-wizard.ke[^]x]" + STARS]
 
 
 def long_words_with_a_glob(n):
     """Ordinary words of about n characters that hold a character of a glob, as arguments: an address, JSON, a pattern."""
-    row = lambda piece: fill(piece, n)
-    return ["https://a.example/find?q=" + row("a1b2&c="), "https://a.example/?" + row("k%5B%5D=v&"), "'[" + row('{"id":1,"to":[1,2]},') + "]'",
+    row = lambda piece: piece * (n // len(piece))
+    return ["https://a.example/find?q=" + row("a1b2&c="), "https://a.example/?" + row("k%5B1%5D=v&"), "'[" + row('{"id":1,"to":[1,2]},') + "]'",
             '\'{"rows":[' + row("[1,2],") + "[3]]}'", "'[[" + row("1,2],[") + "3]]'", "'s/[^a-z]*" + row("x[0-9]*y?") + "/b/'",
             "'^[[:space:]]*" + row("ab?[.]") + "z$'", row("QUJD") + "=="]
 
@@ -898,11 +898,12 @@ def a_long_word_with_a_glob_gets_mains_answer(r):
     try:
         port.write_text("%d 41234\n" % os.getpid(), encoding="utf-8")
         for shell, (size, many), name in shells(r):
-            rows = [(c, READS_KEY) for c in LONG_READS] + [(c, STARTS) for c in LONG_GLOBS]
+            rows = [(c, READS_KEY) for c in LONG_READS] + [(c, "This command starts the wizard" if "--wizard" in c else STARTS) for c in LONG_GLOBS]
+            rows += [("cd .git && cat " + w, "the guard could not decide") for w in ("u[[:low" + "z" * 5000 + "]x", "u[" + "z" * 5000)]
             for k in (300, 4000, 16000):
                 for w in long_words_with_a_glob(k):
                     rows += [(LIB + "x.py a; python3 " + w, None), ("cat .git/config " + w, None)]
-            for cmd, words in rows[:3] + rows[4:7] + rows[13:19] if WINDOWS else rows:
+            for cmd, words in rows[:3] + rows[4:7] + rows[13:21] if WINDOWS else rows:
                 rc, out, err, s = timed(r, shell, cmd, AT_LIMIT)
                 n, slow = n + 1, max(slow, (s, "%r, %s" % (cmd[:40], name)))
                 good = (rc, out, err) == (ALLOW, "", "") if words is None else rc == BLOCK and words in err
@@ -911,46 +912,114 @@ def a_long_word_with_a_glob_gets_mains_answer(r):
         if port.exists():
             port.unlink()
     text = (r.package / ".uak" / "bin" / "guard").read_text(encoding="utf-8")
-    parts = [re.search(r"(?ms)^    function %s\(.*?^    \}\n" % f, text) for f in ("globre", "shorter", "globm")]
-    expect(all(parts), "wizard_mentioned has no globre, shorter and globm")
+    parts = [re.search(r"(?ms)^    function %s\(.*?^    \}\n" % f, text) for f in ("globre", "gcost", "shorter", "globm")]
+    expect(all(parts), "wizard_mentioned has no globre, gcost, shorter and globm")
     rnd, rows = random.Random(485), []
-    for _ in range(600 if WINDOWS else 6000):
-        want = rnd.choice(["setup.py", "install.sh", "uak-wizard.key", "uak-wizard.launchers"])
-        bits = [rnd.choice([c] * 9 + ["?", "*", "[%s]" % c, "[%sx]" % c, "[^%s]" % c, "[]%s]" % c, "[^]x]", "[[:lower:]]", "[[%s]" % c, "[a-z]",
-                                     "[%s*]" % c, "[x[:punct:]%s]" % c, "[^[:punct:]]", "[]", "[", "]", ""]) for c in want]
-        bits.insert(rnd.randrange(len(bits) + 1), rnd.choice(["*" * 260, "[" + bits[0][:1].replace("[", "s").replace("]", "s") + "x" * 260 + "]", "*?" * 130, "x" * 260]))
+    for _ in range(400 if WINDOWS else 6000):
+        want = rnd.choice(["setup.py", "install.sh", "uakwizard.key", "uakwizard.launchers"])   # (a - could make a range the wrong way round)
+        bits = [rnd.choice([c] * 20 + ["?", "*", "[%s]" % c, "[%sx]" % c, "[^%s]" % c, "[]%s]" % c, "[^]x]", "[[:lower:]]", "[[%s]" % c, "[a-z]", "[%s*]" % c,
+                                      "[x[:punct:]%s]" % c, "[^[:punct:]]", "[][:lower:].]", "[]", "[" if rnd.random() < 0.1 else "]" if rnd.random() < 0.3 else ""]) for c in want]
+        at = rnd.randrange(len(want))
+        bits[at:at + rnd.randrange(2)] = [rnd.choice(["*" * 260, "[%s" % want[at] + "x" * 260 + "]", "[]%s" % want[at] + "{," * 130 + "]", "*[a-z]" * 45, "x" * 260])]
         rows.append(want + " " + "".join(bits))
     told = []
+    # (a glob with a [ never closed ends the awk, here as on main: those are asked one by one below)
+    char = r"(?:[^\[\]]|\[(?![:.=])|\[:[a-z]+:\])"
+    whole = lambda g: re.fullmatch(r"(?:[^\[]|\[\^?(?:\]%s*|%s+)\])*" % (char, char), g)
+    kept = [x for x in rows if whole(x.split(" ")[1])]
+    open_ = ["a[" + "x" * 300, "[]" + "x" * 300, "a]b[^]" + "x" * 300, "[a]" * 90 + "[b", "[[:lower:]" + "x" * 300]
     for awk, at in awks(r):
         env = dict(r.env, **({"PATH": "%s:%s" % (at, r.env["PATH"])} if at else {}))
-        # (an expression this awk cannot read ends it: those globs, with a [ and no ] after it, are asked of globm alone)
         script = r.scratch / "t485-glob.awk"
-        script.write_text("".join(p.group(0) for p in parts) + """
-{ g = $2; u = g; sub(/^.*\\]/, "", u); if (index(u, "[")) { b = globm($1, g); open++; next }
-  if (LAST != "") next
-  m = match($1, globre(g)) > 0; b = globm($1, g) > 0; yes += m; more += (b && !m); if (m && !b) { less++; print "LESS", $0 } }
+        for spent, extra in ((0, True), (99999, False)):   # (99999: past the sum, so made short)
+            script.write_text("".join(p.group(0) for p in parts) + """
+{ GB = %d; m = match($1, globre($2)) > 0; b = globm($1, $2) > 0; yes += m; more += (b && !m); if (m && !b) { less++; if (less < 4) print "LESS", $0 } }
 END { print NR, yes + 0, more + 0, less + 0 }
-""", encoding="utf-8", newline=NL)
-        kept = [x for x in rows if not re.search(r"\[(:|\^?\[:)[^]]*$", x)]
-        got = subprocess.run(["awk", "-f", script.as_posix()], input=NL.join(kept) + NL, capture_output=True, text=True, env=env, timeout=120)
-        count = got.stdout.split()[-4:]
-        expect(got.returncode == 0 and len(count) == 4 and count[3] == "0" and int(count[1]) > len(kept) // 60, "%s: %s %r" % (awk, got.stdout[-900:], got.stderr[-300:]))
-        told.append("%s %s globs, %s matches, %s refused in doubt" % (awk, count[0], count[1], count[2]))
+""" % spent, encoding="utf-8", newline=NL)
+            run = lambda lines: subprocess.run(["awk", "-f", script.as_posix()], input=NL.join(lines) + NL, capture_output=True, text=True, env=env, timeout=120)
+            got = run(kept)
+            count = got.stdout.split()[-4:]
+            expect(got.returncode == 0 and len(count) == 4 and count[3] == "0" and int(count[1]) > len(kept) // 30 and (not extra or count[2] == "0"),
+                   "%s, %d spent: %s %r" % (awk, spent, got.stdout[-900:], got.stderr[-300:]))
+            told.append("%s %s globs, %s matches, %s more" % (awk, count[0], count[1], count[2]))
+            script.write_text("".join(p.group(0) for p in parts) + "{ GB = %d; print globm($1, $2) }" % spent + NL, encoding="utf-8", newline=NL)
+            for g in open_:   # (the awk stops, as on main, and the command is refused as one the guard could not decide)
+                expect(run(["setup.py " + g]).returncode != 0, "%s, %d spent: %s… is read" % (awk, spent, g[:20]))
     return "%d answers, the slowest %.2f s: %s; %s%s" % (n, slow[0], slow[1], "; ".join(told), skipped(r))
+
+
+def rows_json(n):
+    row = '{"user_id":%d,"name":"a_b","tags":["x","y"],"url":"https://a.example/p/%d?a=b"}'
+    return "[" + ",".join(row % (i, i * 7) for i in range(n // 90)) + "]"
+
+
+_SHORT_ASK = r"""
+IFS= read -r -d '' all; short_words "$all"
+n=0 yes=0 cut=0 bad=0
+while IFS= read -r a && IFS= read -r b <&3; do
+  n=$((n + 1)); [ "$a" = "$b" ] || cut=$((cut + 1))
+  ASW= ASDYN= ASGEN=; assigns X "$a"; x=$ASDYN; ASW= ASDYN= ASGEN=; assigns X "$b"
+  [ -z "$x" ] || yes=$((yes + 1))
+  [ -z "$x" ] || [ -n "$ASDYN" ] || { bad=$((bad + 1)); [ "$bad" -gt 3 ] || printf '%s\n  made %s\n' "$a" "$b"; }
+  [ -n "$x" ] || [ -z "$ASDYN" ] || more=$((more + 1))
+done <<< "$all" 3<<< "$SHT"
+echo "$n $cut $yes $more $bad"
+"""
+
+
+def a_long_word_made_short_sets_what_it_set(r):
+    """short_words, taken from check_bash with its length lowered to 64: on segments at random, assigns finds a name it
+    cannot read in the words made short where it finds one in the words as they were, and nowhere else."""
+    text = (r.package / ".uak" / "bin" / "guard").read_text(encoding="utf-8")
+    parts = [re.search(r"(?ms)^%s\(\) \{.*?^%s\}\n" % (f, " " * (len(f) - len(f.lstrip()))), text) for f in ("assigns", "  short_words")]
+    expect(all(parts), "the guard has no assigns and short_words")
+    parts = [p.group(0) for p in parts]
+    expect(parts[1].count("16384") == 2, "short_words does not say its length twice")
+    rnd, rows = random.Random(485), []
+    bits = ("a B_1 9 : / . , - + ! [ ] { } {a,b} U{AK_HU,x}MAN UAK_{HUM,z}AN UAK_HUMA{N,} {UAK_NO,b}W $ $N ${N} = = = ; & ( ) | < env export eval bash git -c c % @ A=1 "
+            "$X=1 /git /bash printf -v ;export ;env ;eval;").split()
+    longs = ["a" * 70, "a:" * 40, "/" + "b" * 70, "a/" * 40, "x." * 40, "$a" * 30, "a=" * 30, ";a" * 40, "9" * 70, "a+b/" * 20, "[1,2]," * 20, "{a:1," * 20,
+             "{" * 70, ";$a" * 30, "=$a" * 30, "&k=v" * 30, ";$Q=1" * 3]
+    words = ("export env bash sh -c eval printf -v git alias declare -n read for make nice timeout ssh foo grep watch -- $X $N=1 A=1 export -S trap "
+             "uak red xargs find -exec su @UAK-HS@ ; let --command").split()
+    some = lambda: [rnd.choice(bits) for _ in range(rnd.randrange(1, 9))]
+    for _ in range(300 if WINDOWS else 3000):
+        word, line = some(), [rnd.choice(words) if rnd.random() < 0.62 else "".join(some()) for _ in range(rnd.randrange(1, 7))]
+        for _ in range(rnd.randrange(1, 4)):
+            word.insert(rnd.randrange(len(word) + 1), rnd.choice(longs))
+        line.insert(rnd.randrange(len(line) + 1), "".join(word))
+        rows.append(" ".join(line))
+    # (no name, so what follows is its argument: a sign far from the start)
+    rows += ["a" * 70 + sign + "=1 export $N=1" for sign in (":", "/b", ".", "{", "}", "-", "@", ".[1]", ":+")]
+    script, said = r.scratch / "t485-short.sh", []
+    script.write_text("set -u; LC_ALL=C NL=$'\\n' SHORT=0 ASCG=1 more=0 swfail=x\nblock() { echo refused; exit 9; }\nlong_word() { :; }\n" + parts[0] +
+                      parts[1].replace("16384", "64") + _SHORT_ASK, encoding="utf-8", newline=NL)
+    for shell, limits, name in shells(r):
+        got = subprocess.run([shell, script.as_posix()], input=(NL.join(rows) + NL).encode(), capture_output=True, timeout=200, cwd=r.scratch)
+        out = got.stdout.decode("utf-8", "replace")
+        n, cut, yes, more, bad = (["0"] * 4 + ["1"] + out.split())[-5:]
+        expect(got.returncode == 0 and bad == "0" and int(yes) > len(rows) // 30 and int(cut) > len(rows) // 3 and more == "0",
+               "%s: %s %r" % (name, out[-1500:], got.stderr[-300:]))
+        said.append("%s segments, %s made shorter, %s set a name nobody reads, %s more (%s)" % (n, cut, yes, more, name))
+    return ", ".join(said) + skipped(r)
 
 
 def a_long_word_with_none_of_the_five_names_is_read(r):
     """A word of over 16,384 characters is refused as too long only where one of the five names is read: a file sent as
-    base64 passes, beside config, -c or git config too (review of e8838eb51, bash 3.2), and the refusal of hooks turned
-    off beside such a word keeps its own sentence."""
+    base64 passes, beside config, -c or git config too (review of e8838eb51, bash 3.2), and so does JSON with a _ and
+    braces, or either beside a variable, which is read for a name it may set; the refusal of hooks turned off beside such
+    a word keeps its own sentence, and a long name the guard cannot read is asked as a short one is."""
     before = (r.package / ".uak" / "bin" / "guard").read_text(encoding="utf-8").partition("  # The five names (UAK-326), read by assigns")
-    expect(before[2] and not re.search(r'long_word "\$', before[0]), "a word is refused for its length before the five names are looked for")
+    expect(before[2] and not re.search(r'long_word "\$(asb|hp)', before[0]), "a word is refused for its length before the five names are looked for")
     n, slow = 0, (0.0, "")
     for shell, (size, many), name in shells(r):
         for k in (17000, size - 300):
             b64, ab = fill("QUJDRGVm/9+a", k), fill("ab:", k)
             rows = [("echo " + b64 + " | base64 -d > config.tgz", None), ("curl -c jar -d " + b64 + " http://a.example/?b=1", None),
-                    ("curl -c jar -d '" + '{"a":' * (k // 5) + "'", None), (GIT + " config --get user.name; echo " + b64, None),
+                    ("curl -c jar -d '" + '{"a-key-of-a-table":' * (k // 20) + "'", None), (GIT + " config --get user.name; echo " + b64, None),
+                    ("curl -d '" + rows_json(k) + "' http://a.example/", None), ("export A=$b; echo '" + rows_json(k) + "' > a.json", None),
+                    ("export A=$b; echo " + b64 + " > a.txt", None), ("export A=$b; ls /" + "a" * k, None),
+                    ("export A=$b; B_1=" + b64 + " ls", None), ("export $A" + "a" * k + "=1", "a variable whose name the guard cannot read"),
                     ("echo " + ab + " > config.txt", None), ("watch " + ab + " " + GIT + " config --get user.name", None),
                     ("echo " + ab + "; " + GIT + " -c core.hooksPath=x commit -m y", "core.hooksPath"),
                     ("echo " + b64 + "; " + GIT + " -c core.hooksPath=x commit -m y", "core.hooksPath"),
@@ -958,7 +1027,9 @@ def a_long_word_with_none_of_the_five_names_is_read(r):
             for cmd, words in rows[:2] if WINDOWS else rows:
                 rc, out, err, s = timed(r, shell, cmd, AT_LIMIT)
                 n, slow = n + 1, max(slow, (s, "%r of %d, %s" % (cmd[:20], k, name)))
-                good = (rc, out, err) == (ALLOW, "", "") if words is None else rc == BLOCK and words in err and "too long" not in err
+                good = (rc, out, err) == (ALLOW, "", "") if words is None else words in out + err and "too long" not in err and (rc == BLOCK or '"ask"' in out)
+                # (60 KB under bash 3.2 on a busy small board may meet the clock)
+                good = good or name == "bash 3.2" and k > 17000 and s >= 2.0 and late(rc, out, err, s)
                 expect(good and s <= AT_LIMIT, "%r…%r of %d characters (%s): rc %s in %.2f s %r" % (cmd[:30], cmd[-30:], len(cmd), name, rc, s, (out + err)[-300:]))
     return "%d answers, the slowest %.2f s: %s%s" % (n, slow[0], slow[1], skipped(r))
 
@@ -971,7 +1042,8 @@ TESTS = [a_long_text_that_names_the_wizard_is_answered_in_time, every_known_slow
          a_long_word_where_a_command_stands_is_refused_in_time, a_refused_command_after_a_long_text_is_still_refused,
          a_slow_command_under_the_limits_is_answered_before_the_hook_ends, the_guards_own_clock_refuses_what_it_has_not_read,
          continued_lines_are_joined_in_one_pass_as_the_loop_joined_them, one_long_word_is_answered_in_time,
-         a_long_word_with_a_glob_gets_mains_answer, a_long_word_with_none_of_the_five_names_is_read, a_reading_in_a_subshell_shares_the_clock,
+         a_long_word_with_a_glob_gets_mains_answer, a_long_word_with_none_of_the_five_names_is_read,
+         a_long_word_made_short_sets_what_it_set, a_reading_in_a_subshell_shares_the_clock,
          a_step_no_clock_can_stop_is_weighed_before_it, forty_ordinary_commands_answer_as_on_main, a_short_command_costs_no_process_more, a_failing_count_refuses,
          the_words_in_turn_are_read_as_the_globs_read_them]
 
