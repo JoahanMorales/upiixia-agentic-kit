@@ -29,3 +29,4 @@
 - 1798105390 | REVIEW | kit-r1 | review; reject; SHA 6426a05aeab839b4e3069e5c6b6a32f26391756d; reviewer kit-r1; cause security (checks running) | Harness: claude-code | Model: claude-opus-5-6
 - 1798105478 | REVIEW | codex-mac | checkpoint; next: Reclaim UAK-470 after the amendment. Reproduce the six failures first. Keep changes inside amended Paths. | Harness: codex | Model: gpt-6.3-astra
 - 1798105485 | AVAILABLE | codex-mac | release; claim released by codex-mac; reason: -; summary kept | Harness: codex | Model: gpt-6.3-astra
+- 1798108334 | CLAIMED | codex-mac | claim; next: Reclaim UAK-470 after the amendment. Reproduce the six failures first. Keep changes inside amended Paths.; lessons shown #264,#182,#181,#174,#167,#164,#44,#26,#15,#13 | Harness: codex | Model: gpt-6.3-astra
