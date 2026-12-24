@@ -249,26 +249,42 @@ next_ahead() {
 # byte (ESC, a CR, DEL, the C1 ones) is a ?, an entry is cut at 120 characters, a name at 60, a why at 160, and five entries
 # are shown, the rest counted. Only the shell reads it (no process), as print_task is the hot path of status; done puts the
 # same line in its message to the reviewer.
-status_extended() { # $1 the task record
-  local line= rest= e= nm= w= n=0 shown=
-  EXT_LINE=
+status_extended() { # $1 the task record, --prepare to share print_task's existing awk
+  local line=
+  EXT_LINE= EXT_AWK=
   [ -f "$1" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in 'Extended: '*) ;; *) continue;; esac
-    n=$((n + 1)); [ "$n" -le 5 ] || continue
-    rest=${line#Extended: }
-    e=${rest%% | *}; rest=${rest#"$e"}; rest=${rest# | }
-    nm=${rest%% | *}; rest=${rest#"$nm"}; rest=${rest# | }
-    rest=${rest#*" | "}; w=$rest
-    [ "${#e}" -le 120 ] || e="${e:0:120}..."; [ "${#nm}" -le 60 ] || nm="${nm:0:60}..."; [ "${#w}" -le 160 ] || w="${w:0:160}..."
-    # kit-lint: ok (every string was cut to 163 characters at most just above)
-    e=${e//[[:cntrl:]]/?}; nm=${nm//[[:cntrl:]]/?}; w=${w//[[:cntrl:]]/?}
-    e=${e//$'\xc2'[$'\x80'-$'\x9f']/?}; nm=${nm//$'\xc2'[$'\x80'-$'\x9f']/?}; w=${w//$'\xc2'[$'\x80'-$'\x9f']/?}
-    shown="$shown${shown:+; }$e (${nm:-?}: ${w:-?})"
+    case "$line" in 'Extended: '*) break;; esac
   done < "$1"
-  [ "$n" -gt 0 ] || return 0
-  [ "$n" -le 5 ] || shown="$shown; and $((n - 5)) more"
-  EXT_LINE="Paths extended by the author: $shown"
+  case "$line" in 'Extended: '*) ;; *) return 0;; esac
+  . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" || return 1
+  # Only the last input is the record. Take three delimiters, preserving any more in the reason.
+  EXT_AWK="$UAK_CLEAN_AWK"'
+    function ext_field(    pos, field) {
+      pos = index(rest, " | ")
+      field = pos ? substr(rest, 1, pos - 1) : rest
+      rest = pos ? substr(rest, pos + 3) : ""
+      return field
+    }
+    function ext_cut(value, limit,    cleaned) {
+      cleaned = uak_clean(value, limit)
+      return cleaned (UAK_NCH > UAK_KEPT ? "..." : "")
+    }
+    FILENAME == ARGV[ARGC - 1] && /^Extended: / {
+      if (++entries > 5) next
+      rest = substr($0, 11)
+      path = ext_cut(ext_field(), 120)
+      name = ext_cut(ext_field(), 60)
+      ext_field()
+      why = ext_cut(rest, 160)
+      shown = shown (entries > 1 ? "; " : "") path
+      if (name != "" || why != "") shown = shown " (" (name != "" ? name : "?") ": " (why != "" ? why : "?") ")"
+    }
+    END {
+      if (entries > 5) shown = shown "; and " (entries - 5) " more"
+      if (entries) print "Paths extended by the author: " shown
+    }'
+  [ "${2:-}" = --prepare ] || EXT_LINE=$(LC_ALL=C awk "$EXT_AWK" "$1")
 }
 print_task() {
   # Direct reads (fv), no state cache: handoff prints this inside its own transaction, after writing.
@@ -283,9 +299,13 @@ print_task() {
     # Oct 2026): uak-reviewer is told to read PR, SHA, Verify and Paths here, and none of them was printed.
     fv "$RECORD" PR; [ -z "$FV" ] || say "PR: $FV"
     fv "$RECORD" Task-Tip; [ -z "$FV" ] || say "Task-Tip: $FV"
-    if [ -f "$BACKLOG" ] && awk -v id="$ID" '/^## / && $2==id {f=1} END {exit !f}' "$BACKLOG"; then
+    local EXT_AWK= EXT_LINE=
+    status_extended "$RECORD" --prepare || return 1
+    if [ -f "$BACKLOG" ] && EXT_LINE=$(LC_ALL=C awk -v id="$ID" "$EXT_AWK"'
+      FILENAME == ARGV[1] && /^## / && $2 == id { found = 1 }
+      END { exit !found }' "$BACKLOG" "$RECORD"); then
       say "Paths: $(task_field Paths)"
-      status_extended "$RECORD"; [ -z "$EXT_LINE" ] || say "$EXT_LINE"
+      [ -z "$EXT_LINE" ] || say "$EXT_LINE"
       say "Verify: $(task_field Verify)"
       status_reads "$st"
       task_criteria

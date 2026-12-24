@@ -27,13 +27,15 @@ msg_related() {
 }
 msg_append() {
   # $1 to, $2 kind, $3 task, $4 text
-  local n=
+  local n= body=$4
+  . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" || return 1
+  body=$(one_line "${body//|//}" | uak_clean 0) || return 1
   mkdir -p "$TX/inbox"
   [ -f "$TX/$MSG_LOG" ] || printf '%s\n' '# Agent messages' '' \
     'Append-only; use bash .uak/bin/uak msg / inbox. Format: - N | epoch | from | to | kind | task | text' '' > "$TX/$MSG_LOG"
   n=$(grep -c '^- [0-9]' "$TX/$MSG_LOG" || true); n=$((n + 1))
   printf -- '- %s | %s | %s | %s | %s | %s | %s\n' "$n" "$NOW" "${AGENT:-scheduler}" "$1" "$2" "${3:--}" \
-    "$(one_line "$4" | tr '|' '/')" >> "$TX/$MSG_LOG"
+    "$body" >> "$TX/$MSG_LOG"
   MSG_SENT="${MSG_SENT}${MSG_SENT:+, }#$n→$1"
 }
 # The same, from a given sender (the scheduler re-offers reviews in someone else's tick).
