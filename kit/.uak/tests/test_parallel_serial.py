@@ -59,9 +59,9 @@ six steps that run at the same time (at most 8 processes), the waves one after a
 kills: a claim, a `done` and two merges, each killed inside the Nth push (of the claims branch or the base) the step makes,
 stalled by the remote's pre-receive hook: the test starts the process, waits until the hook says it is inside the push, and
 sends SIGKILL to the process group it created (taskkill /T on Windows). Never a process found by name. The kit pushes the
-base and the claims in ONE atomic push (lib/review-merge.sh, rm_coord_update: `git push --atomic ... claims ... main`) after two
-queue pushes: a claim makes 1 push, a `done` 1, a merge 3. N is drawn from the seed over those; the second merge is killed in its
-LAST push, counted in a merge that ran alone, so that a kit that splits the push (base, then claims) is killed between them.
+base and the claims in ONE atomic push (lib/review-merge.sh, rm_coord_update: `git push --atomic ... claims ... main`) after one
+queue push (two when the queue is not free): a claim makes 1 push, a `done` 1, a merge 2. N is drawn from the seed over those; the
+second merge is killed in its LAST push, counted in a merge that ran alone, so that a kit that splits the push (base, then claims) is killed between them.
 
 Run: python3 kit/.uak/tests/test_parallel_serial.py            the short set of seeds (always run by CI)
      python3 kit/.uak/tests/test_parallel_serial.py --long     the long set: twenty seeds (or UAK_PARALLEL_SERIAL=long)
@@ -211,9 +211,9 @@ BREAK_EXPECT = {
                  "merge_text": "Edits a file outside Paths: work/src/whole_a.py"},
 }
 # The pushes of one step that touch the claims branch or the base, read from the kit's remote hook (2026-12-02): a claim
-# makes 1, a done 1, a merge 3 (the queue lock, a second queue push, then ONE atomic push of the claims and the base:
+# makes 1, a done 1, a merge 2 (the queue entry with the lock, UAK-445, then ONE atomic push of the claims and the base:
 # lib/review-merge.sh rm_coord_update, `git push --atomic ... claims ... main`). A merge counts its own pushes at run time.
-PUSHES = {"claim": 1, "done": 1, "merge": 3}
+PUSHES = {"claim": 1, "done": 1, "merge": 2}
 
 
 def verify_command(task):
@@ -1506,7 +1506,7 @@ def selfcheck(r, key, scratch):
         step = Step("HACK-001", "merge")
         step.kill = ["any", PUSHES["merge"] + 1, 4]   # the broken kit makes one push more than the real one
         if run.do(step) != "killed":
-            return False, "the merge was not killed inside a fourth push: the kit makes no more pushes than the real one"
+            return False, "the merge was not killed inside a third push: the kit makes no more pushes than the real one"
         run.after_kill(step)
         said = run.problems.get("a_killed_step_leaves_nothing_between", [])
         return bool(said), (said or ["nothing said"])[0][:160]
