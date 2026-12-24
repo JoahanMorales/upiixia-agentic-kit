@@ -53,10 +53,10 @@ class Project:
         return r.stdout
 
     def install(self, *args):
-        """The closing text about the black box: from its line to the next empty one, as one line."""
+        """The closing text about the black box, as one line: from its line to an empty one or to an update's checks."""
         out = self.run(shutil.which("bash") or "bash", str(self.install_sh), "--mode", "sprint", "--harness", "claude",
                        "--terminal", *args, str(self.dir))
-        blocks = [b for b in re.split(r"\n[ \t]*\n", out.replace("\r\n", "\n")) if "Black box:" in b]
+        blocks = [b for b in re.split(r"\n[ \t]*\n|\n(?=UPDATE CHECK)", out.replace("\r\n", "\n")) if "Black box:" in b]
         expect(len(blocks) == 1, "one block of the closing text holds the black box: %d" % len(blocks))
         return " ".join(blocks[0][blocks[0].index("Black box:"):].split())
 
@@ -117,7 +117,12 @@ def no_blackbox_says_only_off(tmp, install):
     expect(text == "Black box: off.", "only that it is off: " + text)
     p.record_and_publish("a note")
     expect(p.refs() == "", "and it is: nothing is pushed, notes or commands: " + p.refs())
-    # An update with no flag keeps the project's choice, and the text says that choice, not the installer's default.
+    # An update with no flag keeps the project's choice, and the text says that choice, not the installer's default; "No"
+    # turns the black box off as "off" does (bin/bb enabled).
+    project = p.dir / ".uak/PROJECT.md"
+    project.write_text(re.sub(r"(?m)^Blackbox: off$", "Blackbox: No", project.read_text(encoding="utf-8")), encoding="utf-8")
+    p.record_and_publish("a note")
+    expect(p.refs() == "", "No is off too: " + p.refs())
     text = p.install("--update", "--no-check")
     expect(text == "Black box: off.", "an update of a project that has it off says off: " + text)
     return "nothing pushed; an update says the same"
