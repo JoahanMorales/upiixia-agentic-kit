@@ -1,0 +1,397 @@
+#!/usr/bin/env python3
+"""UAK-485: the guard refuses a command too long for it to read in time, before its first pattern, and no pattern that
+check_bash runs over a whole command is a square under bash 3.2.
+Why (2026-12-23, main 857fa314c): the hook is cut at 5 s and the harness then runs the command unread, so every rule
+falls with one long line. 30,000 blank lines took 6.3 s on Linux; under bash 3.2 16 KB of `${x}` took 4.6 s and a
+here-document of a shell script of 9 KB took 6 s, in one glob with four stars.
+
+The limits: 131,072 bytes and 8,000 separators; 65,536 and 4,000 under bash 3.2. Rows for bash 3.2 run where one is
+found (macOS: /bin/bash, or the bash of the PATH) and are named as skipped elsewhere. Every command is only shown to the
+guard (a JSON payload on stdin, from a file) in a throwaway Git folder, never run. A time is the best of three tries."""
+import argparse
+import json
+import os
+import re
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+from test_hack import Runner, expect, resolve_binary
+from test_v592 import bash_payload, processes
+
+BLOCK, ALLOW = 2, 0
+WINDOWS = os.name == "nt"
+NL = "\n"
+# The hook has 5 s. A Windows runner starts each program slowly, so its rows hold the order of the times, not the 4 s.
+AT_LIMIT, OVER = (10.0, 5.0) if WINDOWS else (4.0, 1.0)
+LIMITS = {3: (65536, 4000), 4: (131072, 8000)}   # bash 3.2; bash 4 and later: (bytes, separators)
+READ_SHORT = {} if WINDOWS else {"UAK_TEST_SHORT": "0"}
+GIT, PUSH = "gi" + "t", "pu" + "sh"
+SCRIPT_LINE = '%s -C "$r" log -1; f_1 "${a_b}" | sed "s/x/y/"' % GIT + NL
+MD_LINE = "- The parser reads a word_a, {then} the `next` one; see [the plan](docs/plan.md) & more." + NL
+PY_LINE = 'def f_1(a, b=None): return {"k_1": a, "n": [b, "x y"]}  # a note' + NL
+FORCED = "forced push rewrites shared history"
+COUNT = [0]
+
+
+def shells(r):
+    """The shells the rows run under: (path, its limits, a name). The second list: what is not here."""
+    def major(path):
+        out = r.run([path, "-c", "echo ${BASH_VERSINFO[0]}"], cwd=r.scratch, allowed=None).stdout.strip()
+        return int(out) if out.isdigit() else 0
+    found = {}
+    for path in (r.bash, "/bin/bash"):
+        if not WINDOWS or path == r.bash:
+            if path == r.bash or os.path.exists(path):
+                found.setdefault(3 if major(path) < 4 else 4, path)
+    return [(p, LIMITS[k], "bash 3.2" if k == 3 else "bash 4+") for k, p in sorted(found.items())]
+
+
+def skipped(r):
+    names = [s[2] for s in shells(r)]
+    return "" if "bash 3.2" in names else "; SKIPPED: the rows for bash 3.2 (no bash 3 on this machine)"
+
+
+def folder(r):
+    d = r.scratch / "t485-repo"
+    if not d.exists():
+        d.mkdir()
+        r.g(d, "init", "-q")
+    return d
+
+
+def ask(r, shell, cmd, env=None, tool="Bash"):
+    """(exit code, stdout, stderr, seconds) of `guard bash claude` for the command."""
+    COUNT[0] += 1
+    src = r.scratch / ("t485-%d.json" % COUNT[0])
+    src.write_bytes(json.dumps({"session_id": "uak485", "tool_name": tool, "tool_input": {"command": cmd}}).encode())
+    effective = dict(r.env, **(env or {}))
+    argv = [shell, (r.package / ".uak" / "bin" / "guard").as_posix(), "bash", "claude"]
+    start = time.monotonic()
+    with open(src, "rb") as stdin:
+        try:
+            got = subprocess.run(argv, stdin=stdin, cwd=folder(r), env=effective, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, timeout=20)
+        except subprocess.TimeoutExpired:
+            return None, "", "no answer in 20 s", 20.0
+    seconds = time.monotonic() - start
+    src.unlink()
+    return got.returncode, got.stdout.decode("utf-8", "replace"), got.stderr.decode("utf-8", "replace"), seconds
+
+
+def timed(r, shell, cmd, bound, env=None):
+    best = None
+    for _ in range(3):
+        got = ask(r, shell, cmd, env)
+        if best is None or got[3] < best[3]:
+            best = got
+        if best[3] <= bound or got[0] is None:
+            break
+    return best
+
+
+def fill(piece, n):
+    return (piece * (n // len(piece) + 1))[:n]
+
+
+def here_doc(line, size):
+    return "cat > out.txt <<'EOF'" + NL + line * (size // len(line)) + "EOF"
+
+
+def sent(cmd):
+    """The bytes the guard counts: the payload's text of the command, where a newline is the two letters \\n."""
+    return len(cmd.encode("utf-8")) + cmd.count(NL)
+
+
+def separators(cmd):
+    return len(re.findall(r"[;&|<>()`\n]", cmd))
+
+
+# Each shape is a command of exactly n separators (first list) or n bytes (second list). The shapes of the first list
+# and `${x}` were measured on main; the others are texts on which a glob of check_bash was a square, or a cube, under
+# bash 3.2: the first word of the glob again and again, never its last.
+BY_SEPARATORS = [
+    ("blank lines", lambda n: GIT + " status" + NL * n + "ls"),
+    ("; in a message", lambda n: GIT + ' commit -m "' + ";" * n + '"'),
+    ("; true", lambda n: GIT + " status" + "; true" * n),
+    ("<.", lambda n: GIT + " status " + "<." * n),
+    ("| s", lambda n: "ls " + "| s " * n),
+    ("<<", lambda n: "cat " + "<<" * (n // 2) + "<" * (n % 2)),
+]
+BY_BYTES = [
+    ("${x}", lambda n: 'echo "' + fill("${x}", n - 7) + '"'),
+    ("git commit", lambda n: "echo " + fill(GIT + " commit ", n - 5)),
+    ("git push", lambda n: "echo " + fill(GIT + " " + PUSH + " ", n - 5)),
+    ("git branch", lambda n: "echo " + fill(GIT + " branch ", n - 5)),
+    ("gh", lambda n: "echo " + fill("gh ", n - 5)),
+    ("-c", lambda n: "echo " + fill("-c ", n - 5)),
+    ("quoted words", lambda n: "echo " + fill('"a b c" ', n - 5)[:-1] + " "),
+    ("{_,", lambda n: "echo " + fill("{_, ", n - 5)),
+    ("curl", lambda n: "echo " + fill("curl ", n - 5)),
+    ("w o r k t r after a backslash", lambda n: "echo \\" + "".join(c * ((n - 12) // 6) for c in "workt") + fill("r", n - 6 - 5 * ((n - 12) // 6))),
+]
+
+
+def too_long(err, number, unit, limit):
+    want = ("UAK_GUARD: blocked · this command is too long for the guard to read in time (%d %s; the limit here is %d), and a "
+            "hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Put the text in a file with "
+            "your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE."
+            % (number, unit, limit))
+    return err.strip() == want
+
+
+def every_known_slow_shape_is_answered_in_time_at_the_limit(r):
+    """At the limit: allowed with no word, as on main, in under 4 s. The script fills the limit it meets first."""
+    bad, told = [], []
+    for shell, (size, many), name in shells(r):
+        rows = [(n, f(many)) for n, f in (BY_SEPARATORS[1:3] if WINDOWS else BY_SEPARATORS)]
+        rows += [(n, f(size)) for n, f in (BY_BYTES[:2] if WINDOWS else BY_BYTES)]
+        if not WINDOWS:
+            rows.append(("a here-document of a script", here_doc(SCRIPT_LINE, min(size * len(SCRIPT_LINE) // (len(SCRIPT_LINE) + 1) - 60, (many - 4) // 3 * len(SCRIPT_LINE)))))
+        for shape, cmd in rows:
+            expect(sent(cmd) <= size and separators(cmd) <= many, "%s: %d bytes, %d separators" % (shape, sent(cmd), separators(cmd)))
+            expect(sent(cmd) >= size - 200 or separators(cmd) >= many - 4, "%s is not at a limit" % shape)
+            rc, out, err, s = timed(r, shell, cmd, AT_LIMIT)
+            told.append((s, "%s, %s" % (shape, name)))
+            if rc != ALLOW or out or err or s > AT_LIMIT:
+                bad.append("%s (%s): rc %s in %.2f s (want allowed, under %.1f s) %r" % (shape, name, rc, s, AT_LIMIT, (out + err)[-200:]))
+                if len(bad) == 3:   # (each may take 20 s: three say enough)
+                    break
+    expect(not bad, "%d of %d wrong:\n%s" % (len(bad), len(told), NL.join(bad)))
+    return "%d shapes, the slowest %.2f s: %s%s" % (len(told), max(told)[0], max(told)[1], skipped(r))
+
+
+def one_over_the_limit_is_refused_before_any_pattern(r):
+    """One separator or one byte over, and ten times the limit: the sentence with the number met, in under 1 s, with a
+    short and a long UAK_TEST_SHORT (no variable raises the limits). Ten times the bytes: in under 1 s more than the
+    guard takes to read that payload from its stdin for a tool that is no shell (1.3 MB: 0.8 s on an ARM board, before
+    any rule). The call is before any pattern."""
+    bad, told = [], []
+    for shell, (size, many), name in shells(r):
+        rows = []
+        for shape, f in (BY_SEPARATORS[1:3] if WINDOWS else BY_SEPARATORS):
+            rows += [(shape, f(many + 1), many + 1, "separators", many)]
+            ten = f(many * 10)
+            rows += [(shape, ten) + ((sent(ten), "bytes", size) if sent(ten) > size else (many * 10, "separators", many))]
+        for shape, f in (BY_BYTES[:1] if WINDOWS else BY_BYTES):
+            rows += [(shape, f(size + 1), size + 1, "bytes", size), (shape, f(size * 10), size * 10, "bytes", size)]
+        for i, (shape, cmd, number, unit, limit) in enumerate(rows):
+            env = {"UAK_TEST_SHORT": "0" if i % 2 else "99999999"}
+            bound = OVER + (ask(r, shell, cmd, env, tool="Read")[3] if len(cmd) > size + 1 else 0)
+            rc, out, err, s = timed(r, shell, cmd, bound, env)
+            told.append((s, "%s, %d %s, %s" % (shape, number, unit, name)))
+            if rc != BLOCK or out or not too_long(err, number, unit, limit) or s > bound:
+                bad.append("%s, %d %s (%s): rc %s in %.2f s (want the sentence, under %.1f s) %r" % (
+                    shape, number, unit, name, rc, s, bound, (out + err)[-400:]))
+                if len(bad) == 3:
+                    break
+    expect(not bad, "%d of %d wrong:\n%s" % (len(bad), len(told), NL.join(bad)))
+    body = re.search(r"(?ms)^check_bash\(\) \{\n(.*?)^\}\n", (r.package / ".uak" / "bin" / "guard").read_text(encoding="utf-8")).group(1)
+    first = body.index('guard_read_bound "$1"')
+    expect(not re.search(r"(?m)^\s*(case|if|for|while)\b|\$\(|%%|//", re.sub(r"(?m)^\s*#.*|^  swfail=.*", "", body[:first])),
+           "something of check_bash reads the command before guard_read_bound: %r" % body[:first][-300:])
+    return "%d refusals, the slowest %.2f s: %s%s" % (len(told), max(told)[0], max(told)[1], skipped(r))
+
+
+def ordinary_here_documents_are_read_as_before(r):
+    """Markdown, Python and a shell script of 20, 40 and 60 KB: allowed with no word, as on main, in the hook's time."""
+    n, slow = 0, (0.0, "")
+    for shell, (size, many), name in shells(r):
+        for what, line in (("Markdown", MD_LINE), ("Python", PY_LINE), ("a script", SCRIPT_LINE)):
+            for kb in (20,) if WINDOWS else (20, 40, 60):
+                cmd = here_doc(line, kb * 1000)
+                if separators(cmd) > many:   # (Markdown of 60 KB under bash 3.2 holds more: fewer lines, padded)
+                    cmd = here_doc(fill("word ", len(line) - 1) + NL + line, kb * 1000)
+                expect(separators(cmd) < many and sent(cmd) < size, "%s of %d KB: %d separators" % (what, kb, separators(cmd)))
+                rc, out, err, s = timed(r, shell, cmd, AT_LIMIT)
+                n, slow = n + 1, max(slow, (s, "%s of %d KB, %s" % (what, kb, name)))
+                expect(rc == ALLOW and not out and not err and s <= AT_LIMIT,
+                       "%s of %d KB (%s): rc %s in %.2f s %r" % (what, kb, name, rc, s, (out + err)[-300:]))
+    return "%d here-documents, the slowest %.2f s: %s%s" % (n, slow[0], slow[1], skipped(r))
+
+
+def a_refused_command_after_a_long_text_is_still_refused(r):
+    """Under the limits every rule still answers with its own sentence: after 60 KB of text, and inside one long line of
+    the words of its own pattern (what a glob with many stars, or a list of words in its place, must not lose)."""
+    after = [(GIT + " " + PUSH + " --force", FORCED), (GIT + " branch -D x", "delete only your merged branches"),
+             (GIT + " worktree remove --force ../x", "worktree remove --force loses uncommitted changes"),
+             (GIT + " commit --no-verify -m x", "skips the pre-commit secret scanner"),
+             ("gh pr merge 3", "skips the merge gate"), ("rm -rf ../x", "outside your worktree"),
+             ("curl http://a@b.c/", "a URL with user@host"), (GIT + " clean -fd", "clean"),
+             (GIT + " reset --hard", "reset"), (GIT + " -c core.hooksPath=x commit -m y", "core.hooksPath")]
+    n = 0
+    for shell, limits, name in shells(r):
+        rows = [("after 60 KB of text", here_doc(fill("some words ", 79) + NL, 60000) + NL + c, w) for c, w in after]
+        rows += [("at the end of a long line", "true " + fill(GIT + " " + PUSH + " commit branch rm curl gh worktree ", 3000) + "; " + c, w)
+                 for c, w in after]
+        rows += [("with 3,000 characters in it", c.replace(" ", " " + "x" * 3000 + " ", 1) if c.startswith("curl") else
+                  c + " " + "x" * 3000, w) for c, w in after]
+        for where, cmd, words in rows[:1] if WINDOWS else rows:
+            rc, out, err, s = ask(r, shell, cmd)
+            n += 1
+            expect(rc == BLOCK and words in err and "too long" not in err,
+                   "%s %s (%s): rc %s %r" % (cmd[-40:], where, name, rc, (out + err)[-300:]))
+    return "%d refusals%s" % (n, skipped(r))
+
+
+# 40 ordinary commands and main's answer to each (2026-12-23, main 1a0e17a2a): no word, or its own refusal.
+ORDINARY = [(c, None) for c in (
+    "ls -la src", "cat README.md | head -20", GIT + " status", GIT + " log --oneline -5", GIT + " diff --stat origin/main...HEAD",
+    GIT + ' add a.txt && ' + GIT + ' commit -m "fix: the parser keeps the last line"', GIT + " " + PUSH + " -u origin feat/x",
+    GIT + " fetch -q origin && " + GIT + " merge --no-edit origin/main", GIT + " branch -d old", GIT + " worktree list",
+    "gh pr view 3 --json title", 'gh pr create --title "x" --body "a, b {c}"', "gh run list --branch feat/x --limit 1",
+    "python3 -m pytest -q tests/test_a.py", "npm test", "npm run build -- --mode production", "node -e 'console.log({a_b: [1, 2]})'",
+    "echo {a_1,b_2}.txt", "cp src/{a,b}_x.py dst/", "for f in *.py; do wc -l \"$f\"; done", "x_1=$(date +%s); echo \"${x_1}\"",
+    "find . -name '*.pyc' -delete", "find src -type f -exec grep -l foo {} +", "rm -rf build", "mkdir -p a/b && touch a/b/c_d",
+    "curl -s http://localhost:3000/api/health", "grep -rn 'a_b' src | sort | uniq -c", "sed -n '1,20p' file_a.txt",
+    "awk '{ print $1, $2 }' data_1.txt", "docker compose ps", "bash scripts/run_a.sh --fast", "bash -c 'echo a_b; ls'",
+    "cat > notes_a.md <<'EOF'" + NL + "a {b, c} \"d\" \\n" + NL + "EOF", "printf '%s\\n' a b | tee out_1.txt",
+    "test -f a_b && echo yes || echo no", "PORT=3001 npm run dev")] + [
+    (GIT + " " + PUSH + " --force origin feat/x", FORCED), ("cd x && " + GIT + " branch -D y", "delete only your merged branches"),
+    ("sudo ls", "sudo needs the human"), ("gh pr merge 3 --squash", "skips the merge gate")]
+
+
+def forty_ordinary_commands_answer_as_on_main(r):
+    n = 0
+    expect(len(ORDINARY) == 40, "%d commands" % len(ORDINARY))
+    for shell, limits, name in shells(r):
+        for cmd, words in ORDINARY:
+            got = [ask(r, shell, cmd, env)[:3] for env in ({}, READ_SHORT)[:1 if WINDOWS else 2]]
+            n += len(got)
+            for rc, out, err in got:
+                if words is None:
+                    expect((rc, out, err) == (ALLOW, "", ""), "%r (%s): rc %s %r" % (cmd, name, rc, (out + err)[-300:]))
+                else:
+                    expect(rc == BLOCK and not out and words in err and len(err.splitlines()) == 1,
+                           "%r (%s): rc %s %r" % (cmd, name, rc, (out + err)[-300:]))
+            expect(got[0] == got[-1], "%r (%s): the two readings differ: %r" % (cmd, name, got))
+    return "%d answers%s" % (n, skipped(r))
+
+
+def a_short_command_costs_no_process_more(r):
+    """The processes of main (2026-12-23, bash 5, the hook's own bash counted) for commands of at most 4,096 bytes; one
+    byte more costs one awk and the subshell that reads it. Bash 3.2 cannot be counted (processes answers 0)."""
+    long = "echo " + "a" * 4091
+    rows = [("ls -la src", MAIN_LS), (GIT + ' add a.txt && ' + GIT + ' commit -m "fix: the parser keeps the last line"', MAIN_COMMIT),
+            (long, MAIN_4096), (long + "a", MAIN_4097 + 2)]
+    said = []
+    for cmd, most in rows:
+        n, out = processes(r, folder(r), [(r.package / ".uak" / "bin" / "guard").as_posix(), "bash", "claude"], bash_payload(cmd))
+        said.append("%d" % n)
+        expect(out.returncode == ALLOW and n <= most, "%s… (%d bytes): %d processes, want at most %d; rc %d %r" % (
+            cmd[:20], len(cmd), n, most, out.returncode, out.stderr[-300:]))
+    return "processes: " + ", ".join(said)
+
+
+_COUNT_AWK = [("exits 1", "exit 1"), ("exits 0 with nothing", "exit 0"), ("prints a word", "echo many; exit 0"),
+              ("prints a number and a word", "echo 12 x; exit 0"), ("prints a negative number", "echo -1; exit 0"),
+              ("prints a number past what bash compares", "echo 99999999999999999999; exit 0"),
+              ("exits 1 after its whole answer", '"$real" "$@"; exit 1')]
+
+
+def a_failing_count_refuses(r):
+    """When the awk that counts the separators, alone, fails or answers no number, a command over 4,096 bytes is refused
+    with the sentence of a reader that failed; a shorter one does not need it."""
+    if WINDOWS:
+        return "skipped on Windows: no awk can stand in the place of the real one there"
+    shim = r.scratch / "t485-shim"
+    shim.mkdir()
+    n = 0
+    for shell, limits, name in shells(r):
+        for what, body in _COUNT_AWK:
+            (shim / "awk").write_text(NL.join([
+                "#!" + shell, 'me=${0%/*}; real=', 'IFS=:; for d in $PATH; do [ "$d" != "$me" ] && [ -x "$d/awk" ] && '
+                "{ real=$d/awk; break; }; done; unset IFS", '[ -n "$real" ] || exit 127',
+                'case "$*" in *"split(\\$0, A, /[;&|<>()"*) %s;; esac' % body, 'exec "$real" "$@"', ""]), encoding="utf-8", newline=NL)
+            (shim / "awk").chmod(0o755)
+            env = {"PATH": "%s:%s" % (shim.as_posix(), r.env["PATH"])}
+            rc, out, err, _ = ask(r, shell, "echo " + "a" * 5000, env)
+            n += 1
+            expect(rc == BLOCK and len(err.strip().splitlines()) == 1 and
+                   "the guard could not read the words of this command (its awk failed or stopped short)" in err,
+                   "an awk that %s (%s): rc %s %r" % (what, name, rc, (out + err)[-300:]))
+            rc, out, err, _ = ask(r, shell, "echo hello", env)
+            expect(rc == ALLOW and not err, "a short command with an awk that %s: rc %s %r" % (what, rc, err[-300:]))
+    return "%d stubs%s" % (n, skipped(r))
+
+
+# The globs with two stars or more between literals that in_turn answers for, and those of the segment rules that
+# long_words answers for. Each is asked on texts made of its own words in every order, short, and with the words on both
+# sides of the edge of a piece (4,080 and 4,096 characters).
+_TURNS = [("*git*commit*-*", "git commit -"), ("*gh*pr*-*", "gh pr -"), ("*'<<'*[\\\"\\'\\\\]*", "'<<' '[\\\"'\"'\"'\\\\]'"),
+          ("*'|'*[Ss][Hh]*", "'|' '[Ss][Hh]'"), ("*'\"'*'$('*", "'\"' '$('"), ("*find*-exec*", "find -exec"),
+          ("*'{'*[,.]*'}'*", "'{' '[,.]' '}'"), ("*-c*[\\$\\{\\}\\*\\?\\[]*", "-c '[\\$\\{\\}\\*\\?\\[]'")]
+_LONG = ["*git*worktree*remove*", "*gh*merge*", "*curl*@*|*wget*@*|*@*curl*|*@*wget*", "*git*push*", "*git*reset*--ha*",
+         "*git*clean*-*", "*-*git*branch*|*git*-*branch*|*git*branch*-*", "*--no-verify*|*git*commit*-*", "*-*rm*|*rm*-*",
+         "*git*push*|*npm*|*yarn*|*uv*|*pip*", "*git*push*release*", "*npm*|*yarn*|*uv*add*|*pip*install*"]
+_ASK = r"""
+P='x'; while [ "${#P}" -lt 4070 ]; do P=$P$P; done; P=${P:0:4070}
+W=(git commit - gh pr '<<' "'" '"' '\' '|' SH sh '$(' find -exec '{' , . '}' -c '$' '*' worktree remove merge curl @ wget \
+   push reset --hard clean branch --no-verify rm release npm uv add pip install yarn)
+bad=0 n=0 yes=0 RANDOM=485
+while [ "$n" -lt "$1" ]; do
+  n=$((n + 1)) t=
+  case $((RANDOM % 5)) in 0) t=${P:0:$((4040 + RANDOM % 30))};; esac
+  k=$((RANDOM % 6 + 1))
+  while [ "$k" -gt 0 ]; do
+    t="$t${W[RANDOM % ${#W[@]}]}"; case $((RANDOM % 3)) in 0) t="$t ";; 1) t="${t}x_";; esac; k=$((k - 1))
+  done
+  long_words "$t"
+%s
+done
+echo "$n $yes $bad"
+"""
+
+
+def the_words_in_turn_are_read_as_the_globs_read_them(r):
+    """in_turn and long_words, taken from check_bash, answer as the globs they stand for on texts of their words."""
+    text = (r.package / ".uak" / "bin" / "guard").read_text(encoding="utf-8")
+    parts = [re.search(r"(?ms)^  %s\(\) \{\n.*?^  \}\n" % f, text) for f in ("in_turn", "long_words")]
+    expect(all(parts), "check_bash has no in_turn and long_words")
+    line = ('  a=0; case "$t" in %s) a=1;; esac; b=0; %s; yes=$((yes + a)); [ "$a" = "$b" ] || { bad=$((bad + 1)); '
+            'printf "%%s: glob %%s, %%s\\n" %s "$a" "$t" >&2; }')
+    asks = [line % (g, "! in_turn \"$t\" %s || b=1" % w, "'turn %d'" % i) for i, (g, w) in enumerate(_TURNS)]
+    asks += [line % (g, 'case "$SK" in %s) b=1;; esac' % g, "'long %d'" % i) for i, g in enumerate(_LONG)]
+    script = r.scratch / "t485-turns.sh"
+    script.write_text("LC_ALL=C; set -u\n" + "".join(p.group(0) for p in parts) + _ASK.replace("%s", NL.join(asks)), encoding="utf-8", newline=NL)
+    said = []
+    for shell, limits, name in shells(r):
+        got = r.run([shell, script.as_posix(), "150" if WINDOWS else "1500"], cwd=r.scratch, allowed=None)
+        n, yes, bad = (got.stdout.split() + ["", "", "none"])[:3]
+        expect(got.returncode == 0 and bad == "0" and int(yes) > int(n) // 2, "%s: %s %r" % (name, got.stdout, got.stderr[-900:]))
+        said.append("%s texts, %s matches (%s)" % (n, yes, name))
+    return ", ".join(said) + skipped(r)
+
+
+MAIN_LS, MAIN_COMMIT, MAIN_4096, MAIN_4097 = 1, 6, 9, 9
+
+TESTS = [every_known_slow_shape_is_answered_in_time_at_the_limit, one_over_the_limit_is_refused_before_any_pattern,
+         ordinary_here_documents_are_read_as_before, a_refused_command_after_a_long_text_is_still_refused,
+         forty_ordinary_commands_answer_as_on_main, a_short_command_costs_no_process_more, a_failing_count_refuses,
+         the_words_in_turn_are_read_as_the_globs_read_them]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--case")
+    args = parser.parse_args()
+    ok_all = True
+    with tempfile.TemporaryDirectory(prefix="uak-guard-length-") as tmp:
+        runner = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
+        for test in TESTS:
+            if args.case and test.__name__ != args.case:
+                continue
+            start = time.monotonic()
+            try:
+                print("PASS %s (%s) [%.1f s]" % (test.__name__, test(runner), time.monotonic() - start), flush=True)
+            except Exception as exc:  # noqa: BLE001
+                ok_all = False
+                print("FAIL %s (%s)" % (test.__name__, str(exc)[:4000]), flush=True)
+    print("GUARD_READ_LENGTH_RESULT " + ("PASS" if ok_all else "FAIL"))
+    return 0 if ok_all else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
