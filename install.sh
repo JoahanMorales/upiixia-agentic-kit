@@ -1017,7 +1017,7 @@ rm -f "$target/.uak/INSTALLING"  # every step above succeeded (set -eu stops at 
 # flag. Why (UAK-472): the text promised "no code, paths or identities" and a note with all three was published.
 bb_text="Black box: on. Kit problems, the uak commands run and token counts (with this folder's path) are pushed to this
 repository's claims branch, in commits with your Git name and email. Notes can contain names, paths or code, and anyone
-who can read the repository can read them. Turn off: commit 'Blackbox: off' in .uak/PROJECT.md, or install with --update --no-blackbox."
+who can read the repository can read them. Turn off: commit 'Blackbox: off' in .uak/PROJECT.md."
 if box_is_off; then bb_text="Black box: off."
 elif [ "$blackbox" = off ]; then bb_text="$bb_text
 --no-blackbox could not change .uak/PROJECT.md, so the black box is still on."; fi
