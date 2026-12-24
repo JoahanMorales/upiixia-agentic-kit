@@ -19,3 +19,4 @@
 - 1798093118 | CLAIMED | codex-mac | heartbeat; lease until 1798107518 | Harness: codex | Model: gpt-6.3-astra
 - 1798104223 | CLAIMED | codex-mac | heartbeat; lease until 1798118623 | Harness: codex | Model: gpt-6.3-astra
 - 1798107559 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/394; evidence: macOS, Python 3.12 at 843235c71676544863a3625ae35a32828b1f7a39. The new setup server helper tests, setup wizard and complete dashboard profiles suite passed. Existing assertions were preserved. kit_lint passed. GitHub Actions runs the full suites. · red at 857fa31: FAIL a_server_that_never_served_ends_the_case_quickly: AssertionError: cleanup hung instead of reporting the unanswered ; reviewer: - | Harness: codex | Model: gpt-6.3-astra
+- 1798112431 | REVIEW | kit-r1 | review; approve; SHA 843235c71676544863a3625ae35a32828b1f7a39; reviewer kit-r1 (checks running) | Harness: claude-code | Model: claude-opus-5-6
