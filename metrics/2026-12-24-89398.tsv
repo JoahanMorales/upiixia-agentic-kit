@@ -53,6 +53,7 @@
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
+# ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 1798069297	plan	-	0	-	9126	JoahanMorales	claude-code
 1798069304	status	UAK-487	0	-	1537	kit-a135	claude-code
 1798069317	review	UAK-445	0	-	39018	kit-r1	claude-code
@@ -994,3 +995,34 @@
 1798137138	status	UAK-434	0	-	917	kit-a161	claude-code
 1798137139	status	UAK-437	0	-	926	kit-a162	claude-code
 1798137140	status	UAK-483	0	-	885	kit-a163	claude-code
+1798137226	status	UAK-402	0	-	4876	kit-a160	claude-code
+1798137241	claim	UAK-402	3	overlap	11823	kit-a160	claude-code
+1798137253	status	UAK-434	0	-	4582	kit-a161	claude-code
+1798137267	claim	UAK-434	3	overlap	11111	kit-a161	claude-code
+1798137280	status	UAK-437	0	-	4688	kit-a162	claude-code
+1798137295	claim	UAK-437	0	-	12176	kit-a162	claude-code
+1798137298	inbox	-	0	-	3216	kit-a162	claude-code
+1798137312	status	UAK-483	0	-	4981	kit-a163	claude-code
+1798137327	claim	UAK-483	0	-	12556	kit-a163	claude-code
+1798137330	inbox	-	0	-	3360	kit-a163	claude-code
+1798137402	digest	-	0	-	20633	kit-a163	claude-code
+1798137417	digest	-	0	-	14626	kit-a163	claude-code
+1798137424	status	UAK-472	0	-	6231	kit-a160	claude-code
+1798137448	lint	-	0	-	457	kit-a163	claude-code
+1798137464	lint	-	1	-	811	kit-a162	claude-code
+1798137489	lint	-	1	-	844	kit-a162	claude-code
+1798137614	lint	-	1	-	501	kit-a162	claude-code
+1798137615	lint	-	0	-	498	kit-a163	claude-code
+1798137642	lint	-	1	-	548	kit-a162	claude-code
+1798137667	lint	-	0	-	468	kit-a162	claude-code
+1798137693	lint	-	0	-	525	kit-a162	claude-code
+1798137821	lint	-	0	-	557	kit-a146	claude-code
+1798137844	lint	-	0	-	639	kit-a146	claude-code
+1798137978	plan	-	0	-	11907	JoahanMorales	claude-code
+1798138002	plan	-	0	-	14200	JoahanMorales	claude-code
+1798138023	status	UAK-437	0	-	8654	kit-a162	claude-code
+1798138081	lint	-	0	-	706	kit-a158	claude-code
+1798138100	lint	-	0	-	489	kit-a158	claude-code
+1798138313	status	UAK-360	0	-	6655	kit-a159	claude-code
+1798138329	claim	UAK-360	0	-	14390	kit-a159	claude-code
+1798138334	inbox	-	0	-	3971	kit-a159	claude-code
