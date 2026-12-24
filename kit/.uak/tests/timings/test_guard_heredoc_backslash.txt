@@ -1,0 +1,4 @@
+# estimate, local run on the ARM board (UAK-494), until CI measures
+# rule: max x 1.25 rounded up
+ci 40
+windows 60
