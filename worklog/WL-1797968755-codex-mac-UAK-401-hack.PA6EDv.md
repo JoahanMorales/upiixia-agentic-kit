@@ -18,3 +18,4 @@
 - 1798093153 | CLAIMED | codex-mac | heartbeat; lease until 1798107553 | Harness: codex | Model: gpt-6.3-astra
 - 1798104255 | CLAIMED | codex-mac | heartbeat; lease until 1798118655 | Harness: codex | Model: gpt-6.3-astra
 - 1798106872 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/391; evidence: macOS, Python 3.12 at 4a7b69afa09e42574cc0342d2f047ba6a8fefdf8. The new region cases and amend-after-narrow regressions passed. In a disposable mutation, checking only filenames caused the positive case to fail. kit_lint passed. GitHub Actions runs the full suites.; reviewer: - | Harness: codex | Model: gpt-6.3-astra
+- 1798112656 | REVIEW | kit-r2 | review; approve; SHA 4a7b69afa09e42574cc0342d2f047ba6a8fefdf8; reviewer kit-r2 (checks running) | Harness: claude-code | Model: claude-opus-5-6
