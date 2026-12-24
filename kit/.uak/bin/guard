@@ -185,7 +185,11 @@ runs_code() {
         gsub(/\\/, "", t); CX[++CN] = t
       }
       # The words of record k; one of three words or more is prose, as strip_prose reads it.
-      function plain(k,   x, t) {
+      # A line that only prints the environment is left out: the rule of UAK-377 reads here-documents itself, and says so.
+      function plain(k,   x, t, o) {
+        for (x = 2; x <= NW[k]; x++) if (WW[k, x] !~ /^-/) o = 1
+        t = base(WW[k, 1]); if (t ~ /^(printenv|ps)$/ || (!o && t ~ /^(env|set|export|declare|typeset|readonly|compgen)$/) || index(join(k, 1, NW[k]), "/environ")) return
+        t = ""
         for (x = 1; x <= NW[k]; x++) t = t " " (WW[k, x] ~ /[^ \t\n][ \t\n]+[^ \t\n]+[ \t\n]+[^ \t\n]/ ? "-" : WW[k, x])
         code(t)
       }
