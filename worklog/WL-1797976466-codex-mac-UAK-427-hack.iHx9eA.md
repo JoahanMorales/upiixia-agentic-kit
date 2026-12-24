@@ -6,7 +6,7 @@
 - Why: The old cleanup blocked forever. With only cleanup fixed the normal startup loop still exceeded 15 s, so test the unchanged default wait.
 - Failing: No focused failures. CI timings are provisional until measured.
 - Commands: python3 kit/.uak/tests/test_setup_server_helpers.py and Verify, regions, kit_lint, staged secret scan and push hooks passed.
-- Next: Another agent reviews https://github.com/JoahanMorales/upiixia-agentic-kit/pull/394; run .uak/bin/smoke
+- Next: Integrated in main: unknown (recorded by JoahanMorales)
 
 ## History
 - 1797976466 | CLAIMED | codex-mac | claim; next: Reproduce the reported behavior with the planned tests and record the red result before the fix.; lessons shown #15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
@@ -20,3 +20,4 @@
 - 1798104223 | CLAIMED | codex-mac | heartbeat; lease until 1798118623 | Harness: codex | Model: gpt-6.3-astra
 - 1798107559 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/394; evidence: macOS, Python 3.12 at 843235c71676544863a3625ae35a32828b1f7a39. The new setup server helper tests, setup wizard and complete dashboard profiles suite passed. Existing assertions were preserved. kit_lint passed. GitHub Actions runs the full suites. · red at 857fa31: FAIL a_server_that_never_served_ends_the_case_quickly: AssertionError: cleanup hung instead of reporting the unanswered ; reviewer: - | Harness: codex | Model: gpt-6.3-astra
 - 1798112431 | REVIEW | kit-r1 | review; approve; SHA 843235c71676544863a3625ae35a32828b1f7a39; reviewer kit-r1 (checks running) | Harness: claude-code | Model: claude-opus-5-6
+- 1798123811 | INTEGRATED | JoahanMorales | integrate; recorded by JoahanMorales; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/394; merged unknown; proof ancestry; Merge-Commit unknown: no merge of UAK-427 on main: the first commit with this tip is another task's merge and none names UAK-427 | Harness: unknown | Model: unknown
