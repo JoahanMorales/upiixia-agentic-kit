@@ -266,6 +266,22 @@ wizard_mentioned() { # $1 the command (heredocs dropped), $2 the same with quote
       }
       return "^" out "$"
     }
+    # Does the glob g match name? A long one (over 256 characters) is read token by token, with the places of name it may
+    # have reached, until none is left: as a regular expression 60,000 * took 13 s with the awk of busybox (UAK-485). There
+    # a [...] stands for any one character, so it says yes at least where the expression would.
+    function globm(name, g,    A, L, c, k, j, any) {
+      if (length(g) <= 256) return match(name, globre(g))
+      gsub(/\*\*+/, "*", g); L = length(name); A[0] = 1; for (j = 1; j <= L; j++) A[j] = 0
+      while (g != "") {
+        c = substr(g, 1, 1); k = 1; any = 0
+        if (c == "[") { k = index(g, "]"); if (!k) k = length(g) }
+        g = substr(g, k + 1)
+        if (c == "*") { for (j = 1; j <= L; j++) if (A[j - 1]) A[j] = 1; continue }
+        for (j = L; j > 0; j--) { A[j] = (A[j - 1] && (c == "?" || c == "[" || c == substr(name, j, 1))); if (A[j]) any = 1 }
+        A[0] = 0; if (!any) return 0
+      }
+      return A[L]
+    }
     function literal(g,    x) { x = g; gsub(/[*?\[\]]/, "", x); return length(x) }
     function isshell(w) { return w ~ /^(python[0-9.]*|py|pypy[0-9]*|env|nohup|exec|sudo|time|command|setsid|timeout|nice|stdbuf|xargs|run)$/ }
     function isinterp(w) { return w ~ /^(python[0-9.]*|py|pypy[0-9]*)$/ }
@@ -274,7 +290,7 @@ wizard_mentioned() { # $1 the command (heredocs dropped), $2 the same with quote
       for (i = 1; i <= cnt; i++) {
         w = tok[i]; if (w == "") continue
         hasdir = index(w, "/") > 0; b = w; if (hasdir) sub(/.*\//, "", b)   # (with no / to find it is a square on a long word)
-        if (b != "setup.py" && !(b ~ /[*?\[]/ && literal(b) >= 3 && match("setup.py", globre(b)))) continue
+        if (b != "setup.py" && !(b ~ /[*?\[]/ && literal(b) >= 3 && globm("setup.py", b))) continue
         j = i - 1; while (j >= 1 && (tok[j] == "" || tok[j] ~ /^-/ || tok[j] ~ /^[a-z_][a-z0-9_]*=/)) j--
         prev = (j >= 1) ? tok[j] : ";"; if (index(prev, "/")) sub(/.*\//, "", prev)
         if (!(prev == ";" || isshell(prev))) continue
@@ -287,7 +303,7 @@ wizard_mentioned() { # $1 the command (heredocs dropped), $2 the same with quote
       gsub(/[;&|()]/, " ; ", n); cnt = split(n, tok, /[ \t]+/)
       for (k = 1; k <= cnt; k++) {
         b = tok[k]; if (index(b, "/")) sub(/.*\//, "", b)
-        if (b == name || (b ~ /[*?\[]/ && literal(b) >= 3 && match(name, globre(b)))) return 1
+        if (b == name || (b ~ /[*?\[]/ && literal(b) >= 3 && globm(name, b))) return 1
       }
       return 0
     }
@@ -299,7 +315,7 @@ wizard_mentioned() { # $1 the command (heredocs dropped), $2 the same with quote
     # a note, a search pattern or a file of the project that merely holds the words or matches `*.key` is not an access.
     # The text is cut into segments at ; & | ( ) < > and each is judged by its command word (wrappers skipped).
     function bname(w,    b) { b = w; sub(/\/+$/, "", b); if (b ~ /[\/=@:]/) sub(/.*[\/=@:]/, "", b); return b }
-    function nm(b, name) { return b == name || (b ~ /[*?\[]/ && literal(b) >= 3 && match(name, globre(b))) }
+    function nm(b, name) { return b == name || (b ~ /[*?\[]/ && literal(b) >= 3 && globm(name, b)) }
     function anyname(b) { return nm(b, "uak-wizard.key") || nm(b, "uak-wizard.port") || nm(b, "uak-wizard.children") || nm(b, "uak-wizard.refused") || nm(b, "uak-wizard.launchers") }
     function iswrap(w) { return w ~ /^(sudo|doas|env|nohup|command|time|timeout|nice|ionice|setsid|stdbuf|exec|builtin)$/ }
     function gitpath(p,    d, k, c, cc) {   # a path whose directory part runs through the git directory
@@ -772,14 +788,17 @@ wizard_mentioned() { # $1 the command (heredocs dropped), $2 the same with quote
     }
     # A request to the running wizard: its endpoints, from a client or to a loopback host, to its port or to a port the
     # command does not show. Only while a wizard is live for this project.
-    function request(n, rt,    m, rest, seen, unreadable, loopre, client) {
+    function request(n, rt,    m, rest, seen, unreadable, loopre, client, i, k, HP) {
       if (!live) return 0
       if (rt == 2 ? !(n ~ /\/api\/(reopen|clos(e|ing)|run)/) : !(n ~ /\/api\/(session|human|team|plan|publish-kit|install|repair|settings|idea|schedule|inspect|check|status|dashboard)/)) return 0
       loopre = "(localhost|127\\.[0-9][0-9.]*|\\[?::1?\\]?|0\\.0\\.0\\.0|2130706433|0x7f[0-9a-f]*|017700000001)"
       client = (n ~ /(^|[^a-z0-9_])(curl|wget|nc|ncat|netcat|socat|telnet|http|https|xh|node|nodejs|deno|bun|ruby|perl|php|python[0-9.]*|py|powershell|pwsh|invoke-webrequest|iwr|irm|openssl)([^a-z0-9_]|$)|urlopen|requests|httpx|aiohttp|http\.client|fetch|dev\/tcp/)
-      m = n; seen = 0; unreadable = 0
-      while (match(m, loopre)) {
-        rest = substr(m, RSTART + RLENGTH); m = rest; seen = 1
+      # Every host is marked in one pass (a copy of the rest for each was a square: 60 KB of : had no answer in 14 s,
+      # UAK-485); what follows one, up to the end of the next, is its piece.
+      m = n; gsub(/[\001\002]/, "z", m); seen = gsub(loopre, "\001&\002", m) > 0; unreadable = 0
+      k = seen ? split(m, HP, "\002") : 0
+      for (i = 2; i <= k && !unreadable; i++) {
+        rest = HP[i]; sub(/\001/, "", rest)
         if (rest ~ /^:[0-9]/ || rest ~ /^\/[0-9]/ || rest ~ /^ +[0-9]/) continue
         if (rest ~ /^\/[^0-9]/) continue
         unreadable = 1
@@ -2043,10 +2062,17 @@ check_bash() {
   # the environment, so one that is not 0 to 4 here is set to 0 (one of 1 to 4 only shortens the time). The gb_ names are
   # set here, so none comes from the environment, and there is no switch for a test: the test edits a line in a copy. A
   # refusal or a question being written is left to end.
-  case "$SECONDS" in [0-4]) ;; *) SECONDS=0;; esac
-  gb_end=999999999 gb_len=999999999 gb_on=
+  # check_bash called by itself (the stack says so, no variable) in a subshell, on another reading of the command, goes
+  # on with the clock that runs: too_late ends that subshell with the refusal, status 2, which its caller must pass on.
+  # In any other subshell it waits: the shell that called check_bash looks at the clock when that one ends.
+  gb_sub=$BASH_SUBSHELL
+  case " ${FUNCNAME[*]:1} " in *" check_bash "*) ;; *)
+    case "$SECONDS" in [0-4]) ;; *) SECONDS=0;; esac
+    gb_end=999999999 gb_len=999999999 gb_on=;;
+  esac
   too_late() {
-    case "$BASH_SUBSHELL ${FUNCNAME[*]} " in 0*" block "*|0*" ask_human "*|[!0]*) return 0;; esac
+    [ "$BASH_SUBSHELL" = "$gb_sub" ] || return 0
+    case " ${FUNCNAME[*]} " in *" block "*|*" ask_human "*) return 0;; esac
     trap - DEBUG; SUBQ=   # (9: the guard's own stderr, as some lines it may stop at send theirs to /dev/null)
     block "this command is too long for the guard to read in time (it did not come to its end within the guard's own limit of 3 s), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Split it into smaller commands, or put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE." 2>&9
   }
@@ -2055,16 +2081,15 @@ check_bash() {
     if [ "$1" -lt "$gb_len" ]; then [ -z "$gb_on" ] || { trap - DEBUG; gb_on=; }
     else [ -n "$gb_on" ] || { gb_on=1; trap '((SECONDS<gb_end))||too_late' DEBUG; }; fi
   }
-  # assigns reads a word with a brace in steps that take the square of its length (one word of 64 KB of ${x}: 11 s in
-  # one glob under bash 3.2; 104 KB of {a,b}: 9 s in one ${y%…} under bash 5), and no clock stops a step: such a word
-  # of over 16,384 characters is refused before it.
-  long_brace() {
+  # assigns reads a long word in steps that take the square of its length (${x##*/} on a slash and 60 KB of a: 4 s under
+  # bash 5, 7 s under 3.2; one word of 104 KB of {a,b}: 9 s in one ${y%…}), and no clock stops a step: a word of over
+  # 16,384 characters is refused before it.
+  long_word() {
     local lb_n=
     [ "${#1}" -gt 16384 ] || return 0
-    case "$1" in *"{"*) ;; *) return 0;; esac
-    lb_n=$(printf '%s\n' "$1" | awk '{ n = split($0, W, /[ \t]+/); for (i = 1; i <= n; i++) if (length(W[i]) > m && index(W[i], "{")) m = length(W[i]) } END { print m + 0 }')
+    lb_n=$(printf '%s\n' "$1" | awk '{ n = split($0, W, /[ \t]+/); for (i = 1; i <= n; i++) if (length(W[i]) > m) m = length(W[i]) } END { print m + 0 }')
     case "$lb_n" in ''|*[!0-9]*) block "$swfail";; esac
-    [ "$lb_n" -le 16384 ] || block "this command is too long for the guard to read in time ($lb_n characters in one word with a brace; the limit here is 16384), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE."
+    [ "$lb_n" -le 16384 ] || block "this command is too long for the guard to read in time ($lb_n characters in one word; the limit here is 16384), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE."
   }
   # Before shell_words reads a text of over 32,768 characters a second time: up to 1.2 s in one awk under bash 3.2 (with
   # that of busybox), so there it starts only while a second is left.
@@ -2081,6 +2106,19 @@ check_bash() {
     qu_n=$(printf '%s\n' "$1" | awk '{ n += gsub(/["\047]/, "x") } END { print n + 0 }')
     case "$qu_n" in ''|*[!0-9]*) block "$swfail";; esac
     [ "$((qu_n / 2 * (${#1} / 1000) / 100))" -le "$qu_t" ] || block "this command is too long for the guard to read in time ($qu_n quotes in ${#1} characters), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE."
+  }
+  # The text with every line continuation inside a word gone, in one pass: the loop of one substitution at a time that
+  # did it (sed :a … ta) took the square of the text, 5 s for 64 KB with 2,000 of them, over 20 s for 128 KB, in one
+  # step. A \\n goes when a letter, digit or _ stands before it and one, = or + after it; in a row of them the n of one
+  # stands before the next, so all but the first go when the row's end allows it, and the first by what is before it.
+  joined() {
+    printf '%s' "$1" | LC_ALL=C awk '{ n = split($0, P, /\\\\n/); g = 0
+      for (i = n; i > 1; i--) {   # G[i]: the \\n before P[i] goes
+        if (P[i] != "") g = (P[i] ~ /^[A-Za-z0-9_=+]/)
+        G[i] = g && (P[i - 1] != "" ? P[i - 1] ~ /[A-Za-z0-9_]$/ : i > 2)
+      }
+      for (i = 1; i <= n; i++) printf "%s%s", (i == 1 || G[i]) ? "" : "\\\\n", P[i]
+      print "" }'
   }
   if [ "${#1}" -gt 1000 ]; then exec 9>&2; gb_end=3 gb_len=500; set -T; turn 1000; fi
   # UAK-485: 0 when the patterns $2… stand in $1 in that order, as the glob *A*B* says. Each is looked for after the
@@ -2193,11 +2231,11 @@ check_bash() {
   # UAK-326 (round 2): a line continuation inside a word (a backslash, then the payload's \n, between two letters,
   # digits or _, or before the = or += of an assignment) is gone for the shell, which reads the word whole
   # (UAK_HU\<newline>MAN=1 is UAK_HUMAN=1); norm_cmd makes it a blank. When the joined text names one of the five names, the reading of the five names reads it joined
-  # (one sed); round 3: every other rule, and the floor, read the command as main did.
+  # (one awk); round 3: every other rule, and the floor, read the command as main did.
   asjt= aspc= aspt=
   aspre='\|[[:space:]]*((sudo|doas|env|exec|command|nice|nohup|time)[[:space:]]+(-[^[:space:]\\]*[[:space:]]+)*)*([^[:space:]|;&\\]*/)?((ba|z|da|k|mk|a)?sh|\$\{?(SHELL|BASH)\}?)([[:space:]\\]|$)'
   case "$1" in *[A-Za-z0-9_]"$swb$swb"n[A-Za-z0-9_=+]*)
-    asc=$(printf '%s' "$1" | sed -e ':a' -e 's/\([A-Za-z0-9_]\)\\\\n\([A-Za-z0-9_=+]\)/\1\2/' -e 'ta')
+    asc=$(joined "$1")
     case "$asc" in *UAK_HUMAN*|*UAK_KEEP_AI_LINE*|*UAK_DIRECT_MAIN*|*UAK_NOW*|*UAK_TEST_CLOCK*) asjt=$asc;; esac;;
   esac
   case "$1" in
@@ -2608,9 +2646,11 @@ UAK_SEGMENTS
   # env -S '…', git submodule foreach '…', a git alias); the text with every line continuation joined (core.hoo\<newline>
   # ksPath is one word to the shell, a blank to norm_cmd); and a pipe into a shell that runs_code does not see (| env
   # bash, UAK-326's aspc), with its here-document. Not on main's path: no rule above reads these texts.
-  # (its own first pattern, asked here by in_turn: UAK-485)
+  # (its own first pattern, asked here by in_turn: UAK-485; and what UAK-413 has it read without the key's name)
   hpx=$asb
-  case "$asb" in *[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]*|*[Cc][Oo][Nn][Ff][Ii][Gg]*) ;; *) in_turn "$asb" -c '[\$\{\}\*\?\[]' || hpx=;; esac
+  case "$asb" in *[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]*|*[Cc][Oo][Nn][Ff][Ii][Gg]*|*GIT_DIR=*|*GIT_COMMON_DIR=*|*--git-dir*|*difftool*|*filter-branch*) ;; *) in_turn "$asb" -c '[\$\{\}\*\?\[]' || hpx=;; esac
+  # (its patterns with two stars take the square of a word under bash 3.2: 60 KB of ab: had no answer in 20 s)
+  [ -z "$hpx" ] || [ "${BASH_VERSINFO[0]}" -ge 4 ] || long_word "$asb"
   [ -z "$hpx" ] || ! hooks_path_off "$asb" "$cmd" "$swl" || block "$hpmsg"
   hpk=
   if [ -n "$hpq" ] && [ "$hpq" != "$rcmd" ]; then
@@ -2632,7 +2672,7 @@ UAK_SEGMENTS
          esac;;
       c) [ -z "$aspc" ] || hpt=$aspt hpl=3;;
     esac
-    case "$hpt" in *[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]*|*[Gg][Ii][Tt]_[Cc][Oo][Nn][Ff][Ii][Gg]_*|*[Cc][Oo][Nn][Ff][Ii][Gg]*) ;; *) in_turn "$hpt" -c '[\$\{\}\*\?\[]' || continue;; esac
+    case "$hpt" in *[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]*|*[Gg][Ii][Tt]_[Cc][Oo][Nn][Ff][Ii][Gg]_*|*[Cc][Oo][Nn][Ff][Ii][Gg]*|*GIT_DIR=*|*GIT_COMMON_DIR=*|*--git-dir*|*difftool*|*filter-branch*) ;; *) in_turn "$hpt" -c '[\$\{\}\*\?\[]' || continue;; esac
     if [ "$hpn" = j ]; then
       norm_cmd "$hpt"; hpt=$cmd
       if runs_code "$hpt" || grep -Eq "$aspre" <<< "$hpt"; then hpl=3
@@ -2651,6 +2691,7 @@ UAK_SEGMENTS
       hpw+=$hpx$NL
     done <<< "$SW"
     turn 1000
+    [ "${BASH_VERSINFO[0]}" -ge 4 ] || long_word "$hpw"
     ! hooks_path_off "$hpw" "$hpt" "$hpl" || block "$hpmsg"
   done
   # The five names (UAK-326), read by assigns on the words of each segment. UAK_HUMAN, and the two variables that make
@@ -2695,7 +2736,7 @@ UAK_SEGMENTS
         asb+=$asw$NL
       done <<< "$SW"
     fi
-    long_brace "$asb"
+    long_word "$asb"
     while IFS= read -r asw; do
       [ -n "$asw" ] || continue
       turn "${#asw}"
@@ -2758,7 +2799,7 @@ UAK_SEGMENTS
           done
           [ "$ast" = 0 ] || asj=1
         done <<< "$SW" 3<<< "$SEGS"
-        long_brace "$asb"
+        long_word "$asb"
         while IFS= read -r asw; do
           [ -n "$asw" ] || continue
           turn "${#asw}"

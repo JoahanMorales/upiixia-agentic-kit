@@ -1,4 +1,4 @@
-# estimate until a CI run measures it: 195 s for the whole file on the loaded dev machine (6-core ARM board), x 1.25;
+# estimate until a CI run measures it: 228 s for the whole file on the loaded dev machine (6-core ARM board), x 1.25;
 # windows from its own shorter rows (about 170 guard calls at 0.4 s, six of them up to the guard's 3 s, and 150 texts)
-ci 245
-windows 140
+ci 285
+windows 145

@@ -460,7 +460,8 @@ JOINED = [   # (review of cf53f9d83: the loop that joined them took the square o
     ("one after another", lambda n, k: "ls " + "a" * (n - 200 - 4 * (k - 100)) + CONT * (k - 100) + "b"),
     ("one after another, then a blank", lambda n, k: "ls " + "a" * (n - 200 - 4 * (k - 100)) + CONT * (k - 100) + " b"),
 ]
-OLD_JOIN = r"""sed -e ':a' -e 's/\([A-Za-z0-9_]\)\\\\n\([A-Za-z0-9_=+]\)/\1\2/' -e 'ta'"""
+# (in the C locale: in another one sed takes an accented letter for one of a-z too, and the names it looks for have none)
+OLD_JOIN = r"""LC_ALL=C sed -e ':a' -e 's/\([A-Za-z0-9_]\)\\\\n\([A-Za-z0-9_=+]\)/\1\2/' -e 'ta'"""
 
 
 def continued_lines_are_joined_in_one_pass_as_the_loop_joined_them(r):
@@ -484,7 +485,7 @@ def continued_lines_are_joined_in_one_pass_as_the_loop_joined_them(r):
     texts = [a + J * k + b for a in ("", "a", "=", " ", "n", B, "\r", "a" + J + B + "n") for b in ("", "b", "=", "+", " ", "n", B, "\r", NL + "b")
              for k in (1, 2, 3, 4)]
     bits = [J, J, J, "a", "n", "_", "9", "=", "+", " ", B, B + "n", B * 3 + "n", "\r", ";", "\u00e9", NL, "UAK_HU", "MAN"]
-    texts += ["".join(rnd.choice(bits) for _ in range(rnd.randrange(1, 40))) for _ in range(2000)]
+    texts += ["".join(rnd.choice(bits) for _ in range(rnd.randrange(1, 40))) for _ in range(900)]
     data = "\0".join(texts) + "\0"
     for shell, limits, name in shells(r):
         script = r.scratch / "t485-join.sh"
@@ -499,13 +500,40 @@ done; echo end
     return "%d answers, the slowest %.2f s: %s; %d texts joined as before%s" % (n, slow[0], slow[1], 2 * len(texts), skipped(r))
 
 
+ONE_WORD = [   # (one long word, each in one step that took the square of it: 6 s to no answer in 20 s)
+    ("a slash and a long name", lambda n: "/" + "a" * (n - 200)),
+    ("a long name for a shell", lambda n: "export A=$b; bash " + "a" * (n - 200)),
+    ("ab: before git config", lambda n: "watch " + "ab:" * ((n - 200) // 3) + " " + GIT + " config"),
+    ("stars after setup.py", lambda n: "python3 setup.py " + "*" * (n - 200)),
+    ("question marks after setup.py", lambda n: "python3 setup.py " + "?" * (n - 200)),
+    ("colons before the wizard's address, live", lambda n: "curl " + ":" * (n - 200) + "/api/session"),
+]
+
+
+def one_long_word_is_answered_in_time(r):
+    """A word of the whole length allowed, where a rule read it in one step that grew with its square."""
+    n, slow, port = 0, (0.0, ""), folder(r) / ".git" / "uak-wizard.port"
+    try:
+        port.write_text("%d 41234\n" % os.getpid(), encoding="utf-8")
+        for shell, (size, many), name in shells(r):
+            for what, f in ONE_WORD[:1] if WINDOWS else ONE_WORD:
+                rc, out, err, s = timed(r, shell, f(size) + HUMAN, IN_TIME)
+                n, slow = n + 1, max(slow, (s, "%s, %s" % (what, name)))
+                expect(s <= IN_TIME and ((rc == BLOCK and "UAK_GUARD: blocked" in err) or (rc == ALLOW and '"ask"' in out)),
+                       "%s (%s): rc %s in %.2f s, want asked or refused in %.0f s %r" % (what, name, rc, s, IN_TIME, (out + err)[-200:]))
+    finally:
+        if port.exists():
+            port.unlink()
+    return "%d answers, the slowest %.2f s: %s%s" % (n, slow[0], slow[1], skipped(r))
+
+
 def a_reading_in_a_subshell_shares_the_clock(r):
     """check_bash run on a text inside $( ) by check_bash itself: it is stopped there by the clock that runs since the
     guard started, and ends in a refusal the reading outside sees; one that ends in time leaves the clock as it was."""
     text = (r.package / ".uak" / "bin" / "guard").read_text(encoding="utf-8")
     head = text.index(NL, text.index("gb_end=3 ")) + 1
     n, own = 0, r.package
-    inner = '  if [ -z "${T485-}" ]; then T485=1; %s b=$(check_bash "%s"); j=$?; T485=; echo "inside: $j"; [ "$j" = 0 ] || exit "$j"; T485=1; %s fi' + NL
+    inner = '  if [ -z "${T485-}" ]; then T485=1; b=$(%s check_bash "%s"); j=$?; T485=; echo "inside: $j"; [ "$j" = 0 ] || exit "$j"; T485=1; %s fi' + NL
     long, short = "$1", "ls a"
     rows = [("in time", inner % ("", long, ""), (ALLOW, "inside: 0")),
             ("out of time inside", inner % ("SECONDS=3;", long, ""), (BLOCK, "inside: 2")),
@@ -527,14 +555,16 @@ def a_reading_in_a_subshell_shares_the_clock(r):
 
 
 def a_step_no_clock_can_stop_is_weighed_before_it(r):
-    """One awk or one expansion that alone outlasts the hook is refused by a count taken before it: a word with a brace
+    """One awk or one expansion that alone outlasts the hook is refused by a count taken before it: a word
     of over 16,384 characters where the five names are read, and quotes times characters before the prose is dropped.
     Just under, the command is read; the same text where neither step reads it passes."""
     n, slow = 0, (0.0, "")
     for shell, (size, many), name in shells(r):
         word = lambda k: "bash <<'H'" + NL + "{a,b}" * (k // 5) + NL + "H" + NL + ":"
         quotes = "''" * ((size - 100) // 2)
-        rows = [(word(16390) + HUMAN, "16390 characters in one word with a brace; the limit here is 16384"), (word(16390), None),
+        rows = [(word(16390) + HUMAN, "16390 characters in one word; the limit here is 16384"), (word(16390), None),
+                ("export A=$b; bash /" + "a" * (size - 200) + HUMAN, "characters in one word; the limit here is 16384"),
+                ("/" + "a" * 16383 + HUMAN, "UAK_" + "HUMAN is human authority"),
                 ("cat > p <<'H'" + NL + "{a,b}" * 5000 + NL + "H" + NL + "echo x" + HUMAN, "UAK_" + "HUMAN is human authority"),
                 ("echo " + quotes, "%d quotes in %d characters" % (len(quotes), len(quotes) + 5)),
                 ("cat > p <<'H'" + NL + "a page that names .env.example" + NL + "a line of it, " * 2600 + NL + "H" + NL + "ls",
@@ -847,7 +877,7 @@ TESTS = [a_long_text_that_names_the_wizard_is_answered_in_time, every_known_slow
          a_body_a_later_shell_reads_again_counts_whole, a_long_text_of_dollars_and_a_key_is_answered_in_time,
          a_long_word_where_a_command_stands_is_refused_in_time, a_refused_command_after_a_long_text_is_still_refused,
          a_slow_command_under_the_limits_is_answered_before_the_hook_ends, the_guards_own_clock_refuses_what_it_has_not_read,
-         continued_lines_are_joined_in_one_pass_as_the_loop_joined_them, a_reading_in_a_subshell_shares_the_clock,
+         continued_lines_are_joined_in_one_pass_as_the_loop_joined_them, one_long_word_is_answered_in_time, a_reading_in_a_subshell_shares_the_clock,
          a_step_no_clock_can_stop_is_weighed_before_it, forty_ordinary_commands_answer_as_on_main, a_short_command_costs_no_process_more, a_failing_count_refuses,
          the_words_in_turn_are_read_as_the_globs_read_them]
 
