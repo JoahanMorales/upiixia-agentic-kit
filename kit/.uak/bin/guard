@@ -2030,6 +2030,59 @@ guard_read_bound() { # $1 the text; $2 1 the second time (sets no GB_LATE) → 1
 check_bash() {
   swfail="the guard could not read the words of this command (its awk failed or stopped short), so the command is refused instead of let through. Check that awk works (awk 'BEGIN { print 1 }') and run the command again."
   guard_read_bound "$1" || block "$swfail"
+  # UAK-485: the guard's own clock. The bound above does not bound the time: 34 KB of the line echo hi took 5.2 s and
+  # 7 KB of the word q 5.7 s, both under it, and the question of a UAK_HUMAN after them came too late. So a command of
+  # over 1,000 characters has 3 s (SECONDS, which counts whole seconds, reaches 3 between 2 s and 3 s) and is refused
+  # when they are gone: the answer comes before the hook's 5 s with room for the one step under way. Up to 1,000
+  # characters nothing changes (a slow machine is not the command's doing): the slowest found there took 1.7 s under
+  # bash 3.2 on a busy ARM board, and one of 1,900 took 4.3 s.
+  # Looked at by turn, at each turn of the loops over segments, and by a DEBUG trap (set -T: also inside every function
+  # called) before each command outside them and in a segment of 500 characters or more, so a loop inside assigns,
+  # hooks_path_off or a rule stops too. The trap is off in a short segment, where it would cost more than the reading.
+  # SECONDS counts from the start of the shell, so the reading of the payload is in it; bash takes its first value from
+  # the environment, so one that is not 0 to 4 here is set to 0 (one of 1 to 4 only shortens the time). The gb_ names are
+  # set here, so none comes from the environment, and there is no switch for a test: the test edits a line in a copy. A
+  # refusal or a question being written is left to end.
+  case "$SECONDS" in [0-4]) ;; *) SECONDS=0;; esac
+  gb_end=999999999 gb_len=999999999 gb_on=
+  too_late() {
+    case "$BASH_SUBSHELL ${FUNCNAME[*]} " in 0*" block "*|0*" ask_human "*|[!0]*) return 0;; esac
+    trap - DEBUG; SUBQ=   # (9: the guard's own stderr, as some lines it may stop at send theirs to /dev/null)
+    block "this command is too long for the guard to read in time (it did not come to its end within the guard's own limit of 3 s), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Split it into smaller commands, or put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE." 2>&9
+  }
+  turn() {
+    [ "$SECONDS" -lt "$gb_end" ] || too_late
+    if [ "$1" -lt "$gb_len" ]; then [ -z "$gb_on" ] || { trap - DEBUG; gb_on=; }
+    else [ -n "$gb_on" ] || { gb_on=1; trap '((SECONDS<gb_end))||too_late' DEBUG; }; fi
+  }
+  # assigns reads a word with a brace in steps that take the square of its length (one word of 64 KB of ${x}: 11 s in
+  # one glob under bash 3.2; 104 KB of {a,b}: 9 s in one ${y%…} under bash 5), and no clock stops a step: such a word
+  # of over 16,384 characters is refused before it.
+  long_brace() {
+    local lb_n=
+    [ "${#1}" -gt 16384 ] || return 0
+    case "$1" in *"{"*) ;; *) return 0;; esac
+    lb_n=$(printf '%s\n' "$1" | awk '{ n = split($0, W, /[ \t]+/); for (i = 1; i <= n; i++) if (length(W[i]) > m && index(W[i], "{")) m = length(W[i]) } END { print m + 0 }')
+    case "$lb_n" in ''|*[!0-9]*) block "$swfail";; esac
+    [ "$lb_n" -le 16384 ] || block "this command is too long for the guard to read in time ($lb_n characters in one word with a brace; the limit here is 16384), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE."
+  }
+  # Before the awks that read a text of over 32,768 characters again: up to 1.2 s each under bash 3.2 (busybox awk), so
+  # there they start only while a second is left.
+  heavy() { [ "${#1}" -le 32768 ] || [ "${BASH_VERSINFO[0]}" -ge 4 ] || ((SECONDS<gb_end-1)) || too_late; }
+  # strip_prose copies the rest of the text at each quoted span, one awk no clock can stop (65 KB of '' took 3.9 s under
+  # bash 3.2 with the awk of busybox, 130 KB 1.7 s under bash 5 with mawk), so its text is weighed first, characters x
+  # spans: about 1.5 s at the limit, and a quarter of that once 1 s to 2 s have gone by.
+  quotes() {
+    local qu_n= qu_t=8000
+    [ "${#1}" -gt 16384 ] || return 0
+    case "$1" in *[\"\']*) ;; *) return 0;; esac
+    [ "${BASH_VERSINFO[0]}" -lt 4 ] || qu_t=40000
+    ((SECONDS<2)) || qu_t=$((qu_t / 4))
+    qu_n=$(printf '%s\n' "$1" | awk '{ n += gsub(/["\047]/, "x") } END { print n + 0 }')
+    case "$qu_n" in ''|*[!0-9]*) block "$swfail";; esac
+    [ "$((qu_n / 2 * (${#1} / 1000) / 100))" -le "$qu_t" ] || block "this command is too long for the guard to read in time ($qu_n quotes in ${#1} characters), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE."
+  }
+  if [ "${#1}" -gt 1000 ]; then exec 9>&2; gb_end=3 gb_len=500; set -T; turn 1000; fi
   # UAK-485: 0 when the patterns $2… stand in $1 in that order, as the glob *A*B* says. Each is looked for after the
   # first character of the one before, so no end of A may be a start of B, and none is longer than 16 characters. Why:
   # under bash 3.2 a glob with two stars or more between literals takes a time that grows with the square of the text
@@ -2038,7 +2091,7 @@ check_bash() {
   # text measures its length again at every character. The case above the loop says the word is there; a loop
   # that did not find it answers yes (the rules read more), never goes on.
   in_turn() {
-    local it_t=$1 it_p it_a it_i; shift
+    local it_t=$1 it_p= it_a= it_i=; shift
     for it_p; do
       case "$it_t" in *$it_p*) ;; *) return 1;; esac
       it_i=0
@@ -2053,7 +2106,7 @@ check_bash() {
   # more answers as on $1: the words of every pattern that $1 holds in turn. A pattern added below with two words or
   # more needs its words here (test_guard_read_length asks both on the same texts).
   long_words() {
-    local lw_p
+    local lw_p=
     SK=
     for lw_p in --no-verify npm yarn uv pip 'git worktree remove' 'gh merge' 'curl @' 'wget @' '@ curl' '@ wget' 'git push' \
       'git push release' 'git reset --ha' 'git clean -' '- git branch' 'git - branch' 'git branch -' 'git commit -' '- rm' 'rm -' \
@@ -2069,7 +2122,7 @@ check_bash() {
   # be a shell (quotes read; in a quoted text its first word). In any doubt it prints 1. Why (review of db63968ed): a
   # page followed by bash FILE took 5.4 s. Its patterns are those of strip_heredocs (re, ex) and of that rule (SH, KW).
   bodies_dropped() {
-    local bd_k
+    local bd_k=
     bd_k=$(printf '%s' "$1" | awk 'BEGIN { RS = "\001"; q = sprintf("%c", 39); D = sprintf("%c", 34); b = sprintf("%c", 92); G = sprintf("%c", 2)
         re = "<<-?[ \t]*(\\\\[A-Za-z_][A-Za-z0-9_]*|" q "[^" q "]*" q "|\"[^\"]*\")"
         ex = "(^|[^A-Za-z0-9_])(sh|bash|zsh|dash|ksh|ssh|eval|xargs|source|sudo|python[0-9.]*|node|perl|ruby|php)([^A-Za-z0-9_]|$)"
@@ -2238,6 +2291,7 @@ check_bash() {
     # --hard\" rule"` was refused as a reset, and `echo don\'t; git push -f; echo 'x'` passed (the text from \' to the
     # next quote was taken for a message). Cost: only a command with such an escape; builtins up to SHORT, else one awk.
     case "$cmd" in *[\"\']*)
+      quotes "$rcmd"
       swk=
       # Not in a command with a here-document: its body is not shell-quoted text (\" stays two letters there).
       case "$rcmd" in *'<<'*) ;; *"$swb"[\"\'\$\`]*) swk=1; case "$rcmd" in *[$'\001'$'\034'$'\035'$'\036'$'\037']*) swk=;; esac;; esac
@@ -2373,6 +2427,7 @@ check_bash() {
   fi
   # No segment, no here-document: Git Bash forks a child to feed one (Windows CI: 4 processes for `ls`).
   [ -z "$SEGS" ] || while IFS= read -r seg; do
+    turn "${#seg}"
     w=$seg; [ "$SWN" = 1 ] || IFS= read -r w || w=
     s=" $seg " w=" $w "
     # UAK-485: what the patterns with two stars or more read (kw for w, ks for s, kb for both): the text, or for a long
@@ -2546,6 +2601,7 @@ check_bash() {
   done <<UAK_SEGMENTS
 $SEGS
 UAK_SEGMENTS
+  turn 1000
   # UAK-327: a setting that turns the kit's git hooks off is refused like --no-verify (the reason names it, and doctor
   # --fix), read by hooks_path_off on the words of every segment. Three more readings, each only for a command whose
   # text names what it reads: the prose the rules drop, when a word of the command may run it (su -c '…', watch '…',
@@ -2582,17 +2638,19 @@ UAK_SEGMENTS
       if runs_code "$hpt" || grep -Eq "$aspre" <<< "$hpt"; then hpl=3
       else
         ! in_turn "$hpt" '<<' '[\"'"'"'\\]' || { strip_heredocs "$hpt"; hpt=$cmd; }
-        [ -n "$hpk" ] || hpt=$(strip_prose "$hpt")
+        [ -n "$hpk" ] || { quotes "$hpt"; hpt=$(strip_prose "$hpt"); }
       fi
       cmd=$hpc
     fi
-    bt_marks "$hpt"; rule_segments "$rs"
+    heavy "$hpt"; bt_marks "$hpt"; rule_segments "$rs"
     shell_words "$SEGS" "$hpl" || block "$swfail"
     hpw=
     while IFS= read -r hpx; do
+      turn "${#hpx}"
       [ "$SWN" = 1 ] || IFS= read -r hpx || hpx=
-      hpw=$hpw$hpx$NL
+      hpw+=$hpx$NL
     done <<< "$SW"
+    turn 1000
     ! hooks_path_off "$hpw" "$hpt" "$hpl" || block "$hpmsg"
   done
   # The five names (UAK-326), read by assigns on the words of each segment. UAK_HUMAN, and the two variables that make
@@ -2612,7 +2670,7 @@ UAK_SEGMENTS
     if runs_code "$asr1" || grep -Eq "$aspre" <<< "$asr1"; then asl1=3 asp2=
     else
       ! in_turn "$asr1" '<<' '[\"'"'"'\\]' || { strip_heredocs "$asr1"; asr1=$cmd; }
-      asp2=$asr1; asr1=$(strip_prose "$asr1")
+      quotes "$asr1"; asp2=$asr1; asr1=$(strip_prose "$asr1")
     fi
     cmd=$asq
   elif [ -n "$aspc" ]; then
@@ -2628,22 +2686,27 @@ UAK_SEGMENTS
       *) [ "$asr1" = "$rcmd" ] || asl=$asr1;;
     esac
     if [ -n "$asl" ]; then
-      bt_marks "$asl"; rule_segments "$rs"
+      heavy "$asl"; bt_marks "$asl"; rule_segments "$rs"
       shell_words "$SEGS" "$asl1" || block "$swfail"
       asb=
       while IFS= read -r asw; do
+        turn "${#asw}"
         [ "$SWN" = 1 ] || IFS= read -r asw || asw=
-        asb=$asb$asw$NL
+        asb+=$asw$NL
       done <<< "$SW"
     fi
+    long_brace "$asb"
     while IFS= read -r asw; do
       [ -n "$asw" ] || continue
+      turn "${#asw}"
+      # (ASN: every name of the five it read; asked name by name, six calls a segment, 7,900 segments took 9.7 s)
       assigns - "$asw"
-      assigns UAK_KEEP_AI_LINE "$asw" && keep_cmd=yes
-      assigns UAK_DIRECT_MAIN "$asw" && direct_cmd=yes
-      assigns UAK_HUMAN "$asw" && human_cmd=yes
-      { assigns UAK_NOW "$asw" || assigns UAK_TEST_CLOCK "$asw"; } && asn=1
+      case "$ASN" in *" UAK_KEEP_AI_LINE "*) keep_cmd=yes;; esac
+      case "$ASN" in *" UAK_DIRECT_MAIN "*) direct_cmd=yes;; esac
+      case "$ASN" in *" UAK_HUMAN "*) human_cmd=yes;; esac
+      case "$ASN" in *" UAK_NOW "*|*" UAK_TEST_CLOCK "*) asn=1;; esac
     done <<< "$asb"
+    turn 1000
     # Text made at run time (echo 'NAME=1 …' | bash, eval "$(…)"): a name its words hold counts as set.
     if [ -n "$ASGEN" ]; then
       case "$asb" in *UAK_HUMAN*) human_cmd=yes;; esac
@@ -2669,13 +2732,14 @@ UAK_SEGMENTS
         ASCG=; set -f
         for asy in $swq; do case "$asy" in -c*|-[A-Za-z]*c*|--command|--command=*) ASCG=1; break;; esac; done
         set +f
-        bt_marks "$asp2"; rule_segments "$rs"
+        heavy "$asp2"; bt_marks "$asp2"; rule_segments "$rs"
         shell_words "$SEGS" 1 || block "$swfail"
         asb= asj=
         while IFS= read -r asw; do
+          turn "${#asw}"
           [ "$SWN" = 1 ] || IFS= read -r asw || asw=
           IFS= read -r asr <&3 || asr=
-          if [ -n "$asj" ]; then asb="${asb%"$NL"} ; $asw$NL"; else asb=$asb$asw$NL; fi
+          if [ -n "$asj" ]; then asb="${asb%"$NL"} ; $asw$NL"; else asb+=$asw$NL; fi
           [ -n "$asj" ] || ast=0
           asj= aq=' ' ax=$asr
           [ "${#ax}" -le 4096 ] || ax=
@@ -2694,14 +2758,17 @@ UAK_SEGMENTS
           done
           [ "$ast" = 0 ] || asj=1
         done <<< "$SW" 3<<< "$SEGS"
+        long_brace "$asb"
         while IFS= read -r asw; do
           [ -n "$asw" ] || continue
+          turn "${#asw}"
           assigns - "$asw"
           case "$ASNE" in *" UAK_HUMAN "*) human_cmd=yes;; esac
           case "$ASNE" in *" UAK_KEEP_AI_LINE "*) keep_cmd=yes;; esac
           case "$ASNE" in *" UAK_DIRECT_MAIN "*) direct_cmd=yes;; esac
           case "$ASNE" in *" UAK_NOW "*|*" UAK_TEST_CLOCK "*) asn=1;; esac
-        done <<< "$asb";;
+        done <<< "$asb"
+        turn 1000;;
       esac;;
     esac
   fi
@@ -2719,26 +2786,31 @@ UAK_SEGMENTS
   # Each shape's twin (the same text, run: | bash, a $( ), a ; after, sed …e, printf -v, rg --pre, xargs …) keeps
   # main's answer. An awk that fails gives no shape: the floor stands.
   if [ -n "$asfk$asfd$asfh$asfc$keep_cmd$direct_cmd$human_cmd$asn" ]; then
+    heavy "$1"
     asmn=$(printf '%s' "$1" | awk 'BEGIN { RS = "\001"; q = sprintf("%c", 39); D = sprintf("%c", 34); b = sprintf("%c", 92) }
       function bad() { print 0; exit }
+      # (the text through its characters, C, and a word in pieces of 256: a substr of the whole text for each character
+      # and a word grown one character at a time took 2.6 s for 60 KB with the awk of busybox)
+      function put(c) { u = u c; inw = 1; if (++ul > 255) { w = w u; u = ""; ul = 0 } }
       function endw() {
         if (!inw) return
+        w = w u; u = ""; ul = 0
         if (red == "t" || red == "hs") red = ""
         else if (red == "hd") { hd = w; red = "" }
-        else W[k, ++C[k]] = w
+        else W[k, ++N[k]] = w
         w = ""; inw = 0
       }
       { s = s $0 }
       END {
         if (NR != 1 || index(s, "$") || index(s, "`")) bad()
-        n = length(s); st = 0; w = ""; inw = 0; k = 1; C[1] = 0; red = ""; hd = ""; hdash = 0; nh = 0; i = 1; nl = 0
+        n = split(s, C, ""); u = ""; ul = 0; st = 0; w = ""; inw = 0; k = 1; N[1] = 0; red = ""; hd = ""; hdash = 0; nh = 0; i = 1; nl = 0
         while (i <= n) {
-          c = substr(s, i, 1)
-          if (st == 1) { if (c == q) st = 0; else w = w c; i++; continue }
-          if (st == 2) { if (c == b) { w = w substr(s, i, 2); i += 2; continue } if (c == D) st = 0; else w = w c; i++; continue }
+          c = C[i]
+          if (st == 1) { if (c == q) st = 0; else put(c); i++; continue }
+          if (st == 2) { if (c == b) { put(c C[i + 1]); i += 2; continue } if (c == D) st = 0; else put(c); i++; continue }
           if (c == b) {
-            x = substr(s, i + 1, 1)
-            if (red == "hd" && x != "" && x != "n") { w = w x; inw = 1; i += 2; continue }
+            x = C[i + 1]
+            if (red == "hd" && x != "" && x != "n") { put(x); i += 2; continue }
             if (x != "n") bad()
             c = "\n"; i++
           }
@@ -2747,30 +2819,30 @@ UAK_SEGMENTS
           if (c == " " || c == "\t") { endw(); i++; continue }
           if (c == "\n") { endw(); if (red != "") bad(); nl = 1; i++; break }
           if (c == "|") {
-            endw(); x = substr(s, i + 1, 1)
-            if (red != "" || C[k] == 0 || x == "|" || x == "&") bad()
-            k++; C[k] = 0; i++; continue
+            endw(); x = C[i + 1]
+            if (red != "" || N[k] == 0 || x == "|" || x == "&") bad()
+            k++; N[k] = 0; i++; continue
           }
           if (c == "<" || c == ">" || c == "&") {
-            if (inw && w ~ /^[0-9]+$/) { w = ""; inw = 0 } else endw()
+            if (inw && (w u) ~ /^[0-9]+$/) { w = ""; u = ""; ul = 0; inw = 0 } else endw()
             if (red != "") bad()
-            if (c == "&") { if (substr(s, i + 1, 1) != ">") bad(); i++; c = ">" }
+            if (c == "&") { if (C[i + 1] != ">") bad(); i++; c = ">" }
             if (c == "<") {
               if (substr(s, i, 3) == "<<<") { red = "hs"; i += 3; continue }
-              if (substr(s, i, 2) == "<<") { if (nh++) bad(); i += 2; if (substr(s, i, 1) == "-") { hdash = 1; i++ } red = "hd"; continue }
-              x = substr(s, i + 1, 1); if (x == ">" || x == "&") bad()
+              if (substr(s, i, 2) == "<<") { if (nh++) bad(); i += 2; if (C[i] == "-") { hdash = 1; i++ } red = "hd"; continue }
+              x = C[i + 1]; if (x == ">" || x == "&") bad()
               red = "t"; i++; continue
             }
-            i++; x = substr(s, i, 1)
-            if (x == "&") { i++; while (i <= n && substr(s, i, 1) ~ /[0-9-]/) i++; continue }
+            i++; x = C[i]
+            if (x == "&") { i++; while (i <= n && C[i] ~ /[0-9-]/) i++; continue }
             if (x == ">" || x == "|") i++
             red = "t"; continue
           }
           if (c == ";" || c == "(" || c == ")" || (c == "#" && !inw)) bad()
-          w = w c; inw = 1; i++
+          put(c); i++
         }
         if (st != 0) bad()
-        endw(); if (red != "" || C[k] == 0) bad()
+        endw(); if (red != "" || N[k] == 0) bad()
         if (nl) {
           r = substr(s, i); gsub(/\\n/, "\n", r); m = split(r, L, "\n"); j = 1
           if (hd != "") {
@@ -2785,8 +2857,8 @@ UAK_SEGMENTS
           for (; j <= m; j++) if (L[j] !~ /^[ \t]*$/) bad()
         } else if (hd != "") bad()
         j = 1
-        while (j <= C[1] && W[1, j] ~ /^(UAK_AGENT|UAK_HARNESS|UAK_MODEL)=[A-Za-z0-9._:\/@+-]*$/) j++
-        if (j > C[1]) bad()
+        while (j <= N[1] && W[1, j] ~ /^(UAK_AGENT|UAK_HARNESS|UAK_MODEL)=[A-Za-z0-9._:\/@+-]*$/) j++
+        if (j > N[1]) bad()
         c0 = W[1, j]; c1 = W[1, j + 1]; c2 = W[1, j + 2]; ok = 0; u = "^(uak|(\\./)?(kit/)?\\.uak/bin/uak)$"
         if (c0 == "git") ok = (c1 == "commit")
         else if (c0 == "gh") ok = ((c1 == "pr" || c1 == "issue") && c2 ~ /^(create|edit|comment|review|close|reopen)$/)
@@ -2796,7 +2868,7 @@ UAK_SEGMENTS
         else if (c0 == "printf") ok = (c1 !~ /^-v/)
         else if (c0 == "rg" || c0 == "sed") {
           ok = 1
-          for (x = j + 1; x <= C[1]; x++) {
+          for (x = j + 1; x <= N[1]; x++) {
             v = W[1, x]
             if (c0 == "rg" && v ~ /^--pre/) ok = 0
             if (c0 == "sed" && (index(v, "e") || (v ~ /^-/ && index(v, "f")))) ok = 0
@@ -2805,7 +2877,7 @@ UAK_SEGMENTS
         if (!ok) bad()
         for (x = 2; x <= k; x++) {
           if (W[x, 1] !~ /^(sort|uniq|wc|head|tail|cut|tr|grep)$/) bad()
-          for (y = 2; y <= C[x]; y++) if (W[x, y] ~ /^--/) bad()
+          for (y = 2; y <= N[x]; y++) if (W[x, y] ~ /^--/) bad()
         }
         print 1
       }')
@@ -2833,6 +2905,7 @@ UAK_SEGMENTS
     block ".env holds secrets and never enters context. Read .env.example or ask which variable exists."
   SEGS=; [ -z "$envcmd" ] || segments "$envcmd"
   [ -z "$SEGS" ] || while IFS= read -r seg; do
+    turn "${#seg}"
     # cp only when .env is the source: `cp .env.example .env` is the standard setup step (audit: it was blocked).
     case "$seg" in *.env*) ;; *) continue;; esac
     grep -Eq '(cat|less|more|head|tail|bat|grep|rg|sed|awk|scp|base64|xxd|strings|source|nl|tac|cut|od|hexdump|diff|paste|sort|\.)[[:space:]]([^#]*[[:space:]/"'"'"'])?["'"'"']?\.env(\.(local|production|prod|dev|development|staging|test))?\*?["'"'"']?([[:space:]]|$)|(^|[[:space:]])cp[[:space:]]+(-[A-Za-z]+[[:space:]]+)*["'"'"']?\.env(\.(local|production|prod|dev|development|staging|test))?["'"'"']?[[:space:]]' <<< " $seg " &&
@@ -2840,12 +2913,14 @@ UAK_SEGMENTS
   done <<UAK_SEGMENTS
 $SEGS
 UAK_SEGMENTS
+  turn 1000
   # UAK-485: the loop of guard_rule_environment_dump over the words of a segment takes the square of a long word where a
   # command may stand (${1##*/}: 60,000 letters after export A=1; took 7 s, and the question below came too late), more
   # of an option of env, and reads the whole text at each word environ. So before the rules such a command is
   # weighed, in units of about a nanosecond, and over the limit (about 1.5 s) it is refused as too long. A long
   # argument (ls NAME, echo TEXT) costs nothing and does not count, nor does a body that no rule reads (swd).
   if [ "${#1}" -gt 4096 ]; then
+    heavy "$GR_CMD"
     swd=
     case "$ctw" in *env*|*ENV*|*export*|*declare*|*typeset*|*readonly*|*compgen*|*set*|*ps*|*[Kk][Ee][Yy]*|*[Tt][Oo][Kk][Ee][Nn]*|*[Ss][Ee][Cc][Rr][Ee][Tt]*|*[Pp][Aa][Ss][Ss][Ww]*)
       case "$code$aspc$1" in no1*) ;; no*'<<'*) ! bodies_dropped "$aspt" || swd=1;; esac;;
@@ -2905,6 +2980,15 @@ UAK_SEGMENTS
         [ "${#swc}" -le "$sww" ] || block "this command is too long for the guard to read in time (${#swc} names after a \$; the limit here is $sww), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE.";;
       esac
     fi
+  fi
+  # guard_rule_credential_paths reads a text that names .env word by word in one awk, and its own limit of time is not
+  # looked at there: a script of 60 KB took it 4.9 s with the awk of busybox (7.2 s in all). Under bash 3.2 such a text
+  # of over 32,768 characters is refused before it (quotes and backslashes dropped, as the rule does; $' spells any name).
+  if [ "${#1}" -gt 32768 ] && [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
+    swc=$(printf '%s.' "$1" | tr -d "\\\\\"'")
+    [ -n "$swc" ] || block "$swfail"
+    case "$1" in *"\$'"*) swc=.env;; esac
+    case "$swc" in *.[Ee][Nn][Vv]*) block "this command is too long for the guard to read in time (${#1} bytes with the name .env in them; the limit for such a text is 32768 under this bash), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE.";; esac
   fi
   guard_rules   # UAK-375: every guard_rule_* function, after the rules above and before the question below
   # One question names every reason (fixed words only: nothing of the command is echoed).

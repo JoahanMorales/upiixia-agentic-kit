@@ -417,6 +417,12 @@ def the_guards_own_clock_refuses_what_it_has_not_read(r):
     copy = r.scratch / "t485-late"
     shutil.copytree(r.package / ".uak" / "bin", copy / ".uak" / "bin")
     (copy / ".uak" / "bin" / "guard").write_text(text.replace(line, "gb_end=0 "), encoding="utf-8", newline=NL)
+    # In the second copy it runs out where the guard sends what it writes to /dev/null: the reason is shown all the same.
+    hidden = "    while :; do   # a stack of prefixes"
+    expect(text.count(hidden) == 1, "guard_rules has no %r" % hidden)
+    dark = r.scratch / "t485-dark"
+    shutil.copytree(r.package / ".uak" / "bin", dark / ".uak" / "bin")
+    (dark / ".uak" / "bin" / "guard").write_text(text.replace(hidden, "    gb_end=0" + NL + hidden), encoding="utf-8", newline=NL)
     n, own = 0, r.package
     pad = lambda cmd, size: cmd + " " + "a" * (size - len(cmd) - 1)
     try:
@@ -429,6 +435,11 @@ def the_guards_own_clock_refuses_what_it_has_not_read(r):
                 n += 1
                 good = (rc, out, err) == (ALLOW, "", "") if words is None else rc == BLOCK and not out and words in err and len(err.splitlines()) == 1
                 expect(good, "%r of %d characters (%s): rc %s %r" % (cmd[:30], len(cmd), name, rc, (out + err)[-300:]))
+        r.package = dark
+        for shell, limits, name in shells(r):
+            rc, out, err, s = ask(r, shell, pad("ls", 2000))
+            n += 1
+            expect(rc == BLOCK and not out and LATE in err, "stopped in guard_rules (%s): rc %s %r" % (name, rc, (out + err)[-300:]))
     finally:
         r.package = own
     return "%d answers%s" % (n, skipped(r))
@@ -445,6 +456,8 @@ def a_step_no_clock_can_stop_is_weighed_before_it(r):
         rows = [(word(16390) + HUMAN, "16390 characters in one word with a brace; the limit here is 16384"), (word(16390), None),
                 ("cat > p <<'H'" + NL + "{a,b}" * 5000 + NL + "H" + NL + "echo x" + HUMAN, "UAK_" + "HUMAN is human authority"),
                 ("echo " + quotes, "%d quotes in %d characters" % (len(quotes), len(quotes) + 5)),
+                ("cat > p <<'H'" + NL + "a page that names .e\\nv and .env.example" + NL + "a line of it, " * 2600 + NL + "H" + NL + "ls",
+                 None if size > 65536 else "bytes with the name .env in them; the limit for such a text is 32768 under this bash"),
                 ("echo " + "''" * 8000, None), ("cat > p <<'H'" + NL + quotes[:-100] + NL + "H" + NL + "ls", None)]
         for cmd, words in rows:
             rc, out, err, s = timed(r, shell, cmd, IN_TIME)
