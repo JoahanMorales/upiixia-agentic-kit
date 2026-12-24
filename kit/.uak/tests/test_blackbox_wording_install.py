@@ -4,8 +4,10 @@
 The text is held to what the kit does, not to one fixed sentence: a real install.sh runs in a throwaway repository, the
 installed kit publishes a note to a local remote, and each thing found there must be said by the text. Why (2026-12-23):
 the text promised "no code, paths or identities"; a note with a name, two paths and a piece of code was published as
-written, in a commit with the person's Git name and email."""
+written, in a commit with the person's Git name and email. And `--no-blackbox` said off while the box stayed on in a
+project whose PROJECT.md did not hold the line `Blackbox: on` exactly: every form is tried, and bin/bb is asked."""
 import argparse
+import json
 import os
 import re
 import shutil
@@ -14,7 +16,10 @@ import tempfile
 import time
 from pathlib import Path
 
+from test_tokens_coverage import enc, released, remove_tree, transcript
+
 ROOT = Path(__file__).resolve().parents[3]
+WINDOWS = os.name == "nt"
 PERSON, EMAIL = "Sample Committer", "sample@example.com"
 # What a note can hold, by the word the text uses for it.
 NOTE = {"names": ["Testina Fakename"], "paths": ["src/screens/plan.ts", "/srv/elsewhere/app"],
@@ -39,7 +44,8 @@ class Project:
                     if not k.startswith(("UAK_", "GIT_")) and k not in ("CI", "LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE")}
         self.env.update({"HOME": str(self.base / "home"), "TMPDIR": str(self.base / "tmp"), "GIT_CONFIG_NOSYSTEM": "1",
                          "GIT_CONFIG_GLOBAL": str(self.base / "home" / "gitconfig"), "UAK_EXTERNAL_SKILLS": "off",
-                         "UAK_AGENT": "probe-agent", "UAK_HARNESS": "claude-code"})
+                         "UAK_AGENT": "probe-agent", "UAK_HARNESS": "claude-code",
+                         "CLAUDE_CONFIG_DIR": str(self.base / "claude"), "CODEX_HOME": str(self.base / "nocodex")})
         self.run("git", "init", "-q", "--bare", str(self.remote), cwd=self.base)
         self.run("git", "init", "-q", "-b", "main", str(self.dir), cwd=self.base)
         for key, value in (("user.name", PERSON), ("user.email", EMAIL)):
@@ -67,6 +73,42 @@ class Project:
         self.uak("status", "--task", "NOPE-1", ok=None)  # a refused command: the kit records it by itself
         self.uak("bb", "add", "friction", note)
         self.uak("bb", "flush")
+
+    def stop(self):
+        """The Stop hook by the command of the installed settings, after a session of Claude Code in this folder."""
+        transcript(self.base / "claude", enc(self.dir.resolve()), "m1", 800000)
+        settings = json.loads((self.dir / ".claude/settings.json").read_text(encoding="utf-8"))
+        command = settings["hooks"]["Stop"][0]["hooks"][0]["command"]
+        expect(command.endswith('/.uak/bin/hook" stop'), "the installed Stop hook: " + command)
+        self.env["CLAUDE_PROJECT_DIR"] = self.dir.as_posix()
+        self.run(shutil.which("bash") or "bash", "-c", "printf '{}' | " + command)
+
+    def box(self):
+        """What bin/bb of the installed kit answers: on or off."""
+        said = self.run(shutil.which("bash") or "bash", ".uak/bin/bb", "status")
+        return re.search(r"BB: (on|off) ", said).group(1)
+
+    def nothing_from_stop(self):
+        """Stop starts no publish of token counts: it writes its stamp before it starts one, and nothing comes later."""
+        stamp = self.dir / ".git/uak-tokens.published"
+        if stamp.exists():
+            stamp.unlink()
+        before = self.refs()
+        self.stop()
+        expect(not stamp.exists(), "off: Stop starts no publish of token counts")
+        time.sleep(2)
+        expect(self.refs() == before, "off: Stop pushes nothing: %s -> %s" % (before, self.refs()))
+
+    def token_counts(self, seconds=60):
+        """The token counts on the remote's claims branch, waited for: the hook publishes them in the background."""
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if "refs/heads/claims" in self.refs():
+                text = self.published("tokens/")
+                if text:
+                    return text
+            time.sleep(0.25)
+        return ""
 
     def refs(self):
         return self.run("git", "ls-remote", str(self.remote))
@@ -96,10 +138,16 @@ def the_closing_text_says_who_the_commit_names(tmp, install):
     for kind, samples in NOTE.items():
         expect(all(s in notes for s in samples) == (kind in can.group(1)),
                "%s published as written or not, and it says: %s" % (kind, text))
-    expect(bool(re.search(r"(?m)^\d+\tstatus\t", p.published("metrics/"))) == ("commands run" in low),
+    expect(bool(re.search(r"(?m)^\d+\tstatus\t", p.published("metrics/"))) == ("uak commands run" in low),
            "the commands run are published or not, and it says: " + text)
-    # The way out it names, taken as written, stops both: the notes and the commands.
-    out = re.search(r"turn off: '(blackbox: off)' in \.uak/project\.md, or install with --no-blackbox\.$", low)
+    p.stop()
+    counts = p.token_counts()
+    expect(bool(counts) == ("token counts" in low), "token counts pushed by the Stop hook or not, and it says: " + text)
+    expect((p.dir.resolve().as_posix() in counts) == ("token counts (with this folder's path)" in low),
+           "this folder's path is in them or not (%s), and it says: %s" % (counts[:200], text))
+    released(p.dir)
+    # The way out it names, taken as written, stops all three: the notes, the commands and the token counts.
+    out = re.search(r"turn off: commit '(blackbox: off)' in \.uak/project\.md, or install with --no-blackbox\.$", low)
     expect(out, "it ends with the two ways out: " + text)
     project = p.dir / ".uak/PROJECT.md"
     body = project.read_text(encoding="utf-8")
@@ -107,8 +155,9 @@ def the_closing_text_says_who_the_commit_names(tmp, install):
     project.write_text(re.sub(r"(?m)^Blackbox: on$", "Blackbox: off", body), encoding="utf-8")
     before = p.refs()
     p.record_and_publish("one more note")
+    p.nothing_from_stop()
     expect(p.refs() == before, "with Blackbox: off nothing more is pushed: %s -> %s" % (before, p.refs()))
-    return "each kind of text, the commands and the commit's author"
+    return "each kind of text, the commands, the token counts and the commit's author"
 
 
 def no_blackbox_says_only_off(tmp, install):
@@ -116,7 +165,8 @@ def no_blackbox_says_only_off(tmp, install):
     text = p.install("--no-blackbox")
     expect(text == "Black box: off.", "only that it is off: " + text)
     p.record_and_publish("a note")
-    expect(p.refs() == "", "and it is: nothing is pushed, notes or commands: " + p.refs())
+    p.nothing_from_stop()
+    expect(p.refs() == "", "and it is: nothing is pushed, notes, commands or token counts: " + p.refs())
     # An update with no flag keeps the project's choice, and the text says that choice, not the installer's default; "No"
     # turns the black box off as "off" does (bin/bb enabled).
     project = p.dir / ".uak/PROJECT.md"
@@ -128,7 +178,88 @@ def no_blackbox_says_only_off(tmp, install):
     return "nothing pushed; an update says the same"
 
 
-TESTS = [the_closing_text_says_who_the_commit_names, no_blackbox_says_only_off]
+# The line of the project's PROJECT.md before (None: no such line) and after `--no-blackbox`. Only the value changes; the
+# word after it goes with it, because bin/bb reads all of the line as the value.
+FORMS = [("exact", b"Blackbox: on\n", b"Blackbox: off\n"),
+         ("CRLF", b"Blackbox: on\r\n", b"Blackbox: off\r\n"),
+         ("trailing spaces", b"Blackbox: on  \n", b"Blackbox: off  \n"),
+         ("trailing space, CRLF", b"Blackbox: on \r\n", b"Blackbox: off \r\n"),
+         ("trailing tab", b"Blackbox: on\t\n", b"Blackbox: off\n"),
+         ("yes", b"Blackbox: yes\n", b"Blackbox: off\n"),
+         ("ON", b"Blackbox: ON\n", b"Blackbox: off\n"),
+         ("no space", b"Blackbox:on\n", b"Blackbox: off\n"),
+         ("empty", b"Blackbox:\n", b"Blackbox: off\n"),
+         ("empty, CRLF", b"Blackbox: \r\n", b"Blackbox: off\r\n"),
+         ("bold value", b"Blackbox: **on**\n", b"Blackbox: off\n"),
+         ("bold key in a list", b"- **Blackbox:** on\n", b"- **Blackbox:** off\n"),
+         ("backticks", b"- **Blackbox:** `on`\r\n", b"- **Blackbox:** `off`\r\n"),
+         ("a comment", b"Blackbox: on  # we want this\n", b"Blackbox: off\n"),
+         ("off with a comment, read as on", b"Blackbox: off (later)\n", b"Blackbox: off\n"),
+         ("two lines, the first counts", b"Blackbox: on\nBlackbox: on\n", b"Blackbox: off\nBlackbox: on\n"),
+         ("a line not read as the setting", b"**Blackbox**: on\n", None),
+         ("no such line", None, None)]
+HEAD, TAIL = b"# PROJECT \xc3\xa9 \xff\nMode: sprint  \n", b"\n\tPace: auto \\ `x` %s\n\n"
+
+
+def no_blackbox_turns_off_every_form_of_on(tmp, install):
+    p = Project(tmp, "forms", install)
+    p.install()
+    project = p.dir / ".uak/PROJECT.md"
+    shipped = project.read_bytes()
+    script = install.read_text(encoding="utf-8")
+    parts = [re.search(r"(?ms)^%s\(\) \{.*?^\}" % name, script) for name in ("box_is_off", "box_turn_off")]
+    expect(all(parts), "install.sh has the two functions that turn it off")
+    driver = p.base / "driver.sh"
+    driver.write_bytes(("set -eu\ntarget=$1 keep=$2\n%s\nbox_is_off || box_turn_off || printf 'STILL ON\\n'\n"
+                        % "\n".join(m.group(0) for m in parts)).encode("utf-8"))
+
+    def turned(body):
+        project.write_bytes(body)
+        said = p.run(shutil.which("bash") or "bash", driver.as_posix(), p.dir.as_posix(), (p.base / "tmp").as_posix())
+        return project.read_bytes(), said
+
+    for name, line, after in FORMS:
+        body = HEAD + (line or b"") + TAIL
+        project.write_bytes(body)
+        expect(p.box() == "on", name + ": bin/bb reads it as on before")
+        got, said = turned(body)
+        want = HEAD + after + TAIL if after else body + b"Blackbox: off\n"
+        expect(got == want and said == "", "%s: only the value changes: %r, wanted %r %s" % (name, got, want, said))
+        expect(p.box() == "off", name + ": bin/bb reads it as off after")
+        expect(turned(got) == (got, ""), name + ": a second time changes nothing")
+    for name, body, want in (("no line, CRLF", b"Mode: sprint\r\n", b"Mode: sprint\r\nBlackbox: off\r\n"),
+                             ("no line, no last line end", b"Mode: sprint", b"Mode: sprint\nBlackbox: off\n"),
+                             ("last line, no line end", b"Mode: sprint\nBlackbox: on", b"Mode: sprint\nBlackbox: off"),
+                             ("an empty file", b"", b"Blackbox: off\n")):
+        got, said = turned(body)
+        expect(got == want and p.box() == "off", "%s: %r, wanted %r %s" % (name, got, want, said))
+    # A file it cannot change without harm is left as it was, and it says so.
+    wide = "Blackbox: on\n".encode("utf-16")
+    expect(turned(wide) == (wide, "STILL ON\n"), "a UTF-16 file is not touched")
+    # The whole installer: the closing text is what bin/bb answers.
+    whole = [("CRLF", shipped.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")), ("no line", shipped.replace(b"Blackbox: on\n", b""))]
+    for name, body in whole:
+        project.write_bytes(body)
+        expect(p.box() == "on", name + ": on before the install")
+        text = p.install("--no-blackbox")
+        expect(text == "Black box: off." and p.box() == "off", "%s: %s, and bin/bb says %s" % (name, text, p.box()))
+    if WINDOWS or os.geteuid() == 0:
+        locked = "a read-only file not tried: Windows, or root, writes it"
+    else:
+        project.write_bytes(shipped)
+        project.chmod(0o444)
+        text = p.install("--no-blackbox")
+        project.chmod(0o644)
+        expect(project.read_bytes() == shipped and p.box() == "on", "a read-only file stays as it was")
+        expect(text.startswith("Black box: on.") and "--no-blackbox could not change .uak/PROJECT.md" in text
+               and "commit 'Blackbox: off' in .uak/PROJECT.md" in text, "still on, said with the way out: " + text)
+        locked = "a read-only file: still on, and said"
+    left = [x.name for x in (p.dir / ".uak").iterdir() if x.name.startswith("PROJECT.md.")]
+    expect(not left, "no temporary file left: %s" % left)
+    return "%d forms; %s" % (len(FORMS) + 4, locked)
+
+
+TESTS = [no_blackbox_turns_off_every_form_of_on, the_closing_text_says_who_the_commit_names, no_blackbox_says_only_off]
 
 
 def main():
@@ -142,12 +273,14 @@ def main():
     fails = 0
     for test in TESTS:
         started = time.monotonic()
-        with tempfile.TemporaryDirectory(prefix="uak-bbtext-") as tmp:
-            try:
-                print("PASS %s (%s, %.2fs)" % (test.__name__, test(tmp, install), time.monotonic() - started))
-            except (AssertionError, OSError, subprocess.SubprocessError) as exc:
-                fails += 1
-                print("FAIL %s (%s)" % (test.__name__, str(exc)[:1500]))
+        tmp = Path(tempfile.mkdtemp(prefix="uak-bbtext-")).resolve()
+        try:
+            print("PASS %s (%s, %.2fs)" % (test.__name__, test(tmp, install), time.monotonic() - started))
+        except (AssertionError, OSError, subprocess.SubprocessError) as exc:
+            fails += 1
+            print("FAIL %s (%s)" % (test.__name__, str(exc)[:1500]))
+        finally:
+            remove_tree(tmp)
     print("BLACKBOX_WORDING_INSTALL_RESULT %s failed=%d" % ("PASS" if not fails else "FAIL", fails))
     return 1 if fails else 0
 
