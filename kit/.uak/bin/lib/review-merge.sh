@@ -700,8 +700,25 @@ rm_human_entry() {
   [ -z "${RM_CONFLICT_WITH:-}" ] || [ "$again" = yes ] || msg_append "task:$ID" request "$ID" "$RM_CONFLICT_WITH"
 }
 rm_coord_mutate() {
-  local lock="$TX/queue/merge-lock.md" until= current_base=
+  local lock="$TX/queue/merge-lock.md" until= current_base= CFG= names= one=
   RECORD=$(task_file); CLAIM=$(claim_file); mkdir -p "$TX/queue"
+  # Mergers: NAME, NAME (PROJECT.md on the remote base, a human's file; UAK-446): who merges an approved task for its owner at
+  # once, with no owner window and no claim. Read as coord_init read that file (coord-source), never from claims, a checkout or
+  # the task's branch, so no agent names a merger. Each item is one whole name; anything else (a sentence, `-`) names nobody.
+  # RM_MERGER: yes, no, or retired (listed, and closed with uak retire: the window holds for it as for any agent).
+  # Why (2026-12-16): an orchestrator ran 61 merges under their owners' names to skip the window, and 58 records named no merger.
+  RM_MERGER=no
+  case "$RM_ACTION:$AGENT" in
+    *:|*:-) ;;
+    enqueue:*|enqueue_lock:*|lock:*|finalize:*|check:*|train_finalize:*)
+      uak_cfg_var "$TXROOT/coord-source" Mergers -; names="${CFG%%#*},"
+      while [ -n "$names" ]; do
+        one=${names%%,*}; names=${names#*,}
+        one=${one#"${one%%[![:space:]]*}"}; one=${one%"${one##*[![:space:]]}"}
+        [ "$one" != "$AGENT" ] || RM_MERGER=yes
+      done
+      [ "$RM_MERGER" = no ] || [ ! -f "$TX/meta/retired/$AGENT.md" ] || RM_MERGER=retired;;
+  esac
   case "$RM_ACTION" in
     enqueue|enqueue_lock|lock|finalize|check)
       # Merged by another agent while this one waited for the queue: done, not a human problem.
@@ -727,9 +744,15 @@ rm_coord_mutate() {
         else
           [ "$(field "$rv" Verdict)" = approve ] || { RM_REASON="Only the owner ($(field "$RECORD" Owner)) merges a task without an approval"; return 3; }
         fi
-        [ $((NOW - reviewed)) -ge "$adopt" ] || {
-          RM_REASON="The owner $(field "$RECORD" Owner) has $(( (adopt - NOW + reviewed + 59) / 60 )) min left to merge its approved task; after that any agent can"; return 3; }
-        review_identity_eligible "$AGENT" || { RM_REASON='Merging another agent'"'"'s task needs an active claim or a registered role'; return 3; }
+        [ "$RM_MERGER" = yes ] || [ $((NOW - reviewed)) -ge "$adopt" ] || {
+          RM_REASON="The owner $(field "$RECORD" Owner) has $(( (adopt - NOW + reviewed + 59) / 60 )) min left to merge its approved task; after that any agent can"
+          case "$RM_ACTION:$RM_MERGER" in
+            check:*) ;;  # why a task stays out of another's candidate: its owner reads it, who needs no way out
+            *:retired) RM_REASON="$RM_REASON. $AGENT is in Mergers: and is retired: a claim by it brings it back";;
+            *) RM_REASON="$RM_REASON. A lead that merges for others: the human adds it to Mergers: in the project file";;
+          esac
+          return 3; }
+        [ "$RM_MERGER" = yes ] || review_identity_eligible "$AGENT" || { RM_REASON='Merging another agent'"'"'s task needs an active claim or a registered role'; return 3; }
         RM_ADOPTED=yes
       fi;;
   esac
@@ -815,7 +838,7 @@ rm_record_integrated() {
         [ "$(field "$RECORD" Owner)" = "$APPROVED_BY" ] || msg_append "agent:$(field "$RECORD" Owner)" info "$ID" "$rd_msg"
       fi
       if [ "$RM_CI_RELEASED" = yes ]; then put "$RECORD" Merge-Policy ci; put "$RECORD" Merge-Checks "$RM_CI_COUNT: $RM_CI_CHECKS"; fi
-      [ "${RM_ADOPTED:-no}" != yes ] || put "$RECORD" Merged-By "$AGENT"
+      [ "${RM_ADOPTED:-no}" != yes ] || put "$RECORD" Merged-By "$AGENT$([ "${RM_MERGER:-no}" != yes ] || printf ' (for %s)' "$(field "$RECORD" Owner)")"
       put "$RECORD" Lease-Until 0; put "$RECORD" Updated "$NOW"; put "$RECORD" Next "Integrated in $BASE: $RM_CANDIDATE"
       update_summary_field Next "Integrated in $BASE: $RM_CANDIDATE"; event "merge; smoke and Verify PASS (smoke: ${RM_SMOKE_NOTE:-full}); commit $RM_CANDIDATE; reviewer $APPROVED_BY${RM_REGENERATED:+; regenerated $RM_REGENERATED}${RM_ROWS_JOINED:+; rows joined $RM_ROWS_JOINED}${RM_GEN_ACCEPTED:+; generated accepted $RM_GEN_ACCEPTED}$([ "$RM_CI_RELEASED" != yes ] || printf '; policy ci (%s checks)' "$RM_CI_COUNT")"
       msg_notify_related "$ID" integrated "$ID integrated in $BASE ($RM_CANDIDATE). If you depend on it: git fetch origin && git merge --no-edit origin/$BASE"

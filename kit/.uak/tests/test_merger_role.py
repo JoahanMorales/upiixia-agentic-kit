@@ -233,7 +233,7 @@ def the_refusal_names_the_way_out(r):
     refused(f, out, WINDOW + ". " + WAY_OUT, "the owner window")
     expect(out.stdout.strip().endswith(WAY_OUT), "the way out ends the line: " + both(out))
     # What the way out says works: the human adds the name.
-    mergers(f, "Mergers: agent-2")
+    mergers(f, "Mergers: agent-2 # the lead, since Monday")
     landed(f, merge(f, "agent-2", now=1000023))
     template = (Path(r.package) / ".uak/templates/PROJECT.sprint.md").read_text(encoding="utf-8")
     config = template[template.index("## Executable config"):].splitlines()
