@@ -6,7 +6,7 @@
 - Why: A wall-clock tick at 29 seconds could otherwise change the expected behavior during a slow run.
 - Failing: No focused failures. Timing estimates need CI.
 - Commands: python3 kit/.uak/tests/test_cache_empty_lock_age.py and python3 scripts/kit_lint.py. Staged and push hooks passed.
-- Next: Another agent reviews https://github.com/JoahanMorales/upiixia-agentic-kit/pull/379; run .uak/bin/smoke
+- Next: Integrated in main: unknown (recorded by JoahanMorales)
 
 ## History
 - 1797957997 | CLAIMED | codex-mac | claim; next: Pin the empty read-cache lock boundary at 15, 29 and 31 seconds and check mutations in disposable copies.; lessons shown #15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
@@ -21,3 +21,4 @@
 - 1798104169 | CLAIMED | codex-mac | heartbeat; lease until 1798118569 | Harness: codex | Model: gpt-6.3-astra
 - 1798105753 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/379; evidence: macOS, Python 3.12 at 83da845e39af9b2949f3d592fcaf0eac629e6ba4. The boundary test and the existing killed-cache-holder regression passed. Earlier disposable mutations failed as expected. A zero-second cutoff took both young locks, and a 60-second cutoff waited at 31 seconds. kit_lint passed. GitHub Actions runs the full suites.; reviewer: - | Harness: codex | Model: gpt-6.3-astra
 - 1798112741 | REVIEW | kit-r2 | review; approve; SHA 83da845e39af9b2949f3d592fcaf0eac629e6ba4; reviewer kit-r2 (checks green) | Harness: claude-code | Model: claude-opus-5-6
+- 1798123887 | INTEGRATED | JoahanMorales | integrate; recorded by JoahanMorales; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/379; merged unknown; proof ancestry; Merge-Commit unknown: no merge of UAK-429 on main: the first commit with this tip is another task's merge and none names UAK-429 | Harness: unknown | Model: unknown
