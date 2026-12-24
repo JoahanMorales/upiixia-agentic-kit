@@ -47,7 +47,7 @@ def a_new_bare_local_in_a_bin_script_fails(package):
     expect(hasattr(lint, "bare_local_bin_allowed"), "scripts/kit_lint.py has bare_local_bin_allowed")
     with tempfile.TemporaryDirectory(prefix="uak-bare-bin-") as tmp:
         b = copy_bin(package, tmp, "planted")
-        scripts = ("guard", "hook", "wt", "up", "doctor", "smoke")
+        scripts = ("guard", "hook", "wt", "up", "doctor", "tokens")
         for name in scripts:
             got, line = planted(lint, b, name, "  local ok= brand_new")
             only(got, "%s:%d" % (name, line), "brand_new", "a new name in " + name)
