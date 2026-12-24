@@ -194,4 +194,63 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-amend-453-on-base.md`](v71-amend-453-on-base.md) | v7.1 amend: UAK-453 prints a command only where it cannot record the wrong thing | written 2026-12-21/22 |
 | [`v71-amend-456-handover.md`](v71-amend-456-handover.md) | v7.1 amend: UAK-456, a handover moves no machine, ways out that work, bounded exemptions | written 2026-12-21/22 |
 | [`v71-amend-462-update-check.md`](v71-amend-462-update-check.md) | v7.1 amend: UAK-462, three checks, no product adapter, nothing changed, the whole installer file | written 2026-12-21/22 |
+| [`v71-amend-330-no-guard.md`](v71-amend-330-no-guard.md) | v7.1 amend: UAK-330 does not hold the guard | written 2026-12-22 |
+| [`v71-amend-381-whole-file.md`](v71-amend-381-whole-file.md) | v7.1 amend: UAK-381 holds the whole file trailers.sh | written 2026-12-22 |
+| [`v71-amend-382-limit.md`](v71-amend-382-limit.md) | v7.1 amend: UAK-382, the limit of the second reading, said | written 2026-12-22 |
+| [`v71-amend-444-one-more-fetch.md`](v71-amend-444-one-more-fetch.md) | v7.1 amend: UAK-444, the digest may make one more fetch for the box branch | written 2026-12-22 |
+| [`v71-amend-381-narrow-passes.md`](v71-amend-381-narrow-passes.md) | v7.1 amend: UAK-381, the two shapes that pass are narrowed | written 2026-12-22 |
+| [`v71-amend-381-no-sentence.md`](v71-amend-381-no-sentence.md) | v7.1 amend: UAK-381, no sentence passes; the person rule is main's plus one word | written 2026-12-22 |
+| [`v71-amend-444-own-folder.md`](v71-amend-444-own-folder.md) | v7.1 amend: UAK-444, no reader writes through a link; a file on both branches is read whole | written 2026-12-22 |
+| [`v71-amend-449-gate-environment.md`](v71-amend-449-gate-environment.md) | v7.1 amend: UAK-449, the adapter gets the gate's environment | written 2026-12-22 |
+| [`v71-amend-453-first-line.md`](v71-amend-453-first-line.md) | v7.1 amend: UAK-453, the first line too, an empty modules folder, two files of tests | written 2026-12-22 |
+| [`v71-amend-382-here-words.md`](v71-amend-382-here-words.md) | v7.1 amend: UAK-382, the reader's here-document words, the second half of the limit | written 2026-12-22 |
+| [`v71-amend-382-third-face.md`](v71-amend-382-third-face.md) | v7.1 amend: UAK-382, the third face of the reader's here-document defect is outside the task | written 2026-12-22 |
+| [`v71-amend-442-presence.md`](v71-amend-442-presence.md) | v7.1 amend: UAK-442, the mark still reaches claims every 20 minutes | written 2026-12-22 |
+| [`v71-amend-376-first-check-errs.md`](v71-amend-376-first-check-errs.md) | v7.1 amend: UAK-376, the first check errs toward the rule; no name-taking keyword is skipped | written 2026-12-22 |
+| [`v71-amend-376-refuse-unless-plain.md`](v71-amend-376-refuse-unless-plain.md) | v7.1 amend: UAK-376, refused unless the whole command is plain | written 2026-12-22 |
+| [`v71-amend-381-main-first.md`](v71-amend-381-main-first.md) | v7.1 amend: UAK-381, main's reading decides first; the new ones only add refusals | written 2026-12-22 |
+| [`v71-amend-400-run-words.md`](v71-amend-400-run-words.md) | v7.1 amend: UAK-400, the run words are whole words anywhere and the list is closed | written 2026-12-22 |
+| [`v71-amend-400-time-and-set.md`](v71-amend-400-time-and-set.md) | v7.1 amend: UAK-400, the measured time bound and the shell's `set` | written 2026-12-22 |
+| [`v71-amend-442-scenario.md`](v71-amend-442-scenario.md) | v7.1 amend: UAK-442, the engine comparison compares an ack that stays local | written 2026-12-22 |
+| [`v71-amend-442-away.md`](v71-amend-442-away.md) | v7.1 amend: UAK-442, an ack after `uak away` reaches claims | written 2026-12-22 |
+| [`v71-amend-449-unset-names.md`](v71-amend-449-unset-names.md) | v7.1 amend: UAK-449, the adapter loses the names the engine unsets | written 2026-12-22 |
 | [`v71-followups.md`](v71-followups.md) | v7.1 follow-ups: black box wording, guard bound, `\u` escapes, quoted paths, installer fetch bound, flaky tests (UAK-471..484) | published 2026-12-22 |
+| [`v71-amend-350-regenerate.md`](v71-amend-350-regenerate.md) | v7.1 amend: UAK-350, the regeneration step finds the real folder too | written 2026-12-22 |
+| [`v71-amend-354-role-back.md`](v71-amend-354-role-back.md) | v7.1 amend: UAK-354 after UAK-387, and every refusal about the role | written 2026-12-22 |
+| [`v71-amend-376-allowed-beside.md`](v71-amend-376-allowed-beside.md) | v7.1 amend: UAK-376, beside a message only known commands | written 2026-12-22 |
+| [`v71-amend-376-closed-message.md`](v71-amend-376-closed-message.md) | v7.1 amend: UAK-376, a closed grammar for the quoted message too | written 2026-12-22 |
+| [`v71-amend-376-env-reach.md`](v71-amend-376-env-reach.md) | v7.1 amend: UAK-376, the `.env` search keeps to what is written | written 2026-12-22 |
+| [`v71-amend-376-plain-names.md`](v71-amend-376-plain-names.md) | v7.1 amend: UAK-376, the name of an option is written plain | written 2026-12-22 |
+| [`v71-amend-376-round-7.md`](v71-amend-376-round-7.md) | v7.1 amend: UAK-376, the measured cost and what the rewrite settled | written 2026-12-22 |
+| [`v71-amend-376-uak-closed.md`](v71-amend-376-uak-closed.md) | v7.1 amend: UAK-376, which uak commands and names may stand beside a message | written 2026-12-22 |
+| [`v71-amend-379-research-test.md`](v71-amend-379-research-test.md) | v7.1 amend: UAK-379 holds the test that pins the lists | written 2026-12-22 |
+| [`v71-amend-381-one-budget.md`](v71-amend-381-one-budget.md) | v7.1 amend: UAK-381, one budget for the new readings of a whole text | written 2026-12-22 |
+| [`v71-amend-381-tag-pipe.md`](v71-amend-381-tag-pipe.md) | v7.1 amend: UAK-381, the message of a tag goes through a pipe | written 2026-12-22 |
+| [`v71-amend-381-work-bound.md`](v71-amend-381-work-bound.md) | v7.1 amend: UAK-381, the new readings are bounded by work, not only by bytes | written 2026-12-22 |
+| [`v71-amend-400-file-bound.md`](v71-amend-400-file-bound.md) | v7.1 amend: UAK-400, a bound on the size of the file read | written 2026-12-22 |
+| [`v71-amend-400-shorter-line.md`](v71-amend-400-shorter-line.md) | v7.1 amend: UAK-400, a shorter line bound, and Swift's `#` read once | written 2026-12-22 |
+| [`v71-amend-400-unsure-is-main.md`](v71-amend-400-unsure-is-main.md) | v7.1 amend: UAK-400, where the reader is not sure, main's answer | written 2026-12-22 |
+| [`v71-amend-414-whole-step.md`](v71-amend-414-whole-step.md) | v7.1 amend: UAK-414 holds the step and its test | written 2026-12-22 |
+| [`v71-amend-442-carry-away.md`](v71-amend-442-carry-away.md) | v7.1 amend: UAK-442, a carry never undoes `uak away` | written 2026-12-22 |
+| [`v71-amend-442-forward-only.md`](v71-amend-442-forward-only.md) | v7.1 amend: UAK-442, a read mark only goes forward, field by field | written 2026-12-22 |
+| [`v71-amend-442-offline-ack.md`](v71-amend-442-offline-ack.md) | v7.1 amend: UAK-442, an ack needs the remote, as on main | written 2026-12-22 |
+| [`v71-amend-445-train-counts.md`](v71-amend-445-train-counts.md) | v7.1 amend: UAK-445, the three counts of the train's test | written 2026-12-22 |
+| [`v71-amend-459-one-way-out.md`](v71-amend-459-one-way-out.md) | v7.1 amend: UAK-459, one way out that always works | written 2026-12-22 |
+| [`v71-amend-473-after-485.md`](v71-amend-473-after-485.md) | v7.1 amend: UAK-473, no size cap of its own | written 2026-12-23 |
+| [`v71-amend-482-as-a-plain-name.md`](v71-amend-482-as-a-plain-name.md) | v7.1 amend: UAK-482, a quoted name is judged as a plain one | written 2026-12-22 |
+| [`v71-amend-482-unsure-is-main.md`](v71-amend-482-unsure-is-main.md) | v7.1 amend: UAK-482, when in doubt the critique is asked again | written 2026-12-22 |
+| [`v71-amend-codex-five.md`](v71-amend-codex-five.md) | v7.1 amend: UAK-393, 394, 415, 454 and 461, where the plan met a test of main | written 2026-12-22 |
+| [`v71-urgent.md`](v71-urgent.md) | v7.1, fifth part: the guard that runs out of time, the gate and node_modules, checks that say ok without having read (UAK-485..491) | published 2026-12-23 |
+| [`v71-amend-487-not-run.md`](v71-amend-487-not-run.md) | v7.1 amend: UAK-487, what does not fit is named and warned about | written 2026-12-23 |
+| [`v71-amend-490-native-children.md`](v71-amend-490-native-children.md) | v7.1 amend: UAK-490, the git's own children end with it | written 2026-12-23 |
+| [`v71-amend-486-copy-exists.md`](v71-amend-486-copy-exists.md) | v7.1 amend: UAK-486, the copy function is already on main | written 2026-12-23 |
+| [`v71-amend-423-pinned-ends.md`](v71-amend-423-pinned-ends.md) | v7.1 amend: UAK-423 puts right the ends UAK-382 pinned | written 2026-12-23 |
+| [`v71-amend-445-parallel-counts.md`](v71-amend-445-parallel-counts.md) | v7.1 amend: UAK-445, the parallel test counts the pushes too | written 2026-12-23 |
+| [`v71-amend-485-wizard.md`](v71-amend-485-wizard.md) | v7.1 amend: UAK-485, one more square under bash 3.2 | written 2026-12-23 |
+| [`v71-amend-489-base-ref.md`](v71-amend-489-base-ref.md) | v7.1 amend: UAK-489, the test that expected the old code | written 2026-12-23 |
+| [`v71-amend-490-one-handle.md`](v71-amend-490-one-handle.md) | v7.1 amend: UAK-490, checked and ended through one handle | written 2026-12-23 |
+| [`v71-amend-471-472-true-words.md`](v71-amend-471-472-true-words.md) | v7.1 amend: UAK-471 and UAK-472, the words about the black box are true | written 2026-12-23 |
+| [`v71-amend-492-472-switch.md`](v71-amend-492-472-switch.md) | v7.1 amend: UAK-492 and UAK-472, the black box switch stops every automatic publish | written 2026-12-23 |
+| [`v71-amend-492-hook.md`](v71-amend-492-hook.md) | v7.1 amend: UAK-492, the switch is read by the hook | written 2026-12-23 |
+| [`v71-amend-472-really-off.md`](v71-amend-472-really-off.md) | v7.1 amend: UAK-472, --no-blackbox really turns it off | written 2026-12-23 |
+| [`v71-amend-472-one-way-out.md`](v71-amend-472-one-way-out.md) | v7.1 amend: UAK-472, the text names a way out that works as written | written 2026-12-24 |
