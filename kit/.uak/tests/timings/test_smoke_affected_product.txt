@@ -1,0 +1,4 @@
+# measured 2026-12-22 51140572058
+# rule: max x 1.25 rounded up, never less than max + 2 s; linux 89 s, windows 150 s (51140572058, round 3). Round 4 adds one real merge on Linux and macOS and none on Windows (its one merge has another caller). macOS was not measured in that run, so ci stays at the local figure (135 s on the 6-core Jetson, x 1.25)
+ci 169
+windows 201
