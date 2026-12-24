@@ -2649,6 +2649,58 @@ UAK_SEGMENTS
   [ -z "$hw" ] || ask_human "$hw Run it only if the human asked for exactly this."
   return 0
 }
+# UAK-376: a command that names a credential place of a home folder is refused, unless the whole command has a form that
+# is proven harmless; and one that gives .env as the file it commits or sends. The rule, what passes and what it does
+# not reach: lib/guard_credential_paths.sh, read only for a command the first check below does not clear (amend of
+# 2026-12-18: bash parsed the rule on every guard call). That file missing, unreadable or broken refuses such a command.
+# The first check: the rule refuses only when the first part of a place (.ssh, .aws, .netrc, …: the first part of each
+# entry of gr_list, taken from the list here) stands in the text in any letter case. So a command is cleared only when
+# its text holds none of them: no word, program, character or length is looked at. gr_fp, the first parts found, is all
+# the rule looks for. An entry is KIND:PATH:LABEL (d a folder, f a file, p /proc/…/environ, e .env).
+# It errs toward the rule (`# don't` and, on the next line, `cat ~/.n\etrc` was cleared once: the apostrophe made
+# check_bash's reading take the rest as quoted). The texts it looks in: check_bash's reading (quotes and backslashes
+# read), the text as sent, that text and the one the rules read (GR_CMD) with every ' " and backslash deleted, and, when
+# it holds $" or a backslash and a new line, the text with those deleted too, as the shell joins the halves. A text that
+# holds $' is never cleared (its escapes spell any letter): every first part goes to the rule.
+# Cost: nothing for a command with no quote and no backslash; else a few ${x//…} up to SHORT characters and one or two
+# processes past it (always on bash 3.2, where ${x//…} costs matches x length).
+guard_rule_credential_paths() {
+  local v=${ctw-$GR_RAW} e p gr_fp= gr_nc= gr_lib gr_all= gr_sq=
+  local gr_list="d:.ssh:SSH_keys d:.aws:AWS_credentials d:.config/gcloud:Google_Cloud_credentials d:.config/gh:the_GitHub_CLI's_token f:.docker/config.json:Docker_registry_logins f:.kube/config:Kubernetes_credentials f:.npmrc:an_npm_token f:.pypirc:a_PyPI_token f:.netrc:logins_of_hosts f:.git-credentials:git's_stored_passwords_and_tokens f:.claude/.credentials.json:Claude_Code's_login f:.bash_history:a_shell_history f:.zsh_history:a_shell_history f:.zhistory:a_shell_history f:.sh_history:a_shell_history f:.local/share/fish/fish_history:a_shell_history f:.cargo/credentials.toml:a_Cargo_token d:.azure:Azure_credentials f:.vault-token:a_Vault_token d:.config/op:the_1Password_CLI's_configuration d:.gnupg:GnuPG_private_keys p:environ:the_environment_of_a_process e:.env:the_project's_secrets"
+  [ "$v" = "$GR_RAW" ] || v=$v$NL$GR_RAW
+  gr_sq=$GR_RAW
+  [ "$GR_CMD" = "$GR_RAW" ] || gr_sq=$gr_sq$NL$GR_CMD
+  case $gr_sq in *[\"\'\\]*)
+    if [ "${#gr_sq}" -le "$SHORT" ]; then gr_sq=${gr_sq//[\"\'\\]/}   # kit-lint: ok (at most SHORT chars)
+    else gr_sq=$(printf '%s' "$gr_sq" | LC_ALL=C tr -d "\\\\\"'") || return 1   # (a rule that fails refuses)
+    fi
+    v=$v$NL$gr_sq
+    case $GR_RAW in *'\\n'*|*'$"'*)
+      if [ "${#GR_RAW}" -le "$SHORT" ]; then
+        p='\\n' e='$"'
+        gr_sq=${GR_RAW//"$p"/}; gr_sq=${gr_sq//"$e"/}; gr_sq=${gr_sq//[\"\'\\]/}   # kit-lint: ok (at most SHORT chars)
+      else gr_sq=$(printf '%s' "$GR_RAW" | LC_ALL=C sed -e 's/\\\\n//g' -e 's/[$]"//g' -e "s/[\"'\\\\]//g") || return 1
+      fi
+      v=$v$NL$gr_sq;;
+    esac;;
+  esac
+  case $GR_RAW in *"\$'"*) gr_all=1;; esac
+  shopt -q nocasematch && gr_nc=1
+  [ -n "$gr_nc" ] || shopt -s nocasematch
+  for e in $gr_list; do
+    p=${e#*:}; p=${p%%[:/]*}
+    case " $gr_fp " in *" $p "*) continue;; esac
+    if [ -n "$gr_all" ]; then gr_fp="$gr_fp $p"; continue; fi
+    case $v in *"$p"*) gr_fp="$gr_fp $p";; esac
+  done
+  [ -n "$gr_nc" ] || shopt -u nocasematch
+  [ -n "$gr_fp" ] || return 0
+  gr_lib=$here/lib/guard_credential_paths.sh
+  [ -r "$gr_lib" ] || gr_lib=$(dirname "$0")/lib/guard_credential_paths.sh
+  { [ -r "$gr_lib" ] && . "$gr_lib" && declare -F gr_credential_paths_full >/dev/null; } 2>/dev/null ||
+    block "the guard cannot load .uak/bin/lib/guard_credential_paths.sh (its rule for credential files: the file is missing, unreadable or broken), so it refuses this command instead of letting it through unread. Nothing ran. Restore the kit's files: run the kit's installer again with install.sh --update."
+  gr_credential_paths_full
+}
 # UAK-375: a rule added after v7.0 is a function of its own, guard_rule_NAME (after check_bash), that check_bash runs
 # through guard_rules after its own rules and before its question. Why (v70-final.md): check_bash held every rule
 # inline, so UAK-325, 326 and 327 waited for each other. A rule reads GR_CMD (the command as the .env rules read it:
@@ -2679,7 +2731,28 @@ guard_rules() {
       gr_s="$gr_k $gr_s"
     done
   } >/dev/null 2>&1
-  for gr_p in $gr_n; do "$gr_p"; done
+  # UAK-376 (amend, review of UAK-375): a rule that fails refuses the command, naming the rule; it never lets it through
+  # unchecked. Failing is: a status other than 0 (a verdict is block, which exits, or gr_ask, which returns 0); a
+  # program or function it calls that does not exist (status 127, seen by the ERR trap that set -E carries into the
+  # rule and its helpers, wherever the call stands but in a condition: `if f`, `f ||`, `! f`); and an end of the guard
+  # that is not block's exit 2 (an unbound variable under set -u, an exit), seen by the EXIT trap. Builtins only: no
+  # process. With no rule failing the guard answers as before. The EXIT trap of the block hooks-beat (UAK-440, its text
+  # in hb_trap) runs first in this one, and is set again when the rules end; the ERR trap is gone then.
+  GR_FAILWHY="failed, so the guard refuses this command instead of letting it through unchecked. Nothing ran. Run it again; if it is refused again, tell the human: the rule needs a fix in .uak/bin/guard (kit authors: a rule passes with status 0, refuses with block, asks with gr_ask)."
+  GR_RUN= GR_MISS=
+  trap 'gr_x=$?; eval "${hb_trap:-}"; [ -z "${GR_RUN:-}" ] || [ "$gr_x" = 2 ] || { gr_y=$GR_RUN; GR_RUN=; set +E; trap - ERR; block "the guard'"'"'s rule $gr_y ended the guard (status $gr_x: a variable it reads is not set, or it exited) and $GR_FAILWHY"; }' EXIT
+  trap '[ "$?" != 127 ] || GR_MISS=1' ERR
+  set -E
+  for gr_p in $gr_n; do
+    GR_RUN=$gr_p GR_MISS=
+    "$gr_p"; gr_c=$?
+    GR_RUN=
+    [ "$gr_c" = 0 ] && [ -z "$GR_MISS" ] && continue
+    set +E; trap - ERR; trap "${hb_trap:--}" EXIT
+    [ -z "$GR_MISS" ] || block "the guard's rule $gr_p called a program or function that does not exist (status 127) and $GR_FAILWHY"
+    block "the guard's rule $gr_p returned status $gr_c, which is not a verdict, and $GR_FAILWHY"
+  done
+  set +E; trap - ERR; trap "${hb_trap:--}" EXIT
 }
 # The words of every segment of GR_CMD (split as the rules of check_bash split it) as shell_words reads them, at
 # check_bash's levels (3 for a command that runs code), one segment a line, in GR_WORDS. Read on a rule's first call
@@ -2703,7 +2776,29 @@ gr_words() {
   GR_WORDS=${GR_WORDS%"$NL"}
 }
 # A rule's question: joined to check_bash's own (one question names every reason), refused where the harness cannot ask.
-gr_ask() { dyn="${dyn:+$dyn Also: }$*"; }
+gr_ask() {
+  # UAK-376 (amend, review of UAK-375): the question is a JSON string in Claude Code's answer (ask_human writes it as it
+  # is), so there the text is escaped as JSON: a quote, a backslash, a newline or another control character in it can
+  # neither end the reason nor add a key. A harness that cannot ask shows it as given. Plain text is unchanged.
+  local gr_t="$*" gr_e= gr_c gr_h gr_pe='[\\"[:cntrl:]]' gr_tab=$'\t' gr_cr=$'\r'
+  if [ "$GUARD_HARNESS" = claude ]; then
+    while :; do
+      gr_c=${gr_t%%$gr_pe*}; gr_e=$gr_e$gr_c; gr_t=${gr_t#"$gr_c"}
+      [ -n "$gr_t" ] || break
+      gr_c=${gr_t:0:1}; gr_t=${gr_t:1}
+      case $gr_c in
+        \\) gr_e=$gr_e'\\';;
+        \") gr_e=$gr_e'\"';;
+        "$NL") gr_e=$gr_e'\n';;
+        "$gr_tab") gr_e=$gr_e'\t';;
+        "$gr_cr") gr_e=$gr_e'\r';;
+        *) printf -v gr_h '\\u%04x' "'$gr_c"; gr_e=$gr_e$gr_h;;
+      esac
+    done
+    gr_t=$gr_e
+  fi
+  dyn="${dyn:+$dyn Also: }$gr_t"
+}
 strip_prose() {
   awk 'BEGIN { q = sprintf("%c", 39); re = "\"[^\"]*\"|" q "[^" q "]*" q }
   {
@@ -4123,7 +4218,7 @@ shell_tool() { # tool names of the shell in each harness' PreToolUse/BeforeTool 
 # write that fails is silent. A subagent launch that reaches the
 # subagent lock records nothing (agents_lock sets its own EXIT trap): that session's prompt and bash calls record it.
 case "${1:-}" in bash|agent|prompt)
-  hb_d=${CLAUDE_PROJECT_DIR:-$PWD} hb_g= hb_l= hb_n=0
+  hb_d=${CLAUDE_PROJECT_DIR:-$PWD} hb_g= hb_l= hb_n=0 hb_trap=
   while [ "$hb_n" -lt 64 ]; do
     if [ -d "$hb_d/.git" ]; then hb_g=$hb_d/.git; break; fi
     if [ -f "$hb_d/.git" ]; then
@@ -4141,7 +4236,9 @@ case "${1:-}" in bash|agent|prompt)
     hb_n=$((hb_n + 1))
   done
   # The id: the first "session_id" key of the payload's first 4 KB (where Claude Code puts it), its string value whole.
-  [ -z "$hb_g" ] || trap '
+  # The trap's text is kept in hb_trap (UAK-376): while the guard's rules run, guard_rules holds an EXIT trap of its own
+  # (a rule that fails refuses), runs this text in it, and sets this trap again when the rules end.
+  [ -z "$hb_g" ] || hb_trap='
     hb_s=${input:-}; hb_s=${hb_s:0:4096}
     case "$hb_s" in *"\"session_id\""*) hb_s=${hb_s#*"\"session_id\""};; *) hb_s=;; esac
     hb_s=${hb_s#"${hb_s%%[![:space:]]*}"}
@@ -4159,7 +4256,8 @@ case "${1:-}" in bash|agent|prompt)
         [ "${#hb_l[@]}" -le 256 ] ||
           find "$hb_g/." ! -name . -prune -type f -name "uak-hooks-seen.*" -mtime +30 -exec rm -f {} + > /dev/null 2>&1
       fi
-    fi' EXIT;;
+    fi'
+  [ -z "$hb_trap" ] || trap "$hb_trap" EXIT;;
 esac
 # uak-region:end hooks-beat
 case "${1:-}" in
