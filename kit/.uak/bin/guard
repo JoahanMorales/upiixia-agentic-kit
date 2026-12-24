@@ -169,19 +169,22 @@ wizard_port_file() {
   return 0
 }
 wizard_mentioned() { # $1 the command (heredocs dropped), $2 the same with quoted prose removed → WZ reason or empty
-  local flat1 flat2
   wizard_live
-  local nl=$'\n'
-  flat1=${1//"$nl"/;}; flat2=${2//"$nl"/;}
+  # UAK-485: the awk writes each newline as ; (flat below). ${1//"$nl"/;} is a square under bash 3.2: a here-document of
+  # 30 KB took 17 s, past the hook's 5 s, and the command ran unread.
   # ENVIRON, not -v: awk would read \a or \x75 in a -v value as an escape (cat .git/uak-wiz\ard.key passed)
-  WZ=$(WZ_NL=$1 WZ_RAW=$flat1 WZ_PRO=$flat2 awk -v live="${WZ_LIVE:-0}" -v wport="${WZ_PORT:-0}" -v ingit="${WZ_INGIT:-0}" '
+  WZ=$(WZ_NL=$1 WZ_PRO=$2 awk -v live="${WZ_LIVE:-0}" -v wport="${WZ_PORT:-0}" -v ingit="${WZ_INGIT:-0}" '
     function clean(s) { gsub(/[\\\047"`]/, "", s); return s }
-    function collect(s,    t, name, val, m) {
-      t = s
-      while (match(t, /(^|[ \t;&|(])(export +|declare +|local +|readonly +)?[a-z_][a-z0-9_]*=[^ \t;&|)]*/)) {
-        m = substr(t, RSTART, RLENGTH); t = substr(t, RSTART + RLENGTH)
-        sub(/^[ \t;&|(]+/, "", m); sub(/^(export|declare|local|readonly) +/, "", m)
-        name = substr(m, 1, index(m, "=") - 1); val = substr(m, index(m, "=") + 1); V[name] = val
+    # NAME=VALUE after a blank, ; & | or ( (so after export, declare… too), word by word: a copy of the rest of the text
+    # for each assignment was a square (UAK-485). A value ends at a blank, ; & | or ).
+    function collect(s,    t, m, W, n, i) {
+      n = split(s, W, /[ \t;&|]/)
+      for (i = 1; i <= n; i++) {
+        t = W[i]; if (index(t, "=") == 0) continue
+        while (match(t, /(^|\()[a-z_][a-z0-9_]*=[^)]*/)) {
+          m = substr(t, RSTART, RLENGTH); t = substr(t, RSTART + RLENGTH); sub(/^\(/, "", m)
+          V[substr(m, 1, index(m, "=") - 1)] = substr(m, index(m, "=") + 1)
+        }
       }
     }
     function expand(s,    n, name, ref, r) {
@@ -191,14 +194,26 @@ wizard_mentioned() { # $1 the command (heredocs dropped), $2 the same with quote
       }
       return s
     }
-    function unpercent(s,    h, c, o) {
-      h = "0123456789abcdef"
-      while (match(s, /%[0-9a-f][0-9a-f]/)) {
-        c = (index(h, substr(s, RSTART + 1, 1)) - 1) * 16 + index(h, substr(s, RSTART + 2, 1)) - 1
-        o = (c >= 32 && c < 127) ? sprintf("%c", c) : " "
-        s = substr(s, 1, RSTART - 1) o substr(s, RSTART + RLENGTH)
+    function flat(s) { gsub(/\n/, ";", s); return s }
+    # %hh (k is 3) or \xhh (k is 4) decoded, the leftmost first, and what a decoded character completes too (%2541 is A).
+    # In pieces of 256 characters (UAK-485: one copy of the whole text for each match was a square). Of a piece with no
+    # match left, O, the last k - 1 characters may begin a later one; a character decoded at the start of the next piece
+    # may complete one that begins in O, so O is read again with it.
+    function hexes(s, k,    h, c, o, w, O, m, at, len) {
+      h = "0123456789abcdef"; w = ""; m = 0; len = length(s)
+      for (at = 1; at <= len; at += 256) {
+        w = w substr(s, at, 256)
+        while (k == 3 ? match(w, /%[0-9a-f][0-9a-f]/) : match(w, /\\x[0-9a-f][0-9a-f]/)) {
+          if (RSTART < k && m) { w = O[m--] w; continue }
+          c = (index(h, substr(w, RSTART + k - 2, 1)) - 1) * 16 + index(h, substr(w, RSTART + k - 1, 1)) - 1
+          o = (c >= 32 && c < 127) ? sprintf("%c", c) : " "
+          w = substr(w, 1, RSTART - 1) o substr(w, RSTART + k)
+        }
+        c = length(w) - k + 1
+        if (c > 0) { O[++m] = substr(w, 1, c); w = substr(w, c + 1) }
       }
-      return s
+      s = ""; for (at = 1; at <= m; at++) s = s O[at]
+      return s w
     }
     function squash(s,    n) {
       for (n = 0; n < 40 && match(s, /[^:\/]\/\/+/); n++) s = substr(s, 1, RSTART) "/" substr(s, RSTART + RLENGTH)
@@ -206,27 +221,34 @@ wizard_mentioned() { # $1 the command (heredocs dropped), $2 the same with quote
       return s
     }
     # \xHH and \ooo (the text of a dollar-quoted string), then the git directory by its own command: $(git rev-parse --git-dir) is .git
-    function unesc(s,    h, c, o) {
-      h = "0123456789abcdef"
-      while (match(s, /\\x[0-9a-f][0-9a-f]/)) {
-        c = (index(h, substr(s, RSTART + 2, 1)) - 1) * 16 + index(h, substr(s, RSTART + 3, 1)) - 1
-        o = (c >= 32 && c < 127) ? sprintf("%c", c) : " "
-        s = substr(s, 1, RSTART - 1) o substr(s, RSTART + RLENGTH)
-      }
+    function unesc(s) {
+      s = hexes(s, 4)
       gsub(/\$\047/, "\047", s)
       # a Windows path: a backslash that opens .git or a record file, or follows .git, is a separator (the others are escapes)
       gsub(/\\\.git/, "/.git", s); gsub(/\.git\\/, ".git/", s); gsub(/\\uak-/, "/uak-", s)
       return s
     }
-    function gitsub(s,    b, nme) {
-      while (match(s, /(\$\(|`)git +rev-parse[^)`]*(git-dir|git-common-dir|git-path)[^)`]*(\)|`)/)) {
-        b = substr(s, RSTART, RLENGTH); nme = ".git"
-        if (match(b, /--git-path +[^ )`]+/)) { nme = substr(b, RSTART, RLENGTH); sub(/--git-path +/, "", nme); nme = ".git/" nme }
-        s = substr(s, 1, index(s, b) - 1) nme substr(s, index(s, b) + length(b))
+    # Each $(git rev-parse … NAME …) or `git rev-parse … NAME …` (NAME: git-dir, git-common-dir or git-path) is .git, or
+    # .git/PATH for --git-path PATH; the leftmost first, and one that a replaced one completes too. The text is cut at its
+    # ) and backticks (UAK-485: one regular expression for the whole was over 9 s for 9 KB of such openings, on Linux
+    # too): a piece ends at the closer C, L[m] is the closer before the piece P[m]. A backtick closes one and opens the next.
+    function gitsub(s,    A, P, L, n, i, m, at, c, b, nme, tick) {
+      if (s !~ /git +rev-parse/) return s
+      n = split(s, A, /[)`]/); m = 1; P[1] = A[1]; L[1] = ""; at = 0
+      for (i = 1; i < n; i++) {
+        at += length(A[i]) + 1; c = substr(s, at, 1); b = ""; tick = (L[m] == "`" && P[m] ~ /^git +rev-parse/)
+        if (tick) b = P[m]; else if (match(P[m], /\$\(git +rev-parse/)) b = substr(P[m], RSTART)
+        nme = b; sub(/^(\$\()?git +rev-parse/, "", nme)
+        if (nme !~ /git-dir|git-common-dir|git-path/) { m++; P[m] = A[i + 1]; L[m] = c; continue }
+        if (tick) { m--; P[m + 1] = "" } else P[m] = substr(P[m], 1, length(P[m]) - length(b))
+        nme = ".git"
+        if (match(b, /--git-path +[^ ]+/)) { nme = substr(b, RSTART, RLENGTH); sub(/--git-path +/, "", nme); nme = ".git/" nme }
+        P[m] = P[m] nme A[i + 1]
       }
+      s = ""; for (i = 1; i <= m; i++) s = s L[i] P[i]
       return s
     }
-    function norm(s) { s = tolower(s); s = clean(gitsub(unesc(s))); collect(s); s = expand(s); return squash(unpercent(s)) }
+    function norm(s) { s = tolower(s); s = clean(gitsub(unesc(s))); collect(s); s = expand(s); return squash(hexes(s, 3)) }
     function globre(g,    out, i, c, inb) {
       out = ""; inb = 0
       for (i = 1; i <= length(g); i++) {
@@ -243,25 +265,24 @@ wizard_mentioned() { # $1 the command (heredocs dropped), $2 the same with quote
     function literal(g,    x) { x = g; gsub(/[*?\[\]]/, "", x); return length(x) }
     function isshell(w) { return w ~ /^(python[0-9.]*|py|pypy[0-9]*|env|nohup|exec|sudo|time|command|setsid|timeout|nice|stdbuf|xargs|run)$/ }
     function isinterp(w) { return w ~ /^(python[0-9.]*|py|pypy[0-9]*)$/ }
-    function runs_setup(n,    k, i, b, p, w, cnt, at, tok, dir, hasdir, prev, j) {
-      gsub(/[;&|()]/, " ; ", n); cnt = split(n, tok, /[ \t]+/)
+    function runs_setup(n,    k, i, b, p, w, cnt, at, tok, dir, hasdir, prev, j, inlib) {
+      gsub(/[;&|()]/, " ; ", n); cnt = split(n, tok, /[ \t]+/); inlib = (n ~ /bin\/lib/)
       for (i = 1; i <= cnt; i++) {
         w = tok[i]; if (w == "") continue
-        hasdir = index(w, "/") > 0; b = w; sub(/.*\//, "", b)
+        hasdir = index(w, "/") > 0; b = w; if (hasdir) sub(/.*\//, "", b)   # (with no / to find it is a square on a long word)
         if (b != "setup.py" && !(b ~ /[*?\[]/ && literal(b) >= 3 && match("setup.py", globre(b)))) continue
         j = i - 1; while (j >= 1 && (tok[j] == "" || tok[j] ~ /^-/ || tok[j] ~ /^[a-z_][a-z0-9_]*=/)) j--
-        prev = (j >= 1) ? tok[j] : ";"; sub(/.*\//, "", prev)
+        prev = (j >= 1) ? tok[j] : ";"; if (index(prev, "/")) sub(/.*\//, "", prev)
         if (!(prev == ";" || isshell(prev))) continue
         if (prev == ";" && !hasdir) continue
-        if (hasdir ? w ~ /(^|\/)lib\// : n ~ /bin\/lib/) return 1
-        if (n ~ /bin\/lib/) return 1
+        if (inlib || (hasdir && w ~ /(^|\/)lib\//)) return 1
       }
       return 0
     }
     function hasglob(n, name,    k, cnt, tok, b) {
       gsub(/[;&|()]/, " ; ", n); cnt = split(n, tok, /[ \t]+/)
       for (k = 1; k <= cnt; k++) {
-        b = tok[k]; sub(/.*\//, "", b)
+        b = tok[k]; if (index(b, "/")) sub(/.*\//, "", b)
         if (b == name || (b ~ /[*?\[]/ && literal(b) >= 3 && match(name, globre(b)))) return 1
       }
       return 0
@@ -273,7 +294,7 @@ wizard_mentioned() { # $1 the command (heredocs dropped), $2 the same with quote
     # `pushd .git`, `git -C .git`, a find rooted there, or with the working directory of the guard itself inside it. A message,
     # a note, a search pattern or a file of the project that merely holds the words or matches `*.key` is not an access.
     # The text is cut into segments at ; & | ( ) < > and each is judged by its command word (wrappers skipped).
-    function bname(w,    b) { b = w; sub(/\/+$/, "", b); sub(/.*[\/=@:]/, "", b); return b }
+    function bname(w,    b) { b = w; sub(/\/+$/, "", b); if (b ~ /[\/=@:]/) sub(/.*[\/=@:]/, "", b); return b }
     function nm(b, name) { return b == name || (b ~ /[*?\[]/ && literal(b) >= 3 && match(name, globre(b))) }
     function anyname(b) { return nm(b, "uak-wizard.key") || nm(b, "uak-wizard.port") || nm(b, "uak-wizard.children") || nm(b, "uak-wizard.refused") || nm(b, "uak-wizard.launchers") }
     function iswrap(w) { return w ~ /^(sudo|doas|env|nohup|command|time|timeout|nice|ionice|setsid|stdbuf|exec|builtin)$/ }
@@ -336,7 +357,7 @@ wizard_mentioned() { # $1 the command (heredocs dropped), $2 the same with quote
             }
             endroots = 1
             if (w ~ /^-(name|iname|path|ipath|wholename|iwholename)$/ && j < nt) {
-              b = tok[j+1]; sub(/.*\//, "", b); npat++; if (anyname(b)) pat_ok = 1
+              b = tok[j+1]; if (index(b, "/")) sub(/.*\//, "", b); npat++; if (anyname(b)) pat_ok = 1
               if (w ~ /path|wholename/ && tok[j+1] ~ /\.git/) fexcl = 1
             }
             if (w == "-delete") fact = 1
@@ -393,35 +414,51 @@ wizard_mentioned() { # $1 the command (heredocs dropped), $2 the same with quote
     #   every other word is scanned as before (a quoted span of three words or more with no substitution is prose).
     function hexv(c) { return index("0123456789abcdef", tolower(c)) - 1 }
     function emit(T, W, QF, SF, IS, n, typ, text, qf, sf, ins) { n++; T[n] = typ; W[n] = text; QF[n] = qf; SF[n] = sf; IS[n] = ins; return n }
-    function tokenize(s, T, W, QF, SF, IS,    n, i, len, ch, nx, cur, has, qf, sf, j, d, c, stk, ns, nS, bt, np, pd, pq, pdash, k, body, line, cmp, ins, q, isb, dl, dq, dash, e, x) {
+    # Of a text in blocks of 256 characters, B: its character i; the rest of the block of i, from i on; the place of the
+    # first C from i on (len + 1 for none); the text from i to j.
+    function charat(B, i) { return substr(B[int((i - 1) / 256)], (i - 1) % 256 + 1, 1) }
+    function onward(B, i) { return substr(B[int((i - 1) / 256)], (i - 1) % 256 + 1) }
+    function seekch(B, i, len, c,    k) {
+      for (; i <= len; i += 256 - (i - 1) % 256) { k = index(onward(B, i), c); if (k) return i + k - 1 }
+      return len + 1
+    }
+    function cutout(B, i, j,    o) {
+      for (o = ""; i <= j; i += 256 - (i - 1) % 256) o = o substr(onward(B, i), 1, j - i + 1)
+      return o
+    }
+    function tokenize(s, T, W, QF, SF, IS,    n, i, len, ch, nx, cur, has, qf, sf, j, d, c, stk, ns, nS, bt, np, pd, pq, pdash, k, body, line, cmp, ins, q, isb, dl, dq, dash, e, x, B) {
       n = 0; i = 1; len = length(s); cur = ""; has = 0; qf = 0; sf = 0; ns = 0; nS = 0; bt = 0; np = 0
       split("", stk); split("", pd); split("", pq); split("", pdash)
+      # UAK-485: s is read in blocks of 256 characters, B, and plain characters a run at a time. A substr of the whole text
+      # for each character walks that text again in some awks: 30 KB took over 9 s with the awk of the BSDs.
+      for (i = 0; i * 256 < len; i++) B[i] = substr(s, i * 256 + 1, 256)
+      i = 1
       while (i <= len) {
-        ch = substr(s, i, 1); nx = substr(s, i + 1, 1); ins = (bt || nS > 0)
+        if (match(onward(B, i), /^[^ \t\n;&|()<>`$"\047\\#]+/)) { cur = cur substr(onward(B, i), 1, RLENGTH); has = 1; ins = (bt || nS > 0); i += RLENGTH; continue }
+        ch = charat(B, i); nx = charat(B, i + 1); ins = (bt || nS > 0)
         isb = (ch == " " || ch == "\t" || ch == "\n" || ch == ";" || ch == "&" || ch == "|" || ch == "(" || ch == ")" || ch == "`" ||
-               (ch == "$" && nx == "(") || ((ch == "<" || ch == ">") && nx == "(") || (ch == "<" && nx == "<" && substr(s, i + 2, 1) != "<" && substr(s, i - 1, 1) != "<") || (ch == "<" && nx == "<" && substr(s, i + 2, 1) == "<" && substr(s, i - 1, 1) != "<"))
+               (ch == "$" && nx == "(") || ((ch == "<" || ch == ">") && nx == "(") || (ch == "<" && nx == "<" && charat(B, i + 2) != "<" && charat(B, i - 1) != "<") || (ch == "<" && nx == "<" && charat(B, i + 2) == "<" && charat(B, i - 1) != "<"))
         if (isb && has) { n = emit(T, W, QF, SF, IS, n, "w", cur, qf, sf, ins); cur = ""; has = 0; qf = 0; sf = 0 }
         if (ch == "\047") {
-          j = index(substr(s, i + 1), "\047")
-          if (j == 0) { cur = cur substr(s, i + 1); i = len + 1 } else { cur = cur substr(s, i + 1, j - 1); i += j + 1 }
+          j = seekch(B, i + 1, len, "\047"); cur = cur cutout(B, i + 1, j - 1); i = j + 1
           has = 1; qf = 1; continue
         }
         if (ch == "$" && nx == "\047") {
           i += 2; has = 1; qf = 1
           while (i <= len) {
-            c = substr(s, i, 1)
+            c = charat(B, i)
             if (c == "\047") break
             if (c == "\\" && i < len) {
-              x = substr(s, i + 1, 1); i += 2
+              x = charat(B, i + 1); i += 2
               if (x == "n") cur = cur "\n"; else if (x == "t") cur = cur "\t"; else if (x == "e") cur = cur " "
-              else if (x == "x" && substr(s, i, 1) ~ /[0-9a-fA-F]/) {
-                d = hexv(substr(s, i, 1)); i++
-                if (substr(s, i, 1) ~ /[0-9a-fA-F]/) { d = d * 16 + hexv(substr(s, i, 1)); i++ }
+              else if (x == "x" && charat(B, i) ~ /[0-9a-fA-F]/) {
+                d = hexv(charat(B, i)); i++
+                if (charat(B, i) ~ /[0-9a-fA-F]/) { d = d * 16 + hexv(charat(B, i)); i++ }
                 cur = cur sprintf("%c", d)
               } else if (x ~ /[0-7]/) {
                 d = x + 0
-                if (substr(s, i, 1) ~ /[0-7]/) { d = d * 8 + substr(s, i, 1); i++ }
-                if (substr(s, i, 1) ~ /[0-7]/) { d = d * 8 + substr(s, i, 1); i++ }
+                if (charat(B, i) ~ /[0-7]/) { d = d * 8 + charat(B, i); i++ }
+                if (charat(B, i) ~ /[0-7]/) { d = d * 8 + charat(B, i); i++ }
                 cur = cur sprintf("%c", d)
               } else cur = cur x
               continue
@@ -433,17 +470,19 @@ wizard_mentioned() { # $1 the command (heredocs dropped), $2 the same with quote
         if (ch == "\"") {
           i++; has = 1; qf = 1
           while (i <= len) {
-            c = substr(s, i, 1)
-            if (c == "\\" && i < len && index("\"\\$`", substr(s, i + 1, 1)) > 0) { cur = cur substr(s, i + 1, 1); i += 2; continue }
+            if (match(onward(B, i), /^[^"\\$`]+/)) { cur = cur substr(onward(B, i), 1, RLENGTH); i += RLENGTH; continue }
+            c = charat(B, i)
+            if (c == "\\" && i < len && index("\"\\$`", charat(B, i + 1)) > 0) { cur = cur charat(B, i + 1); i += 2; continue }
             if (c == "\"") break
-            if (c == "$" && substr(s, i + 1, 1) == "(") {
+            if (c == "$" && charat(B, i + 1) == "(") {
               sf = 1; d = 0
-              while (i <= len) { c = substr(s, i, 1); cur = cur c; i++; if (c == "(") d++; else if (c == ")") { d--; if (d == 0) break } }
+              while (i <= len) { if (match(onward(B, i), /^[^()]+/)) { cur = cur substr(onward(B, i), 1, RLENGTH); i += RLENGTH; continue }
+                c = charat(B, i); cur = cur c; i++; if (c == "(") d++; else if (c == ")") { d--; if (d == 0) break } }
               continue
             }
             if (c == "`") {
               sf = 1; cur = cur c; i++
-              while (i <= len && substr(s, i, 1) != "`") { cur = cur substr(s, i, 1); i++ }
+              while (i <= len && charat(B, i) != "`") { cur = cur charat(B, i); i++ }
               if (i <= len) { cur = cur "`"; i++ }
               continue
             }
@@ -479,8 +518,7 @@ wizard_mentioned() { # $1 the command (heredocs dropped), $2 the same with quote
             for (k = 1; k <= np; k++) {
               body = ""
               while (i <= len) {
-                j = index(substr(s, i), "\n")
-                if (j == 0) { line = substr(s, i); i = len + 1 } else { line = substr(s, i, j - 1); i += j }
+                j = seekch(B, i, len, "\n"); line = cutout(B, i, j - 1); i = j + 1
                 cmp = line; if (pdash[k]) sub(/^\t+/, "", cmp)
                 if (cmp == pd[k]) break
                 body = body line "\n"
@@ -493,16 +531,16 @@ wizard_mentioned() { # $1 the command (heredocs dropped), $2 the same with quote
           n = emit(T, W, QF, SF, IS, n, "sep", "", 0, 0, ins); i++; continue
         }
         if (ch == " " || ch == "\t") { i++; continue }
-        if (ch == "#" && !has) { while (i <= len && substr(s, i, 1) != "\n") i++; continue }
-        if (ch == "<" && nx == "<" && substr(s, i + 2, 1) == "<" && substr(s, i - 1, 1) != "<") { n = emit(T, W, QF, SF, IS, n, "w", "<<<", 0, 0, ins); i += 3; continue }
-        if (ch == "<" && nx == "<" && substr(s, i + 2, 1) != "<" && substr(s, i - 1, 1) != "<") {
+        if (ch == "#" && !has) { while (i <= len && charat(B, i) != "\n") i++; continue }
+        if (ch == "<" && nx == "<" && charat(B, i + 2) == "<" && charat(B, i - 1) != "<") { n = emit(T, W, QF, SF, IS, n, "w", "<<<", 0, 0, ins); i += 3; continue }
+        if (ch == "<" && nx == "<" && charat(B, i + 2) != "<" && charat(B, i - 1) != "<") {
           j = i + 2; dash = 0
-          if (substr(s, j, 1) == "-") { dash = 1; j++ }
-          while (substr(s, j, 1) == " " || substr(s, j, 1) == "\t") j++
+          if (charat(B, j) == "-") { dash = 1; j++ }
+          while (charat(B, j) == " " || charat(B, j) == "\t") j++
           dq = 0; dl = ""
-          while (j <= len && !(substr(s, j, 1) ~ /[ \t\n;&|()<>]/)) {
-            c = substr(s, j, 1)
-            if (c == "\047" || c == "\"") { dq = 1; e = index(substr(s, j + 1), c); if (e == 0) { dl = dl substr(s, j + 1); j = len + 1 } else { dl = dl substr(s, j + 1, e - 1); j += e + 1 } continue }
+          while (j <= len && !(charat(B, j) ~ /[ \t\n;&|()<>]/)) {
+            c = charat(B, j)
+            if (c == "\047" || c == "\"") { dq = 1; e = seekch(B, j + 1, len, c); dl = dl cutout(B, j + 1, e - 1); j = e + 1; continue }
             if (c == "\\") { dq = 1; j++; continue }
             dl = dl c; j++
           }
@@ -515,26 +553,28 @@ wizard_mentioned() { # $1 the command (heredocs dropped), $2 the same with quote
       return n
     }
     # the command substitutions of text that the shell expands (an unquoted here-document): $(...) and backticks
-    function substs(body, OUT,    n, i, len, c, d, st, e)
+    function substs(body, OUT,    n, i, len, c, d, st, e, B)
     {
       n = 0; i = 1; len = length(body)
+      for (st = 0; st * 256 < len; st++) B[st] = substr(body, st * 256 + 1, 256)
       while (i <= len) {
-        c = substr(body, i, 1)
-        if (c == "$" && substr(body, i + 1, 1) == "(") {
+        if (match(onward(B, i), /^[^$`]+/)) { i += RLENGTH; continue }
+        c = charat(B, i)
+        if (c == "$" && charat(B, i + 1) == "(") {
           st = i + 2; d = 1; i += 2
-          while (i <= len && d > 0) { c = substr(body, i, 1); if (c == "(") d++; else if (c == ")") d--; i++ }
-          OUT[++n] = substr(body, st, i - st - 1); continue
+          while (i <= len && d > 0) { c = charat(B, i); if (c == "(") d++; else if (c == ")") d--; i++ }
+          OUT[++n] = cutout(B, st, i - 2); continue
         }
         if (c == "`") {
-          e = index(substr(body, i + 1), "`")
-          if (e == 0) break
-          OUT[++n] = substr(body, i + 1, e - 1); i += e + 1; continue
+          e = seekch(B, i + 1, len, "`")
+          if (e > len) break
+          OUT[++n] = cutout(B, i + 1, e - 1); i = e + 1; continue
         }
         i++
       }
       return n
     }
-    function wbase(w,    b) { b = tolower(w); sub(/.*[\/\\]/, "", b); sub(/\.exe$/, "", b); return b }
+    function wbase(w,    b) { b = tolower(w); if (b ~ /[\/\\]/) sub(/.*[\/\\]/, "", b); sub(/\.exe$/, "", b); return b }
     function isredir(w) { return w ~ /^[0-9]*(<<<|>>|>&|<&|>\||>|<)$/ }
     function ismsgopt(w) { return w ~ /^(-m|--message|--note|--body|--title|--done|--summary|--reason|--evidence|--description|--next|--msg|--grep|-S|-G)$/ }
     function issh(b) { return b ~ /^(sh|bash|zsh|dash|ksh|ash|rbash)$/ }
@@ -754,7 +794,7 @@ wizard_mentioned() { # $1 the command (heredocs dropped), $2 the same with quote
       return ""
     }
     BEGIN {
-      rawcmd = ENVIRON["WZ_RAW"]; n = norm(rawcmd); p = norm(ENVIRON["WZ_PRO"]); r = decide(n, p)
+      n = norm(flat(ENVIRON["WZ_NL"])); p = norm(flat(ENVIRON["WZ_PRO"])); r = decide(n, p)
       if (r == "") r = decide(p, p)
       if (r == "" && live) r = judge(ENVIRON["WZ_NL"], 1, ingit + 0)
       print r
