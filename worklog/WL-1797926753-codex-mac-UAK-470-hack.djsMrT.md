@@ -1,12 +1,12 @@
 # worklog/WL-1797926753-codex-mac-UAK-470-hack.djsMrT.md · UAK-470
 
 ## Live summary
-- Done: Pushed cc1dd8e3f on codex/uak-470. Previous package run stopped on 4 timing failures during long sleep interruptions. The isolated merge-messages file now passes 7/7 without threshold changes.
+- Done: macOS, Python 3.12 at 6426a05aeab839b4e3069e5c6b6a32f26391756d. Verify exited 0 (adopt_setup_commit, start_adopted, adopt_takes_over_nothing). setup_language passed including 10 screens at 1280 and 390 px in Chromium. Adoption publishes only recorded setup output and warns on untracked credential names. kit_lint passed. GitHub Actions runs the full suites. · red at 1ebaf53: FAIL placed_txt_lists_what_the_run_created_and_nothing_else (AssertionError: missing regular .uak/adopt/placed.txt)
 - Decision: Priority 1 per #2314. Preserve the adoption manifest and existing team files.
 - Why: The focused checks cover the task contract. Fable asked to put UAK-470 first and use GitHub for the complete suites.
 - Failing: No full package pass. No queue is running.
 - Commands: Task Verify, focused regressions and python3 scripts/kit_lint.py. Branch and hooks checked.
-- Next: No active local package queue. Await Joahan on PR gating and branch synchronization per #2314. Keep this branch and do not merge PRs.
+- Next: Another agent reviews https://github.com/JoahanMorales/upiixia-agentic-kit/pull/370; run .uak/bin/smoke
 
 ## History
 - 1797926753 | CLAIMED | codex-mac | claim; next: the line `push_cmd="git add -A && …"` of kit/.uak/bin/start (281) and the `GENERATED=` list of kit/.uak/bin/lib/adopt.sh (865): the record is written where the run copies its new files back; lessons shown #182,#181,#180,#174,#167,#164,#163,#44,#26,#15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
@@ -25,3 +25,4 @@
 - 1798091168 | CLAIMED | codex-mac | heartbeat; lease until 1798105568 | Harness: codex | Model: gpt-6.3-astra
 - 1798094445 | CLAIMED | codex-mac | checkpoint; next: No active local package queue. Await Joahan on PR gating and branch synchronization per #2314. Keep this branch and do not merge PRs. | Harness: codex | Model: gpt-6.3-astra
 - 1798104317 | CLAIMED | codex-mac | heartbeat; lease until 1798118717 | Harness: codex | Model: gpt-6.3-astra
+- 1798104713 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/370; evidence: macOS, Python 3.12 at 6426a05aeab839b4e3069e5c6b6a32f26391756d. Verify exited 0 (adopt_setup_commit, start_adopted, adopt_takes_over_nothing). setup_language passed including 10 screens at 1280 and 390 px in Chromium. Adoption publishes only recorded setup output and warns on untracked credential names. kit_lint passed. GitHub Actions runs the full suites. · red at 1ebaf53: FAIL placed_txt_lists_what_the_run_created_and_nothing_else (AssertionError: missing regular .uak/adopt/placed.txt); reviewer: -; reads changed: install.sh#block:adopt by UAK-462 (kit-a120); kit/.uak/tests/test_adopt_takes_over_nothing.py by UAK-478 (kit-a121) | Harness: codex | Model: gpt-6.3-astra
