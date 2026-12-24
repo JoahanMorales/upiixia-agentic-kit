@@ -518,7 +518,8 @@ integrated_outside_check() { # TIP; sets RM_PROOF, RM_REASON
   # No replace ref and no graft is read here (UAK-491): each shows Git another history, where work that never landed is an ancestor
   # of the base. By the environment, so no process more, and for this function's own Git only. The graft file named does not exist,
   # on purpose (an empty one makes Git print a hint).
-  local -x GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE="$dir/no-grafts"
+  local GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE="$dir/no-grafts"
+  export GIT_NO_REPLACE_OBJECTS GIT_GRAFT_FILE
   # The caller's list of cut commits is dropped; the repository's own `shallow` file is still read, except by the `git log` below.
   unset GIT_SHALLOW_FILE  # not as a local: bash then hands Git the caller's value again. The kit never sets it; Git does, for its own children
   RM_PROOF= RM_REASON=
