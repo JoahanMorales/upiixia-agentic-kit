@@ -671,3 +671,7 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798080559 | deadline lease/UAK-386/1798080232 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798080559 | deadline lease/UAK-436/1798080226 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798080738 | extend UAK-489 | kit-a140 | +kit/.uak/docs/CLI.md#new:row:tests-unread | Why: kit_lint (gen_registry) wants every result code in CLI.md ## Result codes; the task adds the code tests-unread
+- 1798081937 | deadline lease/UAK-394/1798081170 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798081937 | deadline lease/UAK-428/1798081336 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798081937 | deadline lease/UAK-463/1798081349 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798081937 | deadline lease/UAK-465/1798081342 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
