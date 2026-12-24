@@ -1039,6 +1039,13 @@ case "${1:-}" in
     # Remember the harness of this worktree for black box lines written by background jobs.
     # bb harness's detection, by builtins (a whole bb process for one word; UAK-177).
     h=${UAK_HARNESS:-}
+    # uak-region:begin harness-env
+    # UAK-415: CODEX_CI alone identifies Codex. Keep the existing order when another harness is present.
+    if [ -z "$h" ] && [ -n "${CODEX_CI:-}" ] &&
+       [ -z "${CLAUDECODE:-}${CURSOR_TRACE_ID:-}${CURSOR_AGENT:-}${CURSOR_VERSION:-}${GEMINI_CLI:-}" ]; then
+      h=codex
+    fi
+    # uak-region:end harness-env
     # UAK-332: Codex sends every hook its session's model (gpt-…; step config of scripts/codex_proof.py, 2026-12-06), and
     # its hooks page lists no variable it gives a hook: such a payload names this session before an older session's file.
     case "$input" in *'"model":"gpt'*|*'"model": "gpt'*) cx=yes;; *) cx=;; esac

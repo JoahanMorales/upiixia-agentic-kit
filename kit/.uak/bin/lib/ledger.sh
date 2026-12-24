@@ -33,6 +33,7 @@ ledger_end() { # EXIT_CODE ["TASK" when the command has not set ID]
     elif [ -n "${CODEX_SESSION_ID:-}${CODEX_VERSION:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_HOME:-}" ]; then hn=codex
     elif [ -n "${CURSOR_TRACE_ID:-}${CURSOR_AGENT:-}${CURSOR_VERSION:-}" ]; then hn=cursor
     elif [ -n "${GEMINI_CLI:-}" ]; then hn=gemini-cli
+    elif [ -n "${CODEX_CI:-}" ]; then hn=codex
     else hn=other; fi
   fi
   case "$hn" in *[!A-Za-z0-9._-]*) hn=other;; esac
