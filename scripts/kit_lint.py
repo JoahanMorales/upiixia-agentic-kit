@@ -770,13 +770,51 @@ def check_dogfood(findings):
 BARE_LOCAL_ALLOWED = []
 
 
+def bare_local_bin_allowed():
+    """UAK-430: {(script, name): how many} of the bare locals that the scripts directly under kit/.uak/bin held when the lint began
+    to read them; NAME:N is N of that name. Each was there before the rule, none is excused by a reason: a script loses its row
+    as its locals get a value. One fewer than listed is no finding, so a fix needs no change here. Never add a name: write
+    `local NAME=`. clock's abbr and zd came with the v7.1 train (UAK-389), written before this rule: both are set before any read."""
+    rows = """
+    brief bad fail n names pass repo run
+    cap d files lines size
+    clock abbr label o west zd
+    deploy ph pr sh sr
+    design-lint b emoji f:2 out sym
+    garden u2 u4
+    guard K SEGS SW SWN W a abs af aft an ao arg b bd bo c:5 ch ci co ct cur cut d dd dec e:3 ed em f:4 flat1
+    guard flat2 fw g gr_b gr_c:2 gr_h gr_k gr_lib gr_p gr_t gw hit hits i:2 ign k key ks l:3 lbl line lk long
+    guard mark mode ms mv n:2 nk nosym np num o:2 oifs ok out p:2 p1 pass pc ph pid port pos pre:2 prog pw q1
+    guard qp r:3 raw rc:2 rd re re_auth re_pw re_shape re_user rem rest:3 rl rp rs rx s scan sec seg:2 sep src
+    guard st:2 sub sz t:4 tl tok top u:2 v:3 val w:3 way:2 wr x:6 y:3
+    hook b busy c ch cmd:3 cut d:2 f file:2 files first head k key last line:3 n:3 name:2 now out pat pre prev
+    hook r raw re:2 rest s seg t:2 tasks tool:3 tr v w:2 wtop x:2
+    loop m
+    map sha
+    secret-scan l r rest seg
+    tokens at attempt bc bud col cutoff d:3 f:2 h id lim_at limit lock mail name now p rel task u2 u4 url used
+    tokens w:2 who
+    up W c cur d h i k kind line list mark name out pm rc st t uakcmd v wid
+    wt a:2 base d f:3 g got here k known m n p s session tmp untracked v:2 wgd
+    """
+    out = {}
+    for row in rows.strip().splitlines():
+        script, names = row.split(None, 1)
+        for word in names.split():
+            name, _, count = word.partition(":")
+            out[(script, name)] = int(count or 1)
+    return out
+
+
 def check_bare_local(findings, bin_dir=None):
-    """UAK-308: a `local` that names a variable with no `=` fails, naming file and line, in every kit/.uak/bin/lib/*.sh and in
-    kit/.uak/bin/uak-coordination, unless (file, name) is in BARE_LOCAL_ALLOWED. The reader walks each file as the shell does:
-    quotes, `$( )`, `${ }`, backticks, here-documents, comments, `\\`-newline joins and case patterns, and takes a `local` at
+    """UAK-308: a `local` that names a variable with no `=` fails, naming file and line, in every kit/.uak/bin/lib/*.sh,
+    in kit/.uak/bin/uak-coordination and (UAK-430) in every other script directly under kit/.uak/bin whose first line names no
+    other language, unless (file, name) is in BARE_LOCAL_ALLOWED or bare_local_bin_allowed lists it. The reader walks each
+    file as the shell does: quotes, `$( )`, `${ }`, backticks, here-documents, comments, `\\`-newline joins and case patterns, and takes a `local` at
     the start of a command (line start, after ; & | ( ) { then do else elif if while until ! or a VAR=value prefix). It does NOT
     skip what it cannot read: an option other than -a -i -r -x, a word that is not NAME or NAME=VALUE (`local $x`,
-    `local a[0]=1`), `declare`/`typeset`/`readonly` (except `-f`/`-F`, the tests that a function exists), an unbalanced quote or
+    `local a[0]=1`), `declare`/`typeset`/`readonly` (except `-f`/`-F`, the tests that a function exists, and the word with
+    no argument before a `|` or a `)`, which declares nothing: a case pattern), an unbalanced quote or
     here-document, a line that starts with `local` which it did not read as a statement: each is a finding "cannot read".
     Returns (statements, names, files) read."""
     import bisect
@@ -1071,7 +1109,7 @@ def check_bare_local(findings, bin_dir=None):
                         while k < n and s[k] in " \t":
                             k += 1
                         e = word(k, term)
-                        if not (w != "readonly" and s[k:e] in ("-f", "-F")):
+                        if s[k:k + 1] not in ("|", ")") and not (w != "readonly" and s[k:e] in ("-f", "-F")):
                             fail(i, "`%s` is not understood (a variable it declares has no checked value)" % w)
                     if w == "case":
                         cases += 1
@@ -1094,6 +1132,13 @@ def check_bare_local(findings, bin_dir=None):
     files = sorted(bin_dir.glob("lib/*.sh"))
     if (bin_dir / "uak-coordination").is_file():
         files.append(bin_dir / "uak-coordination")
+    for p in sorted(bin_dir.glob("*")):
+        if p.is_file() and not p.name.startswith(".") and p not in files:
+            with p.open("rb") as fh:
+                first = fh.readline(200)
+            if not first.startswith(b"#!") or re.search(rb"[/ ](ba|da|k|z)?sh\s", first):
+                files.append(p)
+    listed = bare_local_bin_allowed()
     allowed = {}
     for path, name, _ in BARE_LOCAL_ALLOWED:
         allowed[(path, name)] = 0
@@ -1110,9 +1155,19 @@ def check_bare_local(findings, bin_dir=None):
             continue
         statements += st
         names += nm
+        lines = {}
+        for line, name in bare:
+            lines.setdefault(name, []).append(line)
         for line, name in bare:
             if (rel, name) in allowed:
                 allowed[(rel, name)] += 1
+                continue
+            known = listed.get((p.relative_to(bin_dir).as_posix(), name), 0)
+            if known:
+                if len(lines[name]) > known and line == lines[name][-1]:
+                    findings.append("%s:%d · bare-local · `local %s` has no value (one of the lines %s is new: %d listed): write `local "
+                                    "%s=` in the new one; bare_local_bin_allowed of scripts/kit_lint.py lists only those from before the rule"
+                                    % (rel, line, name, ", ".join(map(str, lines[name])), known, name))
                 continue
             findings.append("%s:%d · bare-local · `local %s` has no value: under set -u a read of it stops the command; write "
                             "`local %s=` (an array `=()`); a name read as unset on purpose goes in BARE_LOCAL_ALLOWED of "
