@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798141177
+Updated: 1798141185
 AVAILABLE: (34; last 12) ... UAK-460 UAK-466 UAK-467 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-476 UAK-488 UAK-330 UAK-403 
 CLAIMED: UAK-360 UAK-385 UAK-409 
 BLOCKED: -
@@ -37,11 +37,11 @@ UAK-494 | REVIEW | kit-a148 | until 1798220154
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798138768 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-437 | Why: scope or criteria fixed before review
 - 1798138779 | deadline abandoned/UAK-412.rejected/1798135722 | ABANDONED | UAK-412 abandoned: owner kit-a146 not seen for 90 min; Claim kept, nothing released.
 - 1798138779 | deadline abandoned/UAK-413.rejected/1798135735 | ABANDONED | UAK-413 abandoned: owner kit-a151 not seen for 90 min; Claim kept, nothing released.
 - 1798139228 | deadline abandoned/UAK-494.rejected/1798134385 | ABANDONED | UAK-494 abandoned: owner kit-a148 not seen for 91 min; Claim kept, nothing released.
 - 1798141177 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-409 | Why: scope or criteria fixed before review
+- 1798141185 | allow | JoahanMorales | test change: UAK-409 | Why: test_owner_conflicts_once.py: same cases and byte-equal comparisons; repeated questions of the old code answered 
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.

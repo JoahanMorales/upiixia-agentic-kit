@@ -740,3 +740,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798138779 | deadline abandoned/UAK-413.rejected/1798135735 | ABANDONED | UAK-413 abandoned: owner kit-a151 not seen for 90 min; Claim kept, nothing released.
 - 1798139228 | deadline abandoned/UAK-494.rejected/1798134385 | ABANDONED | UAK-494 abandoned: owner kit-a148 not seen for 91 min; Claim kept, nothing released.
 - 1798141177 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-409 | Why: scope or criteria fixed before review
+- 1798141185 | allow | JoahanMorales | test change: UAK-409 | Why: test_owner_conflicts_once.py: same cases and byte-equal comparisons; repeated questions of the old code answered from a file, the counting fixture is 15 tasks instead of 20 with the bound over 600 kept; lines read by the orchestrator; decided 2026-12-24 under the maintainer's standing delegation
