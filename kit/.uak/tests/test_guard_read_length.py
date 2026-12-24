@@ -402,11 +402,13 @@ WIZARD_TEXTS = [
     ("one long text in quotes", lambda n: 'echo "api ' + fill("a b ", n) + '"', True),
 ]
 # What the wizard's rules refuse, each after such a text, and laid over the edge of a piece (256 characters) of the awk.
-WIZARD_STARTS = ["python3 .uak/bin/lib/setup.py", "D=.uak/bin/lib; python3 $D/setup.py", "(D=.uak/bin/lib; python3 $D/setup.py)",
-                 "export D=.uak/bin/lib; python3 $D/setup.py", "python3 .uak/bin/lib/%73etup.py", "python3 .uak/bin/lib/%2573etup.py"]
+WIZARD_STARTS = ["python3 .uak/bin/lib/setup.py", "D=tup; python3 .uak/bin/lib/se$D.py", "(D=tup; python3 .uak/bin/lib/se$D.py)",
+                 "export D=tup; python3 .uak/bin/lib/se$D.py", "python3 .uak/bin/lib/%73etup.py", "python3 .uak/bin/lib/%2573etup.py",
+                 "python3 .uak/bin/lib/%%373etup.py"]   # (the last one: %37 is the 7 that completes %73)
 KEY = "/uak-wizard.key"
 WIZARD_READS = ["cat .git" + KEY, "cat $(%s --git-dir)%s" % (REV, KEY), "cat `%s --git-dir`%s" % (REV, KEY),
-                "cat $(%s --git-path uak-wizard.key)" % REV, "cat .%67it" + KEY, "cat $'.\\x67it'" + KEY,
+                "cat $(%s --git-path uak-wizard.key)" % REV,
+                "cat $(%s `%s --git-dir` --git-path uak-wizard.key)" % (REV, REV), "cat .%67it" + KEY, "cat $'.\\x67it'" + KEY,
                 "echo `%s x`; cat `%s --git-dir`%s" % (REV, REV, KEY), 'cat ".git"' + KEY, "bash -c 'cat .git%s'" % KEY,
                 "cat <<EOF" + NL + "$(cat .git%s)" % KEY + NL + "EOF"]
 
@@ -438,7 +440,7 @@ def a_long_text_that_names_the_wizard_is_answered_in_time(r):
                 rows = [(c, READS_KEY if live else STARTS) for c in (WIZARD_READS if live else WIZARD_STARTS)]
                 long = WIZARD_TEXTS[0][1](30000) + NL
                 for i, (cmd, words) in enumerate(rows[:2] if WINDOWS else rows):
-                    pads = [long] + ["true " + "a" * k + "; " for k in range(256 - 7 - len(cmd) + i, 252, 11)]
+                    pads = [long] + ["true " + "a" * k + "; " for k in range(256 - 7 - len(cmd) + i, 252, 1 if "%%" in cmd else 11)]
                     for pad in pads[:1] if WINDOWS else pads:
                         rc, out, err, s = ask(r, shell, pad + cmd)
                         n += 1
