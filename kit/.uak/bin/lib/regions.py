@@ -252,7 +252,7 @@ def scan_end(lines, i, col, skip):
     """The last line of a definition that starts at line i (1-based): the first later line back at its indentation or
     less ends it, inclusive when it closes (`}`, `)`, `]`), else the definition ended at the non-blank line before. In a
     shell file (skip from heredoc_lines) a line that starts inside a quote, a `$( )`, a list or a continued command opened
-    after line i is text of the definition, at any column (UAK-423)."""
+    after line i is text of the definition, at any column, and `done; }`, `fi; }` or `esac; }` closes it too (UAK-423)."""
     deep = getattr(skip, "deep", {})
     last = i
     j = i + 1
@@ -264,7 +264,8 @@ def scan_end(lines, i, col, skip):
         line = lines[j - 1]
         if line.strip():
             if indent(line) <= col:
-                return j if line.lstrip(" \t").startswith(CLOSERS) else last
+                shut = hasattr(skip, "deep") and re.match(r"[ \t]*(?:done|fi|esac)[ \t]*(?:;[ \t]*\}|;?[ \t]*\))", line)
+                return j if shut or line.lstrip(" \t").startswith(CLOSERS) else last
             last = j
         j += 1
     return last
