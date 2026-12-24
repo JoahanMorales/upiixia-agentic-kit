@@ -18,3 +18,4 @@
 - 1798053411 | CLAIMED | codex-mac | heartbeat; lease until 1798067811 | Harness: codex | Model: gpt-6.3-astra
 - 1798065826 | CLAIMED | codex-mac | heartbeat; lease until 1798080226 | Harness: codex | Model: gpt-6.3-astra
 - 1798091200 | CLAIMED | codex-mac | heartbeat; lease until 1798105600 | Harness: codex | Model: gpt-6.3-astra
+- 1798104176 | CLAIMED | codex-mac | heartbeat; lease until 1798118576 | Harness: codex | Model: gpt-6.3-astra
