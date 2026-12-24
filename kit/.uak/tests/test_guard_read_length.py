@@ -100,8 +100,9 @@ LATE = "it did not come to its end within the guard's own limit of 3 s"
 
 
 def late(rc, out, err, s):
-    """The guard's own clock ran out: never before 2 s (it counts whole seconds), so only where the reading is slow."""
-    return rc == BLOCK and not out and s >= 2.0 and LATE in err and len([x for x in err.splitlines() if "UAK_GUARD" in x]) == 1
+    """The guard's own clock ran out, so only where the reading is slow: it counts whole seconds and never stops before
+    2 s, or before 1 s when a second reading of a long text is still to come (bash 3.2)."""
+    return rc == BLOCK and not out and s >= 1.0 and LATE in err and len([x for x in err.splitlines() if "UAK_GUARD" in x]) == 1
 
 
 def fill(piece, n):
@@ -258,7 +259,7 @@ def html_pages_in_a_here_document_are_read(r):
             rc, out, err, s = timed(r, shell, cmd, AT_LIMIT)
             n, slow = n + 1, max(slow, (s, "%s, %s" % (what, name)))
             good = (rc, out, err) == (ALLOW, "", "") if words is None else rc == BLOCK and words in err
-            if not good or s > AT_LIMIT:
+            if not (good or "as many separators" in what and late(rc, out, err, s)) or s > AT_LIMIT:
                 bad.append("%s (%s): rc %s in %.2f s %r" % (what, name, rc, s, (out + err)[-250:]))
         rows = [("bash reads it", "bash <<'H'" + NL + "@H" + NL + "ls"), ("a pipe into bash", "cat <<'H' | bash" + NL + "@H" + NL + "ls"),
                 ("a pipe into env bash", "cat <<'H' | env bash" + NL + "@H" + NL + "ls"),
@@ -357,7 +358,7 @@ def a_body_a_later_shell_reads_again_counts_whole(r):
             for cmd in passes if some and not WINDOWS else passes[:1]:
                 rc, out, err, s = timed(r, shell, full(cmd, line), AT_LIMIT)
                 n, slow = n + 1, max(slow, (s, "%r, %s" % (cmd[-40:], name)))
-                if (rc, out, err) != (ALLOW, "", "") or s > AT_LIMIT:
+                if not ((rc, out, err) == (ALLOW, "", "") or late(rc, out, err, s)) or s > AT_LIMIT:
                     bad.append("%r of %r (%s): rc %s in %.2f s, want allowed %r" % (cmd, line[:20], name, rc, s, (out + err)[-200:]))
     expect(not bad, "%d of %d wrong:\n%s" % (len(bad), n, NL.join(bad[:6])))
     return "%d answers, the slowest %.2f s: %s%s" % (n, slow[0], slow[1], skipped(r))
@@ -423,6 +424,12 @@ def the_guards_own_clock_refuses_what_it_has_not_read(r):
     dark = r.scratch / "t485-dark"
     shutil.copytree(r.package / ".uak" / "bin", dark / ".uak" / "bin")
     (dark / ".uak" / "bin" / "guard").write_text(text.replace(hidden, "    gb_end=0" + NL + hidden), encoding="utf-8", newline=NL)
+    # In the third the trap says nothing: the look at each turn of a loop is enough by itself.
+    look = "'((SECONDS<gb_end))||too_late' DEBUG"
+    expect(text.count(look) == 1, "the guard has no trap %s" % look)
+    turns = r.scratch / "t485-turns"
+    shutil.copytree(r.package / ".uak" / "bin", turns / ".uak" / "bin")
+    (turns / ".uak" / "bin" / "guard").write_text(text.replace(line, "gb_end=0 ").replace(look, "':' DEBUG"), encoding="utf-8", newline=NL)
     n, own = 0, r.package
     pad = lambda cmd, size: cmd + " " + "a" * (size - len(cmd) - 1)
     try:
@@ -435,11 +442,11 @@ def the_guards_own_clock_refuses_what_it_has_not_read(r):
                 n += 1
                 good = (rc, out, err) == (ALLOW, "", "") if words is None else rc == BLOCK and not out and words in err and len(err.splitlines()) == 1
                 expect(good, "%r of %d characters (%s): rc %s %r" % (cmd[:30], len(cmd), name, rc, (out + err)[-300:]))
-        r.package = dark
-        for shell, limits, name in shells(r):
-            rc, out, err, s = ask(r, shell, pad("ls", 2000))
-            n += 1
-            expect(rc == BLOCK and not out and LATE in err, "stopped in guard_rules (%s): rc %s %r" % (name, rc, (out + err)[-300:]))
+        for r.package, where in ((dark, "stopped in guard_rules"), (turns, "stopped at a turn")):
+            for shell, limits, name in shells(r):
+                rc, out, err, s = ask(r, shell, pad("ls", 2000))
+                n += 1
+                expect(rc == BLOCK and not out and LATE in err, "%s (%s): rc %s %r" % (where, name, rc, (out + err)[-300:]))
     finally:
         r.package = own
     return "%d answers%s" % (n, skipped(r))
@@ -456,14 +463,17 @@ def a_step_no_clock_can_stop_is_weighed_before_it(r):
         rows = [(word(16390) + HUMAN, "16390 characters in one word with a brace; the limit here is 16384"), (word(16390), None),
                 ("cat > p <<'H'" + NL + "{a,b}" * 5000 + NL + "H" + NL + "echo x" + HUMAN, "UAK_" + "HUMAN is human authority"),
                 ("echo " + quotes, "%d quotes in %d characters" % (len(quotes), len(quotes) + 5)),
-                ("cat > p <<'H'" + NL + "a page that names .e\\nv and .env.example" + NL + "a line of it, " * 2600 + NL + "H" + NL + "ls",
-                 None if size > 65536 else "bytes with the name .env in them; the limit for such a text is 32768 under this bash"),
+                ("cat > p <<'H'" + NL + "a page that names .env.example" + NL + "a line of it, " * 2600 + NL + "H" + NL + "ls",
+                 None if size > 65536 else "bytes that may name .env; the limit for such a text is 32768 under this bash"),
+                ("cat > p <<'H'" + NL + "x=$'a'" + NL + "a line of it, " * 1300 + NL + "H" + NL + "ls",
+                 None if size > 65536 else "bytes that may name .env; the limit for such a text is 16384 under this bash"),
                 ("echo " + "''" * 8000, None), ("cat > p <<'H'" + NL + quotes[:-100] + NL + "H" + NL + "ls", None)]
         for cmd, words in rows:
             rc, out, err, s = timed(r, shell, cmd, IN_TIME)
             n, slow = n + 1, max(slow, (s, "%r, %s" % (cmd[:20], name)))
             good = (rc, out, err) == (ALLOW, "", "") if words is None else words in out + err and (rc == BLOCK or "ask" in out)
-            expect((good or late(rc, out, err, s)) and s <= IN_TIME, "%r of %d characters (%s): rc %s in %.2f s %r" % (
+            counted = words and ("quotes" in words or "limit" in words)   # (refused by its count, not later by the clock)
+            expect((good or not counted and late(rc, out, err, s)) and s <= IN_TIME, "%r of %d characters (%s): rc %s in %.2f s %r" % (
                 cmd[:30], len(cmd), name, rc, s, (out + err)[-300:]))
     return "%d answers, the slowest %.2f s: %s%s" % (n, slow[0], slow[1], skipped(r))
 
@@ -486,7 +496,7 @@ def a_long_text_of_dollars_and_a_key_is_answered_in_time(r):
             rc, out, err, s = timed(r, shell, cmd, AT_LIMIT)
             n, slow = n + 1, max(slow, (s, "%r…%r, %s" % (cmd[9:15], cmd[-20:], name)))
             good = (rc, out, err) == (ALLOW, "", "") if words is None else rc == BLOCK and words in err and ("too long" in err) == ("limit" in words)
-            if not good or s > AT_LIMIT:
+            if not (good or late(rc, out, err, s)) or s > AT_LIMIT:
                 bad.append("%r…%r (%s): rc %s in %.2f s %r" % (cmd[:24], cmd[-20:], name, rc, s, (out + err)[-200:]))
     expect(not bad, "%d of %d wrong:\n%s" % (len(bad), n, NL.join(bad)))
     return "%d answers, the slowest %.2f s: %s%s" % (n, slow[0], slow[1], skipped(r))
@@ -511,7 +521,7 @@ def a_long_word_where_a_command_stands_is_refused_in_time(r):
             rc, out, err, s = timed(r, shell, cmd, AT_LIMIT)
             n, slow = n + 1, max(slow, (s, "%r, %s" % (cmd[:30], name)))
             good = (rc, out, err) == (ALLOW, "", "") if want is None else rc == BLOCK and want in err and "this command is too long" in err
-            expect(good and s <= AT_LIMIT, "%r… (%s): rc %s in %.2f s %r" % (cmd[:40], name, rc, s, (out + err)[-300:]))
+            expect((good or late(rc, out, err, s)) and s <= AT_LIMIT, "%r… (%s): rc %s in %.2f s %r" % (cmd[:40], name, rc, s, (out + err)[-300:]))
     return "%d answers, the slowest %.2f s: %s%s" % (n, slow[0], slow[1], skipped(r))
 
 

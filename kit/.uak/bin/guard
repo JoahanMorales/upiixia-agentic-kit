@@ -2066,8 +2066,8 @@ check_bash() {
     case "$lb_n" in ''|*[!0-9]*) block "$swfail";; esac
     [ "$lb_n" -le 16384 ] || block "this command is too long for the guard to read in time ($lb_n characters in one word with a brace; the limit here is 16384), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE."
   }
-  # Before the awks that read a text of over 32,768 characters again: up to 1.2 s each under bash 3.2 (busybox awk), so
-  # there they start only while a second is left.
+  # Before shell_words reads a text of over 32,768 characters a second time: up to 1.2 s in one awk under bash 3.2 (with
+  # that of busybox), so there it starts only while a second is left.
   heavy() { [ "${#1}" -le 32768 ] || [ "${BASH_VERSINFO[0]}" -ge 4 ] || ((SECONDS<gb_end-1)) || too_late; }
   # strip_prose copies the rest of the text at each quoted span, one awk no clock can stop (65 KB of '' took 3.9 s under
   # bash 3.2 with the awk of busybox, 130 KB 1.7 s under bash 5 with mawk), so its text is weighed first, characters x
@@ -2786,7 +2786,6 @@ UAK_SEGMENTS
   # Each shape's twin (the same text, run: | bash, a $( ), a ; after, sed …e, printf -v, rg --pre, xargs …) keeps
   # main's answer. An awk that fails gives no shape: the floor stands.
   if [ -n "$asfk$asfd$asfh$asfc$keep_cmd$direct_cmd$human_cmd$asn" ]; then
-    heavy "$1"
     asmn=$(printf '%s' "$1" | awk 'BEGIN { RS = "\001"; q = sprintf("%c", 39); D = sprintf("%c", 34); b = sprintf("%c", 92) }
       function bad() { print 0; exit }
       # (the text through its characters, C, and a word in pieces of 256: a substr of the whole text for each character
@@ -2920,7 +2919,6 @@ UAK_SEGMENTS
   # weighed, in units of about a nanosecond, and over the limit (about 1.5 s) it is refused as too long. A long
   # argument (ls NAME, echo TEXT) costs nothing and does not count, nor does a body that no rule reads (swd).
   if [ "${#1}" -gt 4096 ]; then
-    heavy "$GR_CMD"
     swd=
     case "$ctw" in *env*|*ENV*|*export*|*declare*|*typeset*|*readonly*|*compgen*|*set*|*ps*|*[Kk][Ee][Yy]*|*[Tt][Oo][Kk][Ee][Nn]*|*[Ss][Ee][Cc][Rr][Ee][Tt]*|*[Pp][Aa][Ss][Ss][Ww]*)
       case "$code$aspc$1" in no1*) ;; no*'<<'*) ! bodies_dropped "$aspt" || swd=1;; esac;;
@@ -2983,12 +2981,13 @@ UAK_SEGMENTS
   fi
   # guard_rule_credential_paths reads a text that names .env word by word in one awk, and its own limit of time is not
   # looked at there: a script of 60 KB took it 4.9 s with the awk of busybox (7.2 s in all). Under bash 3.2 such a text
-  # of over 32,768 characters is refused before it (quotes and backslashes dropped, as the rule does; $' spells any name).
-  if [ "${#1}" -gt 32768 ] && [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
+  # of over 32,768 characters is refused before it (quotes and backslashes dropped, as the rule does); of over 16,384 when
+  # it holds $', which spells any name and makes that awk read the text twice (30 KB: 2.5 s).
+  if [ "${#1}" -gt 16384 ] && [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
     swc=$(printf '%s.' "$1" | tr -d "\\\\\"'")
     [ -n "$swc" ] || block "$swfail"
-    case "$1" in *"\$'"*) swc=.env;; esac
-    case "$swc" in *.[Ee][Nn][Vv]*) block "this command is too long for the guard to read in time (${#1} bytes with the name .env in them; the limit for such a text is 32768 under this bash), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE.";; esac
+    sww=32768; case "$1" in *"\$'"*) swc=.env sww=16384;; esac
+    case "$swc" in *.[Ee][Nn][Vv]*) [ "${#1}" -le "$sww" ] || block "this command is too long for the guard to read in time (${#1} bytes that may name .env; the limit for such a text is $sww under this bash), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE.";; esac
   fi
   guard_rules   # UAK-375: every guard_rule_* function, after the rules above and before the question below
   # One question names every reason (fixed words only: nothing of the command is echoed).
