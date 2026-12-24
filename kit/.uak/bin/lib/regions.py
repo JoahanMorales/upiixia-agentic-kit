@@ -264,7 +264,7 @@ def scan_end(lines, i, col, skip):
         line = lines[j - 1]
         if line.strip():
             if indent(line) <= col:
-                shut = hasattr(skip, "deep") and re.match(r"[ \t]*(?:done|fi|esac)[ \t]*(?:;[ \t]*\}|;?[ \t]*\))", line)
+                shut = re.match(r"[ \t]*(?:done|fi|esac)[ \t]*(?:;[ \t]*\}|;?[ \t]*\))", line)
                 return j if shut or line.lstrip(" \t").startswith(CLOSERS) else last
             last = j
         j += 1
