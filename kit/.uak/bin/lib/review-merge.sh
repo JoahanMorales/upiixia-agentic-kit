@@ -515,6 +515,13 @@ approval_check() {
 # file the base changed again after the merge no longer matches, and nothing is proven for an own diff with no files.
 integrated_outside_check() { # TIP; sets RM_PROOF, RM_REASON
   local tip=$1 task_base= base=refs/uak/base path= n=0 got= rc=0 dir=$TXROOT gone= last= line=
+  # No replace ref and no graft is read here (UAK-491): each shows Git another history, where work that never landed is an ancestor
+  # of the base. By the environment, so no process more, and for this function's own Git only. The graft file named does not exist,
+  # on purpose (an empty one makes Git print a hint).
+  local GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE="$dir/no-grafts"
+  export GIT_NO_REPLACE_OBJECTS GIT_GRAFT_FILE
+  # The caller's list of cut commits is dropped; the repository's own `shallow` file is still read, except by the `git log` below.
+  unset GIT_SHALLOW_FILE  # not as a local: bash then hands Git the caller's value again. The kit never sets it; Git does, for its own children
   RM_PROOF= RM_REASON=
   task_base=$(field "$RECORD" Task-Base); case "$task_base" in -|*[!0-9a-f]*) task_base=;; esac
   git -C "$TX" cat-file -e "$tip^{commit}" 2>/dev/null || { RM_REASON='Task branch tip not available'; return 1; }
@@ -532,7 +539,7 @@ integrated_outside_check() { # TIP; sets RM_PROOF, RM_REASON
       rc=0
     fi
     if [ -n "$task_base" ]; then
-      git -C "$TX" diff --quiet "$task_base" "$tip" || rc=$?
+      git -C "$TX" diff --quiet --no-ext-diff --ignore-submodules=none "$task_base" "$tip" || rc=$?
       case "$rc" in
         0) RM_REASON='The task has no diff against its base'; return 1;;
         1) ;;
@@ -557,7 +564,13 @@ integrated_outside_check() { # TIP; sets RM_PROOF, RM_REASON
     fi
     RM_PROOF=ancestry; return 0
   fi
-  git -C "$TX" log --no-merges --no-renames --name-only --format= -z "$tip" --not "$base" > "$dir/outside-paths" || { RM_REASON='Could not read the task branch'; return 1; }
+  # Each option is one the user's config would answer otherwise: log.showSignature puts the text of a signature before the first
+  # name (a name on neither side is a match: work that never landed was recorded), diff.ignoreSubmodules and submodule.NAME.ignore
+  # leave a submodule out of the list, log.showRoot=false the files of a first commit.
+  # GIT_SHALLOW_FILE names a file that does not exist: Git then takes no commit as cut and fails on a parent it does not have. The
+  # fetch of fresh_state (--depth 2) cuts the branch at a tag of its own with remote.origin.tagOpt=--tags, and a file deleted before
+  # the cut was in no list: a false yes. Not for merge-base: a cut hides ancestors and invents none, so its yes holds.
+  GIT_SHALLOW_FILE="$dir/no-shallow" git -C "$TX" log --no-merges --no-renames --no-show-signature --ignore-submodules=none --root --name-only --format= -z "$tip" --not "$base" > "$dir/outside-paths" || { RM_REASON='Could not read every commit of the task branch (git log failed: its history may be cut, as in a shallow clone), so nothing is proven'; return 1; }
   # LC_ALL=C: a name is bytes. In a UTF-8 locale the sort of macOS writes a byte that is not UTF-8 (`latin\xe9`) as another name,
   # absent on both sides and so a match, and -u drops one of two names that weigh the same (two Korean ones with glibc): false yes.
   LC_ALL=C sort -zu "$dir/outside-paths" > "$dir/outside-paths.u" 2>/dev/null || cp "$dir/outside-paths" "$dir/outside-paths.u" || {
