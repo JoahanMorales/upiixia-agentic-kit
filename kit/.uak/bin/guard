@@ -128,7 +128,7 @@ norm_cmd() { # sets cmd
 # the whole command) gets it again as one more line.
 # Cost: a case for a command with neither a name nor su; else one awk, linear. An awk that fails refuses.
 runs_code() {
-  local rcn= rct rce=$'\001uak-rc-end'
+  local rcn= rct= rce=$'\001uak-rc-end'
   case "$1" in
     *UAK_HUMAN*|*UAK_KEEP_AI_LINE*|*UAK_DIRECT_MAIN*|*UAK_NOW*|*UAK_TEST_CLOCK*) rcn=1;;
     su[[:space:]]*|*[!A-Za-z0-9_-]su[[:space:]]*|*\\nsu[[:space:]]*) rcn=1;;   # \n: the payload's newline, two characters
