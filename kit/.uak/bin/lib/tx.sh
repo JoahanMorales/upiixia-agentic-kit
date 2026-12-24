@@ -324,9 +324,11 @@ mutate() {
   # The command's mutation, named in lib/commands.tsv (in claim.sh, done.sh, plan.sh, messages.sh…). MUTATE_NOOP: an
   # idempotent call that already printed its OK (heartbeat of a closed task, integrate of an INTEGRATED one).
   reg_find "$CMD" && [ "$REG_MUTATE" != - ] || die "internal: $CMD has no mutation in lib/commands.tsv."
+  # UAK-442: the inbox read mark this machine keeps (lib/messages.sh, msg_mark_local) rides in the commit of a
+  # command that writes anyway: never a commit of its own, so a command that changes nothing still pushes nothing.
   MUTATE_NOOP=no; "$REG_MUTATE"; [ "$MUTATE_NOOP" = no ] || return 0
   # An idempotent read changes no STATE and creates no empty commit.
-  if [ -n "$(git -C "$TX" status --porcelain)" ]; then snapshot; fi
+  if [ -n "$(git -C "$TX" status --porcelain)" ]; then msg_ack_mutate carry; snapshot; fi
 }
 transaction() {
   ATTEMPT=0
