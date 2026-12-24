@@ -1,0 +1,4 @@
+# estimated 2026-12-24
+# rule: Linux: the local seconds of the Jetson x 1.25 until CI measures it; Windows: an estimate
+ci 15
+windows 60
