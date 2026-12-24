@@ -55,7 +55,7 @@ exec "$UAK_TEST_GIT" "$@"
 """
 
 
-def regenerate(r, name, tracked, declared, link=None, git=None, still=()):
+def regenerate(r, name, tracked, declared, link=None, git=None, still=(), prose=""):
     """One merge on a base that tracks TRACKED and declares DECLARED (each made by `printf new`, the ones
     in STILL by a command that changes nothing): (its lines, its values)."""
     work, stub = r.scratch / name, r.scratch / (name + "-stub")
@@ -64,7 +64,7 @@ def regenerate(r, name, tracked, declared, link=None, git=None, still=()):
     if git:
         (stub / "git").write_text(git, encoding="utf-8", newline="\n")
         os.chmod(str(stub / "git"), 0o755)
-    text = "# Project\n" + "".join("- Generated: %s = %s\n" % (d, "true" if d in still else "printf 'new\\n' > '%s'" % d) for d in declared)
+    text = "# Project\n" + prose + "".join("- Generated: %s = %s\n" % (d, "true" if d in still else "printf 'new\\n' > '%s'" % d) for d in declared)
     (work / "PROJECT.md").write_bytes(text.encode("utf-8"))
     (work / "names").write_bytes("".join(t + "\n" for t in ["README.md"] + tracked).encode("utf-8"))
     if link:
@@ -119,6 +119,9 @@ def a_name_with_a_tab_or_quote_is_regenerated(r):
         expect(len(notes) == 1 and notes[0].startswith("NOTE HACK-001: ") and "a b.txt" in notes[0].replace("?", " ") and "holds a tab" in notes[0],
                "%s: named once: %r" % (name, text[-1500:]))
         expect(got["REGENERATED"] == " ".join(others), "%s: the others are: %r" % (name, got))
+    # A sentence about the key is no declaration (the kit's reader takes only "- Generated: ..." lines).
+    notes, _, text = regenerate(r, "prose", ["plain.txt"], ["plain.txt"], prose="Write Generated: a\tb.txt = COMMAND there.\n")
+    expect(not notes, "prose is not a declaration: %r" % text[-1500:])
     said.append("a tab named in a NOTE")
     return ", ".join(said)
 

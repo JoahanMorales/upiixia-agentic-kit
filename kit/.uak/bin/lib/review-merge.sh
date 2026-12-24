@@ -2302,8 +2302,9 @@ rm_regen_declared() {
   RM_REGEN_CONFLICT=${RM_REGENERATED:-}
   # A path with a tab is no line of that list (PATH<TAB>COMMAND: uak_generated_list drops it): said here, not passed over.
   [ ! -f "$TXROOT/merge-engine-project" ] || while IFS= read -r line || [ -n "$line" ]; do
-    line=${line#"${line%%[!-* ]*}"}
-    case "$line" in 'Generated:'*=*) gp=${line#Generated:}; gp=${gp%%=*};; *) continue;; esac
+    case "$line" in *Generated:*=*) ;; *) continue;; esac
+    case "${line%%Generated:*}" in *[!-*\ ]*) continue;; esac
+    gp=${line#*Generated:}; gp=${gp%%=*}; gp=${gp# }; gp=${gp% }
     case "$gp" in *$'\t'*) say "NOTE $ID: the gate did not regenerate $(rm_reason_text "$gp") (Generated: in PROJECT.md of $BASE): its path holds a tab, which the kit does not read there. Write the path without the tab.";; esac
   done < "$TXROOT/merge-engine-project"
   [ -s "$TXROOT/merge-generated-list" ] || return 0
