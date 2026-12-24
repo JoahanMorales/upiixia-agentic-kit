@@ -945,8 +945,11 @@ case "${1:-}" in
     # bb harness's detection, by builtins (a whole bb process for one word; UAK-177).
     h=${UAK_HARNESS:-}
     # uak-region:begin harness-env
-    # UAK-415: some Codex hooks receive only CODEX_CI, even when the model has no gpt prefix.
-    if [ -z "$h" ] && [ -z "${CLAUDECODE:-}" ] && [ -n "${CODEX_CI:-}" ]; then h=codex; fi
+    # UAK-415: CODEX_CI alone identifies Codex. Keep the existing order when another harness is present.
+    if [ -z "$h" ] && [ -n "${CODEX_CI:-}" ] &&
+       [ -z "${CLAUDECODE:-}${CURSOR_TRACE_ID:-}${CURSOR_AGENT:-}${CURSOR_VERSION:-}${GEMINI_CLI:-}" ]; then
+      h=codex
+    fi
     # uak-region:end harness-env
     # UAK-332: Codex sends every hook its session's model (gpt-…; step config of scripts/codex_proof.py, 2026-12-06), and
     # its hooks page lists no variable it gives a hook: such a payload names this session before an older session's file.

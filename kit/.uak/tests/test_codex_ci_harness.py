@@ -25,6 +25,22 @@ def claudecode_still_wins(r):
     expect(all(h == "claude-code" for h in answers.values()), "expected: claude-code in all four, found %s" % answers)
 
 
+def codex_ci_yields_to_cursor_and_gemini(r):
+    top = mini(r, "mixed")
+    wrong = {}
+    for marker in ("CURSOR_AGENT", "CURSOR_TRACE_ID", "CURSOR_VERSION", "GEMINI_CLI"):
+        expected = "gemini-cli" if marker == "GEMINI_CLI" else "cursor"
+        answers = four_answers(r, top, {"CODEX_CI": "1", marker: "1"})
+        if any(value != expected for value in answers.values()):
+            wrong[marker] = answers
+    expect(not wrong, "CODEX_CI must yield to Cursor and Gemini in all four readers: %s" % wrong)
+
+
+def an_explicit_harness_overrides_codex_ci(r):
+    answers = four_answers(r, mini(r, "explicit"), {"CODEX_CI": "1", "UAK_HARNESS": "custom"})
+    expect(all(value == "custom" for value in answers.values()), "explicit harness must win: %s" % answers)
+
+
 def bb_keeps_the_digits_of_a_harness(r):
     top = mini(r, "recorded")
     (top / ".git/uak-harness").write_bytes(b"Agent_42-v1.7|\r\nignored\n")
@@ -32,7 +48,8 @@ def bb_keeps_the_digits_of_a_harness(r):
     expect(got == "Agent_42-v1.7", "recorded harness: expected: Agent_42-v1.7, found %r" % got)
 
 
-TESTS = [codex_ci_alone_is_codex_in_bb_hook_and_ledger, claudecode_still_wins, bb_keeps_the_digits_of_a_harness]
+TESTS = [codex_ci_alone_is_codex_in_bb_hook_and_ledger, claudecode_still_wins,
+         codex_ci_yields_to_cursor_and_gemini, an_explicit_harness_overrides_codex_ci, bb_keeps_the_digits_of_a_harness]
 
 
 def main():
