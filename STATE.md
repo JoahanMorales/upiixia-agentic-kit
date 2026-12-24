@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798078734
+Updated: 1798079153
 AVAILABLE: (56; last 12) ... UAK-469 UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-481 UAK-483 UAK-488 UAK-489 UAK-330 
 CLAIMED: (32; last 12) ... UAK-431 UAK-432 UAK-436 UAK-454 UAK-455 UAK-461 UAK-463 UAK-465 UAK-470 UAK-484 UAK-485 UAK-486 
 BLOCKED: -
@@ -23,7 +23,7 @@ UAK-396 | CLAIMED | codex-mac | until 1798075930 (EXPIRED: release --expired --r
 UAK-397 | REVIEW | codex-mac | until 1798062923
 UAK-399 | CLAIMED | codex-mac | until 1798077472 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-401 | CLAIMED | codex-mac | until 1798076254 (EXPIRED: release --expired --read-summary TOKEN)
-UAK-403 | CLAIMED | codex-mac | until 1798078977
+UAK-403 | CLAIMED | codex-mac | until 1798078977 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-406 | CLAIMED | codex-mac | until 1798077480 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-414 | REVIEW | kit-a129 | until 1798156201
 UAK-415 | CLAIMED | codex-mac | until 1798068748 (EXPIRED: release --expired --read-summary TOKEN)
@@ -32,7 +32,7 @@ UAK-423 | CLAIMED | kit-a128 | until 1798089604
 UAK-424 | CLAIMED | codex-mac | until 1798077674 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-427 | CLAIMED | codex-mac | until 1798073627 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-428 | CLAIMED | codex-mac | until 1798081336
-UAK-429 | CLAIMED | codex-mac | until 1798078983
+UAK-429 | CLAIMED | codex-mac | until 1798078983 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-431 | CLAIMED | codex-mac | until 1798067496 (EXPIRED: release --expired --read-summary TOKEN)
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
