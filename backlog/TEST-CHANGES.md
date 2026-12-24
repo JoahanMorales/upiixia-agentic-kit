@@ -68,3 +68,4 @@ Append-only. Format: - ID | epoch | human | reason. Why: a test is a spec; chang
 - UAK-394 | 1798065457 | JoahanMorales | test_integrate_outside_truth.py: --first-parent twice; approved by the maintainer on 2026-12-23
 - UAK-415 | 1798065462 | JoahanMorales | test_codex_identity_measure.py: CODEX_CI; approved by the maintainer on 2026-12-23
 - UAK-490 | 1798070279 | JoahanMorales | test_hook_session_start_clones.py: a comment and the diagnostic probe change, no case changes; approved by the maintainer on 2026-12-23
+- UAK-486 | 1798084909 | JoahanMorales | test_gate_node_next.py only (commit 539bc092e): a copy is expected where a link was
