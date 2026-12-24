@@ -2,6 +2,7 @@
 """UAK-361: move a disposable main checkout and its task worktrees away from their recorded paths."""
 import argparse
 import os
+import shutil
 import tempfile
 from functools import lru_cache
 from pathlib import Path
@@ -115,6 +116,77 @@ def another_identitys_claim_is_left(r):
     return "the handed-over and missing claims are untouched"
 
 
+def copied_or_moved(r, name):
+    f = r.fixture(name, paths={"HACK-001": "one.txt"}, count=0)
+    command(r, f.seed, "wt", "new", "HACK-001", "--agent", "ana-1", agent="", now=1000200)
+    expect(r.scratch.resolve() in f.seed.resolve().parents, "use only a fixture checkout")
+    return f, f.seed.with_name("seed-wt"), f.base / "new project", f.base / "new project-wt"
+
+
+def repair_leaves_a_live_original_alone(r):
+    f, old, root, wts = copied_or_moved(r, "copy")
+    shutil.copytree(f.seed, root)
+    shutil.copytree(old, wts)
+    original = old / "hack-001"
+    files = [original / ".git", wts / "hack-001/.git", root / ".git/worktrees/hack-001/gitdir",
+             f.seed / ".git/worktrees/hack-001/gitdir"]
+    before = [p.read_bytes() for p in files]
+    claim = f.show("claims/HACK-001.md")
+    result = command(r, root, "wt", "repair", allowed=None)
+    expect([p.read_bytes() for p in files] == before, "repair in a copy rewrote a worktree link")
+    expect(f.show("claims/HACK-001.md") == claim, "repair in a copy moved the original claim")
+    expect(result.returncode != 0 and "refus" in result.stderr.lower(), "a copy must be refused explicitly")
+    admin = r.g(original, "rev-parse", "--absolute-git-dir").stdout.strip()
+    expect(Path(admin).samefile(f.seed / ".git/worktrees/hack-001"), "the original belongs to the copy")
+    # The worktree can also have moved out of the way while its old Git directory still exists.
+    original.rename(f.base / "elsewhere")
+    result = command(r, root, "wt", "repair", allowed=None)
+    expect("not found" in report(result, "HACK-001"), "a live target was accepted by its old name")
+    expect([p.read_bytes() for p in files[1:]] == before[1:], "the live Git directory was taken over")
+    expect(f.show("claims/HACK-001.md") == claim, "the old Git directory still owns the claim")
+    return "original checkout, both sets of links and the remote claim are unchanged"
+
+
+def a_live_detached_checkout_blocks_the_whole_sweep(r):
+    f, old, root, wts = copied_or_moved(r, "unrelated")
+    other = f.base / "detached"
+    r.g(f.seed, "worktree", "add", "--detach", other, "HEAD")
+    f.seed.rename(root)
+    old.rename(wts)
+    # The old main path was reused. Its independent checkout is outside both task folders.
+    r.g(f.base, "clone", "-q", "-b", "main", f.remote, f.seed)
+    other.rename(f.base / "original detached")
+    r.g(f.seed, "worktree", "add", "--detach", other, "HEAD")
+    files = [other / ".git", wts / "hack-001/.git", root / ".git/worktrees/hack-001/gitdir"]
+    before = [p.read_bytes() for p in files]
+    claim = f.show("claims/HACK-001.md")
+    result = command(r, root, "wt", "repair", allowed=None)
+    expect([p.read_bytes() for p in files] == before, "Git swept a live detached checkout or partially repaired a task")
+    expect(f.show("claims/HACK-001.md") == claim, "a claim changed before a later conflict was detected")
+    expect(result.returncode != 0 and "refus" in result.stderr.lower(), "expected an explicit refusal")
+    return "a non-task record stops Git before any rewrites"
+
+
+def repair_rejects_a_mismatched_backlink(r):
+    f, old, root, wts = copied_or_moved(r, "mismatch")
+    f.seed.rename(root)
+    old.rename(wts)
+    wrong = f.base / "independent"
+    r.g(f.base, "clone", "-q", "-b", "main", f.remote, wrong)
+    other = f.base / "other" / "hack-001"
+    r.g(wrong, "worktree", "add", "--detach", other, "HEAD")
+    marker = wts / "hack-001/.git"
+    marker.write_bytes((other / ".git").read_bytes())
+    files = [marker, root / ".git/worktrees/hack-001/gitdir", other / ".git"]
+    before = [p.read_bytes() for p in files]
+    claim = f.show("claims/HACK-001.md")
+    result = command(r, root, "wt", "repair", allowed=None)
+    expect("not found" in report(result, "HACK-001"), "a foreign backlink passed the candidate check")
+    expect([p.read_bytes() for p in files] == before, "repair rewired the wrong project")
+    expect(f.show("claims/HACK-001.md") == claim, "foreign backlink changed a claim")
+    return "a matching task name cannot substitute for a matching Git directory"
+
+
 def repair_never_recreates_a_released_claim(r):
     # A release between wt's remote check and the claim transaction (or a retry of that transaction).
     f = r.fixture("released", paths={"HACK-001": "one.txt"}, count=1)
@@ -137,7 +209,8 @@ def repair_never_recreates_a_released_claim(r):
 
 
 TESTS = [repair_fixes_the_git_links, repair_updates_the_owned_claims, another_identitys_claim_is_left,
-         repair_never_recreates_a_released_claim]
+         repair_never_recreates_a_released_claim, repair_leaves_a_live_original_alone,
+         a_live_detached_checkout_blocks_the_whole_sweep, repair_rejects_a_mismatched_backlink]
 
 
 def main():

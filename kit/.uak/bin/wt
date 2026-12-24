@@ -308,6 +308,30 @@ wt_repair() {
   folder=$(wt_path "$root" "") || die "Cannot locate the worktrees."
   folder=${folder%/}
   [ ! -L "$folder" ] || die "The task worktree folder is a symbolic link."
+  # Even with a path argument Git repairs every record. In a copy, this could redirect commits
+  # made in the original checkout. Check even detached and non-task records before the first write.
+  [ ! -L "$common/worktrees" ] || die "Refusing repair through a linked worktree registry."
+  for admin in "$common"/worktrees/* "$common"/worktrees/.[!.]* "$common"/worktrees/..?*; do
+    [ -d "$admin" ] || continue
+    [ ! -L "$admin" ] && [ -f "$admin/gitdir" ] && [ ! -L "$admin/gitdir" ] ||
+      die "Refusing repair with an unreadable or linked worktree record."
+    IFS= read -r -d '' old < "$admin/gitdir" && die "Refusing repair with a malformed worktree record."
+    old=${old%$'\n'}; old=${old%$'\r'}
+    case "$old" in
+      *$'\n'*|*$'\r'*) die "Refusing repair with a multiline worktree record.";;
+      */.git) ;;
+      *) die "Refusing repair with an unknown worktree location.";;
+    esac
+    case "$old" in /*|[A-Za-z]:[\\/]*) ;; *) old=$admin/$old;; esac
+    path=${old%/.git}
+    [ -e "$path" ] || [ -L "$path" ] || continue
+    [ ! -L "$path" ] && [ -f "$old" ] && [ ! -L "$old" ] && IFS= read -r link < "$old" ||
+      die "Refusing repair: the old location is occupied at $(wt_q "$path")."
+    link=${link%$'\r'}
+    case "$link" in "gitdir: "*) link=${link#gitdir: };; *) die "Refusing repair with an invalid backlink.";; esac
+    case "$link" in /*|[A-Za-z]:[\\/]*) ;; *) link=$path/$link;; esac
+    [ "$link" -ef "$admin" ] || die "Refusing repair: another checkout still uses $(wt_q "$path")."
+  done
   for admin in "$common"/worktrees/*; do
     [ -d "$admin" ] && [ ! -L "$admin" ] && [ -f "$admin/gitdir" ] && [ ! -L "$admin/gitdir" ] || continue
     IFS= read -r old < "$admin/gitdir" || continue
@@ -326,7 +350,13 @@ wt_repair() {
       link=${link%$'\r'}
     fi
     case "$link" in
-      "gitdir: $base/.git/worktrees/${admin##*/}"|"gitdir: ../../${base##*/}/.git/worktrees/${admin##*/}") ;;
+      "gitdir: $base/.git/worktrees/${admin##*/}"|"gitdir: ../../${base##*/}/.git/worktrees/${admin##*/}")
+        # Matching old names are sufficient only after a move. An existing target must be ours.
+        link=${link#gitdir: }
+        case "$link" in /*|[A-Za-z]:[\\/]*) ;; *) link=$path/$link;; esac
+        if { [ -e "$link" ] || [ -L "$link" ]; } && [ ! "$link" -ef "$admin" ]; then
+          say "$id: not found at $(wt_q "$path")"; continue
+        fi;;
       "gitdir: "*) link=${link#gitdir: }
         case "$link" in /*|[A-Za-z]:[\\/]*) ;; *) link=$path/$link;; esac
         [ "$link" -ef "$admin" ] || { say "$id: not found at $(wt_q "$path")"; continue; };;

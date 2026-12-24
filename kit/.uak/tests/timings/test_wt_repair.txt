@@ -1,3 +1,3 @@
-# Two disposable main checkouts, four wt new calls, a handover and two repairs. Initial estimates pending CI.
-ci 35
-windows 100
+# Includes copied, detached and mismatched checkouts. Initial estimates pending CI.
+ci 55
+windows 155
