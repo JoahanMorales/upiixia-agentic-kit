@@ -2004,7 +2004,9 @@ hooks_path_off() { # $1 the words of a command's segments (shell_words), one seg
 # GB_LATE is set, and check_bash asks again about the text that is left once its own reader has dropped the bodies.
 # This count drops nothing itself, so it cannot take for a body what the rules read as a command: it decides only
 # between reading and refusing.
-# Cost: ${#1} for a command of at most 4,096 bytes; one awk, linear, for a longer one, and one more when GB_LATE is set.
+# Cost: ${#1} for a command of at most 4,096 bytes; one awk, linear, for a longer one, and two more when GB_LATE is set.
+# The awk cuts the text at each backslash and counts with one class of characters: with an alternative beside the class
+# (\\n) mawk took the square of the backslashes (20,000 of \; in a body, 60 KB: 5.9 s, and the command ran unread).
 guard_read_bound() { # $1 the text; $2 1 the second time (sets no GB_LATE) → 1 when its separators could not be counted
   local gb_n=${#1} gb_l=131072 gb_s=8000 gb_m=131072 gb_k= gb_w= gb_h=
   GB_LATE=
@@ -2012,8 +2014,11 @@ guard_read_bound() { # $1 the text; $2 1 the second time (sets no GB_LATE) → 1
   [ "${BASH_VERSINFO[0]}" -ge 4 ] || gb_l=65536 gb_s=4000 gb_m=81920
   [ "$gb_n" -le "$gb_l" ] || gb_w="$gb_n bytes; the limit here is $gb_l"
   if [ "$gb_n" -le "$gb_m" ]; then
-    gb_k=$(printf '%s' "$1" | awk 'BEGIN { RS = "\001"; q = sprintf("%c", 39) } length($0) { if ($0 ~ ("<<-?[ \t]*[\"\\\\" q "]")) h = " <<"
-      n += split($0, A, /[;&|<>()`\n]|\\n/) - 1 } END { print (n + 0) h }') || return 1
+    gb_k=$(printf '%s' "$1" | awk 'BEGIN { RS = "\\"; q = sprintf("%c", 39) }
+      { if (e) h = " <<"
+        e = 0; if (NR > 1 && substr($0, 1, 1) == "n") n++
+        if (index($0, "<<")) { if ($0 ~ ("<<-?[ \t]*[\"" q "]")) h = " <<"; e = ($0 ~ /<<-?[ \t]*$/) }
+        n += gsub(/[;&|<>()`\n]/, "x") } END { print (n + 0) h }') || return 1
     case "$gb_k" in *' <<') gb_h=1 gb_k=${gb_k%' <<'};; esac
     case "$gb_k" in ''|*[!0-9]*|??????????*) return 1;; esac
     [ -n "$gb_w" ] || [ "$gb_k" -le "$gb_s" ] || gb_w="$gb_k separators; the limit here is $gb_s"
@@ -2055,6 +2060,77 @@ check_bash() {
       'uv add' 'pip install'; do
       ! in_turn "$1" $lw_p || SK="$SK $lw_p"
     done
+  }
+  # 0 when no rule reads the here-documents' bodies of $1 again (a text not run as code, before strip_heredocs).
+  # guard_rule_environment_dump reads them when its own reading finds a shell, source, eval or . as a word outside them,
+  # and it takes a body for command text where it reads the quotes or the end of the body in another way than
+  # strip_heredocs. The awk prints 0 only when neither can be: every << is a quoted delimiter that strip_heredocs drops
+  # and whose body ends on the same line for both, each line outside the bodies closes its quotes, and no word there may
+  # be a shell (quotes read; in a quoted text its first word). In any doubt it prints 1. Why (review of db63968ed): a
+  # page followed by bash FILE took 5.4 s. Its patterns are those of strip_heredocs (re, ex) and of that rule (SH, KW).
+  bodies_dropped() {
+    local bd_k
+    bd_k=$(printf '%s' "$1" | awk 'BEGIN { RS = "\001"; q = sprintf("%c", 39); D = sprintf("%c", 34); b = sprintf("%c", 92); G = sprintf("%c", 2)
+        re = "<<-?[ \t]*(\\\\[A-Za-z_][A-Za-z0-9_]*|" q "[^" q "]*" q "|\"[^\"]*\")"
+        ex = "(^|[^A-Za-z0-9_])(sh|bash|zsh|dash|ksh|ssh|eval|xargs|source|sudo|python[0-9.]*|node|perl|ruby|php)([^A-Za-z0-9_]|$)"
+        SH = "[ \t;&|()<>`/" G "](sh|bash|zsh|dash|ksh|mksh|ash|fish|csh|tcsh|[$][{]?(SHELL|BASH)[}]?|source|eval)[ \t;&|()<>`" G "]"
+        KW = "^(then|do|else|elif|if|while|until|time|command|builtin|[{]|!|[{][A-Za-z0-9_]*[}]|[A-Za-z_][A-Za-z0-9_]*=.*)$" }
+      # A quoted text as part of a word: no character of it is an operator; of one with blanks, its first word.
+      function part(t) {
+        gsub(/[^A-Za-z0-9_.\/ \t${}!-]/, "x", t)
+        if (length(t) <= 250 && match(t, /^[ \t]*[^ \t]+[ \t]/)) t = substr(t, 1, RLENGTH) "x"
+        gsub(/[ \t]/, G, t); return t
+      }
+      # A piece of a line with its quotes read; w when they do not close in it, or hold what this does not read.
+      function unq(s,   o, c, t, i, c1, y1) {
+        o = ""
+        while (!w && match(s, "[" b b q D "]")) {
+          c = substr(s, RSTART, 1); o = o substr(s, 1, RSTART - 1); s = substr(s, RSTART + 1)
+          if (++cost > 500 || s == "") { w = 1; break }
+          if (c == b) { o = o part(substr(s, 1, 1)); s = substr(s, 2); continue }
+          i = index(s, c); t = substr(s, 1, i - 1); s = substr(s, i + 1)
+          if (!i || o ~ /[$]$/ || (c == D && (index(t, b) || index(t, "`") || index(t, "<(")))) { w = 1; break }
+          if (c == D && index(t, "$(") && o ~ /[<>][ \t]*[^ \t]*$/) { w = 1; break }   # (a target: read as one word)
+          while (c == D && match(t, /[$][(][^()]*[)]/)) {
+            c1 = substr(t, RSTART + 2, RLENGTH - 3); y1 = substr(t, RSTART + RLENGTH); t = substr(t, 1, RSTART - 1)
+            if (++cost > 500 || index(c1, q)) { w = 1; break }
+            o = o part(t) ";" c1 ";"; t = y1
+          }
+          if (c == D && index(t, "$(")) w = 1
+          o = o part(t)
+        }
+        return o s
+      }
+      { gsub(/\\n/, "\n"); n = split($0, L, "\n"); inh = 0; w = (NR > 1)
+        for (i1 = 1; i1 <= n && !w; i1++) {
+          x = L[i1]
+          if (inh) {
+            y = x; if (dash) { sub(/^\t+/, "", x); sub(/^[ \t]+/, "", y) }
+            if ((x == delim) != (y == delim)) w = 1
+            if (x == delim) inh = 0
+            continue
+          }
+          if (!index(x, "<<")) x = unq(x)
+          else if (match(x, re)) {
+            y = substr(x, 1, RSTART - 1); d = substr(x, RSTART, RLENGTH); x = substr(x, RSTART + RLENGTH)
+            if (y ~ /[<>&|]$/ || y ~ ex || index(y, "#") || index(y, "<<") || index(x, "<<") || (x != "" && x !~ /^[ \t;&|<>()]/)) { w = 1; break }
+            dash = (substr(d, 3, 1) == "-"); sub(/^<<-?[ \t]*/, "", d); k = length(d) - (substr(d, 1, 1) == b ? 1 : 2)
+            gsub(/[\\"\047]/, "", d); delim = d; inh = 1
+            if (d == "" || length(d) != k || k > 200) { w = 1; break }
+            x = unq(y) " " unq(x)
+          } else w = 1
+          if (w || (" " x " ") ~ SH) { w = 1; break }
+          # . FILE as a command: after nothing in its segment but redirections, assignments and the words of KW.
+          if (!index(x, ".")) continue
+          gsub(/[0-9]*[<>][<>&|]*[ \t]*[^ \t;&|()<>`]*/, " ", x); m = split(x, S, /[;&|()`]/)
+          for (j = 1; j <= m && !w; j++) {
+            if (!index(S[j], ".")) continue
+            k = split(S[j], T, /[ \t]+/)
+            for (l = 1; l <= k; l++) { if (T[l] == ".") { w = 1; break } if (T[l] != "" && T[l] !~ KW) break }
+          }
+        }
+        print (w ? 1 : 0) }') || return 1
+    [ "$bd_k" = 0 ]
   }
   # UAK-325: the payload's \t is a tab or the letters \ and t (JSON writes both alike). The rules' text keeps it as a
   # TAB, which every reader takes as a blank, as before, and shell_words also reads as the letters (gi\t is git); cmd,
@@ -2146,10 +2222,10 @@ check_bash() {
       aspc=1
     fi
   fi
-  # UAK-485: the second count of guard_read_bound, on the text without its here-documents (all of it before a pipe into a
-  # shell, aspc: the bodies are read then).
+  # UAK-485: the second count of guard_read_bound, on the text without its here-documents; all of it counts before a pipe
+  # into a shell (aspc) and when guard_rule_environment_dump may read the bodies again.
   if [ -n "$GB_LATE" ]; then
-    swc=$rcmd; [ -z "$aspc" ] || swc=$1
+    swc=$1; [ -n "$aspc" ] || ! bodies_dropped "$aspt" || swc=$rcmd
     guard_read_bound "$swc" 1 || block "$swfail"
   fi
   if [ "$code" = no ]; then
@@ -2764,6 +2840,72 @@ UAK_SEGMENTS
   done <<UAK_SEGMENTS
 $SEGS
 UAK_SEGMENTS
+  # UAK-485: the loop of guard_rule_environment_dump over the words of a segment takes the square of a long word where a
+  # command may stand (${1##*/}: 60,000 letters after export A=1; took 7 s, and the question below came too late), more
+  # of an option of env, and reads the whole text at each word environ. So before the rules such a command is
+  # weighed, in units of about a nanosecond, and over the limit (about 1.5 s) it is refused as too long. A long
+  # argument (ls NAME, echo TEXT) costs nothing and does not count, nor does a body that no rule reads (swd).
+  if [ "${#1}" -gt 4096 ]; then
+    swd=
+    case "$ctw" in *env*|*ENV*|*export*|*declare*|*typeset*|*readonly*|*compgen*|*set*|*ps*|*[Kk][Ee][Yy]*|*[Tt][Oo][Kk][Ee][Nn]*|*[Ss][Ee][Cc][Rr][Ee][Tt]*|*[Pp][Aa][Ss][Ss][Ww]*)
+      case "$code$aspc$1" in no1*) ;; no*'<<'*) ! bodies_dropped "$aspt" || swd=1;; esac;;
+    esac
+    case "$ctw" in *env*|*export*|*declare*|*typeset*|*readonly*|*compgen*|*set*|*ps*)
+      swc=$GR_CMD swk=
+      [ "$code" = no ] || swk=1
+      case "$1" in *'<<'*) [ -n "$swd" ] || swc=$1;; esac
+      # (bash 3.2 also takes the square of a word that starts with / and holds a glob's character)
+      sww=1500000000 swwg=; [ "${BASH_VERSINFO[0]}" -ge 4 ] || sww=700000000 swwg=1
+      swc=$(printf '%s' "$swc" | awk -v all="$swk" -v top="$sww" -v glob="$swwg" 'BEGIN { RS = "\001"; q = sprintf("%c", 39); b = sprintf("%c", 92)
+          PX = "^(env|command|builtin|exec|nohup|time|nice|sudo|doas|timeout|stdbuf|xargs|busybox|eval|then|do|else|if|elif|while|until|[{]|!|sh|bash|zsh|dash|ksh|mksh)$" }
+        { len += length($0); gsub(/\\n/, "\n"); gsub(/\\t/, " "); n = split($0, S, /[;&|()<>`\n]/)
+          for (i = 1; i <= n; i++) {
+            if (length(S[i]) < 2000 && !index(S[i], "environ")) continue
+            m = split(S[i], W, /[ \t]+/); f = ""
+            for (j = 1; j <= m; j++) {
+              x = W[j]; k = length(x)
+              if (x == "environ") en++
+              if (f == "" && x != "") {
+                if (substr(x, 1, 1) == "#") break
+                f = 1; t = x; if (k < 2000) { gsub("[" b b q "\"]", "", t); sub(/.*\//, "", t) }
+                if (all || k >= 2000 || t ~ PX || index(x, "=") || index(x, "$")) f = 2
+              }
+              if (k < 2000 || (f != 2 && !(glob && x ~ /^\// && x ~ /[*?[]/))) continue
+              t = split(x, P, "/"); t = (glob && x ~ /[*?[]/) ? k : length(P[t])
+              c += (substr(x, 1, 1) == "-") ? 12 * k * k : 2 * k * t
+              if (k > big) big = k
+            }
+          } }
+        END { c += 10 * en * len; if (c <= top) print "0"; else if (big) print big " characters in one word"; else print en " times the word environ" }') || swc=
+      case "$swc" in 0) ;; [1-9]*) block "this command is too long for the guard to read in time ($swc), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE.";; *) block "$swfail";; esac;;
+    esac
+    # The same rule asks of ctw, when it names a key, the globs *$*echo*, *$*print* and the two the other way round, a
+    # square under bash 3.2 (`$a ` for 65 KB beside KEY: no answer in 15 s). in_turn answers them here: where one
+    # matches, ctw gets $echo in front, which the first finds at once; where none does, its $ become %, which every
+    # other pattern of the rules on ctw reads alike. So each rule decides as it did.
+    swx=
+    case "$ctw" in *[Kk][Ee][Yy]*|*[Tt][Oo][Kk][Ee][Nn]*|*[Ss][Ee][Cc][Rr][Ee][Tt]*|*[Pp][Aa][Ss][Ss][Ww]*)
+      if in_turn "$ctw" '$' echo || in_turn "$ctw" '$' print || in_turn "$ctw" echo '$' || in_turn "$ctw" print '$'; then ctw="\$echo $ctw" swx=1
+      else
+        swc=$(printf '%s.' "$ctw" | tr '$' '%')
+        [ "${#swc}" -eq "$((${#ctw} + 1))" ] || block "$swfail"
+        ctw=${swc%.}
+      fi;;
+    esac
+    # Then, or for code that may read the environment, that rule reads the name after each $ outside the bodies: 5,000
+    # took 2 s with the awk of busybox, 20,000 took 8 s. They have the limit of the separators.
+    case "$ctw" in *environ*|*ENV*|*getenv*|*[!A-Za-z.]env*)
+      case "$ctw" in *py*|*node*|*deno*|*bun*|*ruby*|*irb*|*perl*|*php*|*awk*) swx=1;; esac;;
+    esac
+    if [ -n "$swx" ]; then
+      swc=$1; [ -z "$swd" ] || swc=$hpq
+      case "$swc" in *'$'*)
+        swc=$(printf '%s' "$swc" | tr -dc '$') sww=8000; [ "${BASH_VERSINFO[0]}" -ge 4 ] || sww=4000
+        [ -n "$swc" ] || block "$swfail"
+        [ "${#swc}" -le "$sww" ] || block "this command is too long for the guard to read in time (${#swc} names after a \$; the limit here is $sww), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE.";;
+      esac
+    fi
+  fi
   guard_rules   # UAK-375: every guard_rule_* function, after the rules above and before the question below
   # One question names every reason (fixed words only: nothing of the command is echoed).
   hw=

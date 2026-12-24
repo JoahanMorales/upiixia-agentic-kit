@@ -355,17 +355,48 @@ def a_body_a_later_shell_reads_again_counts_whole(r):
 
 def a_long_text_of_dollars_and_a_key_is_answered_in_time(r):
     """The globs *$*echo* and *$*print* of guard_rule_environment_dump, on a text that names a key: `$a ` for 65 KB gave
-    no answer in 15 s under bash 3.2. The verdict of a secret printed stays."""
+    no answer in 15 s under bash 3.2. The verdict of a secret printed stays, and more names after a $ than the limit of
+    separators, which that rule would read one by one, are refused as too long; in a body no rule reads they pass."""
     bad, n, slow = [], 0, (0.0, "")
+    secret = " ; echo $API_TO" + "KEN"
+    page = "cat > p <<'H'" + NL + "KEY echo" + NL + "@" + NL + "H" + NL
     for shell, (size, many), name in shells(r):
-        for text in ("true KEY " + fill("$a ", size - 60), "true KEY " + fill("echo ", size - 60), "true KEY " + fill("print ", size - 60)):
-            for end, words in (("", None), (" ; echo $API_TO" + "KEN", "TO" + "KEN")):
-                rc, out, err, s = timed(r, shell, text + end, AT_LIMIT)
-                n, slow = n + 1, max(slow, (s, "%r%s, %s" % (text[9:15], end and " and a secret", name)))
-                good = (rc, out, err) == (ALLOW, "", "") if words is None else rc == BLOCK and "too long" not in err
-                if not good or s > AT_LIMIT:
-                    bad.append("%r%s (%s): rc %s in %.2f s %r" % (text[9:15], end, name, rc, s, (out + err)[-200:]))
+        dollars = fill("$a ", size - 200)
+        rows = [("true KEY " + dollars, None), ("true KEY " + fill("echo ", size - 60), None), ("true KEY " + fill("print ", size - 60), None),
+                ("true KEY " + fill("echo ", size - 60) + secret, "TO" + "KEN"), ("true KEY " + "$a " * (many - 1) + secret, "TO" + "KEN"),
+                ("true KEY " + "$a " * many + secret, "(%d names after a $; the limit here is %d)" % (many + 1, many)),
+                ("true KEY " + dollars + secret, "names after a $; the limit here is"), (page.replace("@", dollars) + "ls", None),
+                (page.replace("@", dollars) + "echo $API_TO" + "KEN", "TO" + "KEN")]
+        for cmd, words in rows:
+            rc, out, err, s = timed(r, shell, cmd, AT_LIMIT)
+            n, slow = n + 1, max(slow, (s, "%r…%r, %s" % (cmd[9:15], cmd[-20:], name)))
+            good = (rc, out, err) == (ALLOW, "", "") if words is None else rc == BLOCK and words in err and ("too long" in err) == ("limit" in words)
+            if not good or s > AT_LIMIT:
+                bad.append("%r…%r (%s): rc %s in %.2f s %r" % (cmd[:24], cmd[-20:], name, rc, s, (out + err)[-200:]))
     expect(not bad, "%d of %d wrong:\n%s" % (len(bad), n, NL.join(bad)))
+    return "%d answers, the slowest %.2f s: %s%s" % (n, slow[0], slow[1], skipped(r))
+
+
+def a_long_word_where_a_command_stands_is_refused_in_time(r):
+    """Beside a word of guard_rule_environment_dump (export), 60,000 characters where a command may stand took its loop
+    7 s, an option of env that long over 12 s, and the question of UAK_HUMAN after it came too late. They are refused as
+    too long; the same characters as an argument, or in a body no shell reads, pass; under 5,000 nothing changes."""
+    n, slow = 0, (0.0, "")
+    human = "; UAK_" + "HUMAN=x bash .uak/bin/uak plan p.md"
+    page = "cat > p.txt <<'H'" + NL + "export A=1" + NL + "@" + NL + "H" + NL
+    for shell, (size, many), name in shells(r):
+        long = "a" * 60000
+        words = "characters in one word"
+        rows = [("export A=1; " + long + human, words), ("export A=1; env -" + long + human, words), ("export A=1; B=" + long + human, words),
+                ("export A=1; nice " + long + human, words), ("export A=1; " + "\\" * 60000 + human, words), (page.replace("@", long) + "bash b.sh", words),
+                ("export A=1; ls " + "environ " * 7500 + human, "times the word environ"),
+                ("export A=1; ls " + long, None), ("export A=1; ls " + "a/" * 30000, None), ("export A=1; x/" + long[:50000] + "/b", None),
+                (page.replace("@", long) + "ls", None), ("export A=1; " + long[:5000], None), ("export A=1; # " + long, None)]
+        for cmd, want in rows[:2] if WINDOWS else rows:
+            rc, out, err, s = timed(r, shell, cmd, AT_LIMIT)
+            n, slow = n + 1, max(slow, (s, "%r, %s" % (cmd[:30], name)))
+            good = (rc, out, err) == (ALLOW, "", "") if want is None else rc == BLOCK and want in err and "this command is too long" in err
+            expect(good and s <= AT_LIMIT, "%r… (%s): rc %s in %.2f s %r" % (cmd[:40], name, rc, s, (out + err)[-300:]))
     return "%d answers, the slowest %.2f s: %s%s" % (n, slow[0], slow[1], skipped(r))
 
 
@@ -461,7 +492,7 @@ def a_failing_count_refuses(r):
             (shim / "awk").write_text(NL.join([
                 "#!" + shell, 'me=${0%/*}; real=', 'IFS=:; for d in $PATH; do [ "$d" != "$me" ] && [ -x "$d/awk" ] && '
                 "{ real=$d/awk; break; }; done; unset IFS", '[ -n "$real" ] || exit 127',
-                'case "$*" in *"split(\\$0, A, /[;&|<>()"*) %s;; esac' % body, 'exec "$real" "$@"', ""]), encoding="utf-8", newline=NL)
+                'case "$*" in *"gsub(/[;&|<>()"*) %s;; esac' % body, 'exec "$real" "$@"', ""]), encoding="utf-8", newline=NL)
             (shim / "awk").chmod(0o755)
             env = {"PATH": "%s:%s" % (shim.as_posix(), r.env["PATH"])}
             rc, out, err, _ = ask(r, shell, "echo " + "a" * 5000, env)
@@ -613,7 +644,8 @@ MAIN_LS, MAIN_COMMIT, MAIN_4096, MAIN_4097 = 1, 6, 9, 9
 
 TESTS = [a_long_text_that_names_the_wizard_is_answered_in_time, every_known_slow_shape_is_answered_in_time_at_the_limit, one_over_the_limit_is_refused_before_any_pattern,
          ordinary_here_documents_are_read_as_before, html_pages_in_a_here_document_are_read, the_count_is_linear_on_every_byte,
-         a_body_a_later_shell_reads_again_counts_whole, a_long_text_of_dollars_and_a_key_is_answered_in_time, a_refused_command_after_a_long_text_is_still_refused,
+         a_body_a_later_shell_reads_again_counts_whole, a_long_text_of_dollars_and_a_key_is_answered_in_time,
+         a_long_word_where_a_command_stands_is_refused_in_time, a_refused_command_after_a_long_text_is_still_refused,
          forty_ordinary_commands_answer_as_on_main, a_short_command_costs_no_process_more, a_failing_count_refuses,
          the_words_in_turn_are_read_as_the_globs_read_them]
 
