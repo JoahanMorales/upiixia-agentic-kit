@@ -99,8 +99,42 @@ bt_marks() { # sets rs
 }
 # The command as the rules read it. JSON escapes the hook payload keeps: a backslash-newline continuation (\\ + \n)
 # and \t are spaces. Why (audit, Oct 2026): `git push \<newline> --force` and `git push<TAB>--force` passed.
+# UAK-494: norm_cmd's join is right for a command line and wrong inside a here-document with a quoted delimiter, where
+# the shell joins nothing: a last body line that ends in a backslash took the delimiter's line with it, and the command
+# after it was read as text. No guess about which line ends a body replaces that reading: when a command holds a << and
+# a line that ends in a backslash or a CR, and strip_heredocs read finds a body this reading may lose, check_bash first
+# runs whole, in a subshell, on the command as bash reads it. Refused there is refused; asked there is asked unless the
+# reading below refuses; allowed there, the reading below answers, on the text as given, byte for byte as before. So no
+# answer can be weaker than without this. hdx[1]: the command was looked at (an array: the environment cannot set it).
+# Cost: a case for most commands; one awk for a command with such a line; the rules twice only when a body may be lost.
 norm_cmd() { # sets cmd
-  local c=$1 bs='\'
+  local c=$1 bs='\' r= a= b= i=0 j=0
+  if [ -z "${hdx[1]-}" ]; then
+    hdx[1]=1
+    case "$c" in *'<<'*|*"<$bs$bs"n'<'*|*"<$bs"$'\n<'*)
+      case "$c" in *"$bs$bs"n*|*"$bs"$'\n'*|*"${bs}r${bs}n"*|*$'\r'*)
+        strip_heredocs "$c" read; r=$cmd
+        case "$r" in =) r=;; +*) r=${r#+};; *) block "$swfail";; esac;;
+      esac;;
+    esac
+    case "${JF-}" in *$'\002'*) r=;; esac   # a raw \002 cannot be told from the \t it stands for: one reading, as before
+    if [ -n "$r" ]; then
+      b=$(hb_trap=; check_bash "$r"); j=$?
+      case $j in 0|3) ;; 2) exit 2;; *) block "$swfail";; esac
+      if [ "$j$b" != 0 ]; then
+        # That reading asks: asked, unless the command as given is refused (its own question is shown when it has one).
+        if [ -n "$swt" ]; then   # check_bash wrote each \t of it as \002
+          c=$(printf '%s.' "$c" | awk 'BEGIN { RS = "\001"; ORS = "" } { n = split($0, A, "\002"); for (i = 1; i <= n; i++) print (i > 1 ? "\\t" : "") A[i] }')
+          case "$c" in *.) c=${c%.};; *) block "$swfail";; esac
+        fi
+        a=$(hb_trap=; check_bash "$c"); i=$?
+        case $i in 0|3) ;; 2) exit 2;; *) block "$swfail";; esac
+        [ -n "$a" ] || a=$b
+        [ -z "$a" ] || printf '%s\n' "$a"
+        exit "$j"
+      fi
+    fi
+  fi
   if [ "${#c}" -gt "$SHORT" ]; then   # a Makefile or Go heredoc has a tab on every line
     cmd=$(printf '%s' "$c" | awk 'BEGIN { RS = "\001"; ORS = "" } { gsub(/\\\\n/, " "); gsub(/\\\n/, " "); gsub(/\\t/, " "); gsub(/\t/, " "); print }')
     return 0
@@ -1012,7 +1046,256 @@ ask_human() {
 # unless the command that reads it runs it (a shell, an interpreter, ssh, eval, xargs, sudo). Why (review of UAK-111):
 # `git commit -F - <<'EOF'` with `git push` or backticks in the message must not block or ask. One awk, and only
 # for a command with `<<` and a quote; JSON keeps \n as two characters, so those split lines too.
-strip_heredocs() { # sets cmd
+# UAK-494: strip_heredocs TEXT read → cmd: = when the text above finds the end of every body, else + and TEXT written so
+# that every reader here finds it: the same command, its continuations joined, its comments gone, each here-document
+# with a plain delimiter of its own (quoted when it was quoted in any part), the second one of a line on a line of its
+# own, no line of a quoted body ending in a backslash, no CR at the end of a line, and a << that opens nothing (in quotes,
+# in arithmetic) written another way. The body of a reader that runs it (ex) is read as commands, the here-documents
+# in it too; the quoted body of any other reader is left out, but for a pipe, a commit or gh. It is only a second reading: what it gets wrong cannot let through what the first one refuses.
+strip_heredocs() { # $1 text, $2 read (UAK-494) or nothing → cmd
+  if [ -n "${2:-}" ]; then
+    cmd=$(printf '%s' "$1" | awk 'BEGIN { RS = "\001"; ORS = ""; q = sprintf("%c", 39); D = sprintf("%c", 34)
+      b = sprintf("%c", 92); CR = sprintf("%c", 13); TM = sprintf("%c", 2); BQ = sprintf("%c", 96)
+      re = "<<-?[ \t]*(\\\\[A-Za-z_][A-Za-z0-9_]*|" q "[^" q "]*" q "|\"[^\"]*\")"
+      ex = "(^|[^A-Za-z0-9_])(sh|bash|zsh|dash|ksh|ssh|eval|xargs|source|sudo|python[0-9.]*|node|perl|ruby|php)([^A-Za-z0-9_]|$)" }
+    # A line of the answer, its pieces kept until the end.
+    function out(x) { O[++no] = (nl++ ? SEP : "") x }
+    # Does x end in an odd number of backslashes?
+    function odd(x,   n, k) { n = length(x); for (k = n; k && substr(x, k, 1) == b; k--); return (n - k) % 2 }
+    # A line of a body as data: nothing joined, no CR.
+    function data(x) { if (substr(x, length(x)) == CR) x = substr(x, 1, length(x) - 1); return (substr(x, length(x)) == b) ? x " " : x }
+    # The line of L[a..z] that ends the body of the delimiter d (h: <<-, u: unquoted, so its lines join), or 0.
+    function fin(d, h, u, a, z,   j, t, w, p, acc) {
+      w = d; sub(/^\t+/, "", w)
+      if (!u && !(w in LS)) return 0
+      if (!u && LS[w] < a) return 0
+      if (u && !(w in LS) && !JN) return 0
+      p = 0
+      for (j = a; j <= z; j++) {
+        t = L[j]; gsub(TM, "\t", t); if (h && !p) sub(/^\t+/, "", t)
+        if (p) t = (length(acc) > length(d)) ? acc : acc t
+        if (u && odd(L[j])) { acc = substr(t, 1, length(t) - 1); p = 1; continue }
+        if (t == d) return j
+        p = 0
+      }
+      return 0
+    }
+    # The next line joined to the line being read (V: n its length, i its number, t its text; C its characters).
+    function join(C, V, z,   A, k, m, x) {
+      V["n"]--; V["i"]++; x = L[V["i"]]; V["t"] = substr(V["t"], 1, length(V["t"]) - 1)
+      V["cr"] = (substr(x, length(x)) == CR); if (V["cr"]) x = data(x)
+      V["t"] = V["t"] x; m = split(x, A, ""); for (k = 1; k <= m; k++) C[V["n"] + k] = A[k]; V["n"] += m
+      V["mod"] = 1
+    }
+    # Can the last character of the line, a backslash, join the next line?
+    function more(C, V, k, z) { return k == V["n"] && C[k] == b && V["i"] < z && !(V["cr"]) }
+    # The lines L[a..z] as commands. S[1..d]: what the shell is inside of (N commands, B backticks, A arithmetic, [ old
+    # arithmetic, { an expansion, or a quote); PN: the here-documents of the line that wait for their bodies.
+    function code(a, z, lv,   C, V, S, T, K, PD, PH, PU, PX, PK, PL, pn, d, k, j, c, s, e, f, w, h, u, x, y, g, ln) {
+      V["i"] = a; d = 1; S[1] = "N"; K[1] = 0; pn = 0
+      while (V["i"] <= z) {
+        x = L[V["i"]]; V["cr"] = (substr(x, length(x)) == CR); if (V["cr"]) x = data(x)
+        V["t"] = x; V["mod"] = 0; V["n"] = split(x, C, ""); g = 0
+        for (k = 1; ; ) {
+          if (k > V["n"]) break
+          c = C[k]; s = S[d]
+          if (s == q) {
+            if (c == q) d--
+            else if (c == "<" && k < V["n"] && C[k + 1] == "<") {
+              if (k + 1 < V["n"] && C[k + 2] == "<") k++
+              else { C[k] = "< "; V["mod"] = df = 1 }
+              k++
+            }
+            k++; continue
+          }
+          if (c == b) {
+            if (s != "E" && more(C, V, k, z)) { join(C, V, z); continue }
+            k += 2; continue
+          }
+          if (s == "E") { if (c == q) d--; k++; continue }
+          if (c == "<" && k < V["n"] && C[k + 1] == b && k + 1 == V["n"] && more(C, V, k + 1, z)) { join(C, V, z); df = 1; continue }
+          if (c == "<" && k < V["n"] && C[k + 1] == "<") {
+            if (k + 2 == V["n"] && more(C, V, k + 2, z)) { join(C, V, z); df = 1 }
+            if (k + 2 <= V["n"] && C[k + 2] == "<") { k += 3; continue }
+            if (s != "N" && s != "B") { V["mod"] = df = 1; if (s == "A" || s == "[") { C[k] = "+"; C[k + 1] = "" } else C[k] = "< "; k += 2; continue }
+            j = k + 2; h = 0; w = ""; u = 1; f = 1
+            for (; j <= V["n"]; ) {
+              c = C[j]
+              if (more(C, V, j, z)) { join(C, V, z); df = 1; continue }
+              if (c == "-" && !h && j == k + 2) h = 1
+              else if (c != " " && c != "\t" && c != TM) break
+              j++
+            }
+            y = j
+            for (; j <= V["n"]; ) {
+              c = C[j]
+              if (index(" \t;&|()<>" TM, c)) break
+              if (c == b) {
+                if (more(C, V, j, z)) { join(C, V, z); df = 1; continue }
+                u = 0; if (V["cr"] && j + 1 == V["n"] && C[j + 1] == " ") { j++; break }   # the CR, a blank here
+                if (j < V["n"]) w = w C[j + 1]; j += 2; continue
+              }
+              if (c == "$" && j < V["n"] && (C[j + 1] == q || C[j + 1] == D)) { j++; df = 1; continue }
+              if (c == q || c == D) {
+                u = 0; if (j > y) df = 1
+                for (j++; j <= V["n"] && C[j] != c; j++) {
+                  if (c == D && C[j] == b) {
+                    if (more(C, V, j, z)) { join(C, V, z); df = 1; j--; continue }
+                    if (j < V["n"] && index(b D "$" BQ, C[j + 1])) j++
+                  }
+                  w = w C[j]
+                }
+                if (j > V["n"]) { f = 0; break }
+                j++; if (j <= V["n"] && !index(" \t;&|()<>" TM, C[j])) df = 1
+                continue
+              }
+              w = w c; j++
+            }
+            if (!f || (w == "" && u)) { C[k] = "< "; V["mod"] = df = 1; k += 2; continue }
+            if (V["cr"] && (j > V["n"] || (j == V["n"] && C[j - 1] == b))) w = w CR
+            if (w ~ /[^A-Za-z0-9_]/) df = 1
+            pn++; PD[pn] = w; PH[pn] = h; PU[pn] = u; PX[pn] = k; PL[pn] = 1; PK[pn] = d; PP = (pn == 1) ? k : PP
+            if (pn > 1 && !(PU[pn] && PU[pn - 1])) df = 1
+            for (; k < j; k++) C[k] = ""
+            V["mod"] = 1; g = pn; continue
+          }
+          if (s == D) {
+            if (c == D) d--
+            else if (c == "$" && C[k + 1] == "(" && k < V["n"]) { k++; S[++d] = "N"; T[d] = 1; K[d] = 0 }
+            else if (c == "$" && C[k + 1] == "{" && k < V["n"]) { k++; S[++d] = "{"; T[d] = D }
+            else if (c == BQ) { for (e = d; e && S[e] != "B"; e--); if (e) d = e - 1; else { S[++d] = "B"; T[d] = 0; K[d] = 0 } }
+            k++; continue
+          }
+          if (s == "A") {
+            if (c == "(") K[d]++
+            else if (c == ")") { if (K[d]) K[d]--; else { d--; if (k < V["n"] && C[k + 1] == ")") k++ } }
+            k++; continue
+          }
+          if (s == "[") { if (c == "[") K[d]++; else if (c == "]") { if (K[d]) K[d]--; else d-- } k++; continue }
+          if (c == q) { if (s != "{" || T[d] != D) S[++d] = q; k++; continue }
+          if (c == D) { S[++d] = D; k++; continue }
+          if (c == BQ) { for (e = d; e && S[e] != "B"; e--); if (e) d = e - 1; else { S[++d] = "B"; T[d] = 0; K[d] = 0 } k++; continue }
+          if (c == "$" && k < V["n"]) {
+            y = C[k + 1]
+            if (y == q) { S[++d] = "E"; k += 2; continue }
+            if (y == "{") { S[++d] = "{"; T[d] = ""; k += 2; continue }
+            if (y == "[") { S[++d] = "["; K[d] = 0; k += 2; continue }
+            if (y == "(") {
+              if (C[k + 2] == "(" && k + 2 <= V["n"] && index(substr(V["t"], k), "))")) { S[++d] = "A"; K[d] = 0; k += 3; continue }
+              S[++d] = "N"; T[d] = 1; K[d] = 0; k += 2; continue
+            }
+          }
+          if (s == "{") { if (c == "}") d--; k++; continue }
+          if (c == "(") {
+            if (k < V["n"] && C[k + 1] == "(" && index(substr(V["t"], k), "))")) { S[++d] = "A"; K[d] = 0; k += 2; continue }
+            S[++d] = "N"; T[d] = 1; K[d] = 0; k++; continue
+          }
+          if (c == ")") {
+            if (d > 1 && s == "N" && !K[d]) { d--; for (e = 1; e <= pn; e++) if (PK[e] > d) PK[e] = d }
+            k++; continue
+          }
+          y = (k == 1) ? " " : substr(V["t"], k - 1, 1)
+          if (c == "#" && index(" \t;&|()" TM, y)) {
+            for (j = k; j <= V["n"]; j++) {
+              if (s == "B" && C[j] == BQ) break
+              if (C[j] == q || C[j] == D || C[j] == "<" || C[j] == b || C[j] == BQ) df = 1
+              C[j] = ""
+            }
+            V["mod"] = 1; k = j; continue
+          }
+          if (c == "[" && y ~ /[A-Za-z0-9_]/ && match(substr(V["t"], k), /^\[[^]]*\][+]?=/)) {
+            for (e = k + RLENGTH; k < e; k++) if (C[k] == "<" && C[k + 1] == "<") { C[k] = "+"; C[k + 1] = ""; V["mod"] = df = 1 }
+            continue
+          }
+          if ((c == "c" || c == "e") && d > 1 && y !~ /[A-Za-z0-9_.\/-]/) {
+            x = substr(V["t"], k, 5)
+            if (x ~ /^case[ \t]/) K[d]++
+            else if (K[d] && x ~ /^esac([^A-Za-z0-9_]|$)/) K[d]--
+          }
+          k++
+        }
+        ln = V["t"]; f = (S[d] == "N" || S[d] == "B")
+        # Who reads each here-document of this line: 1 a program that runs what it reads.
+        if (g) {
+          e = match(ln, ex) ? RSTART + (RSTART > 1 || substr(ln, 1, 1) !~ /[A-Za-z]/) : 0
+          y = ln ~ /[|]&?[ \t]*$/; w = ln !~ /commit|gh|[|]/
+          for (j = 1; j <= g; j++) if (PL[j] == 1) {
+            PL[j] = 0; x = substr(ln, PX[j])
+            PX[j] = ((e && e < PX[j]) || y || (match(x, /[|]/) && substr(x, RSTART) ~ ex)) ? 1 : 0
+            if (w && !PU[j] && !PX[j]) { PL[j] = 3; continue }
+            if (j == 1 && f && PK[1] >= d) { PL[1] = 2; PT = "HDEND" TOK (++tn); C[PP] = "<<" (PU[1] || PX[1] ? PT : q PT q) }
+          }
+        }
+        # The line, the first here-document in its place when its body comes next.
+        x = ""
+        if (!V["mod"]) x = ln
+        else {
+          y = ""; e = V["n"]
+          for (k = 1; k <= e; k++) { y = y C[k]; if (length(y) > 200) { x = x y; y = "" } }
+          x = x y
+        }
+        # cat > NAME alone, its body left out, tells no rule anything (a command that writes thousands of files).
+        if (!(d == 1 && g && PL[1] == 3 && x ~ /^cat *>>? *[A-Za-z0-9_][A-Za-z0-9_-]*([.][A-Za-z0-9]+)? *$/)) out(data(x))
+        V["i"]++
+        if (!f || !pn) continue
+        e = 0
+        for (j = 1; j <= pn; j++) {
+          if (PK[j] < d) { e++; PD[e] = PD[j]; PH[e] = PH[j]; PU[e] = PU[j]; PX[e] = PX[j]; PK[e] = PK[j]; PL[e] = (PL[j] == 3) ? 3 : 0; continue }
+          if (PL[j] == 3) y = ""
+          else if (PL[j] == 2) y = PT
+          else { y = "HDEND" TOK (++tn); out((PX[j] ? "bash" : "cat") " <<" (PU[j] || PX[j] ? y : q y q)) }
+          a = V["i"]; w = PD[j]; k = fin(w, PH[j], PU[j], a, z)
+          # A CRLF command whose delimiter is not the last word: Git Bash may drop the CR, so its line ends the body too.
+          if (!k && V["cr"]) k = fin(w CR, PH[j], PU[j], a, z)
+          if (!k) df = 1
+          else if (k > a && !PU[j] && substr(L[k - 1], length(L[k - 1])) == b) df = 1
+          s = k ? k - 1 : z
+          # With no end inside $( ) bash 5.1 may go on after a line of the body: it is read as commands.
+          if (!k && PK[j] > 1) { if (y != "") out(y); df = 1; continue }
+          if (PX[j] && lv < 8) { if (a <= s) code(a, s, lv + 1) }
+          else if (y != "") body(a, s, PU[j])
+          if (y != "") out(y)
+          V["i"] = s + 1 + (k ? 1 : 0)
+        }
+        pn = e
+      }
+      if (lv > 1) for (; d; d--) if (S[d] == q || S[d] == D) out(S[d])
+    }
+    # The lines a..z of a body that is data. In an unquoted one a here-document with a quoted delimiter opens for the
+    # readers here: one whose end they do not find in the body is written < <.
+    # A quote that stands an odd number of times in the body (don t) is no quote of the command: it is left out.
+    function put(x, u, g) { gsub(g, "", x); out(u && odd(x) ? x : data(x)) }
+    function body(a, z, u,   i, j, x, w, h, p, g) {
+      for (i = a; i <= z; i++) { x = L[i]; h += gsub(q, "", x); p += gsub(D, "", x) }
+      g = (h % 2 && p % 2) ? "[" q D "]" : (h % 2) ? q : (p % 2) ? D : CR CR
+      for (i = a; i <= z; i++) {
+        x = L[i]
+        if (u && match(x, re)) {
+          w = substr(x, RSTART, RLENGTH); h = (substr(w, 3, 1) == "-"); sub(/^<<-?[ \t]*/, "", w); gsub(/[\\"\047]/, "", w)
+          p = 1
+          if (w in LS && LS[w] > i) for (j = i + 1; j <= z; j++) if (index(L[j], w)) {
+            x = L[j]; if (h) sub(/^[\t\002]+/, "", x)
+            if (x == w && !odd(L[j - 1])) { p = 0; break }
+          }
+          if (!p) { for (; i <= j; i++) put(L[i], u, g); i = j; continue }
+          x = L[i]; gsub(/<</, "< <", x); df = 1
+        }
+        put(x, u, g)
+      }
+    }
+    { s0 = $0; SEP = index(s0, "\n") ? "\n" : "\\n"; TOK = ""; while (index(s0, "HDEND" TOK)) TOK = TOK "Q"
+      m0 = split(s0, L, /\\n|\n/); JN = 0
+      for (i0 = 1; i0 <= m0; i0++) {
+        x0 = L[i0]; sub(/\\r$/, CR, x0); gsub(/\\t/, TM, x0); L[i0] = x0; if (!JN && odd(x0)) JN = 1
+        if (substr(x0, length(x0)) == CR) df = 1
+        gsub(TM, "\t", x0); sub(/^\t+/, "", x0); LS[x0] = i0
+      }
+      code(1, m0, 1)
+      if (!df) { print "="; exit }
+      print "+"
+      for (i0 = 1; i0 <= no; i0++) { x0 = O[i0]; if (index(x0, TM)) gsub(TM, "\\t", x0); print x0 } }')
+    return 0
+  fi
   cmd=$(printf '%s' "$1" | awk 'BEGIN { RS = "\001"; ORS = ""; q = sprintf("%c", 39)
     re = "<<-?[ \t]*(\\\\[A-Za-z_][A-Za-z0-9_]*|" q "[^" q "]*" q "|\"[^\"]*\")"
     ex = "(^|[^A-Za-z0-9_])(sh|bash|zsh|dash|ksh|ssh|eval|xargs|source|sudo|python[0-9.]*|node|perl|ruby|php)([^A-Za-z0-9_]|$)" }
