@@ -46,6 +46,22 @@ def cached_above_input_is_clamped(r):
     expect("not read" not in result.stderr, "no files were skipped: " + result.stderr)
 
 
+def a_clamp_in_any_copy_counts_once(r):
+    top = mini(r, "copies")
+    home, sessions = codex_home(r, "copies")
+    # A clean copy wins by total in either traversal order. A tie must also retain the warning.
+    for sid, readings in (("smaller", [(20, 30, 1)]), ("tied", [(20, 30, 1), (40, 30, 6)])):
+        write_rollout(sessions / ("rollout-" + sid + "-bad.jsonl"), top, sid, readings)
+        write_rollout(sessions / ("rollout-" + sid + "-clean.jsonl"), top, sid, [(40, 30, 6)])
+    result = tokens(r, top, home, "--json", "--by", "model", "--since", "2")
+    values = {key: (row["input"], row["cache_read"], row["output"], row["sessions"])
+              for key, row in rows_by(result).items()}
+    expect(values == {"smaller": (10, 30, 6, 1), "tied": (10, 30, 6, 1)},
+           "each session must keep the largest totals once: %r" % values)
+    expect(re.search(r"\b2 Codex session.*clamp", result.stderr),
+           "Expected: 2 clamped sessions across distinct copies, got %r" % result.stderr)
+
+
 def skipped_codex_files_are_named(r):
     top = mini(r, "skipped")
     home = r.scratch / "skipped-home"
@@ -77,7 +93,7 @@ def skipped_codex_files_are_named(r):
     expect(rows_by(empty) == {} and not empty.stderr, "an empty window must need no note: " + empty.stderr)
 
 
-TESTS = [cached_above_input_is_clamped, skipped_codex_files_are_named]
+TESTS = [cached_above_input_is_clamped, a_clamp_in_any_copy_counts_once, skipped_codex_files_are_named]
 
 
 def main():

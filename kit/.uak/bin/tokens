@@ -236,8 +236,11 @@ scan_local() {
       $1 == "#unread" { unread++; next }
       $1 == "#compressed" { compressed++; next }
       $1 == "#archived" { archived++; next }
-      NF == 12 { t = $7 + $9 + $10; if (!($1 in best) || t > bt[$1]) {
-        clipped[$1] = $12; sub(/\|[01]$/, ""); best[$1] = $0; bt[$1] = t } }
+      # Any copy can show a clamp, even when another copy supplies the totals.
+      NF == 12 {
+        if ($12 == 1) clipped[$1] = 1
+        t = $7 + $9 + $10
+        if (!($1 in best) || t > bt[$1]) { sub(/\|[01]$/, ""); best[$1] = $0; bt[$1] = t } }
       END { for (k in best) { clamped += clipped[k]; r = best[k]; sub(/^[^|]*\|/, "", r); print r }
             printf "%d %d %d %d %d\n", miss, unread, clamped, compressed, archived > notes }' "$tmp/codex-rows" >> "$tmp/rows"
     # Said once, to a person (never in the hooks quiet publish or the budget check): a session whose spend could not be
