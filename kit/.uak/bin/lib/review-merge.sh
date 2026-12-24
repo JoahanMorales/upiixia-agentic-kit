@@ -2298,7 +2298,7 @@ rm_regen_drop() {
 # the command runs once, as before. RM_REGEN_CONFLICT keeps the files regenerated after a conflict: only they get the
 # NOTE that the forge may still show one. No Generated: line: nothing runs, no process starts.
 rm_regen_declared() {
-  local todo="$TXROOT/regen-todo" gp= cmd= line= limit= c0= tree= entry= changed= fresh= other= n0= m0= b0= nl=$'\n'
+  local todo="$TXROOT/regen-todo" gp= cmd= line= limit= c0= tree= entry= changed= fresh= other= n0= m0= b0=
   RM_REGEN_CONFLICT=${RM_REGENERATED:-}
   # A path with a tab is no line of that list (PATH<TAB>COMMAND: uak_generated_list drops it): said here, not passed over.
   [ ! -f "$TXROOT/merge-engine-project" ] || while IFS= read -r line || [ -n "$line" ]; do
@@ -2356,7 +2356,7 @@ rm_regen_declared() {
       *) RM_REASON="Generated file $(rm_reason_text "$gp"): its command ($(rm_reason_text "$cmd")) changed its mode (${entry%% *})"; return 1;;
     esac
     entry=${entry#* }; entry=${entry%% *}
-    [ "$entry" = "$b0" ] || changed="$changed$gp$nl"
+    [ "$entry" = "$b0" ] || changed="$changed$gp"$'\t'
   done < "$TXROOT/regen-modes"
   # Back to the staged merge: HEAD the base tip, MERGE_HEAD the reviewed tip (--no-ff, as rm_cand_merge), the new tree.
   tree=$(git -C "$RM_BUILD" write-tree) &&
@@ -2369,8 +2369,8 @@ rm_regen_declared() {
   # Unchanged: checked on this merge already. Changed: recorded, and checked again on the merge commit that lands.
   while IFS= read -r line || [ -n "$line" ]; do
     gp=${line%%$'\t'*}
-    case "$nl$changed" in
-      *"$nl$gp$nl"*) RM_REGENERATED="${RM_REGENERATED:-}${RM_REGENERATED:+ }$gp"
+    case $'\t'"$changed" in
+      *$'\t'"$gp"$'\t'*) RM_REGENERATED="${RM_REGENERATED:-}${RM_REGENERATED:+ }$gp"
                      grep -qxF -- "$line" "$TXROOT/merge-generated" 2>/dev/null || printf '%s\n' "$line" >> "$TXROOT/merge-generated";;
       *) grep -vxF -- "$line" "$TXROOT/merge-generated" > "$TXROOT/merge-generated.new" 2>/dev/null || :
          cat "$TXROOT/merge-generated.new" > "$TXROOT/merge-generated";;
