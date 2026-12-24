@@ -21,7 +21,8 @@ STAND_IN = r'''#!/bin/sh
 hit=
 case "$UAK_T_WHICH" in
   all) hit=1;;
-  names) case " $* " in *" --name-"*) hit=1;; esac;;
+  names) case " $* " in *" --name-status "*) hit=1;; esac;;
+  listing) case " $* " in *" --name-"*) hit=1;; esac;;
   file) case " $* " in *" --name-"*) ;; *" diff "*" -U0 "*) hit=1;; esac;;
   table) case "$*" in *__tests__*) hit=1;; esac;;
   reader) [ -z "${TF_F:-}" ] || hit=1;;
@@ -312,7 +313,7 @@ def missing_names_are_not_invented_when_the_listing_failed(r):
     expect(x.gate(named=names)[0] == MISSING, "Expected: tests-missing for a branch that was read")
     x.write({"tests/test_a.py": "def test_one_two():\n    assert 1\n"}, "the named test")
     expect(x.gate(named="one_two")[0] == OK, "Expected: ok: the branch adds the named test")
-    code, text = x.gate("git", "names", 2, named="one_two")
+    code, text = x.gate("git", "listing", 2, named="one_two")
     expect(code == UNREAD and "does not add" not in text, "Expected: a listing that failed is tests-unread; got " + text[-400:])
     x.g("update-ref", "-d", "refs/remotes/origin/main")
     rc, lines = x.reader("tf_missing_names", "one_two")
