@@ -1,3 +1,4 @@
-# an estimate until CI measures it
-ci 60
+# rule: Linux local 20 s x 1.25
+# Windows an estimate until CI measures it: 20 s x 7 (the ratio of test_done_base_ref) x 1.25, less the cases it skips
+ci 25
 windows 150

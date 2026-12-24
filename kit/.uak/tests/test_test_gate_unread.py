@@ -202,8 +202,9 @@ def a_humans_word_covers_only_what_was_read(r):
     expect(code == OK and "with a human's approval (human:ana)" in text, "Expected: a change that was read is allowed; got " + text[-400:])
     code, _ = x.gate("awk", "reader", 1)
     expect(code == UNREAD, "Expected: the permission does not cover a file nobody read; got " + code)
-    code, _ = x.gate("grep", "all", 3)
-    expect(code == UNREAD, "Expected: a permission that cannot be read is not one; got " + code)
+    for at in (3, 4):  # the warnings, then the permission
+        code, _ = x.gate("grep", "all", at)
+        expect(code == UNREAD, "Expected: grep call %d: a permission that cannot be read is not one; got %s" % (at, code))
     return "read: allowed, not read: refused"
 
 
@@ -244,10 +245,12 @@ POSIX_NAMES = ['tests/say "hi" ñ.py', "tests/back\\slash.py", "tests/tab\there.
 
 def a_quoted_name_is_read(r):
     names = NAMES + ([] if WINDOWS else POSIX_NAMES)
-    x = Repo(r, "names", dict({n: SPEC for n in names}, **({} if WINDOWS else {"src/b\ntest_plain.txt": SPEC, "src/a.test.js\nold": SPEC})))
+    # No test files, though one line of the name alone would be one.
+    others = [] if WINDOWS else ["src/b\ntest_plain.txt", "src/a.test.js\nold"]
+    x = Repo(r, "names", {n: SPEC for n in names + others})
     # A new file's language is read from its whole name: this skip is text in a Python string, which is data.
     data = {} if WINDOWS else {"tests/new\nfile.py": "ROWS = ['pytest.skip(1)']\n"}
-    x.write(dict({n: WEAKER for n in names}, **data), "weaken each")
+    x.write(dict({n: WEAKER for n in names + others}, **data), "weaken each")
     rc, lines = x.reader("tf_findings", x.tx.as_posix())
     bad = [y for y in lines if not y.startswith("FAIL ") or "1 existing test or assertion line(s) changed" not in y]
     expect(rc == 0 and len(lines) == len(names) and not bad, "Expected: rc 0 and one line for each of %d names; got rc %d, %d lines: %s"
