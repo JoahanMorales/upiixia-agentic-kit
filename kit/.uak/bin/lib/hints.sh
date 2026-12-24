@@ -4,6 +4,9 @@ unknown_hint() {
   case "$CMD" in
     owners) printf ' Owners are in the file .uak/OWNERS.md (uak lint checks them).'; return;;
     agents) printf ' Who holds what: bash .uak/bin/uak status (claims and identities); the team on one page: bash .uak/bin/uak dash.'; return;;
+    whoami) printf ' Check UAK_AGENT in your shell or in .uak-env in the task worktree. The worktree value takes precedence by default. Humans use UAK_HUMAN. Run bash .uak/bin/uak status to see who holds each task.'; return;;
+    roles) printf ' A human registers a reviewer from the main checkout with bash .uak/bin/uak register-reviewer NAME. The records are in roles/reviewers/ on the claims branch.'; return;;
+    events) printf ' For one task, run bash .uak/bin/uak timeline ID (replace ID with the task ID). For the whole team, run bash .uak/bin/uak dash.'; return;;
     kit-hashes|kit_hashes) printf ' That is a script of the kit repository: python3 scripts/kit_hashes.py.'; return;;
     cli) printf ' There is no cli command: bash .uak/bin/uak help lists the commands.'; return;;
   esac

@@ -729,10 +729,14 @@ TESTS += [a_child_the_listing_missed_dies_with_the_tree]
 # runner: pid, parent pid, name, alive or the exit code it ended with) and what runs under the test, at each case boundary,
 # right after each kill round, and whenever an ancestor ends (a thread looks every 0.5 s). A "PROBE ... ancestor ended"
 # line with an exit code of signal x 256 names the process and the second it was cut; the cases themselves are untouched.
-# Ruled out (reading start_kill_tree in kit/.uak/bin/hook, and three full-matrix runs of the branch, all green): the hook's kill
-# walk signals only pids listed under the job it started; no process group, no negative pid, no taskkill. So nothing in the
-# kit reaches the step's own shell. Next time: if "ancestor ended" names the step's shell or the runner with the exit code, the
-# runner or the OS ended it; if it names the test's own python, look at what ran under it in the "at that second" table.
+# What UAK-490 showed (test_kill_tree_native_windows.py, run 51455861031, forced twice): start_kill_tree in kit/.uak/bin/hook
+# names only pids listed under the job it started, and still a KILL of one that stands for a native program (git) ended a
+# Bash outside the job with 2304. The MSYS runtime walks the Windows processes by parent PID, without creation times, and
+# signals every MSYS group leader below; the native program on the way lived. Above the step's shell every parent is alive
+# but the last, a PID with no process: a git, or a child of it, that is given that PID makes the walk come down to the
+# shell. That it was this PID in those runs is inferred, not seen; so the first line names it (dead parent at the top) and
+# the watcher prints one line when a process with it appears. The hook no longer signals such a process. Next time: look for
+# that line before "ancestor ended"; without it, that process lived under the 0.5 s between two looks or the cause is another.
 def windows_process_table():
     """pid -> (parent pid, exe name) from a Toolhelp snapshot of the Windows processes; {} on error."""
     import ctypes
@@ -809,6 +813,15 @@ def windows_below(table=None, limit=30):
     return below[:limit]
 
 
+def dead_parent_at_the_top(table):
+    """The PID the chain ends at when no process has it: the parent, gone, of the oldest ancestor; None when there is none."""
+    seen, pid = set(), os.getpid()
+    while pid in table and pid not in seen:
+        seen.add(pid)
+        pid = table[pid][0]
+    return pid if pid and pid not in table else None
+
+
 def probe_line(tag):
     """One PROBE line; it never raises, whatever the Windows API says."""
     if os.name != "nt":
@@ -841,12 +854,19 @@ def watch_ancestors():
     def look():
         try:
             names = {}
-            for entry in windows_chain():
+            table = windows_process_table()
+            top = dead_parent_at_the_top(table)
+            print("PROBE first: dead parent at the top of the chain: %s" % (top or "none"), flush=True)
+            for entry in windows_chain(table):
                 if "(parent not in the table)" in entry:
                     continue   # the end of the chain, not a process of it
                 names[int(re.match(r"\d+", entry).group())] = entry
             while True:
                 time.sleep(0.5)
+                table = windows_process_table() if top else {}
+                if top in table:
+                    print("PROBE the PID of the dead parent at the top is in use: %d<%d %s" % ((top,) + table[top]), flush=True)
+                    top = None   # one line
                 for pid, entry in list(names.items()):
                     now = windows_process_state(pid)
                     if now != "alive":
