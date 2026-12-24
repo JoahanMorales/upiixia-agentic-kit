@@ -1,12 +1,12 @@
 # worklog/WL-1797989240-codex-mac-UAK-454-hack.BhsnYY.md · UAK-454
 
 ## Live summary
-- Done: Pushed cd314c002 on codex/uak-454. Amended Verify and all twenty v51 cases passed.
+- Done: macOS, Python 3.12 at fb40ff6dc2889418e4cc3ac9f18a0d4a83904955. All three test_reoffer_live_agents cases and all 20 test_v51 regressions passed, including review_offers_move_on unchanged. The cutoff includes 2,250 s and excludes 2,251 s per the amended 2.5 interval window. kit_lint passed. GitHub Actions runs the full suites. · red at 857fa31: FAIL a_reoffer_goes_to_a_live_agent (expected: the agent seen 2 min ago, got - 8 | 1000310 | scheduler | agent:agent-3 |
 - Decision: Keep the one-interval expiry. Restrict reviewer activity to two and a half intervals.
 - Why: The focused checks cover the task contract. Fable asked to put UAK-470 first and use GitHub for the complete suites.
 - Failing: No focused failures. Package completion pending.
 - Commands: Task Verify, focused regressions and python3 scripts/kit_lint.py. Branch and hooks checked.
-- Next: No active local package queue. Await Joahan on PR gating and branch synchronization per #2314. Keep this branch and do not merge PRs.
+- Next: Another agent reviews https://github.com/JoahanMorales/upiixia-agentic-kit/pull/375; run .uak/bin/smoke
 
 ## History
 - 1797989240 | CLAIMED | codex-mac | claim; next: Read the current criteria, cover them with focused tests, then verify the package in the serial Mac queue.; lessons shown #15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
@@ -17,3 +17,4 @@
 - 1798091121 | CLAIMED | codex-mac | heartbeat; lease until 1798105521 | Harness: codex | Model: gpt-6.3-astra
 - 1798094565 | CLAIMED | codex-mac | checkpoint; next: No active local package queue. Await Joahan on PR gating and branch synchronization per #2314. Keep this branch and do not merge PRs. | Harness: codex | Model: gpt-6.3-astra
 - 1798104331 | CLAIMED | codex-mac | heartbeat; lease until 1798118731 | Harness: codex | Model: gpt-6.3-astra
+- 1798105172 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/375; evidence: macOS, Python 3.12 at fb40ff6dc2889418e4cc3ac9f18a0d4a83904955. All three test_reoffer_live_agents cases and all 20 test_v51 regressions passed, including review_offers_move_on unchanged. The cutoff includes 2,250 s and excludes 2,251 s per the amended 2.5 interval window. kit_lint passed. GitHub Actions runs the full suites. · red at 857fa31: FAIL a_reoffer_goes_to_a_live_agent (expected: the agent seen 2 min ago, got - 8 | 1000310 | scheduler | agent:agent-3 |; reviewer: - | Harness: codex | Model: gpt-6.3-astra
