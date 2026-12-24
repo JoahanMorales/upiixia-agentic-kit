@@ -234,6 +234,22 @@ def compare(old, new):
                 problems.append("%s: the old engine no longer offers the reviewer a task to claim: the scenario lost its point" % label)
             if "| AVAILABLE |" in out_n or "wt new" in out_n or "Nothing to review right now" not in out_n:
                 problems.append("%s: a registered reviewer must get 'Nothing to review right now' and no task to claim, got:\n%s" % (label, out_n[:600]))
+        elif label == "digest":
+            # UAK-453, a deliberate difference: under its title the new digest lists what waits on a person or a lead (here the
+            # task its owner asks to merge, with the command and the way out when the answer is that a human decides; the line
+            # never says "is approved": amend 2026-12-22). Those lines must be there; every other line is compared as before.
+            lines = out_n.splitlines()
+            waiting = ["Waiting on a person or a lead:",
+                       "HACK-001 (REVIEW): its owner agent-1 asks to merge it: bash .uak/bin/uak merge HACK-001 \u00b7 if it answers MERGE_HUMAN, "
+                       "a human decides: if its pull request is fine, merge it on the forge, then an agent asks to record it: "
+                       "bash .uak/bin/uak integrate HACK-001 \u00b7 if it answers that a human records it: "
+                       "UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate HACK-001 --reason \"TEXT\""]
+            if lines[1:3] != waiting:
+                problems.append("%s: under its title the digest must list the task to merge with its merge command and the way out, got:\n%s" % (label, out_n[:900]))
+            elif out_o.splitlines() != lines[:1] + lines[3:]:
+                import difflib
+                d = "\n".join(difflib.unified_diff(out_o.splitlines(), lines[:1] + lines[3:], "before", "now without the waiting section", lineterm=""))
+                problems.append("%s: stdout differs\n%s" % (label, d[:1500]))
         elif out_o != out_n:
             import difflib
             d = "\n".join(difflib.unified_diff(out_o.splitlines(), out_n.splitlines(), "before", "now", lineterm=""))
