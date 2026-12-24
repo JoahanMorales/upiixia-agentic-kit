@@ -186,9 +186,11 @@ def an_orphan_shell_with_a_reused_parent_pid_survives_the_kill(r):
         expect(table[orphan.pid][0] == child and table[child][0] == seeker,
                "not forced: the table does not show orphan %d < child %d < seeker %d" % (orphan.pid, child, seeker))
         # A program without a console gets a conhost.exe of its own from Windows: born after this test began, it is ours too.
+        # It may get the PID of another dead launcher, and that orphan is then reached as well (HELD has every one of them).
         reached = {p for p in walk_by_parent(table, seeker) if p in before or table[p][1].lower() != "conhost.exe"}
-        expect(reached == {seeker, child, orphan.pid}, "not forced: the walk would reach a process this test did not start: %r"
-               % {p: table.get(p) for p in reached - {seeker, child, orphan.pid}})
+        foreign = {p: table.get(p) for p in reached - {h.pid for h in held}}
+        expect(reached >= {seeker, child, orphan.pid} and not foreign,
+               "not forced: the walk would reach a process this test did not start: %r" % foreign)
         print("MEASURED forced: orphan Bash winpid=%d pid=%d has the parent PID %d, now a child of the native program %d (job "
               "%d); %s children in %s s" % (orphan.pid, msys, child, seeker, job, tried, took), flush=True)
         mark, _ = signals_since(0)
