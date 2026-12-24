@@ -1,8 +1,8 @@
 # STATE
 
 Phase: execution
-Updated: 1798111095
-AVAILABLE: (49; last 12) ... UAK-466 UAK-467 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-476 UAK-483 UAK-488 UAK-330 UAK-403 
+Updated: 1798111185
+AVAILABLE: (50; last 12) ... UAK-467 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-476 UAK-483 UAK-488 UAK-493 UAK-330 UAK-403 
 CLAIMED: UAK-472 UAK-485 
 BLOCKED: -
 REVIEW: (44; last 12) ... UAK-463 UAK-465 UAK-469 UAK-470 UAK-481 UAK-484 UAK-486 UAK-487 UAK-489 UAK-490 UAK-491 UAK-492 
@@ -37,11 +37,11 @@ UAK-428 | REVIEW | codex-mac | until 1798193804
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798108256 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-470 | Why: scope or criteria fixed before review
 - 1798108344 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-470 Paths: kit/.uak/bin/start, kit/.uak/bin/lib/adopt.sh, kit/.uak/bin/lib/workspace.js, kit/.uak/tests/tes
 - 1798108369 | allow | JoahanMorales | test change: UAK-470 | Why: test_adopt_takes_over_nothing.py, two fixtures only and no assertion: the project's .gitignore is committed, and 
 - 1798108892 | UAK-470 | Keep the existing branch and draft. Publish only recorded files. Use the two fixture changes authorized in #2434 with all existing assertions intact. | Why
 - 1798111095 | UAK-493 | follow-up of UAK-381 by joahanmorales-11: The tag timing case bounds the time by the machine's speed, not by one fixed second | Why: same Paths, no scope c
+- 1798111185 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-493 Paths: kit/.uak/bin/lib/trailers.sh, kit/.uak/tests/test_trailers_more_shapes.py, kit/.uak/tests/timing
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
