@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798154019
+Updated: 1798154057
 AVAILABLE: (33; last 12) ... UAK-458 UAK-460 UAK-466 UAK-467 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-488 UAK-330 UAK-403 
 CLAIMED: -
 BLOCKED: -
@@ -31,11 +31,11 @@ UAK-494 | REVIEW | kit-a148 | until 1798220154
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798141177 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-409 | Why: scope or criteria fixed before review
-- 1798141185 | allow | JoahanMorales | test change: UAK-409 | Why: test_owner_conflicts_once.py: same cases and byte-equal comparisons; repeated questions of the old code answered 
 - 1798141192 | allow | JoahanMorales | test change: UAK-385 | Why: test_land.py: the generated table moves whole to test_land_table.py and one approved scene is made once and copie
 - 1798145855 | allow | JoahanMorales | test change: UAK-476 | Why: test_install_choice.py, class Case only: installs reach no network, are cut after 120 s and leave their output, a
 - 1798151187 | deadline abandoned/UAK-485.rejected/1798147341 | ABANDONED | UAK-485 abandoned: owner kit-a137 not seen for 99 min; Claim kept, nothing released.
+- 1798154057 | deadline abandoned/UAK-412.rejected/1798152298 | ABANDONED | UAK-412 abandoned: owner kit-a146 not seen for 115 min; Claim kept, nothing released.
+- 1798154057 | deadline abandoned/UAK-413.rejected/1798152313 | ABANDONED | UAK-413 abandoned: owner kit-a151 not seen for 114 min; Claim kept, nothing released.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.

@@ -744,3 +744,5 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798141192 | allow | JoahanMorales | test change: UAK-385 | Why: test_land.py: the generated table moves whole to test_land_table.py and one approved scene is made once and copied for each case, as the task asks; no assertion dropped; decided 2026-12-24 under the maintainer's standing delegation
 - 1798145855 | allow | JoahanMorales | test change: UAK-476 | Why: test_install_choice.py, class Case only: installs reach no network, are cut after 120 s and leave their output, as the task asks; no assertion of a case changes; decided 2026-12-24 under the maintainer's standing delegation
 - 1798151187 | deadline abandoned/UAK-485.rejected/1798147341 | ABANDONED | UAK-485 abandoned: owner kit-a137 not seen for 99 min; Claim kept, nothing released.
+- 1798154057 | deadline abandoned/UAK-412.rejected/1798152298 | ABANDONED | UAK-412 abandoned: owner kit-a146 not seen for 115 min; Claim kept, nothing released.
+- 1798154057 | deadline abandoned/UAK-413.rejected/1798152313 | ABANDONED | UAK-413 abandoned: owner kit-a151 not seen for 114 min; Claim kept, nothing released.
