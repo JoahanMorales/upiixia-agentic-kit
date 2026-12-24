@@ -15,6 +15,7 @@ is not installed or the team's AGENTS.md does not point to the kit's rules. Fixt
                                             Spanish keeps the commands and paths byte for byte
 Run: python3 kit/.uak/tests/test_adopt_kit_rules.py [--case NAME] [--package KIT]"""
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -182,7 +183,9 @@ def the_teams_pr_template_is_not_linted(pkg, tmp):
     known = set((a / ".uak/settings/known-files.txt").read_text(encoding="utf-8").split())
     other = None
     for p in sorted((a / ".uak").glob("*.md")) + sorted((a / ".uak/docs").glob("*.md")) + sorted((a / ".claude/commands").glob("*.md")):
-        if p.is_file() and len(p.read_bytes().splitlines()) != 5 and p.read_bytes().strip() and git(a, "hash-object", "--no-filters", str(p)).stdout.strip() in known:
+        # The list holds the hashes of LF files; a Windows checkout has CRLF. The lint takes the CR away too.
+        data = p.read_bytes().replace(b"\r", b"") if p.is_file() else b""
+        if data.strip() and len(data.splitlines()) != 5 and hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest() in known:
             other = p
             break
     expect(other is not None, "no kit file with a known hash to stand in for a kit template of another length")

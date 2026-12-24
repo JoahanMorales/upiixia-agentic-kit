@@ -59,6 +59,8 @@ event, and the session ends with turn.completed events that carry a usage block.
 import json, os, re, shlex, subprocess, sys, time
 from pathlib import Path
 
+# The step gives a session none of the caller's variables: the stand-in's own settings are in a file beside its TMPDIR.
+os.environ.update(json.loads((Path(os.environ["TMPDIR"]).parent / "standin.json").read_text(encoding="utf-8")))
 argv = sys.argv[1:]
 state = Path(os.environ["STANDIN_STATE"])
 home = Path(os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex"))
@@ -241,6 +243,8 @@ GH = r'''
 import json, os, sys
 from pathlib import Path
 
+# The step gives a session none of the caller's variables: the stand-in's own settings are in a file beside its TMPDIR.
+os.environ.update(json.loads((Path(os.environ["TMPDIR"]).parent / "standin.json").read_text(encoding="utf-8")))
 argv = sys.argv[1:]
 state = Path(os.environ["STANDIN_STATE"])
 with open(str(state / "gh.log"), "a", encoding="utf-8") as f:
@@ -248,6 +252,9 @@ with open(str(state / "gh.log"), "a", encoding="utf-8") as f:
 mode = os.environ.get("STANDIN_GH", "ok")
 if argv[:2] == ["auth", "status"]:
     sys.exit(1 if mode == "signed-out" else 0)
+if argv[:2] == ["auth", "token"]:  # made up; the shape of a fine-grained token
+    print("github" + "_pat_" + "standin0" * 4)
+    sys.exit(0)
 if argv[:2] == ["auth", "git-credential"]:
     sys.exit(0)
 if argv[:2] == ["repo", "view"]:
@@ -326,6 +333,8 @@ class Run(object):
         # The fake HOME is the whole global Git configuration of the run (the harness's own file is left out): the step must
         # bring the identity and every other setting it needs, as on a computer that has none.
         self.env.pop("GIT_CONFIG_GLOBAL", None)
+        (self.base / "standin.json").write_text(json.dumps({k: v for k, v in self.env.items() if k.startswith("STANDIN_")}),
+                                                encoding="utf-8")
         self.argv = [sys.executable, str(r.package.parent / "scripts/codex_proof.py"), "e2e"] + self.args
         self.proc, self.out = None, ""
         self.kit_before = self.kit_status()
@@ -443,7 +452,7 @@ def the_fixture_is_not_the_kits_claims(r):
     for role in ("author", "reviewer"):
         seen = run.env_of(role)
         expect(os.path.realpath(seen["cwd"]).startswith(root + os.sep), "%s: codex ran in the throwaway project: %s" % (role, seen))
-        expect(seen["home"] == str(run.home), "%s: the session's home is the run's: %s" % (role, seen))
+        expect(os.path.realpath(seen["home"]).startswith(root + os.sep), "%s: the session's home is in the throwaway folder: %s" % (role, seen))
         expect(not seen["human"], "%s: no UAK_HUMAN reaches a Codex session: %s" % (role, seen))
     facts = run.facts()
     expect(facts.get("fixture_remote") == "local-bare", "the remote is a bare repository in the temporary folder: %s" % facts.get("fixture_remote"))
@@ -618,7 +627,7 @@ def the_forge_variant_writes_only_to_the_named_repository(r):
     for name in (FORGE_OWNER, FORGE_REPO, FORGE):
         expect(name not in text and name not in run.out, "neither the result nor the block names the repository: found %r" % name)
     calls = run.log("gh.log")
-    allowed = ("auth status", "auth git-credential", "repo view", "pr create", "pr list", "api ")  # api: the kit's own reads
+    allowed = ("auth status", "auth token", "auth git-credential", "repo view", "pr create", "pr list", "api ")  # api: the kit's own reads
     expect(calls and all(any(c.startswith(a) for a in allowed) for c in calls), "gh was only asked to read and to open the pull request: %s" % calls)
     writes = [c for c in calls if c.startswith("api ") and re.search(r"(^| )(-X|--method|-f|-F|--field|--raw-field|--input)( |$)", c)]
     expect(not writes, "no gh api call writes anything: %s" % writes)
