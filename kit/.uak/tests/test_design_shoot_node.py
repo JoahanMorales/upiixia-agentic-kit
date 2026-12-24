@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """UAK-362: design shoot uses the project's Node Playwright when Python's is absent.
-Only the project's stand-in chromium runs. No browser, npm install or network access is needed."""
+The project's stand-in chromium requests the real loopback page. No browser, npm install or external network."""
 import argparse
 import json
 import os
@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from unittest import SkipTest
 
 from test_design_color import png
 from test_design_shoot_qa import Env
@@ -29,7 +30,26 @@ function page(options) {
   const {width: w, height: h} = options.viewport;
   log('page', w, h, options.deviceScaleFactor || 1);
   return {
-    on() {}, async goto() {}, async waitForTimeout() {}, async close() {},
+    on() {}, async waitForTimeout() {}, async close() {},
+    async goto(url) {
+      const target = new URL(url);
+      if (target.hostname !== '127.0.0.1') throw Error('expected a loopback address');
+      if (process.env.FAKE_MISSING) target.pathname = '/missing.html';
+      return new Promise((resolve, reject) => {
+        const req = require('http').get(target, res => {
+          let body = '';
+          res.setEncoding('utf8');
+          res.on('data', chunk => { body += chunk; });
+          res.on('error', reject);
+          res.on('end', () => {
+            log('goto', w, target.pathname, res.statusCode, body);
+            resolve({ok: () => res.statusCode >= 200 && res.statusCode < 300, status: () => res.statusCode});
+          });
+        });
+        req.on('error', reject);
+        req.setTimeout(5000, () => req.destroy(Error('loopback request timed out')));
+      });
+    },
     async evaluate(expression, arg) {
       const source = String(expression), data = JSON.stringify(arg || {});
       const key = Object.keys(probes).find(k => source.includes(probes[k]) || data.includes(JSON.stringify(probes[k])));
@@ -142,6 +162,35 @@ def the_node_capture_writes_what_python_writes(e):
     assert all((variant / name).read_bytes() == PNG for name in ("1920.png", "1280.png", "390.png", "1920-full.png", "1280-full.png"))
 
 
+def a_linked_round_loads_the_variant_over_http(e):
+    root = project(e, "playwright")
+    logical = root / ".uak/design/rounds/R1"
+    physical = root / "round with spaces"
+    logical.rename(physical)
+    try:
+        logical.symlink_to(physical, target_is_directory=True)
+    except OSError as exc:
+        if os.name == "nt" and getattr(exc, "winerror", None) == 1314:
+            raise SkipTest("cannot create a directory symlink") from exc
+        raise
+    result = e.design(root, "shoot", "R1")
+    visits = [c for c in e.calls() if c[0] == "goto"]
+    expected = (physical / "v1/index.html").read_text(encoding="utf-8")
+    assert len(visits) == 3 and all(c[2:] == ["/v1/index.html", 200, expected] for c in visits), visits
+    assert "captured v1" in result.stdout and (physical / "v1/qa.json").is_file(), result.stdout
+
+
+def an_http_error_is_not_a_capture(e):
+    root = project(e, "playwright")
+    result = e.design(root, "shoot", "R1", env={"FAKE_MISSING": "1"}, ok=(0, 1))
+    visits = [c for c in e.calls() if c[0] == "goto"]
+    assert visits and visits[0][3] == 404, visits
+    assert result.returncode == 1 and "404" in result.stderr, result.stdout + result.stderr
+    assert "captured v1" not in result.stdout and "not captured: v1" in result.stderr, result.stdout
+    variant = root / ".uak/design/rounds/R1/v1"
+    assert not list(variant.glob("*.png")) and not (variant / "qa.json").exists(), "captured an HTTP error page"
+
+
 def python_playwright_stays_first(e):
     root = project(e, "playwright")
     cmd, how = detect(e, root, python=True)
@@ -149,7 +198,8 @@ def python_playwright_stays_first(e):
     assert not e.calls(), "Node was launched despite Python Playwright being installed"
 
 
-TESTS = [node_playwright_is_found_from_the_project, the_node_capture_writes_what_python_writes, python_playwright_stays_first]
+TESTS = [node_playwright_is_found_from_the_project, the_node_capture_writes_what_python_writes,
+         a_linked_round_loads_the_variant_over_http, an_http_error_is_not_a_capture, python_playwright_stays_first]
 
 
 def main():
@@ -163,7 +213,7 @@ def main():
         missing = e.tmp / "missing"
         missing.mkdir()
         (missing / "playwright.py").write_text("raise ImportError('Python Playwright unavailable')\n", encoding="utf-8")
-        for key in ("NODE_PATH", "NODE_OPTIONS", "UAK_TEST_NODE_PLAYWRIGHT", "FAKE_TIMEOUT"):
+        for key in ("NODE_PATH", "NODE_OPTIONS", "UAK_TEST_NODE_PLAYWRIGHT", "FAKE_TIMEOUT", "FAKE_MISSING"):
             e.base.pop(key, None)
         e.base.update(HOME=tmp, USERPROFILE=tmp, PYTHONPATH=str(missing), PYTHONNOUSERSITE="1",
                       FAKE_PW_LOG=str(e.log), PLAYWRIGHT_BROWSERS_PATH=str(e.tmp / "no-browsers"))
@@ -177,6 +227,9 @@ def main():
             try:
                 test(e)
                 print("PASS " + test.__name__)
+            except SkipTest as exc:
+                skipped += 1
+                print("SKIP %s (%s)" % (test.__name__, exc))
             except Exception as exc:
                 failed += 1
                 print("FAIL %s (%s: %s)" % (test.__name__, type(exc).__name__, str(exc)[:1500]))

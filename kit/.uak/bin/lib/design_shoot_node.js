@@ -30,6 +30,13 @@
   const {MEDIA, QA, MASS} = Object.fromEntries(Object.entries(probes).map(
     ([name, source]) => [name, vm.runInNewContext('(' + source + ')')]));
   const root = fs.realpathSync(path.dirname(path.dirname(html)));
+  // Resolve both ends before taking the relative path: the round itself can be a symlink.
+  function inRound(file) {
+    const rel = path.relative(root, file);
+    return path.isAbsolute(rel) || rel.split(path.sep)[0] === '..' ? null : rel;
+  }
+  const pagePath = inRound(fs.realpathSync(html));
+  if (!pagePath) throw new Error('The variant HTML is outside the round');
   const mime = {'.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript',
     '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2',
     '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.wasm': 'application/wasm',
@@ -43,8 +50,7 @@
     try {
       const name = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname);
       const file = fs.realpathSync(path.join(root, name));
-      const rel = path.relative(root, file);
-      if (path.isAbsolute(rel) || rel.split(path.sep)[0] === '..') return fail(404);
+      if (!inRound(file)) return fail(404);
       const stat = fs.statSync(file);
       if (!stat.isFile()) return fail(404);
       const size = stat.size;
@@ -78,7 +84,7 @@
   const report = {};
   try {
     const url = 'http://127.0.0.1:' + server.address().port + '/' +
-      path.relative(root, path.resolve(html)).split(path.sep).map(encodeURIComponent).join('/');
+      pagePath.split(path.sep).map(encodeURIComponent).join('/');
     const browser = await chromium.launch({args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']});
     try {
       for (const [width, height] of [[1920, 1080], [1280, 720], [390, 844]]) {
@@ -86,11 +92,10 @@
         const page = await browser.newPage({viewport: {width, height}, deviceScaleFactor: scale});
         const errors = [];
         page.on('pageerror', err => errors.push(err.message || String(err)));
-        try {
-          await page.goto(url, {waitUntil: 'networkidle', timeout: 60000});
-        } catch (err) {
-          errors.push('load: ' + String(err.message).slice(0, 120));
-        }
+        const response = await page.goto(url, {waitUntil: 'networkidle', timeout: 60000});
+        // Navigation can resolve normally on a 404. Never save that page as a successful variant.
+        if (!response) throw new Error('No HTTP response for the variant');
+        if (!response.ok()) throw new Error('HTTP ' + response.status() + ' loading the variant');
         await page.waitForTimeout(3200);
         for (const fullPage of [false, true]) {
           await page.evaluate(MEDIA);
