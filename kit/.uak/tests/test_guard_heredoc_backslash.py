@@ -83,6 +83,11 @@ def shapes():
         ("partly quoted E'O'F", "cat > p <<E'O'F\n" + e + "EOF\n@"),
         ("partly quoted \"E\"'OF'", "cat > p <<\"E\"'OF'\n" + e + "EOF\n@"),
         ("partly quoted, no backslash", "cat > p <<'E'OF\nhello\nEOF\n@"),
+        ("$ before the quote", "cat > p <<$'EOF'\n" + e + "EOF\n@"),
+        ("$ before the quote, the line goes on", "cat <<$'EOF' " + B + "\n > p\n" + e + "EOF\n@"),
+        ("$ before the quote, CRLF", "cat > p <<$'EOF'\r\nhello\r\nEOF\r\n@"),
+        ("<< in arithmetic and a comment, between two", "cat > p <<'EOF'\n" + e + "EOF\necho $((1<<3))\nls > q # <<X\n"
+         "cat > q <<'EOF'\nx\nEOF\n@"),
         ("delimiter with a blank", "cat > p <<'END OF'\n" + e + "END OF\n@"),
         ("blanks before the delimiter", "cat > p <<  'EOF'\n" + e + "EOF\n@"),
         ("a line that is one backslash", "cat > p <<'EOF'\n" + B + NL + "EOF\n@"),
@@ -141,6 +146,11 @@ def a_command_after_a_body_ending_in_a_backslash_is_read(r):
         ("git reset " + "--hard", "block"), ("git commit --no-" + "verify -m x", "block"), ("cat .env", "block"),
         ("git -c core." + "hooksPath=/dev/null commit -m x", "block"), ("env", "block"), ("cat ~/.ss" + "h/id_rsa", "block"),
         ("UAK_" + "HUMAN=Ana bash .uak/bin/uak plan", "ask"), ("echo ok && git status", "allow")]]
+    # The rules with a reader of their own (env, a commit's message) after each shape.
+    own = ["env", "git commit -m 'x\n\nCo-Authored-" + "By: Claude <noreply@anthropic.com>'"]
+    for name, text in shapes():
+        if name.startswith(("$", "<< in", "CRLF, no", "partly", "two on", "<<- and tabs")):
+            rows += [("%s, then %s" % (name, c[:10]), text.replace("@", c), "block") for c in own]
     # A body that a shell reads, with a here-document of its own.
     rows.append(("inside a body a shell reads", "bash <<'OUT'\n" + e + FORCE + "\nOUT\n", "block"))
     return "%d answers, bash runs %d of the shapes" % (rows_answer(r, d, rows), ran)
