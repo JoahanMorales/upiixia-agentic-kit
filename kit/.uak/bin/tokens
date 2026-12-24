@@ -83,6 +83,8 @@ scan_local() {
   local cutoff; cutoff=$(( $(date +%s) - since * 86400 ))
   local claude=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects codex=${CODEX_HOME:-$HOME/.codex}/sessions p d name task f
   : > "$tmp/rows"
+  # An empty window reads nothing. GNU find -mtime -0 can still select a very recent file.
+  [ "$since" -ne 0 ] || return 0
   if [ -d "$claude" ]; then
     # Where a transcript lives tells where its session started: the main checkout, a worktree of it, or elsewhere. A
     # session from elsewhere is read only when it names this repository at all (a plain grep of the paths).
@@ -179,8 +181,9 @@ scan_local() {
     gmain=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && gmain=${gmain%$'\r'} && gmain=${gmain%/*} || gmain=
     printf '%s\n' "$gmain" > "$tmp/gmain"
     # Count skipped files by name only. The archive is separate, so a compressed archive counts just once.
-    find "$codex" -type f \( -name 'rollout-*.jsonl' -o -name 'rollout-*.zst' \) -mtime "-$since" -print0 2>/dev/null |
+    find "$codex" \( -name 'rollout-*.jsonl' -o -name 'rollout-*.zst' \) -mtime "-$since" -print0 2>/dev/null |
     while IFS= read -r -d '' f; do
+      [ -f "$f" ] || continue  # Include links to regular rollouts without traversing linked folders.
       case "$f" in *.zst) echo '#compressed'; continue;; esac
       n=$((n + 1))
       awk -v cutoff="$cutoff" -v main="$main" -v wmain="$(cygpath -m "$main" 2>/dev/null)" -v gfile="$tmp/gmain" -v fileno="$n" '

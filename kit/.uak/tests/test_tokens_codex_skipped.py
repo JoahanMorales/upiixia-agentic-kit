@@ -2,6 +2,7 @@
 """UAK-432: protect uncached input and report unread rollouts using only synthetic Codex homes."""
 import argparse
 import json
+import os
 import re
 import tempfile
 import time
@@ -89,11 +90,31 @@ def skipped_codex_files_are_named(r):
     expect(text.stdout.splitlines().count(note) == 1 and not text.stderr, "one note in the human view: " + text.stdout)
     quiet = tokens(r, top, home, "--quiet")
     expect(not quiet.stdout and not quiet.stderr, "--quiet must stay silent")
+    # Make the find -mtime -0 edge deterministic, even on a slow machine.
+    future = time.time() + 2 * 86400
+    for directory in (archive, sessions):
+        os.utime(directory / "rollout-private.jsonl.zst", (future, future))
     empty = tokens(r, top, home, "--json", "--since", "0")
     expect(rows_by(empty) == {} and not empty.stderr, "an empty window must need no note: " + empty.stderr)
 
 
+def a_symlinked_rollout_still_counts(r):
+    top = mini(r, "linked")
+    home, sessions = codex_home(r, "linked")
+    target = home / "saved.jsonl"
+    write_rollout(target, top, "linked", [(25, 5, 2)])
+    (sessions / "rollout-linked.jsonl").symlink_to(target)
+    result = tokens(r, top, home, "--json")
+    rows = rows_by(result)
+    expect("main" in rows and not result.stderr, "missing linked rollout: " + result.stdout + result.stderr)
+    row = rows["main"]
+    expect((row["input"], row["cache_read"], row["sessions"]) == (20, 5, 1),
+           "a link to a regular rollout must count once: %r" % row)
+
+
 TESTS = [cached_above_input_is_clamped, a_clamp_in_any_copy_counts_once, skipped_codex_files_are_named]
+if os.name != "nt":  # Creating a symlink on Windows may require a privilege the runner does not have.
+    TESTS.append(a_symlinked_rollout_still_counts)
 
 
 def main():
