@@ -217,6 +217,59 @@ def ordinary_here_documents_are_read_as_before(r):
     return "%d here-documents, the slowest %.2f s: %s%s" % (n, slow[0], slow[1], skipped(r))
 
 
+HTML_LINE = '<div class="row"><span>a_1</span> <b>x</b></div>' + NL     # 12 separators and the newline
+
+
+def html_pages_in_a_here_document_are_read(r):
+    """A here-document whose delimiter is quoted, and that no shell reads, is dropped by the guard's own reader before
+    the loop over the segments, so its separators do not count: pages of HTML over the limit of separators (under bash
+    3.2 also over that of bytes, up to 81,920) are read in the hook's time, and a refused command after one is refused
+    with its own sentence. A body a rule reads (a shell, a pipe into one, code, a delimiter not quoted, a line
+    continuation, a second body on the line, text after an early or a false end) counts whole, as do bytes over the top."""
+    bad, n, slow = [], 0, (0.0, "")
+    force = NL + GIT + " " + PUSH + " --force"
+    for shell, (size, many), name in shells(r):
+        top = 81920 if size == 65536 else size
+        full = lambda cmd, line=HTML_LINE, most=top: cmd.replace("@", line * ((most - sent(cmd.replace("@", ""))) // sent(line)))
+        page = lambda kb: "cat > page.html <<'H'" + NL + HTML_LINE * (kb * 1000 // sent(HTML_LINE)) + "H"
+        rows = [("a page of %d KB" % kb, page(kb) + end, words) for kb in ((70,) if WINDOWS else (30, 70, top // 1000))
+                for end, words in ((NL + "ls", None), (force, FORCED))]
+        if not WINDOWS:
+            rows += [("a page at the top and as many separators as may stand after it",
+                      full("cat > page.html <<'H'" + NL + "@H" + NL + GIT + " status" + "; true" * (many - 10)), None),
+                     ("a commit message", full(GIT + " commit -F - <<'H'" + NL + "fix" + NL + NL + "@H" + NL + "ls"), None),
+                     ("<<-, a tab before the end", full("cat > p <<-'H'" + NL + "@\tH" + force), FORCED),
+                     ("a delimiter after a backslash", full("cat > p << \\H" + NL + "@H" + force), FORCED),
+                     ("a delimiter in double quotes, a blank", full('cat > p << "H"' + NL + "@H" + force), FORCED),
+                     ("two pages, one delimiter", full("cat > p <<'H'" + NL + "@H" + NL + "cat > q <<'H'" + NL, most=top // 2) +
+                      HTML_LINE * 500 + "H" + force, FORCED)]
+        for what, cmd, words in rows:
+            expect(sent(cmd) <= top and (separators(cmd) > many or "30 KB" in what), "%s: %d bytes, %d separators" % (what, sent(cmd), separators(cmd)))
+            rc, out, err, s = timed(r, shell, cmd, AT_LIMIT)
+            n, slow = n + 1, max(slow, (s, "%s, %s" % (what, name)))
+            good = (rc, out, err) == (ALLOW, "", "") if words is None else rc == BLOCK and words in err
+            if not good or s > AT_LIMIT:
+                bad.append("%s (%s): rc %s in %.2f s %r" % (what, name, rc, s, (out + err)[-250:]))
+        rows = [("bash reads it", "bash <<'H'" + NL + "@H" + NL + "ls"), ("a pipe into bash", "cat <<'H' | bash" + NL + "@H" + NL + "ls"),
+                ("a pipe into env bash", "cat <<'H' | env bash" + NL + "@H" + NL + "ls"),
+                ("code after it", "cat > p <<'H'" + NL + "@H" + NL + "ls; eval ls"),
+                ("a delimiter not quoted", "cat > p <<H" + NL + "@H" + NL + "ls"),
+                ("a line continuation", "cat > p <<'H'" + NL + "a \\" + NL + "b" + NL + "@H" + NL + "ls"),
+                ("the second body on a line", "cat <<'A' <<'B'" + NL + "x" + NL + "A" + NL + "@B" + NL + "ls"),
+                ("text after an early end", "cat <<'H'" + NL + "x" + NL + "H" + NL + "@H" + NL + "ls"),
+                ("a delimiter that ends in no line, <<- with blanks", "cat <<-'H'" + NL + "H" + NL + "@ H" + NL + "ls"),
+                ("one page over the top", None)]
+        for what, cmd in rows[:3] if WINDOWS else rows:
+            cmd = full(cmd) if cmd else full("cat > p <<'H'" + NL + "@H" + NL + "ls", most=top + 100)
+            expect(sent(cmd) > top or what != "one page over the top", "%s: %d bytes" % (what, sent(cmd)))
+            rc, out, err, s = timed(r, shell, cmd, AT_LIMIT)
+            n, slow = n + 1, max(slow, (s, "%s, %s" % (what, name)))
+            if rc != BLOCK or out or "this command is too long for the guard to read in time" not in err or s > AT_LIMIT:
+                bad.append("%s (%s): rc %s in %.2f s, want the refusal %r" % (what, name, rc, s, (out + err)[-250:]))
+    expect(not bad, "%d of %d wrong:\n%s" % (len(bad), n, NL.join(bad)))
+    return "%d answers, the slowest %.2f s: %s%s" % (n, slow[0], slow[1], skipped(r))
+
+
 def a_refused_command_after_a_long_text_is_still_refused(r):
     """Under the limits every rule still answers with its own sentence: after 60 KB of text, and inside one long line of
     the words of its own pattern (what a glob with many stars, or a list of words in its place, must not lose)."""
@@ -334,13 +387,15 @@ _LONG = ["*git*worktree*remove*", "*gh*merge*", "*curl*@*|*wget*@*|*@*curl*|*@*w
          "*git*push*|*npm*|*yarn*|*uv*|*pip*", "*git*push*release*", "*npm*|*yarn*|*uv*add*|*pip*install*"]
 _ASK = r"""
 check() {
+  # (its own limit of time: a script cut from outside may go on alone, in a session of its own)
+  [ "$SECONDS" -lt "$TOP" ] || { echo "$n $yes no end in $TOP s" ; exit 3; }
   long_words "$t"
 %s
 }
 P='x'; while [ "${#P}" -lt 4070 ]; do P=$P$P; done; Q=$P; P=${P:0:4070}
 W=(git commit - gh pr '<<' "'" '"' '\' '|' SH sh '$(' find -exec '{' , . '}' -c '$' '*' worktree remove merge curl @ wget \
    push reset --hard clean branch --no-verify rm release npm uv add pip install yarn)
-bad=0 n=0 yes=0 RANDOM=485
+bad=0 n=0 yes=0 RANDOM=485 SECONDS=0 TOP=200
 for l in 'git commit -' 'gh pr -' '<< "' "<< '" '<< \\' '| SH' '| sh' '" $(' 'find -exec' '{ , }' '{ . }' '-c $' '-c [' 'git worktree remove' \
   'gh merge' 'curl @' 'wget @' '@ curl' '@ wget' 'git push' 'git reset --ha' 'git clean -' '- git branch' 'git - branch' 'git branch -' \
   '--no-verify' '- rm' 'rm -' 'npm' 'yarn' 'uv' 'pip' 'git push release' 'uv add' 'pip install'; do
@@ -458,7 +513,7 @@ def a_long_text_that_names_the_wizard_is_answered_in_time(r):
 MAIN_LS, MAIN_COMMIT, MAIN_4096, MAIN_4097 = 1, 6, 9, 9
 
 TESTS = [a_long_text_that_names_the_wizard_is_answered_in_time, every_known_slow_shape_is_answered_in_time_at_the_limit, one_over_the_limit_is_refused_before_any_pattern,
-         ordinary_here_documents_are_read_as_before, a_refused_command_after_a_long_text_is_still_refused,
+         ordinary_here_documents_are_read_as_before, html_pages_in_a_here_document_are_read, a_refused_command_after_a_long_text_is_still_refused,
          forty_ordinary_commands_answer_as_on_main, a_short_command_costs_no_process_more, a_failing_count_refuses,
          the_words_in_turn_are_read_as_the_globs_read_them]
 
