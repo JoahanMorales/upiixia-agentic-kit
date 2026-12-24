@@ -358,7 +358,9 @@ if not os.path.isfile(PROJ):
     sys.exit(0)
 try:
     with open(PROJ, "rb") as fh:
-        raw = fh.read()
+        raw = fh.read(131073)
+    if len(raw) > 131072:  # UAK-481: the kit-rules check below says the file is larger than doctor reads; once is enough
+        sys.exit(0)
     text = raw.decode("utf-8-sig")
 except OSError as exc:
     say("W", PROJ + " cannot be read (" + str(exc.strerror) + "): Claude Code reads no settings from it")
@@ -425,7 +427,10 @@ if [ -n "$py38" ] && [ -n "$mode_ok" ]; then
   kh=${UAK_KIT_HOME:-$(git config --get uak.kitHome 2>/dev/null)}; kh=${kh:-$HOME/.uak-kit}
   kq='<kit folder>'
   if [ -f "$kh/install.sh" ]; then
-    case "$kh" in *[!\ -~]*|*[\"\$\`\\]*) ;; *\ *) kq="\"$kh\"";; *) kq=$kh;; esac
+    # The command must run when it is pasted (UAK-481): ./ before a relative folder (`bash -x/install.sh` reads options),
+    # quotes around what the shell would read otherwise, and <kit folder> for what double quotes do not hold.
+    case "$kh" in /*|[A-Za-z]:*) ;; *) kh=./$kh;; esac
+    case "$kh" in *[!\ -~]*|*[\"\$\`\\!]*) ;; *[!A-Za-z0-9_./:@%+=,~-]*) kq="\"$kh\"";; *) kq=$kh;; esac
   fi
   sres=$("$py38" -I -c "$settings_py" "$mode" "bash $kq/install.sh --mode $mode --update ." "$py38" 2>/dev/null)
   while IFS= read -r sl; do
@@ -829,6 +834,7 @@ if [ -d .claude ]; then
   # install (install.sh exits 2 without it), none for an adopted project (.uak/ADOPTED: its --update reads its own).
   kr_kh=${UAK_KIT_HOME:-$(git config --get uak.kitHome 2>/dev/null)}; kr_kh=${kr_kh:-$HOME/.uak-kit}; kr_kq='<kit folder>'
   if [ -f "$kr_kh/install.sh" ]; then
+    case "$kr_kh" in /*|[A-Za-z]:*) ;; *) kr_kh=./$kr_kh;; esac  # bash would read -x/install.sh as options (UAK-481)
     case "$kr_kh" in *[!A-Za-z0-9_./:@%+=,\ -]*) ;; *\ *) kr_kq="\"$kr_kh\"";; *) kr_kq=$kr_kh;; esac
   fi
   if [ -f .uak/ADOPTED ] && [ ! -L .uak/ADOPTED ]; then kr_cmd="bash $kr_kq/install.sh --update ."

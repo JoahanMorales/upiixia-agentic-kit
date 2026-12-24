@@ -254,3 +254,9 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-amend-492-hook.md`](v71-amend-492-hook.md) | v7.1 amend: UAK-492, the switch is read by the hook | written 2026-12-23 |
 | [`v71-amend-472-really-off.md`](v71-amend-472-really-off.md) | v7.1 amend: UAK-472, --no-blackbox really turns it off | written 2026-12-23 |
 | [`v71-amend-472-one-way-out.md`](v71-amend-472-one-way-out.md) | v7.1 amend: UAK-472, the text names a way out that works as written | written 2026-12-24 |
+| [`v71-amend-470-setup-line.md`](v71-amend-470-setup-line.md) | v7.1 amend: UAK-470, the setup line commits only the kit's files and the patch holds none of the team's untracked bytes | written 2026-12-24 |
+| [`v71-amend-485-giant-rows.md`](v71-amend-485-giant-rows.md) | v7.1 amend: UAK-485, the test that reads a megabyte | written 2026-12-24 |
+| [`v71-amend-493-tag-timing.md`](v71-amend-493-tag-timing.md) | v7.1 amend: UAK-493, only the timing case of a tag | written 2026-12-24 |
+| [`v71-amend-418-whole-dispatch.md`](v71-amend-418-whole-dispatch.md) | v7.1 amend: UAK-418, the old line is in no region | written 2026-12-24 |
+| [`v71-amend-464-old-sentence.md`](v71-amend-464-old-sentence.md) | v7.1 amend: UAK-464, the tests and the row that hold the old sentence | written 2026-12-24 |
+| [`v71-amend-413-keep-refusals.md`](v71-amend-413-keep-refusals.md) | v7.1 amend: UAK-413 keeps two refusals of main | written 2026-12-24 |
