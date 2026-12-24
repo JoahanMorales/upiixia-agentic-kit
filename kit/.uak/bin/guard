@@ -2699,10 +2699,10 @@ UAK_SEGMENTS
     while IFS= read -r asw; do
       [ -n "$asw" ] || continue
       turn "${#asw}"
-      # (ASN: every name of the five it read; asked name by name, six calls a segment, 7,900 segments took 9.7 s)
-      assigns - "$asw"
-      case "$ASN" in *" UAK_KEEP_AI_LINE "*) keep_cmd=yes;; esac
-      case "$ASN" in *" UAK_DIRECT_MAIN "*) direct_cmd=yes;; esac
+      # (one call reads the segment and ASN holds every name of the five it set: six calls a segment, one for each name,
+      # took 9.7 s for 7,900 segments)
+      assigns UAK_KEEP_AI_LINE "$asw" && keep_cmd=yes
+      assigns UAK_DIRECT_MAIN "$asw" && direct_cmd=yes
       case "$ASN" in *" UAK_HUMAN "*) human_cmd=yes;; esac
       case "$ASN" in *" UAK_NOW "*|*" UAK_TEST_CLOCK "*) asn=1;; esac
     done <<< "$asb"
