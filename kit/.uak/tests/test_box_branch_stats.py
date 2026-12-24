@@ -98,7 +98,10 @@ def project(r, name, with_box=True, claims=CLAIMS, box=BOX, trailing_space=False
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(text.encode("utf-8"))
         r.g(src, "add", ".")
-        r.g(src, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", branch)
+        # The two commits need a deterministic order when their token headers tie.
+        day = DAY_TWO if branch == "claims" else DAY_ONE
+        r.run([r.git, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", branch],
+              cwd=src, env={"GIT_COMMITTER_DATE": day + "T15:00:00Z"})
         tip = with_trailing_space(r, src) if trailing_space and branch == "claims-box" else "HEAD"
         r.g(src, "push", "-q", remote, tip + ":refs/heads/" + branch)
     checkout = root / "project"
@@ -162,8 +165,18 @@ def overlapping_reports_are_counted_once(r):
     return "one bill per machine, trailing space ignored, one growing log, both parts of a split day"
 
 
+def filenames_cannot_override_commit_dates(r):
+    # Git prints this name before tokens/mac-a.md. It must not switch the log reader to the box branch.
+    claims = CLAIMS.copy()
+    claims["B 1"] = "unrelated file\n"
+    box = {"tokens/mac-a.md": tokens("mac-a", [("HACK-009", 9000000)], DAY_ONE + "T12:00Z")}
+    checkout = project(r, "header-name", claims=claims, box=box)
+    check_report(r, checkout, "stats", STATS)
+    return "equal token stamps, the later commit on claims wins despite the file named B 1"
+
+
 TESTS = [no_box_branch_changes_nothing, stats_counts_both_branches, garden_reads_both,
-         overlapping_reports_are_counted_once]
+         overlapping_reports_are_counted_once, filenames_cannot_override_commit_dates]
 
 
 def main():

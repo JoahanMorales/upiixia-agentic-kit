@@ -34,13 +34,14 @@ stats_join_box() (
   : > "$view/dates"
   if grep -Eq '^tokens/[^ ]+ [0-9a-f]+ [0-9a-f]+$' "$view/files"; then
     # Like dash.snapshot: if the token headers cannot tell, look back at most 50 commits.
-    git log -n 50 --no-show-signature --format='C %ct %P' --name-only "$old" >> "$view/dates" 2>/dev/null || :
-    git log -n 50 --no-show-signature --format='B %ct %P' --name-only "$box" >> "$view/dates" 2>/dev/null || :
+    # A name like "B 1" can mimic a header. Git paths never start with / (%x2f avoids Git Bash path conversion).
+    git log -n 50 --no-show-signature --format='%x2fC %ct %P' --name-only "$old" >> "$view/dates" 2>/dev/null || :
+    git log -n 50 --no-show-signature --format='%x2fB %ct %P' --name-only "$box" >> "$view/dates" 2>/dev/null || :
   fi
   cd "$view" || return 1
   awk '
     FILENAME == "dates" {
-      if ($1 == "C" || $1 == "B") { side=$1; when=(++count[side] < 50 || NF == 2) ? $2 : 0 }
+      if (/^\/[CB] /) { side=substr($0,2,1); when=(++count[side] < 50 || NF == 2) ? $2 : 0 }
       else if (/^tokens\// && !((side,$0) in at)) at[side,$0]=when
       next
     }
