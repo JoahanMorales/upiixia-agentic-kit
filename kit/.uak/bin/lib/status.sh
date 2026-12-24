@@ -1139,7 +1139,7 @@ EOF2
 # temp file renamed over KC with the time AT and the kit's folder HOME. A failed or stopped ask writes nothing: the time
 # its caller wrote first stays, so it is not repeated within the day. Then the claim goes (when it is still this ask's).
 kit_latest_ask() {
-  local kc=$1 kl=$2 tdir=$3 from=$4 home=$5 at=$6 out= tmp= g= ok= l= p= v= best= bn=-1 k=0 s=$SECONDS tb=$'\t'
+  local kc=$1 kl=$2 tdir=$3 from=$4 home=$5 at=$6 out= tmp= g= ok= l= p= v= best= bn=-1 k=0 s=$SECONDS tb=$'\t' x= w=' ' n= u= c=
   out=$kc.$at.$$.out tmp=$kc.$at.$$.tmp
   cd / 2> /dev/null || :
   ! type uak_caller_ssh > /dev/null 2>&1 || uak_caller_ssh
@@ -1150,16 +1150,89 @@ kit_latest_ask() {
       p=$g k=0
       while [ -n "$p" ] && [ "$k" -lt 10 ]; do
         l="$l $p"
-        case "${OSTYPE:-}" in msys*|cygwin*) for v in $p; do kill -STOP "$v" 2> /dev/null; done;; esac
+        case "${OSTYPE:-}" in msys*|cygwin*)
+          # W: what stands for a native program (git); it gets no signal, its Windows process is ended (UAK-490, the hook)
+          for v in $p; do
+            x=; { IFS= read -r x < "/proc/$v/exename"; } 2> /dev/null || :
+            case "$x" in /usr/bin/*|/bin/*) kill -STOP "$v" 2> /dev/null; c="$c $v";; *) w="$w$v ";; esac
+          done;;
+        esac
         p=$({ ps -A -o pid= -o ppid= 2> /dev/null || ps -e 2> /dev/null; } |
             awk -v s="$l " '{ a = $1; b = $2; if (a !~ /^[0-9]+$/) { a = $2; b = $3 } }   # Git Bash: a flag (I, S, O) may come first
               a ~ /^[0-9]+$/ && index(s, " " b " ") && !index(s, " " a " ") { printf " %s", a }')
         k=$((k + 1))
       done
-      for v in $l; do kill -TERM "$v" 2> /dev/null; done
-      case "${OSTYPE:-}" in msys*|cygwin*) for v in $l; do kill -CONT "$v" 2> /dev/null; done;; esac
+      # C: what was stopped. A Bash of it that became a git just before its STOP is native; it still gets the CONT.
+      for v in $c; do
+        x=; { IFS= read -r x < "/proc/$v/exename"; } 2> /dev/null || :
+        case "$x" in /usr/bin/*|/bin/*) ;; *) w="$w$v ";; esac
+      done
+      if [ "$w" != ' ' ]; then
+        # The hook's start_native_tree, which says why: the time (U), then the Windows PIDs, then one PowerShell that opens,
+        # compares and ends (the same script); without it the gits alone, those that still are what they were.
+        x=${EPOCHREALTIME:-$(date +%s).000000}; u=$((${x//[!0-9]/} - 20000)); p=   # kit-lint: ok (a time: 17 characters)
+        for v in $w; do
+          x=; { IFS= read -r x < "/proc/$v/exename"; } 2> /dev/null || :
+          [ "$x" != '<defunct>' ] || continue
+          x=; { IFS= read -r x < "/proc/$v/winpid"; } 2> /dev/null || :
+          case "$x" in ''|*[!0-9]*|0*) ;; *) p="$p $v:$x" n="$n $x";; esac
+        done
+        if [ -n "$p" ] && ! read -r -t 10 x < <(KILL_PIDS=$n KILL_BORN=$u MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' powershell -NoProfile -NonInteractive -Command '$ErrorActionPreference = 0; $t = [Diagnostics.Stopwatch]::StartNew()
+          $last = [long]$env:KILL_BORN * 10 + 116444736000000000
+          $pin = @{}; $born = @{}; $up = @{}; $roots = @()
+          function Pin($i) {
+            $born[$i] = 0
+            try { $pin[$i] = [Diagnostics.Process]::GetProcessById($i); if ($pin[$i].Handle) { $born[$i] = $pin[$i].StartTime.ToFileTimeUtc() } } catch { }
+          }
+          function Below($links) {
+            $c = $roots
+            do {
+              $n = $c.Count
+              foreach ($i in @($links.Keys)) {
+                $u = $links[$i]
+                if ($c -contains $i -or $c -notcontains $u) { continue }
+                if (-not $born.ContainsKey($i)) { Pin $i }
+                if ($born[$i] -ge $born[$u]) { $c += $i }
+              }
+            } while ($c.Count -gt $n)
+            $c
+          }
+          foreach ($i in -split $env:KILL_PIDS) { $i = [int]$i; Pin $i; if ($born[$i] -and $born[$i] -le $last) { $roots += $i } }
+          while ($roots.Count -and $t.ElapsedMilliseconds -lt 5000) {
+            $held = $born.Clone(); $may = $up.Clone()
+            foreach ($r in Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId -OperationTimeoutSec 4) {
+              $i = [int]$r.ProcessId; $may[$i] = [int]$r.ParentProcessId
+              if ($held.ContainsKey($i)) { $up[$i] = $may[$i] }
+            }
+            $null = Below $may
+            if ($born.Count -eq $held.Count) { break }
+          }
+          if ($t) { $c = @(Below $up); foreach ($i in $c) { try { $pin[$i].Kill() } catch { } }; [string]$c }' < /dev/null 2> /dev/null); then
+          set --
+          for v in $p; do
+            x=; { IFS= read -r x < "/proc/${v%:*}/exename"; } 2> /dev/null || :
+            [ "$x" != '<defunct>' ] || continue
+            x=; { IFS= read -r x < "/proc/${v%:*}/winpid"; } 2> /dev/null || :
+            [ "$x" != "${v#*:}" ] || set -- "$@" /PID "$x"
+          done
+          [ "$#" -eq 0 ] || read -r -t 2 x < <(MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' taskkill /F "$@" < /dev/null > /dev/null 2>&1; echo) || :
+        fi
+      fi
+      for v in $l; do case "$w" in *" $v "*) ;; *) kill -TERM "$v" 2> /dev/null;; esac; done
+      for v in $c; do kill -CONT "$v" 2> /dev/null; done
       sleep 1 2> /dev/null || :
-      for v in $l; do ! kill -0 "$v" 2> /dev/null || kill -KILL "$v" 2> /dev/null; done
+      for v in $l; do
+        case "$w" in *" $v "*) continue;; esac
+        kill -0 "$v" 2> /dev/null || continue
+        # One that took the TERM without ending and became a git since: no KILL to it either.
+        case "${OSTYPE:-}" in msys*|cygwin*)
+          x=; { IFS= read -r x < "/proc/$v/exename"; } 2> /dev/null || :
+          case "$x" in /usr/bin/*|/bin/*) ;; *) w="$w$v "; continue;; esac;;
+        esac
+        kill -KILL "$v" 2> /dev/null
+      done
+      # A native git nobody could end: the `wait` below must not wait for it.
+      case "$w" in *" $g "*) ! kill -0 "$g" 2> /dev/null || disown "$g" 2> /dev/null || :;; esac
       break
     fi
     # 0.1 s for the first second (the caller waits about that long for the answer), then 0.5 s
