@@ -1,12 +1,12 @@
 # worklog/WL-1797952157-codex-mac-UAK-403-hack.yhnXxs.md · UAK-403
 
 ## Live summary
-- Done: Drafted the six-line windows-traps block with UAK-270, 278, 299 and 447 incidents under portability rule 2. The region reader sees lines 23-28.
-- Decision: Keep the changes inside the assigned block. Asked Fable for an AGENTS.md amend in #1858 before shortening rule 9.
-- Why: The base document already contains 1299 of 1300 allowed words. The required markers alone exceed the budget. AGENTS.md can only be extended by a human.
-- Failing: kit_lint.py failed. The offline lint explains BUDGET AGENTS.md: 43 lines / 1402 words (max 100 / 1300). The UAK-006 hint is incidental.
-- Commands: python3 scripts/kit_lint.py, offline uak lint, regions.py list AGENTS.md, git diff --check.
-- Next: Wait for the published UAK-403 Paths amend. Preserve every rule and review reference. Verify lint, browser, tier and docs tests before delivery.
+- Done: Preserved six Windows portability lines on origin/codex/uak-403 at 9004dd20db8c9bd6bbae792f7e878d652fe0b480. This is incomplete work, not a PR.
+- Decision: Release this reservation as requested in #2314. Keep the published branch and local worktree.
+- Why: The allowed block cannot shorten existing text and the rest of the file is outside Paths. The maintainer was notified in #1858.
+- Failing: The 1300 word limit prevents adding the block to 1299 words. No change outside the reserved block.
+- Commands: Region check, staged scan and hooks passed. Verified remote SHA before release.
+- Next: Use origin/codex/uak-403 9004dd20db8c9bd6bbae792f7e878d652fe0b480 after the human expands Paths. Shorten existing text without dropping references, then run lint, browser, docs and tier tests.
 
 ## History
 - 1797952157 | CLAIMED | codex-mac | claim; next: Trace the Windows incidents and document the four traps under portability rule 2.; lessons shown #65,#63,#56 | Harness: codex | Model: gpt-6.3-astra
@@ -20,3 +20,4 @@
 - 1798064577 | CLAIMED | codex-mac | heartbeat; lease until 1798078977 | Harness: codex | Model: gpt-6.3-astra
 - 1798093180 | CLAIMED | codex-mac | heartbeat; lease until 1798107580 | Harness: codex | Model: gpt-6.3-astra
 - 1798104281 | CLAIMED | codex-mac | heartbeat; lease until 1798118681 | Harness: codex | Model: gpt-6.3-astra
+- 1798104822 | CLAIMED | codex-mac | checkpoint; next: Use origin/codex/uak-403 9004dd20db8c9bd6bbae792f7e878d652fe0b480 after the human expands Paths. Shorten existing text without dropping references, then run lint, browser, docs and tier tests. | Harness: codex | Model: gpt-6.3-astra

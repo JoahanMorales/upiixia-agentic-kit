@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798104771
+Updated: 1798104822
 AVAILABLE: (48; last 12) ... UAK-464 UAK-466 UAK-467 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-476 UAK-483 UAK-488 UAK-330 
 CLAIMED: (33; last 12) ... UAK-429 UAK-431 UAK-432 UAK-436 UAK-454 UAK-455 UAK-461 UAK-463 UAK-465 UAK-469 UAK-472 UAK-484 
 BLOCKED: -
@@ -27,7 +27,7 @@ UAK-396 | CLAIMED | codex-mac | until 1798118648
 UAK-397 | REVIEW | codex-mac | until 1798191150
 UAK-399 | CLAIMED | codex-mac | until 1798118668
 UAK-401 | CLAIMED | codex-mac | until 1798118655
-UAK-403 | CLAIMED | codex-mac | until 1798118681
+UAK-403 | CLAIMED | codex-mac | until 1798119222
 UAK-406 | CLAIMED | codex-mac | until 1798118556
 UAK-415 | CLAIMED | codex-mac | until 1798118744
 UAK-422 | CLAIMED | codex-mac | until 1798118629
@@ -37,11 +37,11 @@ UAK-427 | CLAIMED | codex-mac | until 1798118623
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798094519 | UAK-394 | Only the two first-parent assertions approved in #2214 changed in the older test. | Why: The focused checks cover the task contract. Fable asked to put UAK
 - 1798094531 | UAK-415 | The new hook check alone is inside the new block. Original lines are unchanged. | Why: The focused checks cover the task contract. Fable asked to put UAK-4
 - 1798094542 | UAK-461 | Use the same sixteen shared-path patterns as check_owners. | Why: The focused checks cover the task contract. Fable asked to put UAK-470 first and use GitH
 - 1798094554 | UAK-393 | Keep whole-Verify markers as on main. Guard FIFO and concurrent claim writers. | Why: The focused checks cover the task contract. Fable asked to put UAK-47
 - 1798094565 | UAK-454 | Keep the one-interval expiry. Restrict reviewer activity to two and a half intervals. | Why: The focused checks cover the task contract. Fable asked to put
+- 1798104822 | UAK-403 | Release this reservation as requested in #2314. Keep the published branch and local worktree. | Why: The allowed block cannot shorten existing text and the
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
