@@ -210,7 +210,8 @@ def su_c_is_read_as_code(r):
     rows += [(f.replace("{T}", t), "block:other") for f in SU for t in (SU_TEXTS if f in SU[:1] + SU[8:9] else SU_TEXTS[:1])]
     rows += [(f.replace("{T}", HUMAN + "=1 uak plan x"), "ask") for f in SU]
     # a TAB of the payload does not lose the text
-    rows += [("su\t--command='git push --force' me", "block:other")]
+    rows += [("su\t--command='git branch -D feat/x' me", "block:other"),
+             ("su --session-command='git branch -D feat/x' me", "block:other"), ("su -c'git branch -D feat/x' me", "block:other")]
     return "%d answers" % check(r, d, rows)
 
 
