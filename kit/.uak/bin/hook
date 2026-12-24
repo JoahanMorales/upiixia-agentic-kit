@@ -178,9 +178,22 @@ bb_flush_job() {
 codex_env() { [ -n "${UAK_HARNESS:-}" ] || { UAK_HARNESS=codex; export UAK_HARNESS; }; }
 tokens_unstamp() { rm -f "$COMMON/uak-tokens.published"; }
 tokens_publish() {
-  local c=
+  local c= l=
   common_dir; c=$COMMON
   [ -n "$c" ] && ! fresh "$c/uak-tokens.published" 30 || return 0
+  # The black box's switch, by the rule of `enabled` in bin/bb and with no process (UAK-492: with the box off the counts
+  # still went out, with the project's path). Before the stamp, so the first Stop after turning it on publishes. Without
+  # the reader (lib/config.sh) bb stops and publishes nothing: so does this.
+  case "${UAK_BLACKBOX:-}" in off|0|no|false) return 0;; esac
+  declare -F uak_cfg_scan > /dev/null || return 0
+  # Read byte by byte, as bb does: in a UTF-8 locale `read` takes the newline after a Latin-1 accent that ends a line, and
+  # the next line (Blackbox: off) is not seen. By assignment: in bash 3.2 `LC_ALL=C uak_cfg_var` does not change
+  # the locale. Then the caller's locale again (x marks one that was set), for the rest of the hook and for the publish.
+  l=${LC_ALL+x}${LC_ALL-}
+  LC_ALL=C
+  uak_cfg_var .uak/PROJECT.md Blackbox 2> /dev/null
+  { if [ -n "$l" ]; then LC_ALL=${l#x}; else unset LC_ALL; fi; } 2> /dev/null
+  case "$CFG" in [Oo][Ff][Ff]|[Nn][Oo]|[Ff][Aa][Ll][Ss][Ee]|0) return 0;; esac
   stamp "$c/uak-tokens.published"
   # 300 s: it reads every transcript (6.4 s for 864 MB on Linux) and pushes. Killed, it is not "published": retry at once.
   start_detached 300 tokens_unstamp bash .uak/bin/tokens --publish --quiet > /dev/null 2>&1
