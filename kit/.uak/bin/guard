@@ -1083,7 +1083,7 @@ strip_heredocs() { # $1 text, $2 read (UAK-494) or nothing → cmd
     # The next line joined to the line being read (V: n its length, i its number, t its text; C its characters).
     function join(C, V, z,   A, k, m, x) {
       V["n"]--; V["i"]++; x = L[V["i"]]; V["t"] = substr(V["t"], 1, length(V["t"]) - 1)
-      V["cr"] = (substr(x, length(x)) == CR); if (V["cr"]) x = data(x)
+      V["cr"] = (substr(x, length(x)) == CR); if (V["cr"]) x = substr(x, 1, length(x) - 1)
       V["t"] = V["t"] x; m = split(x, A, ""); for (k = 1; k <= m; k++) C[V["n"] + k] = A[k]; V["n"] += m
       V["mod"] = 1
     }
@@ -1094,7 +1094,7 @@ strip_heredocs() { # $1 text, $2 read (UAK-494) or nothing → cmd
     function code(a, z, lv,   C, V, S, T, K, PD, PH, PU, PX, PK, PL, pn, d, k, j, c, s, e, f, w, h, u, x, y, g, ln) {
       V["i"] = a; d = 1; S[1] = "N"; K[1] = 0; pn = 0
       while (V["i"] <= z) {
-        x = L[V["i"]]; V["cr"] = (substr(x, length(x)) == CR); if (V["cr"]) x = data(x)
+        x = L[V["i"]]; V["cr"] = (substr(x, length(x)) == CR); if (V["cr"]) x = substr(x, 1, length(x) - 1)
         V["t"] = x; V["mod"] = 0; V["n"] = split(x, C, ""); g = 0
         for (k = 1; ; ) {
           if (k > V["n"]) break
@@ -1132,8 +1132,7 @@ strip_heredocs() { # $1 text, $2 read (UAK-494) or nothing → cmd
               if (index(" \t;&|()<>" TM, c)) break
               if (c == b) {
                 if (more(C, V, j, z)) { join(C, V, z); df = 1; continue }
-                u = 0; if (V["cr"] && j + 1 == V["n"] && C[j + 1] == " ") { j++; break }   # the CR, a blank here
-                if (j < V["n"]) w = w C[j + 1]; j += 2; continue
+                u = 0; if (j < V["n"]) w = w C[j + 1]; j += 2; continue
               }
               if (c == "$" && j < V["n"] && (C[j + 1] == q || C[j + 1] == D)) { j++; df = 1; continue }
               if (c == q || c == D) {
@@ -1152,7 +1151,7 @@ strip_heredocs() { # $1 text, $2 read (UAK-494) or nothing → cmd
               w = w c; j++
             }
             if (!f || (w == "" && u)) { C[k] = "< "; V["mod"] = df = 1; k += 2; continue }
-            if (V["cr"] && (j > V["n"] || (j == V["n"] && C[j - 1] == b))) w = w CR
+            if (V["cr"] && j > V["n"]) w = w CR
             if (w ~ /[^A-Za-z0-9_]/) df = 1
             pn++; PD[pn] = w; PH[pn] = h; PU[pn] = u; PX[pn] = k; PL[pn] = 1; PK[pn] = d; PP = (pn == 1) ? k : PP
             if (pn > 1 && !(PU[pn] && PU[pn - 1])) df = 1
@@ -1235,7 +1234,7 @@ strip_heredocs() { # $1 text, $2 read (UAK-494) or nothing → cmd
           x = x y
         }
         # cat > NAME alone, its body left out, tells no rule anything (a command that writes thousands of files).
-        if (!(d == 1 && g && PL[1] == 3 && x ~ /^cat *>>? *[A-Za-z0-9_][A-Za-z0-9_-]*([.][A-Za-z0-9]+)? *$/)) out(data(x))
+        if (!(d == 1 && g && PL[1] == 3 && x ~ /^cat *>>? *[A-Za-z0-9_][A-Za-z0-9_-]*([.][A-Za-z0-9]+)? *$/)) out(odd(x) ? substr(x, 1, length(x) - 1) : data(x))   # (a last backslash here joins nothing)
         V["i"]++
         if (!f || !pn) continue
         e = 0
