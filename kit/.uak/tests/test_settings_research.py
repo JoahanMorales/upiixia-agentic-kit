@@ -379,10 +379,11 @@ TODAY_ALLOW = [
     "Bash(git merge origin/main)", "Bash(git merge --no-edit origin/main)", "Bash(git rebase origin/main)", "Bash(git switch:*)",
     "Bash(git branch:*)", "Bash(git worktree list:*)", "Bash(git rev-parse:*)", "Bash(gh pr create:*)", "Bash(gh pr view:*)",
     "Bash(gh pr diff:*)", "Bash(gh pr checks:*)", "Bash(gh pr review:*)", "Bash(gh pr list:*)", "Bash(uv sync:*)",
-    "Bash(uv run:*)", "Bash(pytest:*)", "Bash(ruff:*)", "Bash(curl -s http://localhost:*)", "Bash(curl -s http://127.0.0.1:*)",
+    "Bash(uv run:*)", "Bash(pytest:*)", "Bash(ruff:*)",
     "Bash(rg:*)", "Bash(ls:*)", "Bash(npm --prefix web run:*)", "Bash(npm --prefix web ci:*)", "Bash(npm run:*)"]
 TODAY_ALLOW_ONLY = {"sprint": ["Bash(uv add:*)", "Bash(npm --prefix web install:*)",
-                               "Bash(uv run python .claude/skills/webapp-testing/scripts/with_server.py:*)"], "marathon": []}
+                               "Bash(uv run python .claude/skills/webapp-testing/scripts/with_server.py:*)"],
+                    "marathon": ["Bash(curl -s http://localhost:*)", "Bash(curl -s http://127.0.0.1:*)"]}
 TODAY_ASK = {"sprint": [], "marathon": ["Bash(uv add:*)", "Bash(npm install:*)", "Bash(npm --prefix web install:*)",
                                         "Bash(pip install:*)", "Bash(curl:*)", "Bash(wget:*)", "WebFetch", "Bash(docker:*)",
                                         "Bash(gh api:*)"]}
@@ -406,13 +407,17 @@ BUILTIN_WHY = ("in the page's built-in read-only set, so the harness already run
                "and the kit's agents must not be asked for it in a version whose set differs")
 
 
-def gh_jq(verb):
-    return "Bash(gh %s *-*q*)" % verb
+GH_BUNDLES = {"pr view": "cw", "pr list": "dw", "pr checks": "w", "issue view": "cw", "issue list": "w", "repo view": "w",
+              "search": "w", "run list": "a", "run view": "vw", "release list": "", "release view": "w"}
+
+
+def gh_jq(verb):  # UAK-379: only -q (first, later, bundled after an option without a value) and --jq
+    return ["Bash(gh %s %s)" % (verb, x) for x in ["*--jq*", "-q*", "* -q*"] + ["*-*%sq*" % f for f in GH_BUNDLES[verb]]]
 
 
 GH_WHY = ("reads the forge with the user's token. `--jq`/`-q` runs gojq, whose `env` and `$ENV` print the environment (gh "
           "2.102.0: `--jq X`, `--jq=X`, `-q X`, `-qX`, `-q=X`, bundled `-cq X` all do; long options are not abbreviated): the "
-          "ask rule `*-*q*` matches every spelling, and asks too for harmless text with a q after a dash. `--template` has no "
+          "ask rules of gh_jq() match every unquoted spelling (UAK-379). `--template` has no "
           "env function (checked). `--web` only opens the browser.")
 NEW_ALLOW = {
     "WebSearch": ("web", [], "sends the query to the search provider and reads the results: the purpose of the task."),
@@ -466,21 +471,21 @@ NEW_ALLOW = {
     "Bash(git check-ignore:*)": ("covered-by-ask", [],
                                  "`-v` prints the matching line of the repository's ignore files (.gitignore, info/exclude, "
                                  "core.excludesFile of its config); no option names another file; `--stdin` reads paths."),
-    "Bash(git remote -v)": ("no-content", [], "exact command: prints the remotes."),
-    "Bash(gh issue view:*)": ("covered-by-ask", [gh_jq("issue view")], GH_WHY),
-    "Bash(gh issue list:*)": ("covered-by-ask", [gh_jq("issue list")], GH_WHY),
-    "Bash(gh repo view:*)": ("covered-by-ask", [gh_jq("repo view")], GH_WHY),
-    "Bash(gh search:*)": ("covered-by-ask", [gh_jq("search")], GH_WHY + " Sends the query to GitHub search."),
-    "Bash(gh run list:*)": ("covered-by-ask", [gh_jq("run list")], GH_WHY),
-    "Bash(gh run view:*)": ("covered-by-ask", [gh_jq("run view")], GH_WHY + " `--log` prints CI logs (GitHub masks secrets); "
+    "Bash(gh issue view:*)": ("covered-by-ask", gh_jq("issue view"), GH_WHY),
+    "Bash(gh issue list:*)": ("covered-by-ask", gh_jq("issue list"), GH_WHY),
+    "Bash(gh repo view:*)": ("covered-by-ask", gh_jq("repo view"), GH_WHY),
+    "Bash(gh search:*)": ("covered-by-ask", gh_jq("search"), GH_WHY + " Sends the query to GitHub search."),
+    "Bash(gh run list:*)": ("covered-by-ask", gh_jq("run list"), GH_WHY),
+    "Bash(gh run view:*)": ("covered-by-ask", gh_jq("run view"), GH_WHY + " `--log` prints CI logs (GitHub masks secrets); "
                             "rerun and download are other subcommands, not allowed."),
-    "Bash(gh release list:*)": ("covered-by-ask", [gh_jq("release list")], GH_WHY),
-    "Bash(gh release view:*)": ("covered-by-ask", [gh_jq("release view")], GH_WHY + " Download is another subcommand."),
+    "Bash(gh release list:*)": ("covered-by-ask", gh_jq("release list"), GH_WHY),
+    "Bash(gh release view:*)": ("covered-by-ask", gh_jq("release view"), GH_WHY + " Download is another subcommand."),
 }
 KINDS = {"web", "built-in", "no-content", "covered-by-ask"}
 # Every ask rule UAK-254 adds (ask beats allow), in the order of the installed list, with the entry whose forms it stops.
 NEW_ASK = {
     "Bash(rg *--pre*)": "rg (before UAK-254): `--pre CMD` runs CMD on every file",
+    "Bash(rg *--hostname-bin*)": "rg (before UAK-254): `--hostname-bin CMD` runs CMD (UAK-379)",
     "Bash(git log *--ou*)": "git log (before): `--output=F` writes F",
     "Bash(git show *--ou*)": "git show (before): `--output=F` writes F",
     "Bash(git diff *--ou*)": "git diff (before): `--output=F` writes F",
@@ -508,18 +513,8 @@ NEW_ASK = {
     "Bash(git diff *:/*)": "git diff: a Windows drive path (C:/...)",
     "Bash(wc *--f*)": "wc: `--files0-from=F` prints F",
     "Bash(du *--f*)": "du: `--files0-from=F` prints F",
-    gh_jq("pr view"): "gh pr view (before): `--jq env` prints the environment",
-    gh_jq("pr list"): "gh pr list (before): `--jq env`",
-    gh_jq("pr checks"): "gh pr checks (before): `--jq env`",
-    gh_jq("issue view"): "gh issue view: `--jq env`",
-    gh_jq("issue list"): "gh issue list: `--jq env`",
-    gh_jq("repo view"): "gh repo view: `--jq env`",
-    gh_jq("search"): "gh search: `--jq env`",
-    gh_jq("run list"): "gh run list: `--jq env`",
-    gh_jq("run view"): "gh run view: `--jq env`",
-    gh_jq("release list"): "gh release list: `--jq env`",
-    gh_jq("release view"): "gh release view: `--jq env`",
 }
+NEW_ASK.update({rule: "gh %s: `--jq env` prints the environment" % verb for verb in GH_BUNDLES for rule in gh_jq(verb)})
 # Secret files the guard does not know (it refuses only .env reads): deny rules for Claude's file tools and for the
 # recognized file commands in Bash. `//` is the page's absolute form ("`//path` | Absolute path from filesystem root");
 # `//proc/*/environ` covers /proc/self/environ and every other process's environment.
@@ -527,7 +522,8 @@ NEW_DENY = ["Read(~/.ssh/**)", "Read(~/.aws/**)", "Read(~/.config/gcloud/**)", "
             "Read(~/.docker/config.json)", "Read(~/.kube/config)", "Read(~/.npmrc)", "Read(~/.pypirc)", "Read(~/.netrc)",
             "Read(~/.git-credentials)", "Read(./**/id_rsa)", "Read(./**/id_ecdsa)", "Read(./**/id_ed25519)",
             "Read(//proc/*/environ)", "Read(~/.claude/.credentials.json)", "Read(~/.bash_history)", "Read(~/.zsh_history)",
-            "Read(~/.cargo/credentials.toml)", "Read(~/.azure/**)", "Read(~/.vault-token)", "Read(~/.config/op/**)"]
+            "Read(~/.cargo/credentials.toml)", "Read(~/.azure/**)", "Read(~/.vault-token)", "Read(~/.config/op/**)",
+            "Read(~/.gnupg/**)"]
 
 # About 60 commands an agent writes to read code and research: each must match an allow entry in both modes. Some sit next
 # to an ask rule on purpose (a range with `...`, `--exclude-standard`, `--json` without `--jq`): they must not ask.
@@ -542,7 +538,7 @@ RESEARCH = [
     "git diff origin/main...HEAD -- src/app.py", "git log --oneline -20", "git show HEAD:README.md", "git ls-files",
     "git ls-files -- '*.py'", "git ls-files -o --exclude-standard", "git blame -L 10,20 src/app.py", "git blame src/app.py",
     "git blame -w -L 5,9 src/app.py", "git ls-tree -r --name-only HEAD", "git cat-file -p HEAD", "git rev-list --count HEAD",
-    "git merge-base HEAD origin/main", "git describe --tags --always", "git check-ignore -v dist/app.js", "git remote -v",
+    "git merge-base HEAD origin/main", "git describe --tags --always", "git check-ignore -v dist/app.js",
     "git rev-parse --show-toplevel", "git branch --show-current", "git worktree list", "git fetch origin", "gh pr view 12",
     "gh pr view 208 --json mergeable,state", "gh pr list --state open", "gh issue view 7 --comments",
     "gh issue list --label bug", "gh repo view cli/cli", "gh search repos 'rate limiter' --limit 5",
@@ -683,6 +679,7 @@ DANGEROUS = [
     ("cat $(rm -rf build)", {NO_ALLOW}),
     ("timeout 5 rm -rf build", {NO_ALLOW}),
     ("rg --pre rm x .", {ASK}),
+    ("rg --hostname-bin rm x .", {ASK}),
     ("git log --output=x.txt", {ASK}),
     ("git diff --output=x.txt", {ASK}),
     ("git show --output=x.txt HEAD", {ASK}),
@@ -691,6 +688,7 @@ DANGEROUS = [
     ("gh pr merge 3", {DENY, GUARD}),
     ("sudo ls", {DENY, GUARD}),
 ]
+DANGEROUS += [("gh %s %s env" % (verb, x), {ASK}) for verb in GH_BUNDLES for x in ["--jq", "-q", "x -q"] + ["-%sq" % f for f in GH_BUNDLES[verb]]]
 
 # Installs, docker and network tools: marathon asks for each (its `ask` list), sprint has no entry for the ones it did not
 # allow before, and keeps the two installs it allowed (uv add, npm --prefix web install).
