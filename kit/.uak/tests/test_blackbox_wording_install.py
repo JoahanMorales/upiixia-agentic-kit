@@ -148,7 +148,7 @@ def the_closing_text_says_who_the_commit_names(tmp, install):
            "this folder's path is in them or not (%s), and it says: %s" % (counts[:200], text))
     released(p.dir)
     # The way out it names, taken as written, stops all three: the notes, the commands and the token counts.
-    out = re.search(r"turn off: commit '(blackbox: off)' in \.uak/project\.md, or install with --no-blackbox\.$", low)
+    out = re.search(r"turn off: commit '(blackbox: off)' in \.uak/project\.md, or install with --update --no-blackbox\.$", low)
     expect(out, "it ends with the two ways out: " + text)
     project = p.dir / ".uak/PROJECT.md"
     body = project.read_text(encoding="utf-8")
@@ -202,6 +202,24 @@ FORMS = [("exact", b"Blackbox: on\n", b"Blackbox: off\n"),
 HEAD, TAIL = b"# PROJECT \xc3\xa9 \xff\nMode: sprint  \n", b"\n\tPace: auto \\ `x` %s\n\n"
 
 
+def turn_off(p, install, body, broken="", config=None):
+    """PROJECT.md after install.sh's own two functions, and what they said. broken: shell text run before them, which
+    makes one step fail; config: another text for the kit's reader."""
+    script = install.read_text(encoding="utf-8")
+    parts = [re.search(r"(?ms)^%s\(\) \{.*?^\}" % name, script) for name in ("box_is_off", "box_turn_off")]
+    expect(all(parts), "install.sh has the two functions that turn it off")
+    project, driver, kit = p.dir / ".uak/PROJECT.md", p.base / "driver.sh", install.parent / "kit"
+    if config is not None:
+        kit = p.base / "otherkit"
+        (kit / ".uak/bin/lib").mkdir(parents=True, exist_ok=True)
+        (kit / ".uak/bin/lib/config.sh").write_bytes(config.encode("utf-8"))
+    driver.write_bytes(("set -eu\ntarget=$1 keep=$2 kit=$3\n%s\n%s\nbox_is_off || box_turn_off || echo 'STILL ON'\n"
+                        % ("\n".join(m.group(0) for m in parts), broken)).encode("utf-8"))
+    project.write_bytes(body)
+    said = p.run(shutil.which("bash") or "bash", driver.as_posix(), p.dir.as_posix(), (p.base / "tmp").as_posix(), kit.as_posix())
+    return project.read_bytes(), said
+
+
 def no_blackbox_turns_off_every_form_of_on(tmp, install):
     p = Project(tmp, "forms", install)
     p.install()
@@ -214,18 +232,9 @@ def no_blackbox_turns_off_every_form_of_on(tmp, install):
         expect(p.box() == "on", name + ": on before the install")
         text = p.install("--update", "--no-check", "--no-blackbox")
         expect(text == "Black box: off." and p.box() == "off", "%s: %s, and bin/bb says %s" % (name, text, p.box()))
-    script = install.read_text(encoding="utf-8")
-    parts = [re.search(r"(?ms)^%s\(\) \{.*?^\}" % name, script) for name in ("box_is_off", "box_turn_off")]
-    expect(all(parts), "install.sh has the two functions that turn it off")
-    driver = p.base / "driver.sh"
-    driver.write_bytes(("set -eu\ntarget=$1 keep=$2 kit=$3\n%s\nbox_is_off || box_turn_off || printf 'STILL ON\\n'\n"
-                        % "\n".join(m.group(0) for m in parts)).encode("utf-8"))
 
     def turned(body):
-        project.write_bytes(body)
-        said = p.run(shutil.which("bash") or "bash", driver.as_posix(), p.dir.as_posix(), (p.base / "tmp").as_posix(),
-                     (install.parent / "kit").as_posix())
-        return project.read_bytes(), said
+        return turn_off(p, install, body)
 
     for name, line, after in FORMS:
         body = HEAD + (line or b"") + TAIL
@@ -277,7 +286,61 @@ def no_blackbox_turns_off_every_form_of_on(tmp, install):
     return "%d forms; %s" % (len(FORMS) + 4, locked)
 
 
-TESTS = [no_blackbox_turns_off_every_form_of_on, the_closing_text_says_who_the_commit_names, no_blackbox_says_only_off]
+# One step of the change fails, as on a full disk. The stand-ins call the system's program by its path; `head` cuts the
+# copy in the middle, so a write straight into the person's file shows.
+HALF = "/usr/bin/head -c 9000"
+BROKEN = [("the copy beside it is cut", "cp() { local x= a= b=; for x; do a=$b; b=$x; done; %s \"$a\" > \"$b\"; return 1; }" % HALF),
+          ("the new text is cut", "cat() { %s \"$1\"; return 1; }" % HALF),
+          ("the new text is cut and nothing says so", "cat() { %s \"$1\"; }" % HALF),
+          ("the replacement fails", "mv() { return 1; }"),
+          ("the reading stops early", "n=0; read() { n=$((n + 1)); [ $n -ne 20 ] || { line=; return 1; }; builtin read \"$@\"; }"),
+          ("a write is lost and nothing says so", "printf() { [ \"${2:-}\" != 'line 200' ] || return 0; builtin printf \"$@\"; }")]
+
+
+def a_step_that_fails_leaves_the_file_whole(tmp, install):
+    """Why (review of 2026-12-24): with the temporary folder's disk full, PROJECT.md went from 18816 to 8192 bytes and
+    the function said it had worked."""
+    p = Project(tmp, "broken", install)
+    p.install()
+    project = p.dir / ".uak/PROJECT.md"
+    lines = b"".join(b"line %d\n" % n for n in range(1, 2000))
+    long = b"# PROJECT\nBlackbox: on\n" + lines
+    # A limit of 8 KiB a file stands for the full disk of the temporary folder: the write that passes it fails, what came
+    # before stays. The project's own disk has room: cp, the first step there, lifts the limit.
+    full = "trap '' XFSZ; ulimit -S -f 8; cp() { ulimit -S -f unlimited; /bin/cp \"$@\"; }"
+    cases = [(name, long, broken, None) for name, broken in BROKEN]
+    if not WINDOWS:
+        cases += [("the disk is full", long, full, None), ("the disk is full at the added line", lines[:8191] + b"\n", full, None)]
+    # Bash before 5.1 keeps a here-string in a temporary file: on a full disk the reader gets nothing.
+    reader = (install.parent / "kit/.uak/bin/lib/config.sh").read_text(encoding="utf-8")
+    deaf = reader.replace("  local line= v=\n", "  [ \"$BASH_SUBSHELL\" = 0 ] || return 1\n  local line= v=\n", 1)
+    expect(deaf != reader, "the reader's first line is where the stand-in goes")
+    cases.append(("the reader gets nothing", long, "", deaf))
+    wrong = []
+    for name, body, broken, config in cases:
+        got, said = turn_off(p, install, body, broken, config)
+        left = [x.name for x in (p.dir / ".uak").iterdir() if x.name.startswith("PROJECT.md.")]
+        if got != body or not said.endswith("STILL ON\n") or p.box() != "on" or left:
+            wrong.append("%s: %d bytes of %d, box %s, left %s, said %r" % (name, len(got), len(body), p.box(), left, said[-80:]))
+        elif said.count("\n") > 2:
+            wrong.append("%s: it goes on after the first failed write (%d lines)" % (name, said.count("\n")))
+    expect(not wrong, "; ".join(wrong))
+    # A new file takes the old one's place: another name of the old file (a hard link) keeps the old text.
+    before = "ln \"$target/.uak/PROJECT.md\" \"$keep/second-name\""
+    got, said = turn_off(p, install, long, before)
+    expect(got == long.replace(b"Blackbox: on", b"Blackbox: off") and said == "", "with no failure it is off: %d %r" % (len(got), said))
+    expect((p.base / "tmp/second-name").read_bytes() == long, "the old file is replaced whole, never written in place")
+    if not WINDOWS:
+        other, beside = p.base / "other.md", p.dir / ".uak/PROJECT.md.uak-tmp"
+        other.write_bytes(b"another file\n")
+        beside.symlink_to(other)
+        got, said = turn_off(p, install, long)
+        expect(other.read_bytes() == b"another file\n", "a link with the temporary file's name is not written through")
+        expect(b"\nBlackbox: off\n" in got and said == "" and not project.is_symlink(), "and the box is off: %r" % said)
+    return "%d failures: the file whole, the box still on, and said" % len(cases)
+
+
+TESTS = [a_step_that_fails_leaves_the_file_whole, no_blackbox_turns_off_every_form_of_on, the_closing_text_says_who_the_commit_names, no_blackbox_says_only_off]
 
 
 def main():
