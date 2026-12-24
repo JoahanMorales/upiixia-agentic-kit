@@ -682,3 +682,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798084921 | allow | JoahanMorales | test change: UAK-485 | Why: test_guard_ai_trailer_words.py, test_guard_environment_dump.py and test_guard_credential_paths.py only (commit 00dd5c67c): the new length limit
 - 1798084930 | allow | JoahanMorales | test change: UAK-489 | Why: test_done_base_ref.py only (commit 2fcf2574f): the expected code is tests-unread
 - 1798085355 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-490 | Why: scope or criteria fixed before review
+- 1798087361 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-471 UAK-472 | Why: scope or criteria fixed before review
