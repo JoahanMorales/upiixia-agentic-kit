@@ -24,3 +24,4 @@
 - 1798093261 | CLAIMED | codex-mac | heartbeat; lease until 1798107661 | Harness: codex | Model: gpt-6.3-astra
 - 1798104310 | CLAIMED | codex-mac | heartbeat; lease until 1798118710 | Harness: codex | Model: gpt-6.3-astra
 - 1798106184 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/382; evidence: macOS, Python 3.12 at 3d19f7d0fac668466c92eb82fbf0f59f667602cf. The whoami, roles and events cases, existing unknown-command tests and CLI spelling regressions passed. kit_lint passed. GitHub Actions runs the full suites. · red at 1ebaf53: FAIL whoami_names_the_identity_sources (Expected: UAK_AGENT in the shell and the worktree .uak-env, got ''); reviewer: - | Harness: codex | Model: gpt-6.3-astra
+- 1798110334 | REVIEW | kit-r1 | review; approve; SHA 3d19f7d0fac668466c92eb82fbf0f59f667602cf; reviewer kit-r1 (checks running) | Harness: claude-code | Model: claude-opus-5-6
