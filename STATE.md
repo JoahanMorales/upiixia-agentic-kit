@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798094499
+Updated: 1798094509
 AVAILABLE: (48; last 12) ... UAK-464 UAK-466 UAK-467 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-476 UAK-483 UAK-488 UAK-330 
 CLAIMED: (34; last 12) ... UAK-431 UAK-432 UAK-436 UAK-454 UAK-455 UAK-461 UAK-463 UAK-465 UAK-469 UAK-470 UAK-472 UAK-484 
 BLOCKED: -
@@ -37,11 +37,11 @@ UAK-424 | CLAIMED | codex-mac | until 1798107573
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798094015 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-472 | Why: scope or criteria fixed before review
 - 1798094445 | UAK-470 | Priority 1 per #2314. Preserve the adoption manifest and existing team files. | Why: The focused checks cover the task contract. Fable asked to put UAK-470
 - 1798094456 | UAK-361 | Extend #2313 adds a transaction-time ownership check for repair only. | Why: The focused checks cover the task contract. Fable asked to put UAK-470 first a
 - 1798094488 | UAK-362 | Preserve Python priority. Resolve Node from the project and hand off the three shared probes through private JSON. | Why: The focused checks cover the task
 - 1798094499 | UAK-389 | Require a matching zone-data abbreviation when both offsets are zero. | Why: The focused checks cover the task contract. Fable asked to put UAK-470 first a
+- 1798094509 | UAK-469 | Read claims-box and claims as plain blobs. Preserve the no-box report byte for byte. | Why: The focused checks cover the task contract. Fable asked to put 
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
