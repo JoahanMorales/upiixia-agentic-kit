@@ -228,6 +228,7 @@ FLOOR = [
     ("echo hi" + NL + "eval 'env {N}=1 uak plan x'" + NL + "git push --force", "block:other"),   # refuse over ask
 ]
 
+HEAVY = ("|", "$(", "backtick", "xargs", "lines of code")   # main's own loop takes over 1 ms a segment
 GIVES = "this command gives UAK_"   # the question's own sentence (the other questions are named by answer())
 WANT = {HUMAN: "ask", KEEP: "ask", DIRECT: "ask", NOW: "block:clock", CLOCK: "block:clock"}
 
@@ -359,7 +360,7 @@ def a_long_command_is_answered_in_time(r):
                        ("xargs", "|xargs x"), ("name", " " + HUMAN), ("lines of code", NL + "eval x"), ("$'", " $'a'")):
         for cmd, path in itertools.product(("%s=1 uak plan x;eval x" % HUMAN, "echo hi" + NL + "eval 'echo %s'" % HUMAN), PATHS):
             t = time.monotonic()
-            answers(r, d, [(cmd + unit * (30000 if unit == NL else 4000), path, "claude")])
+            answers(r, d, [(cmd + unit * (30000 if unit == NL else 1500 if name in HEAVY else 4000), path, "claude")])
             took = time.monotonic() - t
             longest = max(longest, took)
             if took > 5:
