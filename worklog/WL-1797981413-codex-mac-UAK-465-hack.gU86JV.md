@@ -18,3 +18,4 @@
 - 1798093193 | CLAIMED | codex-mac | heartbeat; lease until 1798107593 | Harness: codex | Model: gpt-6.3-astra
 - 1798104296 | CLAIMED | codex-mac | heartbeat; lease until 1798118696 | Harness: codex | Model: gpt-6.3-astra
 - 1798108127 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/400; evidence: macOS, Python 3.12 at df86f7a94a325a5f619ba6f37cd552aaafb74d11. The main plan-channel, refusal diagnostic and planned-status suites passed. kit_lint passed. GitHub Actions runs the full suites. · red at 857fa31: exit 1 (no assertion line recognized: the reviewer reads the log); reviewer: - | Harness: codex | Model: gpt-6.3-astra
+- 1798109869 | REVIEW | kit-r1 | review; approve; SHA df86f7a94a325a5f619ba6f37cd552aaafb74d11; reviewer kit-r1 (checks running) | Harness: claude-code | Model: claude-opus-5-6
