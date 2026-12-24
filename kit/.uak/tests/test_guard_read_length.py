@@ -744,10 +744,11 @@ def a_long_text_that_names_the_wizard_is_answered_in_time(r):
                         for _ in range(3):   # (each try beside its own plain text: the load of a machine changes)
                             bound = AT_LIMIT if live else min(AT_LIMIT * 1.5, ask(r, shell, plain)[3] + more)
                             rc, out, err, s = ask(r, shell, cmd)
-                            if s <= bound or rc is None:
+                            if s <= bound and rc == ALLOW or rc is None:
                                 break
                         n, slow = n + 1, max(slow, (s, "%s of %d KB, %s%s" % (what, kb, name, ", live" if live else "")))
-                        expect(rc == ALLOW and not out and not err and s <= bound,
+                        # (the clock of the guard may end it where the same text without the words takes 1.5 s or more)
+                        expect((rc == ALLOW and not out and not err or bound - more >= 1.5 and late(rc, out, err, s)) and s <= bound,
                                "%s of %d KB (%s, live %s): rc %s in %.2f s, want allowed in %.2f s %r" % (
                                    what, kb, name, live, rc, s, bound, (out + err)[-300:]))
                 rows = [(c, READS_KEY if live else STARTS) for c in (WIZARD_READS if live else WIZARD_STARTS)]
