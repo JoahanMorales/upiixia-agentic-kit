@@ -738,3 +738,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798138768 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-437 | Why: scope or criteria fixed before review
 - 1798138779 | deadline abandoned/UAK-412.rejected/1798135722 | ABANDONED | UAK-412 abandoned: owner kit-a146 not seen for 90 min; Claim kept, nothing released.
 - 1798138779 | deadline abandoned/UAK-413.rejected/1798135735 | ABANDONED | UAK-413 abandoned: owner kit-a151 not seen for 90 min; Claim kept, nothing released.
+- 1798139228 | deadline abandoned/UAK-494.rejected/1798134385 | ABANDONED | UAK-494 abandoned: owner kit-a148 not seen for 91 min; Claim kept, nothing released.
