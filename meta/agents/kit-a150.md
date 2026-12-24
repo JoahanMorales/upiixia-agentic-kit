@@ -1,0 +1,13 @@
+# kit-a150
+Agent: kit-a150
+Started: 1798115611
+Events: 1
+Events-Since-Checkpoint: 1
+Checkpoints: 0
+Sessions: 1
+Last-Checkpoint: 0
+Human: JoahanMorales
+Last-Session: kit-a150-1798115593
+Updated: 1798115611
+Machine: 89398
+Machine-Seen: 1798115611
