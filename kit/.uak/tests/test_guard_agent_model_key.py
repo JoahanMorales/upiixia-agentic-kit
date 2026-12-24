@@ -129,6 +129,10 @@ def no_model_reads_the_definition(r):
     return rows(r, d, [
         ("strong definition", tool({"subagent_type": "uak-architect"}, model="haiku"), "strong uak-architect"),
         ("null", tool({"subagent_type": "uak-architect", "model": None}), "strong uak-architect"),
+        ("null, no strong definition", tool({"subagent_type": "design-critic", "model": None}), "balanced design-critic"),
+        ("tool_input null", tool(None, agent_type="uak-scout"), "fast uak-scout"),
+        ("tool_input twice: the last one, as JSON readers do", '{"tool_name":"Agent","tool_input":{"model":"haiku"},'
+         '"tool_input":{"subagent_type":"uak-architect"}}', "strong uak-architect"),
         ("empty", tool({"model": "", "subagent_type": "design-critic"}), "balanced design-critic"),
         ("no definition", tool({"subagent_type": "nobody"}, model=PARENT), "inherit nobody"),
         ("no tool_input", {"session_id": "s1", "tool_name": "Agent", "model": PARENT}, "inherit unknown"),
@@ -152,10 +156,14 @@ def an_unread_payload_counts_as_strong(r):
         '{"subagent_type":"uak-scout","model":"\\u006fpus"}}',
         '{"subagent_type":"uak-scout","\\u006dodel":"opus"}}',
         '{"subagent_type":"uak-scout","prompt":"say "model":"haiku" now","model":"opus"}}',
-        '{"subagent_type":"uak-scout","list":[{"a":1]},"model":"opus"}}',
+        '{"subagent_type":"uak-scout","list":[{"a":1]}}}',
+        '{"subagent_type":"uak-scout","prompt":"x" "n":1}}',
+        '{"subagent_type":"uak-scout",model:opus}}',
+        '{"subagent_type":"uak-scout"}}{"model":"opus"}',
         '{"subagent_type":"uak-scout",model:"opus"}}',
         '"{\\"subagent_type\\":\\"uak-scout\\",\\"model\\":\\"opus\\"}"}',
         '{"subagent_type":"uak-scout"}}}')]
+    bad.append('[{"tool_name":"Agent","tool_input":{"subagent_type":"uak-scout","model":"opus"}}]')
     bad.append('{"hook_event_name":"SubagentStart","session_id":"s1","agent_type":"uak-sc')
     for raw in bad:
         got = counted(r, d, raw)
