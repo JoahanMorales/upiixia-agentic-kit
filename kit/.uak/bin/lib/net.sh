@@ -61,6 +61,7 @@ net_unreachable_hint() {
   local az=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789
   [ -r "$err" ] || return 0
   if grep -Eqi 'connection refused|timed out|could not resolve host|network is unreachable|no route to host|name or service not known|temporary failure in name resolution|unable to access .*(failed to connect|could(n.t| not) connect|could(n.t| not) resolve|timeout|connection reset|network is unreachable)' "$err"; then class=net
+  elif grep -Eqi 'SSL certificate problem|server certificate verification failed|kex_exchange_identification|connection closed by .+ port 22([[:space:]]|$)' "$err"; then class=intercept
   elif grep -Eqi 'permission denied \((publickey|password|keyboard|gssapi)|repository not found|does not appear to be a git repository|authentication failed|could not read username|invalid username or password' "$err"; then class=addr
   else return 0; fi
   # One pass; "break" means: not certain, print no address. A control character (a newline too) or a space: nothing parsed.
@@ -91,6 +92,9 @@ net_unreachable_hint() {
     return 0
   fi
   printf '%s\n' "This is the network, not the kit: this machine cannot reach the remote$shown, and this command changed nothing. Editing, committing and testing in your worktree still work; commands that read or write the team's claims (claim, tick, inbox, checkpoint, done, ...) need the network: run them again when it is back."
+  if [ "$class" = intercept ]; then
+    printf '%s\n' "A captive portal or proxy may intercept connections on this network. Open a web page to sign in to the portal, or try another network."
+  fi
   grep -Eqi 'port 22: (connection refused|connection timed out|operation timed out)' "$err" && p22=yes
   [ -n "$p22" ] || return 0
   if [ "$NET_HOST" != github.com ]; then
