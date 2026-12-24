@@ -733,9 +733,10 @@ box_turn_off() {
   LC_ALL=C tr -d '\000' < "$f" | cmp -s - "$f" || return 1
   . "$kit/.uak/bin/lib/config.sh"
   (
-    LC_ALL=C; cr=$'\r' nl=$'\n' line= end= first= found=no
+    LC_ALL=C; cr=$'\r' nl=$'\n' line= end= first= found=no add= in=0 out=0
     while :; do
       if IFS= read -r line; then end=$nl; else [ -n "$line" ] || break; end=; fi
+      in=$((in + ${#line} + ${#end}))
       [ -n "$first" ] || { first=lf; case "$line" in *"$cr") first=crlf;; esac; }
       CFG=$nl   # the reader leaves it so when the line is not the setting
       case "$found:$line" in no:*Blackbox:*) uak_cfg_scan Blackbox <<< "$line";; esac
@@ -746,13 +747,21 @@ box_turn_off() {
         case "$rest" in '`'*) off='`off`';; esac
         line="$key${gap:- }$off$tail";;
       esac
-      printf '%s%s' "$line" "$end"
+      printf '%s%s' "$line" "$end" || exit 1
+      out=$((out + ${#line} + ${#end}))
     done
     [ "$first" != crlf ] || nl="$cr$nl"
-    [ "$found" = yes ] || { [ -n "$end" ] || [ -z "$first" ] || printf '%s' "$nl"; printf 'Blackbox: off%s' "$nl"; }
+    [ "$found" = yes ] || { [ -n "$end" ] || [ -z "$first" ] || add=$nl; add="${add}Blackbox: off$nl"; }
+    printf '%s' "$add" || exit 1
+    # All of the file was read, and all of the new text is there (in bytes).
+    [ "$(wc -c < "$f")" -eq "$in" ] && [ "$(wc -c < "$keep/project-off")" -eq $((out + ${#add})) ]
   ) < "$f" > "$keep/project-off" || return 1
-  # Written beside it and moved over it: a full disk cannot leave half of the person's file. cp -p keeps its mode.
-  if { cp -p "$f" "$f.uak-tmp" && cat "$keep/project-off" > "$f.uak-tmp" && mv -f "$f.uak-tmp" "$f"; } 2>/dev/null; then return 0; fi
+  uak_cfg_var "$keep/project-off" Blackbox
+  [ "$CFG" = off ] || return 1
+  # Written beside it, compared, and moved over it: a full disk cannot leave half of the person's file (it did: the write
+  # errors above were ignored). cp -p keeps its mode; rm first, so that a link left with that name is not written through.
+  if { rm -f "$f.uak-tmp" && cp -p "$f" "$f.uak-tmp" && cat "$keep/project-off" > "$f.uak-tmp" &&
+       cmp -s "$keep/project-off" "$f.uak-tmp" && mv -f "$f.uak-tmp" "$f"; } 2>/dev/null; then return 0; fi
   rm -f "$f.uak-tmp" 2>/dev/null || true
   return 1
 }
@@ -1008,7 +1017,7 @@ rm -f "$target/.uak/INSTALLING"  # every step above succeeded (set -eu stops at 
 # flag. Why (UAK-472): the text promised "no code, paths or identities" and a note with all three was published.
 bb_text="Black box: on. Kit problems, the uak commands run and token counts (with this folder's path) are pushed to this
 repository's claims branch, in commits with your Git name and email. Notes can contain names, paths or code, and anyone
-who can read the repository can read them. Turn off: commit 'Blackbox: off' in .uak/PROJECT.md, or install with --no-blackbox."
+who can read the repository can read them. Turn off: commit 'Blackbox: off' in .uak/PROJECT.md, or install with --update --no-blackbox."
 if box_is_off; then bb_text="Black box: off."
 elif [ "$blackbox" = off ]; then bb_text="$bb_text
 --no-blackbox could not change .uak/PROJECT.md, so the black box is still on."; fi
