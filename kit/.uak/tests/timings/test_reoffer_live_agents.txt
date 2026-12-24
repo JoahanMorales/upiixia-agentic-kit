@@ -1,0 +1,3 @@
+# UAK-454: five timelines including decline and expiry took 29 s locally on macOS. CI and Windows estimates.
+ci 75
+windows 225
