@@ -420,6 +420,22 @@ for line in sys.stdin:
           if (index(s, "Verify:") == 1) { sub(/^Verify:[[:space:]]*/, "", s); print s; exit } }' "$tf")
       fi
     done
+    # uak-region:begin affected-verify · the task's Verify as amended: the claims' answer wins over .uak/TASKS.md (UAK-360).
+    # `plan --amend` writes the new Verify to the claims branch, not to TASKS.md, so an amended task ran the old command. What
+    # the loop above read stays only when the claims give none, and that is said once. As `uak red` reads it.
+    if [ -n "$task" ]; then
+      shown=$(unset UAK_JSON UAK_JSON_META; bash .uak/bin/uak status --task "$task" --full 2>&1) || :
+      amended=$(printf '%s\n' "$shown" | sed -n 's/^Verify: //p' | head -n 1)
+      if [ -n "$amended" ]; then verify=$amended
+      elif [ -n "$verify" ]; then
+        verify=$(printf '%s' "$verify" | tr -d '\r')   # a CRLF checkout of TASKS.md
+        # The claims were read when status names the task on a line of its own, or says that the published backlog lacks it.
+        if printf '%s\n' "$shown" | awk -v id="$task" '($1 == id && $2 == "|") || index($0, id " is not in TASKS.md") { f = 1 } END { exit !f }'; then
+          printf 'Verify read from .uak/TASKS.md: uak status shows no Verify for %s\n' "$task"
+        else printf '%s\n' 'Verify read from .uak/TASKS.md: claims could not be read, so an amended Verify is not seen'; fi
+      fi
+    fi
+    # uak-region:end affected-verify
     # The roadmap of a coordinated repository lives on the claims branch, not in TASKS.md: ask uak, as `uak red` does.
     if [ -n "$task" ] && [ -z "$verify" ]; then verify=$(bash .uak/bin/uak status --task "$task" --full 2>/dev/null | sed -n 's/^Verify: //p' | head -n 1); fi
     verify=${verify#\`}; verify=${verify%\`}
