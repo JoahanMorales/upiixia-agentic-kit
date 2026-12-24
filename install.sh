@@ -965,6 +965,13 @@ kit_snapshot > "$keep/kit-after"
   { cat "$keep/kit-touched"; printf '%s\n' .uak/installed-files.txt; } | grep -v '^$' | LC_ALL=C sort -u
 } > "$keep/manifest" && rm -f "$manifest" && cp "$keep/manifest" "$manifest"
 rm -f "$target/.uak/INSTALLING"  # every step above succeeded (set -eu stops at the first failure)
+# What the black box publishes, as bin/bb does it, and the state the project has: an --update of a project that turned it
+# off says off. Why (UAK-472): the text promised "no code, paths or identities" and a note with all three was published.
+bb_text="Black box: on. Kit problems and the commands run are pushed to this repository's claims branch, in commits with your
+Git name and email. Notes can contain names, paths or code, and anyone who can read the repository can read them.
+Turn off: 'Blackbox: off' in .uak/PROJECT.md, or install with --no-blackbox."
+. "$kit/.uak/bin/lib/config.sh"; uak_cfg_var "$target/.uak/PROJECT.md" Blackbox on
+case "$CFG" in [Oo][Ff][Ff]|[Nn][Oo]|[Ff][Aa][Ll][Ss][Ee]|0) bb_text="Black box: off.";; esac
 cat <<EOF
 
 Done. Next:
@@ -974,8 +981,7 @@ Done. Next:
 Files ending in .uak-new: merge them by hand; the kit never overwrites yours.
 Codex: trust the project once so .codex/config.toml and .codex/hooks.json load (/hooks to review them).
 MCP server: $mcp. $( [ "$mcp" = on ] && echo "Claude Code asks once to approve 'uak'; declining it is fine: the CLI does the same." || echo "Agents use the uak CLI; install.sh --update --mcp adds the native tools.")
-Black box: $blackbox. Agents record kit problems in claims:blackbox/ so the kit can be fixed
-(no code, paths or identities). Turn off any time: 'Blackbox: off' in .uak/PROJECT.md.
+$bb_text
 EOF
 if [ "$update" = yes ] && [ -z "${UAK_ADOPT_INNER:-}" ]; then   # inside an adoption's clone this run is a step of lib/adopt.sh
   update_checks "$target" "$check"
