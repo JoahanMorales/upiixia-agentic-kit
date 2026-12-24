@@ -198,7 +198,7 @@ def every_call_of_every_program_counts(r):
             log = (x.bins / "calls").read_text(encoding="utf-8").split("\n")
             if tool == "awk" and code == OK and log[at - 1] == "x key" and "x key" in log[:at - 1]:
                 continue  # a field read after the names were judged: Tests again, Type and Test-First
-            if tool == "head" and code == OK and text.count("WARN: tests/test_new.py") == 1:
+            if tool == "head" and code == OK and text.count("tests/test_new.py: its new assertions") == 1:
                 continue  # it only cuts what is shown
             if code != UNREAD or tool not in text:
                 wrong.append("%s call %d: %s %s" % (tool, at, code, text[-200:]))

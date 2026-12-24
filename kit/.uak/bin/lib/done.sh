@@ -158,7 +158,12 @@ test_gate() { # $1 tip, $2 worktree
   if [ -z "$why" ] && [ -n "$fails" ] && [ -f "$TX/backlog/TEST-CHANGES.md" ]; then
     allowed=$(grep "^- $ID |" "$TX/backlog/TEST-CHANGES.md") || [ $? -eq 1 ] || why="grep failed on TEST-CHANGES.md"
   fi
-  names=$(rm_task_value Tests)
+  # rm_task_value answers with the same silence for an awk that failed and for a task that names no test, so the backlog is
+  # asked here first, by its status.
+  if [ -f "${BACKLOG:-}" ] && typeset -f task_field >/dev/null 2>&1; then
+    names=$(task_field Tests) || why=${why:-"awk failed on the Tests: line of $ID"}
+  fi
+  [ -n "$names" ] || [ -n "$why" ] || names=$(rm_task_value Tests)
   case "$names" in ''|-|none|None) names=;; esac
   if [ -z "$why" ] && [ -n "$names" ] && { [ -z "$fails" ] || [ -n "$allowed" ]; }; then
     missing=$(tf_missing_names "$2" "$range" "$names" "$TXROOT" 2> "$TXROOT/tf-err") || why="the reading failed"
@@ -171,8 +176,14 @@ test_gate() { # $1 tip, $2 worktree
   # column 0), so they stay as they were and find nothing more to read: no finding, and the names in TF_KNOWN.
   local TF_KNOWN="$missing"
   if [ -n "$warns" ] && { [ -z "$fails" ] || [ -n "$allowed" ]; }; then
-    printf '%s\n' "$warns" | head -n 3 | sed 's/^WARN /WARN: /' >&2
+    findings=$(printf '%s\n' "$warns" | head -n 3 | sed 's/^WARN /WARN: /') && [ -n "$findings" ] || findings=$warns
+    printf '%s\n' "$findings" >&2
     : > "$TXROOT/tf-findings"
+  fi
+  # Refused here, on what was read: the lines below read the Tests: line again, and an empty answer there passes.
+  if [ -n "$missing" ]; then
+    missing=$(printf '%s\n' "$missing" | head -n 5 | tr '\n' ',' | sed 's/,$//; s/,/, /g')
+    UAK_CODE=tests-missing conflict "$ID names tests the branch does not add: $missing. They are the task's spec: write each one (its name in the test), see it fail (uak red $ID), then implement."
   fi
   if [ -n "$fails" ]; then
     if [ -n "$allowed" ]; then
