@@ -1,0 +1,5 @@
+# measured 2026-12-22 51110573400
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 9.9 s (51101945599), windows 26.1 s (51110573400); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (36)
+# the second file of test_digest_waiting.py (round 4): the worktree states, 17 worktrees on Linux and macOS, 8 on Windows; ci is the first estimate (14 s alone on the Jetson x 1.25, doubled for macOS, which no pull request measures)
+ci 36
+windows 33
