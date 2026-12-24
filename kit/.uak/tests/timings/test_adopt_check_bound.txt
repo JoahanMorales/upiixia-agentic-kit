@@ -1,0 +1,5 @@
+# measured 2026-12-22 51171984652
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 21.0 s (51171984652), windows 77.3 s (51171984652); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (60)
+# in that run the test began within the 8 s bound: a slow start adds one more adoption, cut at 20 s, not in this number
+ci 60
+windows 97
