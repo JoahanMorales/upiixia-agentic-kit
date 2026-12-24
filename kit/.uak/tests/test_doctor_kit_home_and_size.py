@@ -109,10 +109,10 @@ def a_relative_kit_folder_is_printed_with_dot_slash(r):
     return "%d commands run" % ran
 
 
-def padded(d, size):
-    """The project's settings, valid JSON still, of exactly SIZE bytes."""
+def padded(d, size, data=None):
+    """DATA, or the project's settings, valid JSON still, of exactly SIZE bytes."""
     f = d / ".claude/settings.json"
-    raw = json.dumps(settings_of(d)).encode("utf-8")
+    raw = json.dumps(data or settings_of(d)).encode("utf-8")
     f.write_bytes(raw + b" " * (size - len(raw) - 1) + b"\n")
     expect(f.stat().st_size == size, "the fixture has %d bytes" % size)
 
@@ -130,6 +130,7 @@ PEAK = ("import resource, subprocess, sys; "
 
 def a_large_settings_file_is_not_read_by_the_older_check(r):
     d = lacking(r, "size")
+    data = settings_of(d)
     padded(d, CAP)
     expect(len(mentioning(doctor(r, d), "allow entries")) == 1, "a file of exactly %d bytes is read" % CAP)
     padded(d, CAP + 1)
@@ -142,12 +143,12 @@ def a_large_settings_file_is_not_read_by_the_older_check(r):
     expect(older_check(out) == [], "nor is it judged as JSON: %s" % older_check(out))
     if WINDOWS:
         return "sizes; SKIPPED the memory peak and the named pipe: Windows has neither getrusage nor mkfifo"
-    padded(d, 50 * 1024 * 1024)
+    padded(d, 100 * 1024 * 1024, data)  # twice the 50 MB of the task: read whole, even once, it passes the limit
     got = r.run([sys.executable, "-c", PEAK, r.bash, ".uak/bin/doctor"], cwd=d, allowed=None)
     first, _, rest = got.stdout.partition("\n")
     expect(first.isdigit() and "larger than 128 KB" in rest, "doctor ran under the measure: " + got.stdout[-500:] + got.stderr[-500:])
     peak = int(first) // 1024
-    expect(peak < 64, "a file of 50 MB: the largest process of doctor took %d MB, under 64 wanted" % peak)
+    expect(peak < 64, "a file of 100 MB: the largest process of doctor took %d MB, under 64 wanted" % peak)
     # A named pipe is not opened: opening one waits for a writer that never comes.
     (d / ".claude/settings.json").unlink()
     os.mkfifo(str(d / ".claude/settings.json"))
