@@ -241,3 +241,5 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-amend-482-unsure-is-main.md`](v71-amend-482-unsure-is-main.md) | v7.1 amend: UAK-482, when in doubt the critique is asked again | written 2026-12-22 |
 | [`v71-amend-codex-five.md`](v71-amend-codex-five.md) | v7.1 amend: UAK-393, 394, 415, 454 and 461, where the plan met a test of main | written 2026-12-22 |
 | [`v71-urgent.md`](v71-urgent.md) | v7.1, fifth part: the guard that runs out of time, the gate and node_modules, checks that say ok without having read (UAK-485..491) | published 2026-12-23 |
+| [`v71-amend-487-not-run.md`](v71-amend-487-not-run.md) | v7.1 amend: UAK-487, what does not fit is named and warned about | written 2026-12-23 |
+| [`v71-amend-490-native-children.md`](v71-amend-490-native-children.md) | v7.1 amend: UAK-490, the git's own children end with it | written 2026-12-23 |

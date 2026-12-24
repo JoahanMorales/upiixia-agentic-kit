@@ -514,27 +514,91 @@ approval_check() {
 # equal content from another commit each ended in "tree hash does not match" or "changes no task file". Limits: a
 # file the base changed again after the merge no longer matches, and nothing is proven for an own diff with no files.
 integrated_outside_check() { # TIP; sets RM_PROOF, RM_REASON
-  local tip=$1 task_base= base=refs/uak/base path= n=0 a= b=
+  local tip=$1 task_base= base=refs/uak/base path= n=0 got= rc=0 dir=$TXROOT gone= last= line=
   RM_PROOF= RM_REASON=
   task_base=$(field "$RECORD" Task-Base); case "$task_base" in -|*[!0-9a-f]*) task_base=;; esac
   git -C "$TX" cat-file -e "$tip^{commit}" 2>/dev/null || { RM_REASON='Task branch tip not available'; return 1; }
   [ "$tip" != "$task_base" ] || { RM_REASON='TIP equals base; nothing implemented'; return 1; }
-  if git -C "$TX" merge-base --is-ancestor "$tip" "$base"; then
+  # A Git that fails is a no with its reason everywhere here: read as "no difference" it records work that never landed.
+  git -C "$TX" merge-base --is-ancestor "$tip" "$base" || rc=$?
+  case "$rc" in 0|1) ;; *) RM_REASON="Git could not tell whether $BASE has the task branch in its history (git merge-base failed), so nothing is proven"; return 1;; esac
+  if [ "$rc" = 0 ]; then
     # The branch is in the history of the base: real work only if it is not just a point the base passed through.
-    if [ -n "$task_base" ]; then git -C "$TX" diff --quiet "$task_base" "$tip" && { RM_REASON='The task has no diff against its base'; return 1; }
-    elif git -C "$TX" rev-list --first-parent "$base" | grep -qx "$tip"; then RM_REASON="The branch tip is a commit $BASE passed through, not task work"; return 1; fi
+    # A Task-Base that is gone (the base was rewritten, the branch rebased onto it) counts as none. `cat-file -e` of a whole
+    # id, with no ^{commit}, ends 1 only for "no such object"; any other end but 0 is Git failing.
+    if [ -n "$task_base" ]; then
+      git -C "$TX" cat-file -e "$task_base" 2>/dev/null || rc=$?
+      case "$rc" in 0) ;; 1) gone=$task_base task_base=;; *) RM_REASON="Git could not look up the task's base commit $task_base, so nothing is proven"; return 1;; esac
+      rc=0
+    fi
+    if [ -n "$task_base" ]; then
+      git -C "$TX" diff --quiet "$task_base" "$tip" || rc=$?
+      case "$rc" in
+        0) RM_REASON='The task has no diff against its base'; return 1;;
+        1) ;;
+        *) RM_REASON="Git could not compare the task branch with its base commit $task_base, so nothing is proven"; return 1;;
+      esac
+    else
+      git -C "$TX" rev-list --first-parent "$base" > "$dir/outside-history" || { RM_REASON="Could not read the history of $BASE, so nothing is proven"; return 1; }
+      grep -qx "$tip" "$dir/outside-history" || rc=$?
+      case "$rc" in
+        0) RM_REASON="The branch tip is a commit $BASE passed through, not task work"
+          [ -z "$gone" ] || RM_REASON="The branch tip is on the line of commits of $BASE itself and the task's base commit $gone is no longer in the repository, so nothing tells task work from a commit $BASE passed through"
+          return 1;;
+        1) ;;
+        *) RM_REASON="Could not search the history of $BASE, so nothing is proven"; return 1;;
+      esac
+      # "Not on that line" holds only if the line is whole. A shallow clone cuts it at a commit that still names a parent.
+      last=$(tail -n 1 "$dir/outside-history") && [ -n "$last" ] && git -C "$TX" cat-file commit "$last" > "$dir/outside-history.last" || {
+        RM_REASON="Could not read the first commit of $BASE, so nothing is proven"; return 1; }
+      while IFS= read -r line && [ -n "$line" ]; do
+        case "$line" in 'parent '*) RM_REASON="The history of $BASE is cut at $last (a shallow clone), so nothing tells task work from a commit $BASE passed through"; return 1;; esac
+      done < "$dir/outside-history.last"
+    fi
     RM_PROOF=ancestry; return 0
   fi
-  git -C "$TX" log --no-merges --no-renames --name-only --format= -z "$tip" --not "$base" > "$TXROOT/outside-paths" || { RM_REASON='Could not read the task branch'; return 1; }
-  sort -zu "$TXROOT/outside-paths" > "$TXROOT/outside-paths.u" 2>/dev/null || cp "$TXROOT/outside-paths" "$TXROOT/outside-paths.u"
-  while IFS= read -r -d '' path; do
-    [ -n "$path" ] || continue
-    n=$((n + 1))
-    a=$(git -C "$TX" ls-tree "$tip" -- "$path" | cut -f 1); b=$(git -C "$TX" ls-tree "$base" -- "$path" | cut -f 1)
-    [ "$a" = "$b" ] || { RM_REASON="$path is not on $BASE as the task branch has it: the work did not land (or $BASE changed it again; merge it with uak merge or record it as a human)"; return 1; }
-  done < "$TXROOT/outside-paths.u"
-  [ "$n" -gt 0 ] || { RM_REASON='The task branch has no commits of its own to find on the base'; return 1; }
-  RM_PROOF="outside:content:$n"
+  git -C "$TX" log --no-merges --no-renames --name-only --format= -z "$tip" --not "$base" > "$dir/outside-paths" || { RM_REASON='Could not read the task branch'; return 1; }
+  # LC_ALL=C: a name is bytes. In a UTF-8 locale the sort of macOS writes a byte that is not UTF-8 (`latin\xe9`) as another name,
+  # absent on both sides and so a match, and -u drops one of two names that weigh the same (two Korean ones with glibc): false yes.
+  LC_ALL=C sort -zu "$dir/outside-paths" > "$dir/outside-paths.u" 2>/dev/null || cp "$dir/outside-paths" "$dir/outside-paths.u" || {
+    RM_REASON='Could not write the list of files of the task branch, so nothing is proven'; return 1; }
+  # Each side's tree is read once, not with two `git ls-tree` per path (UAK-405: 2992 git processes for 733 paths, 200 s on
+  # Windows). One stream: the paths, /tip, the tip's tree, /base, the base's tree, /end; no path of Git starts with "/", so a
+  # mark is never a name, and a stream without its three marks in order was cut short. -t: a path may be a directory now.
+  { cat "$dir/outside-paths.u" && printf '/tip\0' && git -C "$TX" ls-tree -r -t -z "$tip" &&
+    printf '/base\0' && git -C "$TX" ls-tree -r -t -z "$base" && printf '/end\0'; } > "$dir/outside-trees" &&
+    # Not every awk reads NUL: a record becomes a line and a newline in a name \001. So does a carriage return: the awk of Git
+    # for Windows drops the one that ends a line, and `b\r` could be read as `b`. The second copy writes a real \001 as \002 and a
+    # carriage return as \003, so the two lines together still tell the names apart.
+    LC_ALL=C tr '\n\r\000' '\001\001\n' < "$dir/outside-trees" > "$dir/outside-trees.1" &&
+    LC_ALL=C tr '\n\001\r\000' '\001\002\003\n' < "$dir/outside-trees" > "$dir/outside-trees.2" || {
+    RM_REASON="Could not list the files of the task branch and of $BASE (a missing object or a full disk?), so nothing is proven"; return 1; }
+  got=$(RM_TWIN="$dir/outside-trees.2" LC_ALL=C awk '
+    function name(a, b) { return index(a, "\001") ? a "\n" b : a }
+    BEGIN { file = ENVIRON["RM_TWIN"]; part = 0; last = 0; n = 0 }
+    {
+      if ((getline twin < file) <= 0) { part = 9; exit }
+      if ((part == 0 && $0 == "/tip") || (part == 1 && $0 == "/base") || (part == 2 && $0 == "/end")) { part++; next }
+      if (part == 0) { last++; if ($0 != "") { n++; k = name($0, twin); own[last] = k; mine[k] = 1 }; next }
+      tab = index($0, "\t")
+      if (part == 3 || !tab) { part = 9; exit }
+      k = name(substr($0, tab + 1), substr(twin, tab + 1))
+      if (k in mine) side[part, k] = side[part, k] "\n" substr($0, 1, tab - 1)
+    }
+    END {
+      if (part != 3) { print "unread"; exit }
+      for (i = 1; i <= last; i++) if ((i in own) && side[1, own[i]] "" != side[2, own[i]] "") { print "differs", i; exit }
+      print "same", n
+    }' < "$dir/outside-trees.1") || got=unread
+  case "$got" in
+    'same 0') RM_REASON='The task branch has no commits of its own to find on the base'; return 1;;
+    'same '[1-9]*) RM_PROOF="outside:content:${got#same }"; return 0;;
+    'differs '[1-9]*)
+      while [ "$n" -lt "${got#differs }" ] && IFS= read -r -d '' path; do n=$((n + 1)); done < "$dir/outside-paths.u"
+      [ -n "$path" ] || { RM_REASON="Could not read the list of files of the task branch again, so nothing is proven"; return 1; }
+      RM_REASON="$path is not on $BASE as the task branch has it: the work did not land (or $BASE changed it again; merge it with uak merge or record it as a human)"; return 1;;
+    *) RM_REASON="Could not compare the files of the task branch with those of $BASE, so nothing is proven"; return 1;;
+  esac
 }
 integrated_check() {
   local tip=$1 merged=$2 task_base= parent= expected= actual= path= entry= mode= type= blob= changed=no
@@ -744,7 +808,7 @@ rm_record_integrated() {
       msg_notify_related "$ID" integrated "$ID integrated in $BASE ($RM_CANDIDATE). If you depend on it: git fetch origin && git merge --no-edit origin/$BASE"
 }
 rm_coord_update() {
-  local rc= attempts=0
+  local rc= attempts=0 out= kind= line= full= bare= flat= who= way=
   RM_ACTION=$1
   while [ "$attempts" -lt 80 ]; do
     attempts=$((attempts + 1)); RM_COUNTER=$((RM_COUNTER + 1)); ATTEMPT="${RM_ATTEMPT_PREFIX:-merge}-$RM_COUNTER"
@@ -773,8 +837,97 @@ rm_coord_update() {
     else
       git -C "$TX" push --porcelain origin HEAD:refs/heads/claims > "$TXROOT/merge-push" 2>&1 && return 0
     fi
-    if ! grep -Eqi 'fetch first|non-fast-forward|cannot lock ref|already exists|failed to update ref|incorrect old value provided' "$TXROOT/merge-push"; then
-      RM_REASON='Queue/base push rejected; check remote, atomic push and permissions'; return 3
+    # What the push said (UAK-459), read by one awk with the kit's cleaner (lib/untrusted.sh): six lines, the kind of the
+    # refusal, who said the line, the line to show (its first `remote:` line, else git's `!` line, else git's first
+    # line; under GH006 and GH013, which are headings, the first rule they list joins it), and three times the same line
+    # uncut, as it is, without its hidden characters and without the control characters a newer Git writes as `^G` (seen
+    # with 2.56.1) or a terminal's sequences, for the scan for secrets. The line is untrusted and claims is public, so
+    # after the cleaner it is read word by word, by what a word holds and never by the name of a credential: a word with
+    # `=`, `?`, `@`, %3D or %40, or with 20 or more letters and digits in a row, a digit among them, is shown as `<…>`; a
+    # line with authorization, bearer, basic or password in a word and something after it is not shown (the copies are
+    # empty). A hidden character does not count as part of a word; `^G` and a sequence are judged both with and without.
+    # Then it is cut at 140 characters. The text is data: it only picks one of the fixed sentences below. Why
+    # (2026-12-16): 9 merges of a project were refused with one fixed text while the forge said which status check it wanted.
+    out=$( { . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" &&
+      LC_ALL=C tr '\000\r' '\001\n' < "$TXROOT/merge-push" | LC_ALL=C awk -v base="$BASE" -v act="$RM_ACTION" "$UAK_CLEAN_AWK"'
+      function names(s,   p, c) {
+        p = index(s, "refs/heads/" base); if (!p) return 0
+        c = substr(s, p + 11 + length(base), 2); return c == "" || c == "." || c ~ /^[^A-Za-z0-9_.\/-]/ || c ~ /^[.] /
+      }
+      function visible(s) { gsub(/(\^\[|[?])\[[0-9;:<=>?]*[@-~]/, "", s); gsub(/\^[?@-_=]/, "", s); gsub(/[?]/, "", s); return s }
+      /^To / || /^error: failed to push some refs/ || /^hint: / || /^Done$/ || /^[-=+* ]\t/ || /^[Ww]arning: / { next }
+      { low = tolower($0) }
+      /^remote:/ {
+        t = $0; sub(/^remote: */, "", t); sub(/[ \t]+$/, "", t); d = t; gsub(/[-=*#_. \t]|\342\200\224/, "", d)
+        if (d == "" || t ~ /^(Resolving|Counting|Compressing|Enumerating|Unpacking) (deltas|objects)/) next
+        if (low ~ /refs\/heads\//) { rnamed = 1; if (names($0)) rbase = 1 }
+        if (said == "") { said = "remote: " t; heading = (t ~ /GH0(06|13)/) }
+        else if (heading && rule == "" && low !~ /^remote: *(review all|- github push protection|resolve the following)/) { rule = t; sub(/^(error: *|- *)/, "", rule) }
+      }
+      /^!/ {
+        n = split($0, part, "\t"); st = tolower(part[n]); dest = part[2]; sub(/^.*:/, "", dest)
+        if (st ~ /remote rejected/) answered = 1
+        if (st ~ /hook declined|protected branch|rule violations/) no = 1
+        if (st ~ /atomic/) { if (bang2 == "") bang2 = $0 }
+        else { if (bang == "") bang = $0; if (dest == "refs/heads/" base) bbase = 1 }
+      }
+      low ~ /gh006|gh013|protected branch|required status check|repository rule violations/ { prot = 1 }
+      low ~ /permission denied|permission to .* denied|denied to |returned error: 40[13]|authentication failed|could not read (username|password)|invalid username/ { perm = 1 }
+      low ~ /could not resolve|connection (refused|reset|closed|timed out)|timed out|unexpected disconnect|hung up|rpc failed|early eof|failed to connect|returned error: 5|unreachable|broken pipe/ { net = 1 }
+      low ~ /stale info/ { stale = 1 }
+      other == "" && !/^remote:/ && !/^!/ && /[^ \t]/ { other = $0 }
+      END {
+        if (UAK_BAD) exit UAK_BAD
+        who = (said != "") ? "The forge" : "Git"
+        if (said == "") said = (bang != "") ? bang : (bang2 != "") ? bang2 : other
+        if (rule != "") said = said " " rule
+        kind = "-"
+        if (prot) {
+          onbase = rnamed ? rbase : (bang != "") ? bbase : (act ~ /finalize$/)
+          kind = onbase ? "base" : "branch"
+        } else if (perm && !answered) kind = "account"
+        else if (net && !answered) kind = "network"
+        else if (stale) kind = "stale"
+        if (length(said) > 4000) { said = substr(said, 1, 4000); sub(/[^ \t]*$/, "<\342\200\246>", said) }
+        # A `?` of the text becomes `=` in the copy that is judged, so there every `?` is a hidden character.
+        probe = said; gsub(/[?]/, "=", probe); full = uak_clean(said, 0); bare = full; gsub(/[?]/, "", bare); flat = visible(full)
+        n = split(full, word, " "); split(uak_clean(probe, 0), part, " "); line = low = also = ""
+        for (i = 1; i <= n; i++) {
+          t = part[i]; also = also " " tolower(visible(t)); gsub(/[?]/, "", t); low = low " " tolower(t); hide = (t ~ /[=@]|%3[Dd]|%40/)
+          t = t " " visible(part[i])
+          while (match(t, /[A-Za-z0-9]+/)) {
+            if (RLENGTH >= 20 && substr(t, RSTART, RLENGTH) ~ /[0-9]/) hide = 1
+            t = substr(t, RSTART + RLENGTH)
+          }
+          line = line (i > 1 ? " " : "") (hide ? "<\342\200\246>" : word[i])
+        }
+        if ((low "\n" also) ~ /(authorization|bearer|basic|password)[^\n]*[^ .,:;!)"\n]/) full = bare = flat = ""
+        line = uak_clean(line, 140); if (UAK_NCH > UAK_KEPT) line = line "\342\200\246"
+        printf "%s\n%s\n%s\n%s\n%s\n%s\n", kind (no ? " no" : ""), who, line, full, bare, flat
+      }'; } 2>/dev/null) || out=
+    { IFS= read -r kind; IFS= read -r who; IFS= read -r line; IFS= read -r full; IFS= read -r bare; IFS= read -r flat; } <<< "$out" || :
+    # A race is pushed again; a refusal of a rule or a hook is not, whatever words of a race its text holds.
+    if [ "${kind% no}" != "$kind" ] ||
+       ! grep -Eqi 'fetch first|non-fast-forward|cannot lock ref|already exists|failed to update ref|incorrect old value provided' "$TXROOT/merge-push"; then
+      kind=${kind% no}
+      way='rejected; check remote, atomic push and permissions'
+      case "$kind" in
+        # One way out, whatever rule refused: the one that works under all of them, as rm_human_hint says it after.
+        base) way="rejected: the base is protected: a person merges its pull request on the forge's page, then bash .uak/bin/uak integrate $ID records it (an agent when the merged commit has an approval, else a human with --reason TEXT)";;
+        branch) way='rejected: the forge protects a branch the kit writes itself: a person lets this account push to claims (and to uak-train/* under Merge-Engine: ci) in its rules';;
+        account)
+          way="rejected: the forge refused this machine's Git account: check that it may write to the repository, and its key or password"
+          case "${REMOTE_URL:-}" in https://github.com/*|https://*@github.com/*) way="$way (gh auth login && gh auth setup-git)";; esac;;
+        network) way="failed: the connection to the forge failed, so the push may or may not have arrived: run uak merge $ID again when it answers";;
+        stale) way="rejected: the remote moved since it was read: run uak merge $ID again";;
+      esac
+      RM_REASON="Queue/base push $way"
+      if [ -n "$line" ]; then
+        if [ -z "$full" ] || printf '%s\n%s\n%s\n' "$full" "$bare" "$flat" | secret_like > /dev/null; then
+          RM_REASON="$RM_REASON. $who's line is not shown: it may hold a credential"
+        else RM_REASON="$RM_REASON. $who said: $(rm_reason_text "$line" | tr '|' '/')"; fi
+      fi
+      return 3
     fi
   done
   RM_REASON='Contention exceeded retries; try again'; return 3
@@ -1436,30 +1589,142 @@ rm_link_dir() { # $1 existing dir, $2 link path
     *) ln -s "$1" "$2" 2>/dev/null;;
   esac
 }
-rm_gate_node() {
-  local pj= d= lock= src= done_=
-  git -C "$RM_BUILD" ls-files -- 'package.json' '*/package.json' '*/*/package.json' 2>/dev/null | grep -v node_modules > "$TXROOT/gate-node" || return 0
-  while IFS= read -r pj; do
-    d=$(dirname "$pj"); [ "$d" != . ] || d=
-    [ ! -e "$RM_BUILD/${d:+$d/}node_modules" ] || continue
-    lock=
-    for f in package-lock.json pnpm-lock.yaml yarn.lock bun.lockb npm-shrinkwrap.json; do [ -f "$RM_BUILD/${d:+$d/}$f" ] && { lock=$f; break; }; done
-    [ -n "$lock" ] || continue
-    done_=no
-    for src in "$ROOT/${d:+$d/}" "$RM_MAIN/${d:+$d/}"; do
-      # Ignoring CR: a Windows checkout (core.autocrlf) has the same lockfile with other line ends.
-      [ -d "${src}node_modules" ] && [ "$(tr -d '\r' < "${src}$lock" | cksum)" = "$(tr -d '\r' < "$RM_BUILD/${d:+$d/}$lock" | cksum)" ] || continue
-      if rm_link_dir "${src}node_modules" "$RM_BUILD/${d:+$d/}node_modules"; then
-        printf '%s\n' "$RM_BUILD/${d:+$d/}node_modules" >> "$TXROOT/gate-links"; done_=yes
-        printf 'node: %snode_modules linked from %s\n' "${d:+$d/}" "$src" >> "$TXROOT/gate-node.log"; break
-      fi
-      printf 'node: could not link %snode_modules from %s\n' "${d:+$d/}" "$src" >> "$TXROOT/gate-node.log"
-    done
-    [ "$done_" = yes ] || printf 'node: no node_modules with the same %s for %s\n' "$lock" "${d:-.}" >> "$TXROOT/gate-node.log"
-    if [ "$done_" = no ] && [ "$lock" = package-lock.json ] && command -v npm >/dev/null 2>&1; then
-      (cd "$RM_BUILD/${d:-.}" && npm ci --no-audit --no-fund --loglevel=error) >> "$TXROOT/gate-node.log" 2>&1 || true
+# A package that names `next` gets a real folder in the candidate, never a link: `npm ci` for a package-lock.json with npm
+# on PATH, else (or when npm ci fails) a copy of the node_modules whose lockfile is the same. gate-node.log gets one line:
+# how it was made and the seconds, or why it was not. Returns 1, nothing done, for a package that does not name next.
+# A folder that was made is listed in gate-folders (rm_regenerate reads it), not in gate-links: those the exit cleanup unlinks.
+# A member of a workspace that names next and has no lockfile of its own gets nothing here: it finds its packages in the
+# folder above, which stays a link unless that package.json names next too, so Turbopack may still refuse it.
+# Why (black boxes, 2026-12-11): "Next 16 Turbopack refuses a node_modules symlink outside the project root, so next dev
+# answers 500 and every web task fails smoke".
+rm_gate_node_copy() { # $1 the package's folder in the candidate (empty: its root), $2 its lockfile, $3 a link that leads out (then no npm)
+  local at="${1:+$1/}" dst= src= t0= rc= err= cperr= npm= why= cow=
+  dst="$RM_BUILD/${at}node_modules"
+  # A key "next" of the top level's dependencies or devDependencies, however the JSON is laid out (no jq, no node).
+  LC_ALL=C awk '
+    { line = $0
+      while (match(line, /"([^"\\]|\\.)*"|[][{}:,]/)) {
+        tok = substr(line, RSTART, RLENGTH); line = substr(line, RSTART + RLENGTH)
+        if (tok == "{" || tok == "[") { depth++; if (depth == 2) inside = (tok == "{" && sect) }
+        else if (tok == "}" || tok == "]") { if (depth == 2) inside = 0; depth-- }
+        else if (tok == ",") { if (depth == 1) sect = 0 }
+        else if (tok == ":") {
+          if (depth == 1) sect = (last == "\"dependencies\"" || last == "\"devDependencies\"")
+          if (depth == 2 && inside && last == "\"next\"") found = 1
+        } else last = tok
+      } }
+    END { exit !found }' < "$RM_BUILD/${at}package.json" 2>/dev/null || return 1
+  if [ -L "$dst" ]; then
+    printf 'node: %snode_modules not made, next cannot find its packages: the branch commits a link there that leads nowhere\n' "$at" >> "$TXROOT/gate-node.log"
+    return 0
+  fi
+  [ -z "$3" ] || npm="; npm ci not run beside the link $3, which leads out of the candidate"
+  if [ -z "$3" ] && [ "$2" = package-lock.json ] && command -v npm >/dev/null 2>&1; then
+    t0=$SECONDS
+    # --prefix . as in rm_gate_node. HUSKY=0: a `prepare` that runs husky would put its hooks on the clone the gate commits in.
+    # The gate's bounded runner (no stdin; its log is moved so a later reason does not quote it), at most 900 s.
+    rm_regen_run "$RM_BUILD/${1:-.}" 'HUSKY=0 exec npm ci --prefix . --prefer-offline --no-audit --no-fund --loglevel=error' 900; rc=$?
+    mv -f "$TXROOT/gate-regenerate.log" "$TXROOT/gate-npm.log" 2>/dev/null
+    if [ "$rc" = 0 ] && [ -d "$dst" ] && [ ! -L "$dst" ]; then
+      printf '%s\n' "$dst" >> "$TXROOT/gate-folders"
+      printf 'node: %snode_modules made by npm ci in %s s\n' "$at" "$((SECONDS - t0))" >> "$TXROOT/gate-node.log"
+      return 0
     fi
-  done < "$TXROOT/gate-node"
+    # Without the words rm_gate_log looks for (error, fail, exit): after a copy that worked, the reason is the smoke's line.
+    if [ "$RM_REGEN_LATE" = yes ]; then npm="; npm ci stopped at its limit of 900 s"; else npm="; npm ci gave $rc after $((SECONDS - t0)) s"; fi
+    err=$(grep -Ev '^[[:space:]]*$' "$TXROOT/gate-npm.log" | head -n 1 | tr -d '\r' | cut -c 1-100)
+    rm -rf "$dst"
+  fi
+  why="no node_modules with the same $2"
+  for src in "$ROOT/$at" "$RM_MAIN/$at"; do
+    [ -d "${src}node_modules" ] && [ "$(tr -d '\r' < "${src}$2" | cksum)" = "$(tr -d '\r' < "$RM_BUILD/$at$2" | cksum)" ] || continue
+    # Copy-on-write only when a trial on one file works: an old cp, another disk or file system gets the plain copy.
+    case "$(uname -s 2>/dev/null)" in Darwin) cow=-c;; *) cow=--reflink=auto;; esac
+    cp "$cow" "${src}$2" "$TXROOT/gate-cp-trial" 2>/dev/null || cow=
+    t0=$SECONDS
+    # "/.": the content, also when the checkout's node_modules is a link. -P: links inside stay links. head ends at the
+    # first error, and cp at its next one: a full disk is not tried again for each of thousands of files.
+    cperr=$(mkdir -p "$dst" 2>&1 && { LC_ALL=C cp ${cow:+"$cow"} -RP "${src}node_modules/." "$dst/" 2>&1 | head -n 1; exit "${PIPESTATUS[0]}"; }); rc=$?
+    # A read-only folder in it would outlive every rm -rf. The copy is a real folder and chmod -R follows no link in it.
+    chmod -R u+w "$dst" 2>/dev/null
+    if [ "$rc" = 0 ]; then
+      printf '%s\n' "$dst" >> "$TXROOT/gate-folders"
+      printf 'node: %snode_modules copied from %s in %s s (cp %s-RP)%s\n' "$at" "$src" "$((SECONDS - t0))" "${cow:+$cow }" "$npm" >> "$TXROOT/gate-node.log"
+      return 0
+    fi
+    rm -rf "$dst"
+    why="the copy stopped: ${cperr##*: }"
+  done
+  printf 'node: %snode_modules not made, next cannot find its packages: %s%s\n' "$at" "$why" "$npm${err:+ ($err)}" >> "$TXROOT/gate-node.log"
+  return 0
+}
+# While npm runs here the candidate holds no link that leads out of it. `npm ci` empties the node_modules of its folder and
+# of every workspace member, through a link too (npm 10.8.2, lib/commands/ci.js), and the gate's links lead to the person's
+# checkout: a merge emptied it. So the links of an earlier run on this candidate (a conflict regenerated, the task before in
+# a train) go first; then every real folder is made, a folder before those inside it, as npm ci of a workspace empties its
+# members; the links come last, only where there is still no folder. npm is not run at all beside any other link that leads
+# out (committed, or left by a smoke). So a member's `prepare` that uses a tool of the folder above no longer finds it when
+# that folder is a link: it is made after. A smoke, a Verify or a generator that runs npm itself comes after and meets the links.
+rm_gate_node() {
+  local pj= d= lock= src= nm= l= t= f= pass= out= same= top= links="$TXROOT/gate-links"
+  if [ -s "$links" ]; then
+    while IFS= read -r l; do
+      case "$l" in "$RM_BUILD"/*)
+        case "$(uname -s 2>/dev/null)" in
+          MINGW*|MSYS*|CYGWIN*) MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' cmd /c rmdir "$(cygpath -w "$l")" < /dev/null >/dev/null 2>&1 || rm -f "$l" 2>/dev/null;;
+          *) rm -f "$l" 2>/dev/null;;
+        esac
+        [ -e "$l" ] || [ -L "$l" ] || continue;;
+      esac
+      printf '%s\n' "$l"
+    done < "$links" > "$links.kept"
+    mv -f "$links.kept" "$links"
+  fi
+  git -C "$RM_BUILD" ls-files -- 'package.json' '*/package.json' '*/*/package.json' 2>/dev/null | grep -v node_modules |
+    awk -F/ '{ print NF "\t" $0 }' | LC_ALL=C sort -n | cut -f 2- > "$TXROOT/gate-node-folders"
+  : > "$TXROOT/gate-node-links"   # what the second pass reads: the packages whose folder in a checkout has the same lockfile
+  top=$(cd "$RM_BUILD" && pwd -P) || return 0
+  for pass in folders links; do
+    while IFS= read -r pj; do
+      d=$(dirname "$pj"); [ "$d" != . ] || d=
+      nm="$RM_BUILD/${d:+$d/}node_modules"
+      rmdir "$nm" 2>/dev/null   # an empty folder is what npm ci of a folder above leaves of a member's: made again
+      [ ! -e "$nm" ] || continue
+      lock=
+      for f in package-lock.json pnpm-lock.yaml yarn.lock bun.lockb npm-shrinkwrap.json; do [ -f "$RM_BUILD/${d:+$d/}$f" ] && { lock=$f; break; }; done
+      [ -n "$lock" ] || continue
+      if [ "$pass" = folders ]; then
+        # Each pattern below has its opening parenthesis: without it bash 3.2 (macOS) cannot parse this file.
+        out=$(find "$RM_BUILD" \( -name .git -o -name node_modules -type d \) -prune -o -type l -print 2>/dev/null |
+          while IFS= read -r l; do
+            t=$(cd "$l" 2>/dev/null && pwd -P) || continue
+            case "$t/" in ("$top"/*) ;; (*) printf '%s' "${l#"$RM_BUILD"/}"; break;; esac
+          done)
+        ! rm_gate_node_copy "$d" "$lock" "$out" || continue
+      fi
+      same=no
+      for src in "$ROOT/${d:+$d/}" "$RM_MAIN/${d:+$d/}"; do
+        # Ignoring CR: a Windows checkout (core.autocrlf) has the same lockfile with other line ends.
+        [ -d "${src}node_modules" ] && [ "$(tr -d '\r' < "${src}$lock" | cksum)" = "$(tr -d '\r' < "$RM_BUILD/${d:+$d/}$lock" | cksum)" ] || continue
+        same=yes
+        [ "$pass" = links ] || { printf '%s\n' "$pj" >> "$TXROOT/gate-node-links"; break; }
+        if rm_link_dir "${src}node_modules" "$nm"; then
+          printf '%s\n' "$nm" >> "$links"
+          printf 'node: %snode_modules linked from %s\n' "${d:+$d/}" "$src" >> "$TXROOT/gate-node.log"; break
+        fi
+        printf 'node: could not link %snode_modules from %s\n' "${d:+$d/}" "$src" >> "$TXROOT/gate-node.log"
+      done
+      [ "$pass" = folders ] && [ "$same" = no ] || continue
+      printf 'node: no node_modules with the same %s for %s\n' "$lock" "${d:-.}" >> "$TXROOT/gate-node.log"
+      [ "$lock" = package-lock.json ] && command -v npm >/dev/null 2>&1 || continue
+      if [ -n "$out" ]; then
+        printf 'node: npm ci not run for %s beside the link %s, which leads out of the candidate\n' "${d:-.}" "$out" >> "$TXROOT/gate-node.log"
+        continue
+      fi
+      # --prefix .: in a folder that a package.json above lists in "workspaces", npm would work on the folder above.
+      (cd "$RM_BUILD/${d:-.}" && npm ci --prefix . --no-audit --no-fund --loglevel=error) < /dev/null >> "$TXROOT/gate-node.log" 2>&1 || true
+    done < "$TXROOT/gate-node-$pass"
+  done
   return 0
 }
 # Keeps a failed gate log (the temp dir is deleted) and returns ": last error line (log: PATH)".
@@ -1953,10 +2218,11 @@ rm_regenerate() {
     git -C "$RM_BUILD" worktree add -q --detach "$wt" "$m0" > "$TXROOT/gate-regenerate.log" 2>&1 ||
     { RM_REASON="Could not prepare the regeneration of a generated file$(rm_gate_log regenerate)"; rm_regen_drop; return 1; }
   # The node_modules rm_gate_node linked into the clone, linked into the worktree too (the same environment); each link
-  # is listed in gate-links before it is made, so the exit cleanup unlinks it before any recursive delete.
+  # is listed in gate-links before it is made, so the exit cleanup unlinks it before any recursive delete. The real
+  # folders of the clone (gate-folders, UAK-350) are linked the same way: the clone keeps them for the smoke and Verify.
   : > "$TXROOT/regen-links"
-  if [ -s "$TXROOT/gate-links" ]; then
-    cp "$TXROOT/gate-links" "$TXROOT/regen-gate-links"
+  cat "$TXROOT/gate-links" "$TXROOT/gate-folders" > "$TXROOT/regen-gate-links" 2>/dev/null || :
+  if [ -s "$TXROOT/regen-gate-links" ]; then
     while IFS= read -r line; do
       case "$line" in "$RM_BUILD"/*) entry="$wt/${line#"$RM_BUILD"/}";; *) continue;; esac
       [ ! -e "$entry" ] && [ ! -L "$entry" ] && [ -d "$(dirname "$entry")" ] || continue

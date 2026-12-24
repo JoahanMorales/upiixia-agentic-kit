@@ -1,9 +1,4 @@
-# measured 2026-12-17 50148906308
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 80 s (an estimate: round 4 of the review), windows 255 s (an estimate: round 4 of the review); macOS not measured in the runs read: ci is the larger of the Linux rule (100) and a margin for macOS (120)
-# measured in run 50148906308 (round 3, 12 cases): linux 71 s, windows 264 s (the bound case 82 s, cut at 20 s in 44 s;
-# the journal case 56 s; the interrupted case 41 s). Round 4: the Windows bound is 8 s (about 12 s less); the forged
-# records add no run there (one row rides the update case's own update); on Linux the journal case's update gets the
-# forged rows and the removed-journal case one more update (about 5 s): linux about 80 s, windows about 255 s. To be
-# set from the run of this round with scripts/ci_timings.py.
+# measured 2026-12-22 51171984652
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 60.3 s (51171984652), windows 179.0 s (51171984652); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (120)
 ci 120
-windows 319
+windows 224
