@@ -1010,6 +1010,20 @@ EOF2
     esac
     MN_AT=$at MN_TAG=$tag MN_HOME=$home
     return 0;;
+  claim)
+    # UAK-393: noclobber protects regular files only. Opening a FIFO would wait for a reader.
+    # Reserve the warning with a directory so even a pipe at the warning path cannot block next.
+    kl=$2
+    if [ -L "$kl" ] || { [ -e "$kl" ] && [ ! -f "$kl" ]; }; then
+      if { declare -F uak_dir_new >/dev/null || . "$UAK_BIN/lib/lock.sh" 2>/dev/null; } && uak_dir_new "$kl.warned"; then
+        say "Kit: the check for a newer kit is off: uak-kit-latest.ask is not a regular file. Move it aside to resume the check."
+      fi
+      return 1
+    fi
+    if [ ! -L "$kl.warned" ] && [ -d "$kl.warned" ] && [ -f "$kl.warned/.uak-new" ]; then
+      rm -f "$kl.warned/.uak-new" 2>/dev/null && rmdir "$kl.warned" 2>/dev/null || :
+    fi
+    ( set -C; printf '%s %s\n' "$NOW" "$3" > "$kl" ) 2> /dev/null;;
   kit)
     [ -z "${UAK_KIT_PIN:-}" ] || return 0
     { IFS= read -r -n 40 mine < "$UAK_BIN/../VERSION"; } 2> /dev/null || :
@@ -1040,8 +1054,8 @@ EOF2
       if [ -d "$kc" ] || { [ ! -L "$kc" ] && [ -e "$kc" ] && [ ! -w "$kc" ]; }; then d=$kc; fi
       w=ask; [ -z "$d" ] || w=off
       found=
-      if ( set -C; printf '%s %s\n' "$NOW" "$w" > "$kl" ) 2> /dev/null; then found=yes
-      elif [ -f "$kl" ]; then
+      if machine_notes claim "$kl" "$w"; then found=yes
+      elif [ ! -L "$kl" ] && [ -f "$kl" ]; then
         x=; { IFS= read -r -n 40 x; } 2> /dev/null < "$kl" || :
         c=; case "$x" in [1-9]*' 'ask|[1-9]*' 'off) c=${x%% *};; esac
         case "$c" in *[!0-9]*) c=;; esac
@@ -1051,7 +1065,7 @@ EOF2
         # an empty claim is one being written, unless it is a minute old (a process killed between open and write)
         elif [ -n "$x" ] || [ -n "$(find "$kl" -mmin +1 2> /dev/null)" ]; then
           rm -f "$kl" 2> /dev/null
-          if ( set -C; printf '%s %s\n' "$NOW" "$w" > "$kl" ) 2> /dev/null; then found=yes; fi
+          if machine_notes claim "$kl" "$w"; then found=yes; fi
         fi
       fi
       if [ "$found" = yes ] && [ -z "$d" ]; then
@@ -1088,7 +1102,7 @@ EOF2
           else
             rm -f "$x" 2> /dev/null
             d=$kc
-            { printf '%s off\n' "$NOW" > "$kl"; } 2> /dev/null || :
+            [ ! -L "$kl" ] && [ -f "$kl" ] && { printf '%s off\n' "$NOW" > "$kl"; } 2> /dev/null || :
           fi
         fi
       fi
