@@ -31,7 +31,7 @@ def project(r, name):
     config(f, Plan_Channel="claims")
     for name, text in FILES.items():
         (f.seed / name).parent.mkdir(parents=True, exist_ok=True)
-        (f.seed / name).write_text(text, encoding="utf-8")
+        (f.seed / name).write_bytes(text.encode("utf-8"))  # LF on Windows too: a list with CRLF is not held by entry
     r.g(f.seed, "add", *FILES)
     r.g(f.seed, "commit", "-m", "files the plan names")
     r.g(f.seed, "push", "origin", "main")

@@ -26,8 +26,9 @@ def planted(lint, bin_dir, name, text):
     path = bin_dir / name
     keep = path.read_bytes()
     lines = keep.decode("utf-8").split("\n")
-    at = next(i for i, x in enumerate(lines) if FUNCTION.match(x))
-    lines.insert(at + 1, text)
+    at = next((i for i, x in enumerate(lines) if FUNCTION.match(x.rstrip("\r"))), None)
+    expect(at is not None, "%s has a function to plant a line in" % name)
+    lines.insert(at + 1, text + ("\r" if lines[at].endswith("\r") else ""))  # a Windows checkout has CRLF
     try:
         path.write_bytes("\n".join(lines).encode("utf-8"))
         return run_lint(lint, bin_dir)[0], at + 2

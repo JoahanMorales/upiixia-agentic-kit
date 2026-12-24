@@ -21,6 +21,7 @@ from test_hack import Runner, expect, resolve_binary
 
 # $1 the kit's bin, $2 a work dir with PROJECT.md and `names` (the files the base tracks, one a line), $3 a stand-in dir for PATH.
 HARNESS = r'''UAK_BIN=$1 W=$2 STUB=$3
+case "$STUB" in [A-Za-z]:*) STUB=$(cygpath -u "$STUB") || exit 9;; esac  # Windows: the colon of C:/ would cut PATH in two
 for l in lib/core.sh uak-coordination lib/config.sh lib/backlog.sh lib/review-merge.sh lib/done.sh lib/github.sh; do
   . "$UAK_BIN/$l" || exit 9
 done
