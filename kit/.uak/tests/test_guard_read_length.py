@@ -11,6 +11,7 @@ guard (a JSON payload on stdin, from a file) in a throwaway Git folder, never ru
 import argparse
 import json
 import os
+import random
 import re
 import shutil
 import signal
@@ -452,6 +453,79 @@ def the_guards_own_clock_refuses_what_it_has_not_read(r):
     return "%d answers%s" % (n, skipped(r))
 
 
+CONT = "\\" + NL                                   # a line continuation, as it is typed
+JOINED = [   # (review of cf53f9d83: the loop that joined them took the square of the text, 5 to 20 s in one step)
+    ("a long word before", lambda n, k: "ls " + "a" * (n - 10000 - 7 * min(k // 2, 1500)) + "a%sb" % CONT * min(k // 2, 1500)),
+    ("a long word before, as many as may stand", lambda n, k: "ls " + "a" * (n - 200 - 6 * (k - 100)) + ("a%sb" % CONT) * (k - 100)),
+    ("one after another", lambda n, k: "ls " + "a" * (n - 200 - 4 * (k - 100)) + CONT * (k - 100) + "b"),
+    ("one after another, then a blank", lambda n, k: "ls " + "a" * (n - 200 - 4 * (k - 100)) + CONT * (k - 100) + " b"),
+]
+OLD_JOIN = r"""sed -e ':a' -e 's/\([A-Za-z0-9_]\)\\\\n\([A-Za-z0-9_=+]\)/\1\2/' -e 'ta'"""
+
+
+def continued_lines_are_joined_in_one_pass_as_the_loop_joined_them(r):
+    """Words cut by line continuations are answered in time, and the text joined is, byte for byte, what the loop of one
+    substitution at a time wrote: two and more in a row, at either end, a backslash before, CR, an empty line between."""
+    n, slow = 0, (0.0, "")
+    for shell, (size, many), name in shells(r):
+        for what, f in JOINED[:2] if WINDOWS else JOINED:
+            cmd = f(size, many) + HUMAN
+            expect(sent(cmd) <= size and separators(cmd) <= many, "%s: %d bytes, %d separators" % (what, sent(cmd), separators(cmd)))
+            rc, out, err, s = timed(r, shell, cmd, IN_TIME)
+            n, slow = n + 1, max(slow, (s, "%s, %s" % (what, name)))
+            expect(s <= IN_TIME and ((rc == BLOCK and "UAK_GUARD: blocked" in err) or (rc == ALLOW and '"ask"' in out)),
+                   "%s (%s): rc %s in %.2f s, want asked or refused in %.0f s %r" % (what, name, rc, s, IN_TIME, (out + err)[-200:]))
+    if WINDOWS:   # (a process for every text)
+        return "%d answers, the slowest %.2f s: %s" % (n, slow[0], slow[1])
+    text = (r.package / ".uak" / "bin" / "guard").read_text(encoding="utf-8")
+    found = re.search(r"^  joined\(\) \{.*?^  \}\n", text, re.S | re.M)
+    expect(found, "the guard has no joined()")
+    J, B, rnd = "\\\\n", "\\", random.Random(485)   # (as the guard has them: a backslash, then the two characters \n)
+    texts = [a + J * k + b for a in ("", "a", "=", " ", "n", B, "\r", "a" + J + B + "n") for b in ("", "b", "=", "+", " ", "n", B, "\r", NL + "b")
+             for k in (1, 2, 3, 4)]
+    bits = [J, J, J, "a", "n", "_", "9", "=", "+", " ", B, B + "n", B * 3 + "n", "\r", ";", "\u00e9", NL, "UAK_HU", "MAN"]
+    texts += ["".join(rnd.choice(bits) for _ in range(rnd.randrange(1, 40))) for _ in range(2000)]
+    data = "\0".join(texts) + "\0"
+    for shell, limits, name in shells(r):
+        script = r.scratch / "t485-join.sh"
+        script.write_text(found.group(0) + """while IFS= read -r -d '' x; do
+  x=$x.; a=$(joined "$x"); b=$(printf '%%s' "$x" | %s); [ "$a" = "$b" ] || printf 'DIFF %%q: %%q, the loop %%q\\n' "$x" "$a" "$b"
+  x=${x%%.}; a=$(joined "$x"); b=$(printf '%%s' "$x" | %s); [ "$a" = "$b" ] || printf 'DIFF %%q: %%q, the loop %%q\\n' "$x" "$a" "$b"
+done; echo end
+""" % (OLD_JOIN, OLD_JOIN), encoding="utf-8", newline=NL)
+        done = subprocess.run([shell, script.as_posix()], input=data.encode("utf-8"), capture_output=True, timeout=300)
+        got = done.stdout.decode("utf-8", "replace")
+        expect(got == "end" + NL and not done.stderr, "%s: %s %r" % (name, got[:600], done.stderr[-200:]))
+    return "%d answers, the slowest %.2f s: %s; %d texts joined as before%s" % (n, slow[0], slow[1], 2 * len(texts), skipped(r))
+
+
+def a_reading_in_a_subshell_shares_the_clock(r):
+    """check_bash run on a text inside $( ) by check_bash itself: it is stopped there by the clock that runs since the
+    guard started, and ends in a refusal the reading outside sees; one that ends in time leaves the clock as it was."""
+    text = (r.package / ".uak" / "bin" / "guard").read_text(encoding="utf-8")
+    head = text.index(NL, text.index("gb_end=3 ")) + 1
+    n, own = 0, r.package
+    inner = '  if [ -z "${T485-}" ]; then T485=1; %s b=$(check_bash "%s"); j=$?; T485=; echo "inside: $j"; [ "$j" = 0 ] || exit "$j"; T485=1; %s fi' + NL
+    long, short = "$1", "ls a"
+    rows = [("in time", inner % ("", long, ""), (ALLOW, "inside: 0")),
+            ("out of time inside", inner % ("SECONDS=3;", long, ""), (BLOCK, "inside: 2")),
+            ("out of time by far inside", inner % ("SECONDS=9;", long, ""), (BLOCK, "inside: 2")),
+            ("a short text inside a long one", inner % ("SECONDS=9;", short, ""), (BLOCK, "inside: 2")),
+            ("out of time after it", inner % ("", long, "SECONDS=3; turn 1000;"), (BLOCK, "inside: 0"))]
+    try:
+        for i, (what, code, (want, said)) in enumerate(rows):
+            r.package = r.scratch / ("t485-inside%d" % i)
+            shutil.copytree(own / ".uak" / "bin", r.package / ".uak" / "bin")
+            (r.package / ".uak" / "bin" / "guard").write_text(text[:head] + code + text[head:], encoding="utf-8", newline=NL)
+            for shell, limits, name in shells(r):
+                rc, out, err, s = ask(r, shell, "ls " + "a" * 2000)
+                n += 1
+                expect(rc == want and said in out and (LATE in err) == (want == BLOCK), "%s (%s): rc %s %r" % (what, name, rc, (out + err)[-300:]))
+    finally:
+        r.package = own
+    return "%d answers%s" % (n, skipped(r))
+
+
 def a_step_no_clock_can_stop_is_weighed_before_it(r):
     """One awk or one expansion that alone outlasts the hook is refused by a count taken before it: a word with a brace
     of over 16,384 characters where the five names are read, and quotes times characters before the prose is dropped.
@@ -773,6 +847,7 @@ TESTS = [a_long_text_that_names_the_wizard_is_answered_in_time, every_known_slow
          a_body_a_later_shell_reads_again_counts_whole, a_long_text_of_dollars_and_a_key_is_answered_in_time,
          a_long_word_where_a_command_stands_is_refused_in_time, a_refused_command_after_a_long_text_is_still_refused,
          a_slow_command_under_the_limits_is_answered_before_the_hook_ends, the_guards_own_clock_refuses_what_it_has_not_read,
+         continued_lines_are_joined_in_one_pass_as_the_loop_joined_them, a_reading_in_a_subshell_shares_the_clock,
          a_step_no_clock_can_stop_is_weighed_before_it, forty_ordinary_commands_answer_as_on_main, a_short_command_costs_no_process_more, a_failing_count_refuses,
          the_words_in_turn_are_read_as_the_globs_read_them]
 
