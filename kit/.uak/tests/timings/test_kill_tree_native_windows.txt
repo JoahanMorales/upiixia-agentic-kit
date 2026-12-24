@@ -1,0 +1,4 @@
+# estimate 2026-12-23
+# UAK-490: new file; Linux: local seconds x 1.25; Windows: 53 s in run 51490184192 plus two cases of about 9 s, x 1.25
+ci 85
+windows 90

@@ -515,6 +515,13 @@ approval_check() {
 # file the base changed again after the merge no longer matches, and nothing is proven for an own diff with no files.
 integrated_outside_check() { # TIP; sets RM_PROOF, RM_REASON
   local tip=$1 task_base= base=refs/uak/base path= n=0 got= rc=0 dir=$TXROOT gone= last= line=
+  # No replace ref and no graft is read here (UAK-491): each shows Git another history, where work that never landed is an ancestor
+  # of the base. By the environment, so no process more, and for this function's own Git only. The graft file named does not exist,
+  # on purpose (an empty one makes Git print a hint).
+  local GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE="$dir/no-grafts"
+  export GIT_NO_REPLACE_OBJECTS GIT_GRAFT_FILE
+  # The caller's list of cut commits is dropped; the repository's own `shallow` file is still read, except by the `git log` below.
+  unset GIT_SHALLOW_FILE  # not as a local: bash then hands Git the caller's value again. The kit never sets it; Git does, for its own children
   RM_PROOF= RM_REASON=
   task_base=$(field "$RECORD" Task-Base); case "$task_base" in -|*[!0-9a-f]*) task_base=;; esac
   git -C "$TX" cat-file -e "$tip^{commit}" 2>/dev/null || { RM_REASON='Task branch tip not available'; return 1; }
@@ -532,7 +539,7 @@ integrated_outside_check() { # TIP; sets RM_PROOF, RM_REASON
       rc=0
     fi
     if [ -n "$task_base" ]; then
-      git -C "$TX" diff --quiet "$task_base" "$tip" || rc=$?
+      git -C "$TX" diff --quiet --no-ext-diff --ignore-submodules=none "$task_base" "$tip" || rc=$?
       case "$rc" in
         0) RM_REASON='The task has no diff against its base'; return 1;;
         1) ;;
@@ -557,7 +564,13 @@ integrated_outside_check() { # TIP; sets RM_PROOF, RM_REASON
     fi
     RM_PROOF=ancestry; return 0
   fi
-  git -C "$TX" log --no-merges --no-renames --name-only --format= -z "$tip" --not "$base" > "$dir/outside-paths" || { RM_REASON='Could not read the task branch'; return 1; }
+  # Each option is one the user's config would answer otherwise: log.showSignature puts the text of a signature before the first
+  # name (a name on neither side is a match: work that never landed was recorded), diff.ignoreSubmodules and submodule.NAME.ignore
+  # leave a submodule out of the list, log.showRoot=false the files of a first commit.
+  # GIT_SHALLOW_FILE names a file that does not exist: Git then takes no commit as cut and fails on a parent it does not have. The
+  # fetch of fresh_state (--depth 2) cuts the branch at a tag of its own with remote.origin.tagOpt=--tags, and a file deleted before
+  # the cut was in no list: a false yes. Not for merge-base: a cut hides ancestors and invents none, so its yes holds.
+  GIT_SHALLOW_FILE="$dir/no-shallow" git -C "$TX" log --no-merges --no-renames --no-show-signature --ignore-submodules=none --root --name-only --format= -z "$tip" --not "$base" > "$dir/outside-paths" || { RM_REASON='Could not read every commit of the task branch (git log failed: its history may be cut, as in a shallow clone), so nothing is proven'; return 1; }
   # LC_ALL=C: a name is bytes. In a UTF-8 locale the sort of macOS writes a byte that is not UTF-8 (`latin\xe9`) as another name,
   # absent on both sides and so a match, and -u drops one of two names that weigh the same (two Korean ones with glibc): false yes.
   LC_ALL=C sort -zu "$dir/outside-paths" > "$dir/outside-paths.u" 2>/dev/null || cp "$dir/outside-paths" "$dir/outside-paths.u" || {
@@ -690,7 +703,7 @@ rm_coord_mutate() {
   local lock="$TX/queue/merge-lock.md" until= current_base=
   RECORD=$(task_file); CLAIM=$(claim_file); mkdir -p "$TX/queue"
   case "$RM_ACTION" in
-    enqueue|lock|finalize|check)
+    enqueue|enqueue_lock|lock|finalize|check)
       # Merged by another agent while this one waited for the queue: done, not a human problem.
       # Why (Chilangatón): the owner's merge waited on "Queue busy" while an adopter merged PB-024; it then went
       # to the human queue as "Task without claim" and wrote "Humano: …" on the INTEGRATED record.
@@ -721,9 +734,22 @@ rm_coord_mutate() {
       fi;;
   esac
   case "$RM_ACTION" in
-    enqueue)
-      printf '%s\n' "ID: $ID" 'State: WAITING' "Owner: $AGENT" "Queued: $NOW" 'Reason: Waiting for queue' > "$TX/queue/$ID.md";;
-    lock)
+    enqueue|enqueue_lock|lock)
+      if [ "$RM_ACTION" != lock ]; then
+        printf '%s\n' "ID: $ID" 'State: WAITING' "Owner: $AGENT" "Queued: $NOW" 'Reason: Waiting for queue' > "$TX/queue/$ID.md"
+      fi
+      # A free queue: the entry and the lock in one commit (UAK-445: 270 claims commits for 83 merges). Not free (another
+      # task waits, or a lock that is not this identity's on this task, its lease over or not), or a lease or wait the gate
+      # refuses: the entry alone, and the gate takes the lock in a second step. RM_ACTION tells the gate which it was.
+      if [ "$RM_ACTION" = enqueue_lock ]; then
+        RM_LOCK_LEASE=$(rm_config Merge-Lease-Seconds 1800)
+        case "$RM_LOCK_LEASE:$(rm_config Merge-Wait-Seconds 180)" in *[!0-9:]*|0:*|*:0) RM_ACTION=enqueue;; esac
+        [ ! -f "$lock" ] || { [ "$(field "$lock" Owner)" = "$AGENT" ] && [ "$(field "$lock" Task)" = "$ID" ]; } || RM_ACTION=enqueue
+        [ -z "$(grep -l '^State: WAITING' "$TX"/queue/*.md 2>/dev/null | grep -vF "/queue/$ID.md")" ] || RM_ACTION=enqueue
+        # The lease counts from now, not from the start of the merge; Queued keeps the start, also when the push is retried.
+        local NOW=${UAK_NOW:-$(date +%s)}
+      fi
+      [ "$RM_ACTION" != enqueue ] || return 0
       merge_tick_lock
       # Its own earlier lock on the same task (a merge that was interrupted, or retried from a new process) is taken
       # back. Why (Hacktoberfest): an agent held the lock for the full 30 min and its own retries could not reclaim
@@ -1564,10 +1590,12 @@ rm_gate_stop() {
   fi
   return 0
 }
-# Node packages for the candidate: each package.json (up to 2 levels deep) gets the worktree's or the main
-# checkout's node_modules when its lockfile is identical (a link, or a junction on Windows); a changed lockfile
-# gets `npm ci`. Why (MLB hackathon): 3 merges went to the human queue with "vitest: command not found" though
-# Verify had passed in the worktree.
+# Node packages for the candidate: each package.json (up to 2 levels deep) gets a copy of the worktree's or the main
+# checkout's node_modules when its lockfile is identical; a changed lockfile gets `npm ci`. Why (MLB hackathon): 3 merges
+# went to the human queue with "vitest: command not found" though Verify had passed in the worktree.
+# Never a link to the checkout's folder (UAK-486): the project's smoke, a Verify and a generator run in the candidate, and
+# `npm ci` in one of them empties node_modules through a link. The merge was green and the person had no packages left.
+# This link (a junction on Windows) is only for one inside a copied folder, made again to its place in the candidate.
 rm_link_dir() { # $1 existing dir, $2 link path
   case "$(uname -s 2>/dev/null)" in
     MINGW*|MSYS*|CYGWIN*) command -v cygpath >/dev/null 2>&1 &&
@@ -1576,19 +1604,28 @@ rm_link_dir() { # $1 existing dir, $2 link path
     *) ln -s "$1" "$2" 2>/dev/null;;
   esac
 }
-# A package that names `next` gets a real folder in the candidate, never a link: `npm ci` for a package-lock.json with npm
-# on PATH, else (or when npm ci fails) a copy of the node_modules whose lockfile is the same. gate-node.log gets one line:
-# how it was made and the seconds, or why it was not. Returns 1, nothing done, for a package that does not name next.
+# Makes one node_modules, a real folder that shares nothing with a checkout. $4 says for whom:
+#   next   a package that names `next`: `npm ci` for a package-lock.json with npm on PATH, else (or when npm ci fails) a
+#          copy of the node_modules whose lockfile is the same. Returns 1, nothing done, for a package that does not name it.
+#   copy   any other package: that copy, and no npm.
+#   regen  the worktree of a regeneration ($TXROOT/regen): a copy of the candidate's own folder.
+# gate-node.log gets one line: how it was made and the seconds, or why it was not. A copy that stops (a full disk, no
+# permission) is removed whole: no half folder and no link in its place, and the red smoke's reason quotes that line.
 # A folder that was made is listed in gate-folders (rm_regenerate reads it), not in gate-links: those the exit cleanup unlinks.
-# A member of a workspace that names next and has no lockfile of its own gets nothing here: it finds its packages in the
-# folder above, which stays a link unless that package.json names next too, so Turbopack may still refuse it.
+# A member of a workspace with no lockfile of its own gets nothing here: it finds its packages in the folder above.
+# The links inside a copy: one that climbs no higher than the candidate stays as it is. Any other is followed in the
+# checkout: a place of the checkout (a workspace member, `file:`) becomes the same place of the candidate, or the link is
+# taken out, with a line, when the candidate has none; a place outside every checkout (a store) is linked by its full path.
 # Why (black boxes, 2026-12-11): "Next 16 Turbopack refuses a node_modules symlink outside the project root, so next dev
 # answers 500 and every web task fails smoke".
-rm_gate_node_copy() { # $1 the package's folder in the candidate (empty: its root), $2 its lockfile, $3 a link that leads out (then no npm)
-  local at="${1:+$1/}" dst= src= t0= rc= err= cperr= npm= why= cow=
-  dst="$RM_BUILD/${at}node_modules"
+rm_gate_node_copy() { # $1 the package's folder in the candidate (empty: its root), $2 its lockfile (regen: empty), $3 a link that leads out (then no npm), $4 next|copy|regen
+  local at="${1:+$1/}" dst= src= t0= rc= err= cperr= npm= why= cow= to=$RM_BUILD who='its commands cannot find their packages'
+  local win= l= rel= v= t= up= n= m= sp= bp= wp= mp=
+  case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) win=yes;; esac
+  [ "$4" != regen ] || to="$TXROOT/regen"
+  dst="$to/${at}node_modules"
   # A key "next" of the top level's dependencies or devDependencies, however the JSON is laid out (no jq, no node).
-  LC_ALL=C awk '
+  [ "$4" != next ] || LC_ALL=C awk '
     { line = $0
       while (match(line, /"([^"\\]|\\.)*"|[][{}:,]/)) {
         tok = substr(line, RSTART, RLENGTH); line = substr(line, RSTART + RLENGTH)
@@ -1601,12 +1638,13 @@ rm_gate_node_copy() { # $1 the package's folder in the candidate (empty: its roo
         } else last = tok
       } }
     END { exit !found }' < "$RM_BUILD/${at}package.json" 2>/dev/null || return 1
+  [ "$4" != next ] || who='next cannot find its packages'
   if [ -L "$dst" ]; then
-    printf 'node: %snode_modules not made, next cannot find its packages: the branch commits a link there that leads nowhere\n' "$at" >> "$TXROOT/gate-node.log"
+    printf 'node: %snode_modules not made, %s: the branch commits a link there that leads nowhere\n' "$at" "$who" >> "$TXROOT/gate-node.log"
     return 0
   fi
   [ -z "$3" ] || npm="; npm ci not run beside the link $3, which leads out of the candidate"
-  if [ -z "$3" ] && [ "$2" = package-lock.json ] && command -v npm >/dev/null 2>&1; then
+  if [ "$4" = next ] && [ -z "$3" ] && [ "$2" = package-lock.json ] && command -v npm >/dev/null 2>&1; then
     t0=$SECONDS
     # --prefix . as in rm_gate_node. HUSKY=0: a `prepare` that runs husky would put its hooks on the clone the gate commits in.
     # The gate's bounded runner (no stdin; its log is moved so a later reason does not quote it), at most 900 s.
@@ -1623,55 +1661,86 @@ rm_gate_node_copy() { # $1 the package's folder in the candidate (empty: its roo
     rm -rf "$dst"
   fi
   why="no node_modules with the same $2"
+  bp=$(cd "$RM_BUILD" && pwd -P); wp=$(cd "$ROOT" && pwd -P); mp=$(cd "$RM_MAIN" && pwd -P)
   for src in "$ROOT/$at" "$RM_MAIN/$at"; do
-    [ -d "${src}node_modules" ] && [ "$(tr -d '\r' < "${src}$2" | cksum)" = "$(tr -d '\r' < "$RM_BUILD/$at$2" | cksum)" ] || continue
+    if [ "$4" = regen ]; then src="$RM_BUILD/$at"
+    else [ -d "${src}node_modules" ] && [ "$(tr -d '\r' < "${src}$2" | cksum)" = "$(tr -d '\r' < "$RM_BUILD/$at$2" | cksum)" ] || continue; fi
     # Copy-on-write only when a trial on one file works: an old cp, another disk or file system gets the plain copy.
     case "$(uname -s 2>/dev/null)" in Darwin) cow=-c;; *) cow=--reflink=auto;; esac
-    cp "$cow" "${src}$2" "$TXROOT/gate-cp-trial" 2>/dev/null || cow=
+    cp "$cow" "${src}${2:-package.json}" "$TXROOT/gate-cp-trial" 2>/dev/null || cow=
     t0=$SECONDS
     # "/.": the content, also when the checkout's node_modules is a link. -P: links inside stay links. head ends at the
     # first error, and cp at its next one: a full disk is not tried again for each of thousands of files.
-    cperr=$(mkdir -p "$dst" 2>&1 && { LC_ALL=C cp ${cow:+"$cow"} -RP "${src}node_modules/." "$dst/" 2>&1 | head -n 1; exit "${PIPESTATUS[0]}"; }); rc=$?
+    # winsymlinks:lnk: Git Bash would copy all that a junction leads to; the loop below makes each one again.
+    cperr=$([ -z "$win" ] || export MSYS=winsymlinks:lnk; mkdir -p "$dst" 2>&1 && { LC_ALL=C cp ${cow:+"$cow"} -RP "${src}node_modules/." "$dst/" 2>&1 | head -n 1; exit "${PIPESTATUS[0]}"; }); rc=$?
     # A read-only folder in it would outlive every rm -rf. The copy is a real folder and chmod -R follows no link in it.
     chmod -R u+w "$dst" 2>/dev/null
     if [ "$rc" = 0 ]; then
-      printf '%s\n' "$dst" >> "$TXROOT/gate-folders"
+      sp=$(cd "${src}node_modules" && pwd -P)
+      find "${src}node_modules/." -type l -print0 2>/dev/null | while IFS= read -r -d '' l; do
+        rel=${l#"${src}node_modules/./"}; v=$(readlink "$l" 2>/dev/null)
+        # The common link (.bin, a member, pnpm's own) costs one readlink: relative, and its leading ../ stay in the candidate.
+        if [ -z "$win" ]; then
+          case "$v" in (''|/*|*[!./]*/../*|*[!./]*/..) ;; (*)
+            t=$v; up="/${at}node_modules/$rel"; up=${up%/*}
+            while :; do case "$t" in
+              (../*) [ -n "$up" ] || break; up=${up%/*}; t=${t#../};;
+              (..) [ -n "$up" ] || break; t=;;
+              (./*) t=${t#./};;
+              (*) continue 2;;
+            esac; done;;
+          esac
+        fi
+        case "$v" in (/*) t=$v;; (*) t="${l%/*}/$v";; esac
+        n=0; while [ -L "$t" ] && [ "$n" -lt 40 ]; do n=$((n + 1)); m=$(readlink "$t"); case "$m" in (/*) t=$m;; (*) t="${t%/*}/$m";; esac; done
+        if [ -d "$t" ]; then t=$(cd "$t" && pwd -P); else m=$(cd "${t%/*}" 2>/dev/null && pwd -P) && t="$m/${t##*/}"; fi
+        case "$t/" in
+          ("$sp"/*) m="$dst${t#"$sp"}";;
+          ("$bp"/*) m="$to${t#"$bp"}";;
+          ("$wp"/*) m="$to${t#"$wp"}";;
+          ("$mp"/*) m="$to${t#"$mp"}";;
+          (*) m=$t; [ -e "$t" ] || continue;;
+        esac
+        rm -rf "${dst:?}/${rel:?}"   # the link itself: no slash at its end
+        if [ ! -e "$m" ]; then
+          printf 'node: %snode_modules/%s taken out: it leads to %s, which the candidate does not have\n' "$at" "$rel" "$t" >> "$TXROOT/gate-node.log"
+        elif [ -n "$win" ] && [ ! -d "$m" ]; then cp -L "$m" "$dst/$rel" 2>/dev/null
+        else rm_link_dir "$m" "$dst/$rel"; fi
+      done
+      [ "$4" = regen ] || printf '%s\n' "$dst" >> "$TXROOT/gate-folders"
       printf 'node: %snode_modules copied from %s in %s s (cp %s-RP)%s\n' "$at" "$src" "$((SECONDS - t0))" "${cow:+$cow }" "$npm" >> "$TXROOT/gate-node.log"
       return 0
     fi
     rm -rf "$dst"
     why="the copy stopped: ${cperr##*: }"
+    [ "$4" != regen ] || break
   done
-  printf 'node: %snode_modules not made, next cannot find its packages: %s%s\n' "$at" "$why" "$npm${err:+ ($err)}" >> "$TXROOT/gate-node.log"
+  printf 'node: %snode_modules not made, %s: %s%s\n' "$at" "$who" "$why" "$npm${err:+ ($err)}" >> "$TXROOT/gate-node.log"
   return 0
 }
 # While npm runs here the candidate holds no link that leads out of it. `npm ci` empties the node_modules of its folder and
-# of every workspace member, through a link too (npm 10.8.2, lib/commands/ci.js), and the gate's links lead to the person's
-# checkout: a merge emptied it. So the links of an earlier run on this candidate (a conflict regenerated, the task before in
-# a train) go first; then every real folder is made, a folder before those inside it, as npm ci of a workspace empties its
-# members; the links come last, only where there is still no folder. npm is not run at all beside any other link that leads
-# out (committed, or left by a smoke). So a member's `prepare` that uses a tool of the folder above no longer finds it when
-# that folder is a link: it is made after. A smoke, a Verify or a generator that runs npm itself comes after and meets the links.
+# of every workspace member, through a link too (npm 10.8.2, lib/commands/ci.js), and a link could lead to the person's
+# checkout: a merge emptied it. The gate makes none (UAK-486), and npm is not run at all beside one it did not make
+# (committed, or left by a smoke). Every folder npm makes comes first, a folder before those inside it, as npm ci of a
+# workspace empties its members; the copies come last, only where there is still no folder. So a member's `prepare` that
+# uses a tool of the folder above does not find it when that folder is a copy: it is made after.
+# The step runs again on the same candidate (a conflict regenerated, each task of a train). A folder is made once for a
+# candidate, and again only when its package.json or its lockfile is no longer the one it was made for (gate-node-made).
 rm_gate_node() {
-  local pj= d= lock= src= nm= l= t= f= pass= out= same= top= links="$TXROOT/gate-links"
-  if [ -s "$links" ]; then
-    while IFS= read -r l; do
-      case "$l" in "$RM_BUILD"/*)
-        case "$(uname -s 2>/dev/null)" in
-          MINGW*|MSYS*|CYGWIN*) MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' cmd /c rmdir "$(cygpath -w "$l")" < /dev/null >/dev/null 2>&1 || rm -f "$l" 2>/dev/null;;
-          *) rm -f "$l" 2>/dev/null;;
-        esac
-        [ -e "$l" ] || [ -L "$l" ] || continue;;
-      esac
-      printf '%s\n' "$l"
-    done < "$links" > "$links.kept"
-    mv -f "$links.kept" "$links"
+  local pj= d= lock= src= nm= l= t= f= pass= out= same= top= sum= made="$TXROOT/gate-node-made"
+  if [ -s "$made" ]; then
+    while IFS=$'\t' read -r sum lock nm; do
+      case "$nm" in "$RM_BUILD"/*) ;; *) continue;; esac
+      [ "$sum" != "$(cat "${nm%/*}/package.json" "${nm%/*}/$lock" 2>/dev/null | cksum)" ] || { printf '%s\t%s\t%s\n' "$sum" "$lock" "$nm"; continue; }
+      rm -rf "${nm:?}"
+    done < "$made" > "$made.kept"
+    mv -f "$made.kept" "$made"
   fi
   git -C "$RM_BUILD" ls-files -- 'package.json' '*/package.json' '*/*/package.json' 2>/dev/null | grep -v node_modules |
     awk -F/ '{ print NF "\t" $0 }' | LC_ALL=C sort -n | cut -f 2- > "$TXROOT/gate-node-folders"
-  : > "$TXROOT/gate-node-links"   # what the second pass reads: the packages whose folder in a checkout has the same lockfile
+  : > "$TXROOT/gate-node-copies"   # what the second pass reads: the packages whose folder in a checkout has the same lockfile
   top=$(cd "$RM_BUILD" && pwd -P) || return 0
-  for pass in folders links; do
+  for pass in folders copies; do
     while IFS= read -r pj; do
       d=$(dirname "$pj"); [ "$d" != . ] || d=
       nm="$RM_BUILD/${d:+$d/}node_modules"
@@ -1680,28 +1749,23 @@ rm_gate_node() {
       lock=
       for f in package-lock.json pnpm-lock.yaml yarn.lock bun.lockb npm-shrinkwrap.json; do [ -f "$RM_BUILD/${d:+$d/}$f" ] && { lock=$f; break; }; done
       [ -n "$lock" ] || continue
-      if [ "$pass" = folders ]; then
-        # Each pattern below has its opening parenthesis: without it bash 3.2 (macOS) cannot parse this file.
-        out=$(find "$RM_BUILD" \( -name .git -o -name node_modules -type d \) -prune -o -type l -print 2>/dev/null |
-          while IFS= read -r l; do
-            t=$(cd "$l" 2>/dev/null && pwd -P) || continue
-            case "$t/" in ("$top"/*) ;; (*) printf '%s' "${l#"$RM_BUILD"/}"; break;; esac
-          done)
-        ! rm_gate_node_copy "$d" "$lock" "$out" || continue
-      fi
+      [ "$pass" = folders ] || { rm_gate_node_copy "$d" "$lock" '' copy; continue; }
+      # Nothing is at this path: what is found there from now on was made for these two files.
+      printf '%s\t%s\t%s\n' "$(cat "$RM_BUILD/${d:+$d/}package.json" "$RM_BUILD/${d:+$d/}$lock" 2>/dev/null | cksum)" "$lock" "$nm" >> "$made"
+      # Each pattern below has its opening parenthesis: without it bash 3.2 (macOS) cannot parse this file.
+      out=$(find "$RM_BUILD" \( -name .git -o -name node_modules -type d \) -prune -o -type l -print 2>/dev/null |
+        while IFS= read -r l; do
+          t=$(cd "$l" 2>/dev/null && pwd -P) || continue
+          case "$t/" in ("$top"/*) ;; (*) printf '%s' "${l#"$RM_BUILD"/}"; break;; esac
+        done)
+      ! rm_gate_node_copy "$d" "$lock" "$out" next || continue
       same=no
       for src in "$ROOT/${d:+$d/}" "$RM_MAIN/${d:+$d/}"; do
         # Ignoring CR: a Windows checkout (core.autocrlf) has the same lockfile with other line ends.
         [ -d "${src}node_modules" ] && [ "$(tr -d '\r' < "${src}$lock" | cksum)" = "$(tr -d '\r' < "$RM_BUILD/${d:+$d/}$lock" | cksum)" ] || continue
-        same=yes
-        [ "$pass" = links ] || { printf '%s\n' "$pj" >> "$TXROOT/gate-node-links"; break; }
-        if rm_link_dir "${src}node_modules" "$nm"; then
-          printf '%s\n' "$nm" >> "$links"
-          printf 'node: %snode_modules linked from %s\n' "${d:+$d/}" "$src" >> "$TXROOT/gate-node.log"; break
-        fi
-        printf 'node: could not link %snode_modules from %s\n' "${d:+$d/}" "$src" >> "$TXROOT/gate-node.log"
+        same=yes; printf '%s\n' "$pj" >> "$TXROOT/gate-node-copies"; break
       done
-      [ "$pass" = folders ] && [ "$same" = no ] || continue
+      [ "$same" = no ] || continue
       printf 'node: no node_modules with the same %s for %s\n' "$lock" "${d:-.}" >> "$TXROOT/gate-node.log"
       [ "$lock" = package-lock.json ] && command -v npm >/dev/null 2>&1 || continue
       if [ -n "$out" ]; then
@@ -2204,19 +2268,16 @@ rm_regenerate() {
     m0=$(git -C "$RM_BUILD" commit-tree "$tree" -p "$RM_BASE_TIP" -p "$RM_REVIEWED_TIP" -m "Merge $ID (regeneration of generated files)") &&
     git -C "$RM_BUILD" worktree add -q --detach "$wt" "$m0" > "$TXROOT/gate-regenerate.log" 2>&1 ||
     { RM_REASON="Could not prepare the regeneration of a generated file$(rm_gate_log regenerate)"; rm_regen_drop; return 1; }
-  # The node_modules rm_gate_node linked into the clone, linked into the worktree too (the same environment); each link
-  # is listed in gate-links before it is made, so the exit cleanup unlinks it before any recursive delete. The real
-  # folders of the clone (gate-folders, UAK-350) are linked the same way: the clone keeps them for the smoke and Verify.
-  : > "$TXROOT/regen-links"
-  cat "$TXROOT/gate-links" "$TXROOT/gate-folders" > "$TXROOT/regen-gate-links" 2>/dev/null || :
-  if [ -s "$TXROOT/regen-gate-links" ]; then
-    while IFS= read -r line; do
-      case "$line" in "$RM_BUILD"/*) entry="$wt/${line#"$RM_BUILD"/}";; *) continue;; esac
-      [ ! -e "$entry" ] && [ ! -L "$entry" ] && [ -d "$(dirname "$entry")" ] || continue
-      printf '%s\n' "$entry" >> "$TXROOT/gate-links"
-      if rm_link_dir "$line" "$entry"; then printf '%s\n' "$entry" >> "$TXROOT/regen-links"; fi
-    done < "$TXROOT/regen-gate-links"
-  fi
+  # The node_modules of the clone (gate-folders; gate-links when a caller linked one) are copied into the worktree too (the
+  # same environment), never linked: a command that runs `npm ci` there would empty the clone's (UAK-486), which the smoke
+  # and Verify need after.
+  cat "$TXROOT/gate-links" "$TXROOT/gate-folders" 2>/dev/null | LC_ALL=C sort -u > "$TXROOT/regen-gate-folders"
+  while IFS= read -r line; do
+    case "$line" in "$RM_BUILD"/node_modules) entry=;; "$RM_BUILD"/*/node_modules) entry=${line#"$RM_BUILD"/}; entry=${entry%/node_modules};; *) continue;; esac
+    line="$wt/${entry:+$entry/}node_modules"
+    [ ! -e "$line" ] && [ ! -L "$line" ] && [ -d "${line%/*}" ] && [ -d "$RM_BUILD/${entry:+$entry/}node_modules" ] || continue
+    rm_gate_node_copy "$entry" '' '' regen
+  done < "$TXROOT/regen-gate-folders"
   git -C "$wt" ls-files --others --exclude-standard > "$TXROOT/regen-wt-before" 2>/dev/null
   while IFS= read -r line || [ -n "$line" ]; do
     gp=${line%%$'\t'*}; cmd=${line#*$'\t'}
@@ -3227,15 +3288,18 @@ merge_run_gate() {
     esac
   fi
   RM_TOKEN="$(basename "$TXROOT")-$AGENT-$ID"; RM_HELD=no; RM_FINISHED=no
-  rm_coord_update enqueue; rc=$?
+  rm_coord_update enqueue_lock; rc=$?
   [ "$rc" -ne 5 ] || { rm_already_integrated; return 0; }
+  # A push whose answer was lost may have landed with the lock in it: given back (nothing is written when it did not).
+  [ "$RM_ACTION:$rc" != enqueue_lock:3 ] || case "$RM_REASON" in 'Queue/base push '*) (rm_coord_update unlock) >/dev/null 2>&1 || :;; esac
   [ "$rc" -eq 0 ] || { say "MERGE_HUMAN $ID | $RM_REASON"; return 3; }
   RM_LOCK_LEASE=$(rm_config Merge-Lease-Seconds 1800); RM_WAIT=$(rm_config Merge-Wait-Seconds 180)
   case "$RM_LOCK_LEASE:$RM_WAIT" in *[!0-9:]*|0:*|*:0) die 'Merge lease/wait must be positive seconds.';; esac
   wait_started=$(date +%s)
   while :; do
     clock_now
-    rm_coord_update lock; rc=$?
+    # The queue was free: the lock came with the entry (UAK-445).
+    if [ "$RM_ACTION" = enqueue_lock ]; then rc=0; else rm_coord_update lock; rc=$?; fi
     if [ "$rc" -eq 0 ]; then RM_HELD=yes; break; fi
     [ "$rc" -ne 5 ] || { rm_already_integrated; return 0; }
     waited=$(($(date +%s) - wait_started))

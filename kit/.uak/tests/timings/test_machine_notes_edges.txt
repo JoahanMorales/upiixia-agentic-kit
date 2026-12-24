@@ -1,0 +1,3 @@
+# Mac runs took 4.697 and 8.088 s. Round the maximum x 1.25 up. Windows awaits CI.
+ci 11
+windows 30

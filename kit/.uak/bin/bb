@@ -43,9 +43,10 @@ harness() {
   elif [ -n "${CODEX_SESSION_ID:-}${CODEX_VERSION:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_HOME:-}" ]; then printf codex
   elif [ -n "${CURSOR_TRACE_ID:-}${CURSOR_AGENT:-}${CURSOR_VERSION:-}" ]; then printf cursor
   elif [ -n "${GEMINI_CLI:-}" ]; then printf gemini-cli
+  elif [ -n "${CODEX_CI:-}" ]; then printf codex
   # The session-start hook records the harness of this worktree; background flushes and plain shells reuse it.
   # Why (Reap buildathon): 41 of 290 lines said "other".
-  elif gd=$(git rev-parse --absolute-git-dir 2>/dev/null) && [ -s "$gd/uak-harness" ]; then head -n 1 "$gd/uak-harness" | tr -cd 'a-z-'
+  elif gd=$(git rev-parse --absolute-git-dir 2>/dev/null) && [ -s "$gd/uak-harness" ]; then head -n 1 "$gd/uak-harness" | tr -cd 'A-Za-z0-9._-'
   else printf other; fi
 }
 # One line, no pipes, no identities or paths; empty output = drop the line.

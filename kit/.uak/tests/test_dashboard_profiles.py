@@ -60,6 +60,9 @@ def wait_until_it_answers(server, thread):
     started = time.monotonic()
     last = "nothing tried"
     while time.monotonic() < end:
+        # A stopped serving thread cannot answer a later probe. Keep the full bound for slow starts.
+        if not thread.is_alive():
+            break
         try:
             request_within_bound(server, "GET", "/", token=False, origin=False, bound=2)
             return
