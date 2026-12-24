@@ -18,3 +18,4 @@
 - 1798093146 | CLAIMED | codex-mac | heartbeat; lease until 1798107546 | Harness: codex | Model: gpt-6.3-astra
 - 1798104248 | CLAIMED | codex-mac | heartbeat; lease until 1798118648 | Harness: codex | Model: gpt-6.3-astra
 - 1798106584 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/388; evidence: macOS, Python 3.12 at 24ed9b663293351d9f38bf2626c3f0fee0164ad1. The saved-identity correction and worktree-identity suites passed. kit_lint passed. GitHub Actions runs the full suites. · red at ef116cd: FAIL the_stated_fix_changes_a_kept_model (AssertionError: UAK_HARNESS is missing this correction step: delete `uak-harne; reviewer: - | Harness: codex | Model: gpt-6.3-astra
+- 1798112818 | REVIEW | kit-r1 | review; approve; SHA 24ed9b663293351d9f38bf2626c3f0fee0164ad1; reviewer kit-r1 (checks running) | Harness: claude-code | Model: claude-opus-5-6
