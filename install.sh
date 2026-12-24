@@ -848,20 +848,21 @@ ext_fetch() { # ext_fetch NAME URL COMMIT SUB TREE: prints the reason on failure
   case "$lim" in ''|*[!0-9]*|???????*) lim=60;; esac
   lim=$((10#$lim)); [ "$lim" -gt 0 ] || lim=60
   : > "$pidf"
-  ( set +e; t0=$SECONDS p='' sub=''
+  ( set +e; t0=$SECONDS p='' sub='' gone=''
     while sleep 0.3 || sleep 1; do
       [ -n "$sub" ] || read -r p sub < "$pidf"
-      if kill -0 "$$"; then
+      # an installer that was ended takes its folder away; its PID can stay a while (nobody has waited for it)
+      if [ -d "$ext_tmp" ] && kill -0 "$$"; then
         [ -e "$pidf" ] || exit 0
         [ $((SECONDS - t0)) -gt "$lim" ] || continue   # past it, not at it: SECONDS counts whole seconds
         : > "$late"
-      fi
+      else gone=yes; fi
       [ -n "$sub" ] && kill -0 "$sub" || exit 0
       kill -KILL $({ ps -A -o pid= -o ppid= || ps -e; } | awk -v p="$p" '{ a = $1; b = $2; if (a !~ /^[0-9]+$/) { a = $2; b = $3 } up[a] = b }
         END { do { n = 0; for (a in up) if (!(a in d) && (up[a] == p || (up[a] in d))) { d[a] = 1; n = 1 } } while (n); for (a in d) print a }')
       kill -TERM "$p"; sleep 1
       # this subshell takes the file away, then ends the watchdog, as soon as git is back
-      if [ -e "$pidf" ] || ! kill -0 "$$"; then kill -0 "$sub" && kill -KILL "$p"; fi
+      if [ -n "$gone" ] || [ -e "$pidf" ]; then kill -0 "$sub" && kill -KILL "$p"; fi
       exit 0
     done ) >/dev/null 2>&1 </dev/null &
   GIT_TERMINAL_PROMPT=0 sh -c 'echo "$$ $PPID" > "$1" || exit 1; shift; exec "$@"' _ "$pidf" \
