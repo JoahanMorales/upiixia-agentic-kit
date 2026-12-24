@@ -88,17 +88,27 @@ misleading() {
   west=$((10#${BASH_REMATCH[5]} * 60 + 10#${BASH_REMATCH[7]:-0})); [ "${BASH_REMATCH[4]}" != - ] || west=$((-west))
   [ "$label" -ne "$((-west))" ]
 }
-# A name of the zone data this computer has: a file of it, in $TZDIR when that is set (glibc reads only there), else where libc keeps it.
-# Only a name of the zone shape gets here (letters, digits, _ + -, no dot), so it never leaves the folder; a right/ zone (it counts leap
-# seconds, 27 s off) never does.
+# Only a zone-shaped name reaches here (no dots). Keep the file for the zero-offset check below.
 zone_file() {
-  if [ -n "${TZDIR:-}" ]; then [ -f "$TZDIR/$1" ]; return; fi
-  for zd in /usr/share/zoneinfo /usr/lib/zoneinfo /usr/share/lib/zoneinfo /etc/zoneinfo; do [ -f "$zd/$1" ] && return 0; done
+  local zd
+  if [ -n "${TZDIR:-}" ]; then zone_path=$TZDIR/$1; [ -f "$zone_path" ]; return; fi
+  for zd in /usr/share/zoneinfo /usr/lib/zoneinfo /usr/share/lib/zoneinfo /etc/zoneinfo; do
+    zone_path=$zd/$1
+    [ -f "$zone_path" ] && return 0
+  done
   return 1
 }
-# A file of the zone data is read through `date`, which must then give an offset other than UTC's on 1 January or on 1 July (a `date` that
-# cannot read the file gives UTC on both days).
-named_resolves() { offsets "$1" && { [ "$jan" -ne 0 ] || [ "$jul" -ne 0 ]; }; }
+# UAK-389: Iceland and Africa/Abidjan give zero on both days, as does a name date ignored. In that
+# case look for the abbreviation date printed at January noon ($a) among the TZif file's labels.
+# A date that simply echoes the name or falls back to UTC cannot vouch for a file with another label.
+named_resolves() {
+  local abbr
+  offsets "$1" || return 1
+  [ "$jan" -eq 0 ] && [ "$jul" -eq 0 ] || return 0
+  abbr=$(fmt_in "$1" "$a" '%Z' 2>/dev/null) || return 1
+  [ -n "$abbr" ] && [ -r "$zone_path" ] || return 1
+  tr -c '[:print:]' '\n' < "$zone_path" | grep -Fqx -e "$abbr"
+}
 # When there is no zone data for the name (Git Bash for Windows has none at all, and the setup page offers America/Mexico_City first),
 # two ways are tried before the refusal: (1) Python's zoneinfo, if it has the zone; (2) the short list below.
 # The list: zones with ONE offset all year that have had it since 2023, each with a POSIX zone, which every date reads without data.
@@ -129,12 +139,14 @@ list_posix() {
 }
 how= refusal=unknown
 case $zone in
+  # Local configuration, templates, duplicate trees and leap-second data are not selectable zones.
+  posixrules|localtime|Factory|posix/*|right/*) ;;
   UTC|Etc/UTC|GMT|Etc/GMT|UCT|Etc/UCT|Zulu|Etc/Zulu) how="zone $zone read as UTC";;
   *)
     if [[ $zone =~ $posix ]]; then
       if misleading "$zone"; then refusal=misleading
       elif posix_resolves "$zone"; then how="zone $zone read as a POSIX zone: its offset is written in it, no zone data is needed"; fi
-    elif [[ $zone != right/* ]] && [[ $zone =~ ^[A-Za-z_]+(/[A-Za-z0-9_+-]+)+$ || $zone =~ ^[A-Za-z]+(-[A-Za-z]+)?$ ]]; then
+    elif [[ $zone =~ ^[A-Za-z_]+(/[A-Za-z0-9_+-]+)+$ || $zone =~ ^[A-Za-z]+(-[A-Za-z]+)?$ ]]; then
       if zone_file "$zone" && named_resolves "$zone"; then
         how="zone $zone read through this computer's zone data"
       else
