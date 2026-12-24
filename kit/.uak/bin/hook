@@ -326,43 +326,62 @@ start_native_winpid() { # PID: 0 when it stands for a native Windows program; NW
   case "$NWP" in *[!0-9]*|0*) NWP=;; esac
   return 0
 }
-start_native_tree() { # PIDS...: end these native programs and their native descendants, each by its own Windows PID
-  local p= w= up= born= list= of= more=1 began=$SECONDS
-  local ups=() borns=()
+start_native_tree() { # DEADLINE PIDS...: end these native programs and what is below them, each by its own Windows PID
+  local by=$1 p= of= ids= born= left= x=
+  shift
+  # BORN, in microseconds, is read before the PIDs: whoever has one of them and was created later is another process. 20 ms
+  # less, as Windows stamps a birth by a clock that lags up to 16 ms: a git younger than that is left alone.
+  born=${EPOCHREALTIME:-$(date +%s).000000}; born=$((${born//[!0-9]/} - 20000))
   for p in "$@"; do
-    start_native_winpid "$p" && [ -n "$NWP" ] && of="$of $p:$NWP"
+    start_native_winpid "$p" && [ -n "$NWP" ] && of="$of $p:$NWP" ids="$ids $NWP"
   done
   [ -n "$of" ] || return 0
-  # One listing, before anything is ended: PID, parent PID and birth (100 ns ticks) of every Windows process. A listing that
-  # hangs is given up after 10 s and never signalled: it is a native program too.
-  while [ $((SECONDS - began)) -lt 10 ] && IFS=' ' read -r -t 10 w up born; do
-    born=${born%$'\r'}
-    case "$w" in ''|*[!0-9]*) continue;; esac
-    case "$up" in ''|*[!0-9]*) continue;; esac
-    case "$born" in ''|*[!0-9]*) continue;; esac
-    ups[$w]=$up; borns[$w]=$born
-  done < <(MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' powershell -NoProfile -NonInteractive -Command 'Get-CimInstance Win32_Process -OperationTimeoutSec 8 |
-    Where-Object { $_.CreationDate } |
-    ForEach-Object { "{0} {1} {2}" -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate.ToUniversalTime().Ticks }' < /dev/null 2>/dev/null)
-  # The listing took a second or more. A program that is still the same was alive in it; one that ended is left out, with what
-  # is under its PID there, which may be another's by then.
-  for p in $of; do
-    ! start_native_winpid "${p%:*}" || [ "$NWP" != "${p#*:}" ] || list="$list $NWP"
-  done
-  list="$list "
-  # The parent a process names is its parent only when it is not younger: Windows gives the PID of a dead one again.
-  while [ -n "$more" ] && [ -n "${ups[*]:-}" ]; do
-    more=
-    for w in "${!ups[@]}"; do
-      up=${ups[$w]}
-      case "$list" in *" $w "*) continue;; *" $up "*) ;; *) continue;; esac
-      [ -n "${borns[$up]:-}" ] && [ "${borns[$w]}" -ge "${borns[$up]}" ] || continue
-      list="$list$w "; more=1
-    done
-  done
+  # One PowerShell does it all. It opens each process, compares its birth and ends it through that one handle: while a handle
+  # is open Windows gives the PID to nobody. A child is what a listing taken after it was opened shows under its parent, and
+  # is not older than that one (Windows gives the PID of a dead parent again); so it lists until nothing new is found (5 s at
+  # most, what is not confirmed by then is left alone). kit_latest_ask (lib/status.sh) has the same script, held equal by
+  # test_kill_tree_native_windows.py. The window left: a process started between the last listing and the end is missed, and
+  # so is what is below a git that ended before it was opened; no other process is ended for it.
+  # DEADLINE bounds the wait. A PowerShell that hangs is not signalled (it is a native program too) and does no harm later.
+  left=$((by - SECONDS))
+  if [ "$left" -gt 0 ] && IFS= read -r -t "$left" x < <(KILL_PIDS=$ids KILL_BORN=$born MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' powershell -NoProfile -NonInteractive -Command '$ErrorActionPreference = 0; $t = [Diagnostics.Stopwatch]::StartNew()
+    $last = [long]$env:KILL_BORN * 10 + 116444736000000000
+    $pin = @{}; $born = @{}; $up = @{}; $roots = @()
+    function Pin($i) {
+      $born[$i] = 0
+      try { $pin[$i] = [Diagnostics.Process]::GetProcessById($i); if ($pin[$i].Handle) { $born[$i] = $pin[$i].StartTime.ToFileTimeUtc() } } catch { }
+    }
+    function Below($links) {
+      $c = $roots
+      do {
+        $n = $c.Count
+        foreach ($i in @($links.Keys)) {
+          $u = $links[$i]
+          if ($c -contains $i -or $c -notcontains $u) { continue }
+          if (-not $born.ContainsKey($i)) { Pin $i }
+          if ($born[$i] -ge $born[$u]) { $c += $i }
+        }
+      } while ($c.Count -gt $n)
+      $c
+    }
+    foreach ($i in -split $env:KILL_PIDS) { $i = [int]$i; Pin $i; if ($born[$i] -and $born[$i] -le $last) { $roots += $i } }
+    while ($roots.Count -and $t.ElapsedMilliseconds -lt 5000) {
+      $held = $born.Clone(); $may = $up.Clone()
+      foreach ($r in Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId -OperationTimeoutSec 4) {
+        $i = [int]$r.ProcessId; $may[$i] = [int]$r.ParentProcessId
+        if ($held.ContainsKey($i)) { $up[$i] = $may[$i] }
+      }
+      $null = Below $may
+      if ($born.Count -eq $held.Count) { break }
+    }
+    if ($t) { $c = @(Below $up); foreach ($i in $c) { try { $pin[$i].Kill() } catch { } }; [string]$c }' < /dev/null 2>/dev/null); then return 0; fi
+  # No PowerShell, or a locked or late one: the births cannot be read. The gits alone, those that still are what they were.
+  # Here a window is left: one that ends after this look and whose PID is given again before taskkill opens it.
   set --
-  for w in $list; do set -- "$@" /PID "$w"; done
-  [ "$#" -eq 0 ] || MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' taskkill /F "$@" < /dev/null > /dev/null 2>&1
+  for p in $of; do
+    ! start_native_winpid "${p%:*}" || [ "$NWP" != "${p#*:}" ] || set -- "$@" /PID "$NWP"
+  done
+  [ "$#" -eq 0 ] || IFS= read -r -t 2 x < <(MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' taskkill /F "$@" < /dev/null > /dev/null 2>&1; echo)
   return 0
 }
 start_more() { # PIDS...: their children that are not among them
@@ -388,7 +407,7 @@ start_more() { # PIDS...: their children that are not among them
 # process and what it started by their Windows PIDs, no other (/T is a tree by parent PID too), and its MSYS process then
 # ends by itself (2 s at most). STOP and CONT do not walk: only a fatal signal does.
 start_kill_tree() {
-  local pids= p= more= n=0 win= all= natives= stopped=
+  local pids= p= more= n=0 win= all= natives= stopped= by=
   pids=$(start_tree "$1")
   if start_windows; then
     win=1; more=$pids; pids=
@@ -404,7 +423,8 @@ start_kill_tree() {
     for p in $stopped; do
       if start_native_winpid "$p"; then natives="$natives $p"; else pids="$pids $p"; fi
     done
-    [ -z "$natives" ] || start_native_tree $natives
+    by=$((SECONDS + 10))   # for PowerShell, in both calls together; each taskkill has 2 s: far within a lock's 30 s
+    [ -z "$natives" ] || start_native_tree "$by" $natives
   fi
   for p in $pids; do kill -TERM "$p" 2>/dev/null; done
   for p in $stopped; do kill -CONT "$p" 2>/dev/null; done
@@ -415,7 +435,7 @@ start_kill_tree() {
     # A Bash that did not end at the TERM may have become a git since the CONT.
     if start_native_winpid "$p"; then more="$more $p"; else kill -KILL "$p" 2>/dev/null; fi
   done
-  [ -z "$more" ] || { natives="$natives $more"; start_native_tree $more; }
+  [ -z "$more" ] || { natives="$natives $more"; start_native_tree "$by" $more; }
   n=0
   for p in $natives; do
     while [ "$n" -lt 12 ] && kill -0 "$p" 2>/dev/null; do sleep 0.1; n=$((n + 1)); done

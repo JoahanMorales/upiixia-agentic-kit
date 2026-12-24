@@ -1139,8 +1139,7 @@ EOF2
 # temp file renamed over KC with the time AT and the kit's folder HOME. A failed or stopped ask writes nothing: the time
 # its caller wrote first stays, so it is not repeated within the day. Then the claim goes (when it is still this ask's).
 kit_latest_ask() {
-  local kc=$1 kl=$2 tdir=$3 from=$4 home=$5 at=$6 out= tmp= g= ok= l= p= v= best= bn=-1 k=0 s=$SECONDS tb=$'\t' x= w=' ' n=' ' u= c=
-  local ups=() borns=()
+  local kc=$1 kl=$2 tdir=$3 from=$4 home=$5 at=$6 out= tmp= g= ok= l= p= v= best= bn=-1 k=0 s=$SECONDS tb=$'\t' x= w=' ' n= u= c=
   out=$kc.$at.$$.out tmp=$kc.$at.$$.tmp
   cd / 2> /dev/null || :
   ! type uak_caller_ssh > /dev/null 2>&1 || uak_caller_ssh
@@ -1169,40 +1168,55 @@ kit_latest_ask() {
         case "$x" in /usr/bin/*|/bin/*) ;; *) w="$w$v ";; esac
       done
       if [ "$w" != ' ' ]; then
-        # The hook's start_native_tree: one listing (PID, parent PID, birth), then their Windows PIDs, when they are the same
-        # after it, and those below them (N), a child only when it is not older than the parent it names.
-        p=
+        # The hook's start_native_tree, which says why: the time (U), then the Windows PIDs, then one PowerShell that opens,
+        # compares and ends (the same script); without it the gits alone, those that still are what they were.
+        x=${EPOCHREALTIME:-$(date +%s).000000}; u=$((${x//[!0-9]/} - 20000)); p=
         for v in $w; do
+          x=; { IFS= read -r x < "/proc/$v/exename"; } 2> /dev/null || :
+          [ "$x" != '<defunct>' ] || continue
           x=; { IFS= read -r x < "/proc/$v/winpid"; } 2> /dev/null || :
-          case "$x" in ''|*[!0-9]*|0*) ;; *) p="$p $v:$x";; esac
+          case "$x" in ''|*[!0-9]*|0*) ;; *) p="$p $v:$x" n="$n $x";; esac
         done
-        k=$SECONDS
-        while [ -n "$p" ] && [ $((SECONDS - k)) -lt 10 ] && IFS=' ' read -r -t 10 v u x; do
-          x=${x%$'\r'}
-          case "$v" in ''|*[!0-9]*) continue;; esac
-          case "$u" in ''|*[!0-9]*) continue;; esac
-          case "$x" in ''|*[!0-9]*) continue;; esac
-          ups[$v]=$u; borns[$v]=$x
-        done < <(MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' powershell -NoProfile -NonInteractive -Command 'Get-CimInstance Win32_Process -OperationTimeoutSec 8 |
-          Where-Object { $_.CreationDate } |
-          ForEach-Object { "{0} {1} {2}" -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate.ToUniversalTime().Ticks }' < /dev/null 2> /dev/null)
-        for v in $p; do
-          x=; { IFS= read -r x < "/proc/${v%:*}/winpid"; } 2> /dev/null || :
-          [ "$x" != "${v#*:}" ] || n="$n$x "
-        done
-        p=1
-        while [ -n "$p" ] && [ -n "${ups[*]:-}" ]; do
-          p=
-          for v in "${!ups[@]}"; do
-            u=${ups[$v]}
-            case "$n" in *" $v "*) continue;; *" $u "*) ;; *) continue;; esac
-            [ -n "${borns[$u]:-}" ] && [ "${borns[$v]}" -ge "${borns[$u]}" ] || continue
-            n="$n$v "; p=1
+        if [ -n "$p" ] && ! IFS= read -r -t 10 x < <(KILL_PIDS=$n KILL_BORN=$u MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' powershell -NoProfile -NonInteractive -Command '$ErrorActionPreference = 0; $t = [Diagnostics.Stopwatch]::StartNew()
+          $last = [long]$env:KILL_BORN * 10 + 116444736000000000
+          $pin = @{}; $born = @{}; $up = @{}; $roots = @()
+          function Pin($i) {
+            $born[$i] = 0
+            try { $pin[$i] = [Diagnostics.Process]::GetProcessById($i); if ($pin[$i].Handle) { $born[$i] = $pin[$i].StartTime.ToFileTimeUtc() } } catch { }
+          }
+          function Below($links) {
+            $c = $roots
+            do {
+              $n = $c.Count
+              foreach ($i in @($links.Keys)) {
+                $u = $links[$i]
+                if ($c -contains $i -or $c -notcontains $u) { continue }
+                if (-not $born.ContainsKey($i)) { Pin $i }
+                if ($born[$i] -ge $born[$u]) { $c += $i }
+              }
+            } while ($c.Count -gt $n)
+            $c
+          }
+          foreach ($i in -split $env:KILL_PIDS) { $i = [int]$i; Pin $i; if ($born[$i] -and $born[$i] -le $last) { $roots += $i } }
+          while ($roots.Count -and $t.ElapsedMilliseconds -lt 5000) {
+            $held = $born.Clone(); $may = $up.Clone()
+            foreach ($r in Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId -OperationTimeoutSec 4) {
+              $i = [int]$r.ProcessId; $may[$i] = [int]$r.ParentProcessId
+              if ($held.ContainsKey($i)) { $up[$i] = $may[$i] }
+            }
+            $null = Below $may
+            if ($born.Count -eq $held.Count) { break }
+          }
+          if ($t) { $c = @(Below $up); foreach ($i in $c) { try { $pin[$i].Kill() } catch { } }; [string]$c }' < /dev/null 2> /dev/null); then
+          set --
+          for v in $p; do
+            x=; { IFS= read -r x < "/proc/${v%:*}/exename"; } 2> /dev/null || :
+            [ "$x" != '<defunct>' ] || continue
+            x=; { IFS= read -r x < "/proc/${v%:*}/winpid"; } 2> /dev/null || :
+            [ "$x" != "${v#*:}" ] || set -- "$@" /PID "$x"
           done
-        done
-        set --
-        for v in $n; do set -- "$@" /PID "$v"; done
-        [ "$#" -eq 0 ] || MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' taskkill /F "$@" < /dev/null > /dev/null 2>&1 || :
+          [ "$#" -eq 0 ] || IFS= read -r -t 2 x < <(MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' taskkill /F "$@" < /dev/null > /dev/null 2>&1; echo) || :
+        fi
       fi
       for v in $l; do case "$w" in *" $v "*) ;; *) kill -TERM "$v" 2> /dev/null;; esac; done
       for v in $c; do kill -CONT "$v" 2> /dev/null; done
