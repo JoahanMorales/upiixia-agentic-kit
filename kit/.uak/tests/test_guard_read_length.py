@@ -319,8 +319,9 @@ def a_failing_count_refuses(r):
 
 
 # The globs with two stars or more between literals that in_turn answers for, and those of the segment rules that
-# long_words answers for. Each is asked on texts made of its own words in every order, short, and with the words on both
-# sides of the edge of a piece (4,080 and 4,096 characters).
+# long_words answers for. Each is asked on two sets of texts: the words of each pattern in order, without the last and
+# the last first, alone and laid over the edge of a piece in steps of 4 characters (4,080 and 4,096 characters); and
+# up to six words of all of them at random.
 _TURNS = [("*git*commit*-*", "git commit -"), ("*gh*pr*-*", "gh pr -"), ("*'<<'*[\\\"\\'\\\\]*", "'<<' '[\\\"'\"'\"'\\\\]'"),
           ("*'|'*[Ss][Hh]*", "'|' '[Ss][Hh]'"), ("*'\"'*'$('*", "'\"' '$('"), ("*find*-exec*", "find -exec"),
           ("*'{'*[,.]*'}'*", "'{' '[,.]' '}'"), ("*-c*[\\$\\{\\}\\*\\?\\[]*", "-c '[\\$\\{\\}\\*\\?\\[]'")]
@@ -328,19 +329,32 @@ _LONG = ["*git*worktree*remove*", "*gh*merge*", "*curl*@*|*wget*@*|*@*curl*|*@*w
          "*git*clean*-*", "*-*git*branch*|*git*-*branch*|*git*branch*-*", "*--no-verify*|*git*commit*-*", "*-*rm*|*rm*-*",
          "*git*push*|*npm*|*yarn*|*uv*|*pip*", "*git*push*release*", "*npm*|*yarn*|*uv*add*|*pip*install*"]
 _ASK = r"""
-P='x'; while [ "${#P}" -lt 4070 ]; do P=$P$P; done; P=${P:0:4070}
+check() {
+  long_words "$t"
+%s
+}
+P='x'; while [ "${#P}" -lt 4070 ]; do P=$P$P; done; Q=$P; P=${P:0:4070}
 W=(git commit - gh pr '<<' "'" '"' '\' '|' SH sh '$(' find -exec '{' , . '}' -c '$' '*' worktree remove merge curl @ wget \
    push reset --hard clean branch --no-verify rm release npm uv add pip install yarn)
 bad=0 n=0 yes=0 RANDOM=485
-while [ "$n" -lt "$1" ]; do
-  n=$((n + 1)) t=
+for l in 'git commit -' 'gh pr -' '<< "' "<< '" '<< \\' '| SH' '| sh' '" $(' 'find -exec' '{ , }' '{ . }' '-c $' '-c [' 'git worktree remove' \
+  'gh merge' 'curl @' 'wget @' '@ curl' '@ wget' 'git push' 'git reset --ha' 'git clean -' '- git branch' 'git - branch' 'git branch -' \
+  '--no-verify' '- rm' 'rm -' 'npm' 'yarn' 'uv' 'pip' 'git push release' 'uv add' 'pip install'; do
+  k=${l##* }
+  for v in "$l" "${l% *}" "$k ${l% *}"; do
+    t=$v; check; n=$((n + 1))
+    o=$2; while [ "$o" -le 4096 ]; do t=${Q:0:$o}$v; check; n=$((n + 1)); o=$((o + $3)); done
+  done
+done
+r=0
+while [ "$r" -lt "$1" ]; do
+  r=$((r + 1)) n=$((n + 1)) t=
   case $((RANDOM % 5)) in 0) t=${P:0:$((4040 + RANDOM % 30))};; esac
   k=$((RANDOM % 6 + 1))
   while [ "$k" -gt 0 ]; do
     t="$t${W[RANDOM % ${#W[@]}]}"; case $((RANDOM % 3)) in 0) t="$t ";; 1) t="${t}x_";; esac; k=$((k - 1))
   done
-  long_words "$t"
-%s
+  check
 done
 echo "$n $yes $bad"
 """
@@ -359,7 +373,7 @@ def the_words_in_turn_are_read_as_the_globs_read_them(r):
     script.write_text("LC_ALL=C; set -u\n" + "".join(p.group(0) for p in parts) + _ASK.replace("%s", NL.join(asks)), encoding="utf-8", newline=NL)
     said = []
     for shell, limits, name in shells(r):
-        got = r.run([shell, script.as_posix(), "150" if WINDOWS else "1500"], cwd=r.scratch, allowed=None)
+        got = r.run([shell, script.as_posix(), *(("100", "4070", "13") if WINDOWS else ("500", "4067", "4"))], cwd=r.scratch, allowed=None)
         n, yes, bad = (got.stdout.split() + ["", "", "none"])[:3]
         expect(got.returncode == 0 and bad == "0" and int(yes) > int(n) // 2, "%s: %s %r" % (name, got.stdout, got.stderr[-900:]))
         said.append("%s texts, %s matches (%s)" % (n, yes, name))
