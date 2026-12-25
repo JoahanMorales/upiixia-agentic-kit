@@ -96,6 +96,7 @@ Every command, its usage, where its code lives and the MCP tool that runs it.
 | `tokens` | `tokens [--team] [--by task\|harness\|model\|scope\|agent] [--since DAYS] [--publish]   real token spend from Claude Code/Codex transcripts` | `tokens` | `uak_tokens` |
 | `map` | `map [show\|find\|callers\|calls\|deps\|users\|path\|related\|impact\|notes]   code graph: symbols, imports, calls (+ optional semantic notes)` | `map` | `uak_map` |
 | `bb` | `bb add bug\|friction\|idea\|need\|praise TEXT [--fix IDEA] · bb flush · bb show · bb export   black box for kit fixes` | `bb` | `uak_cli` |
+| `claims-box` | A branch of the remote, not a command: where `bb` and `tokens --publish` put the black box (`blackbox/DAY-MACHINE.md`), the ledger rows (`metrics/DAY-MACHINE.tsv`) and the token rows (`tokens/MACHINE.md`). Created when missing. Nothing on it is needed to coordinate: claims, reviews and merges read `claims` alone. Files published by an older kit stay on `claims`. |
 | `plan` | `plan FILE [--amend]   publish new tasks to claims without a PR, or amend published ones before review (Plan-Channel: claims; UAK_HUMAN)` | `lib/plan.sh` | `uak_cli` |
 | `extend` | `extend ID --add ENTRY --why TEXT   the owner of a CLAIMED task adds one region, row or file to its Paths when it is free (Extend-Max per task; the human is told)` | `lib/plan.sh` | `uak_cli` |
 | `msg` | `msg TO TEXT [--kind KIND] [--task HACK-NNN]   TO: NAME\|HACK-NNN\|related:HACK-NNN\|all\|human` | `lib/messages.sh` | `uak_message` |

@@ -132,11 +132,14 @@ publish() { # $1 file with black box lines (may be empty) · $2 ledger lines (op
   mail=$(git config user.email 2>/dev/null || true); [ -n "$mail" ] || mail=uak@localhost
   git -C "$tmp" init -q && git -C "$tmp" remote add origin "$url" &&
     git -C "$tmp" config user.name "$who" && git -C "$tmp" config user.email "$mail" || { rm -rf "$tmp"; return 1; }
+  # A branch of its own, claims-box (UAK-443): nothing here coordinates, and 159 of the 1,309 claims commits of the largest
+  # project were these, each one a push that every claim and verdict had to win. What is on claims stays there.
   for attempt in 1 2 3 4; do
-    if git -C "$tmp" ls-remote --exit-code --heads origin claims >/dev/null 2>&1; then
-      git -C "$tmp" fetch -q --depth 1 origin refs/heads/claims && git -C "$tmp" checkout -q -B claims FETCH_HEAD || break
+    if git -C "$tmp" ls-remote --exit-code --heads origin refs/heads/claims-box >/dev/null 2>&1; then
+      git -C "$tmp" fetch -q --depth 1 origin refs/heads/claims-box && git -C "$tmp" checkout -q -B box FETCH_HEAD || break
     else
-      git -C "$tmp" checkout -q --orphan claims 2>/dev/null || git -C "$tmp" checkout -q claims || break
+      # A new orphan each time, empty: the lines of an attempt whose push failed are not added on top of themselves.
+      git -C "$tmp" checkout -q --orphan "box-$attempt" 2>/dev/null && git -C "$tmp" rm -rfq --ignore-unmatch . || break
     fi
     nb=$(awk 'END{print NR+0}' "$1"); nl=0
     if [ "$nb" -gt 0 ]; then
@@ -151,7 +154,7 @@ publish() { # $1 file with black box lines (may be empty) · $2 ledger lines (op
     fi
     # Never signed: with the person's identity, commit.gpgsign would ask for a passphrase from a background hook.
     git -C "$tmp" commit -q --no-gpg-sign -m "uak: blackbox +$nb, metrics +$nl" || break
-    if git -C "$tmp" push -q origin HEAD:refs/heads/claims 2>/dev/null; then ok=0; break; fi
+    if git -C "$tmp" push -q origin HEAD:refs/heads/claims-box 2>/dev/null; then ok=0; break; fi
     sleep "$attempt"
   done
   rm -rf "$tmp"

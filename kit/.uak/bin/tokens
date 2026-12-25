@@ -289,14 +289,15 @@ publish_rows() {
   mail=$(git -C "$top" config user.email 2>/dev/null || true); [ -n "$mail" ] || mail=uak@localhost
   git -C "$tmp" init -q repo && git -C "$tmp/repo" remote add origin "$url" &&
     git -C "$tmp/repo" config user.name "$who" && git -C "$tmp/repo" config user.email "$mail" || { PUB_WHY="git init failed"; return 1; }
+  # The branch claims-box, not claims (UAK-443, as publish of bin/bb): these rows coordinate nothing.
   for attempt in 1 2 3 4; do
     # ls-remote --exit-code: 0 the branch exists, 2 the remote answered and has no such branch, anything else (128) the
     # remote could not be read at all (no network, no credentials, a wrong path). Why: all three said "no claims branch".
-    reach=0; git -C "$tmp/repo" ls-remote --exit-code --heads origin claims >/dev/null 2> "$tmp/reach-err" || reach=$?
+    reach=0; git -C "$tmp/repo" ls-remote --exit-code --heads origin refs/heads/claims-box >/dev/null 2> "$tmp/reach-err" || reach=$?
     if [ "$reach" = 0 ]; then
-      git -C "$tmp/repo" fetch -q --depth 1 origin refs/heads/claims 2> "$tmp/pub-err" && git -C "$tmp/repo" checkout -q -B claims FETCH_HEAD || { PUB_WHY="fetch of claims failed: $(head -n 1 "$tmp/pub-err" 2>/dev/null)"; return 1; }
+      git -C "$tmp/repo" fetch -q --depth 1 origin refs/heads/claims-box 2> "$tmp/pub-err" && git -C "$tmp/repo" checkout -q -B box FETCH_HEAD || { PUB_WHY="fetch of claims-box failed: $(head -n 1 "$tmp/pub-err" 2>/dev/null)"; return 1; }
     elif [ "$reach" = 2 ]; then
-      git -C "$tmp/repo" checkout -q --orphan claims 2> "$tmp/pub-err" || { PUB_WHY="no claims branch to publish to: $(grep -v '^[[:space:]]*$' "$tmp/pub-err" 2>/dev/null | head -n 1)"; return 1; }
+      git -C "$tmp/repo" checkout -q --orphan "box-$attempt" 2> "$tmp/pub-err" && git -C "$tmp/repo" rm -rfq --ignore-unmatch . 2> "$tmp/pub-err" || { PUB_WHY="no claims-box branch to publish to: $(grep -v '^[[:space:]]*$' "$tmp/pub-err" 2>/dev/null | head -n 1)"; return 1; }
     else
       PUB_UNREACHED=yes
       PUB_WHY="could not reach the remote $REMOTE: $(grep -v '^[[:space:]]*$' "$tmp/reach-err" 2>/dev/null | head -n 1)"
@@ -311,8 +312,8 @@ publish_rows() {
     git -C "$tmp/repo" diff --cached --quiet && { ok=0; break; }
     # Never signed: with the person's identity, commit.gpgsign would ask for a passphrase from a background hook.
     git -C "$tmp/repo" commit -q --no-gpg-sign -m "uak: tokens $(machine)" || { PUB_WHY="git commit failed"; return 1; }
-    if git -C "$tmp/repo" push -q origin HEAD:refs/heads/claims 2> "$tmp/pub-err"; then ok=0; break; fi
-    PUB_WHY="push to claims failed: $(grep -v '^[[:space:]]*$' "$tmp/pub-err" 2>/dev/null | head -n 1)"
+    if git -C "$tmp/repo" push -q origin HEAD:refs/heads/claims-box 2> "$tmp/pub-err"; then ok=0; break; fi
+    PUB_WHY="push to claims-box failed: $(grep -v '^[[:space:]]*$' "$tmp/pub-err" 2>/dev/null | head -n 1)"
     sleep "$attempt"
   done
   return "$ok"
