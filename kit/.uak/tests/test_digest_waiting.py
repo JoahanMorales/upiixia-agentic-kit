@@ -659,6 +659,7 @@ def printed(r, f, line, start, cwd, agent, end=None, must=True):
     if end:
         expect(end in cmd, "the line %r does not go on with %r" % (line, end))
         cmd = cmd[:cmd.index(end)]
+    cmd = cmd.replace("UAK_HUMAN=NAME", "UAK_HUMAN=boss", 1)  # a person types their own name: the placeholder is refused
     env = {"UAK_REMOTE": "origin", "UAK_NOW": "1000500", "UAK_HUMAN": "", "UAK_AGENT": agent, "UAK_DEDUPE": "off"}
     out = r.run([r.bash, "-c", cmd], cwd=cwd, env=env, allowed=None)
     expect(not must or out.returncode == 0, "the digest printed %r for %s; run as printed it failed (rc %d):\n%s" % (
