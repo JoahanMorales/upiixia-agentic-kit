@@ -1,3 +1,3 @@
-# UAK-362: five Node captures with stand-in packages, no Chromium. Estimates until CI measures them.
+# UAK-362: six Node captures with stand-in packages, no Chromium. Estimates until CI measures them.
 ci 12
 windows 22
