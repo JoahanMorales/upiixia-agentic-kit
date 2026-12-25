@@ -8,14 +8,14 @@ from pathlib import Path
 from test_hack import expect, resolve_binary
 
 # Only the read of the base policy and the individual merge rounds are simulated.
-# A fixed clock makes the count of rounds observable without a real 3 h wait.
+# The clock moves only by STEP seconds per round, so the count of rounds is observable without a real 3 h wait.
 WAIT = r"""
 . "$1/config.sh" && . "$1/review-merge.sh" || exit 91
 ID=HACK-001 BASE=main REMOTE_URL=fixture UAK_MERGE_WAIT_EVERY=5400
 TMP_BASE=$PWD UAK_BIN=$PWD
 TXROOT=$(mktemp -d "$TMP_BASE/hack.XXXXXX") || exit 92
 say() { printf '%s\n' "$*"; }
-date() { echo 1000000; }
+date() { echo $((1000000 + $(wc -l < rounds) * STEP)); }
 sleep() { echo "$1" >> sleeps; }
 git() {
   case " $* " in
@@ -24,6 +24,7 @@ git() {
     *) return 93;;
   esac
 }
+STEP=$2
 merge_wait_run
 """
 ROUND = r"""
@@ -37,16 +38,17 @@ case "$answer" in "OK merge "*) exit 0;; *) exit 3;; esac
 """
 BUSY = "MERGE_BUSY HACK-001 | another merge holds the lock"
 OK = "OK merge HACK-001 | INTEGRATED"
+TRAIN = "MERGE_WAIT HACK-001 | TRAIN: the forge tests the candidate"
 
 
-def wait(package, answers, code, rounds, policy=True):
+def wait(package, answers, code, rounds, policy=True, engine="ci", step=0):
     with tempfile.TemporaryDirectory(prefix="uak-wait-end-") as tmp:
         root = Path(tmp)
         if policy:
-            (root / "policy").write_text("Merge-Engine: ci\nMerge-Train-Wait-Seconds: 5400\n", encoding="utf-8")
-        for name, data in (("uak", ROUND), ("answers", "\n".join(answers) + "\n"), ("sleeps", "")):
+            (root / "policy").write_text("Merge-Engine: " + engine + "\nMerge-Train-Wait-Seconds: 5400\n", encoding="utf-8")
+        for name, data in (("uak", ROUND), ("answers", "\n".join(answers) + "\n"), ("sleeps", ""), ("rounds", "")):
             (root / name).write_bytes(data.encode("utf-8"))
-        proc = subprocess.run([resolve_binary("bash"), "-c", WAIT, "wait", (package / ".uak/bin/lib").as_posix()],
+        proc = subprocess.run([resolve_binary("bash"), "-c", WAIT, "wait", (package / ".uak/bin/lib").as_posix(), str(step)],
                               cwd=tmp, text=True, capture_output=True, timeout=30)
         expect(proc.returncode == code, "expected exit %d, got %d: %s%s" %
                (code, proc.returncode, proc.stdout, proc.stderr))
@@ -77,7 +79,26 @@ def an_unreadable_policy_uses_the_default_bound(package):
     expect("10800 s" in lines[-1] and "at most 4 rounds" in lines[-1], "default bound: %r" % lines)
 
 
+def the_human_note_is_only_for_a_wait_of_one_round(package):
+    lines = wait(package, [OK], 0, 1, engine="human")
+    expect(lines[0] == OK and len(lines) == 2 and "nothing to wait for" in lines[1], "one round: %r" % lines)
+    lines = wait(package, [BUSY, OK], 0, 2, engine="human")
+    expect(lines == [BUSY, OK], "a landing in round 2 had something to wait for: %r" % lines)
+
+
+def a_wait_names_what_it_waits_for(package):
+    for answer, engine, name, other in ((BUSY, "human", "merge lock", "forge"), (BUSY, "ci", "merge lock", "forge"),
+                                        (TRAIN, "ci", "the forge", "lock")):
+        lines = wait(package, [answer] * 3, 3, 3, engine=engine, step=400)
+        said = [line for line in lines if line != answer]
+        expect(len(said) == 2 and "still waiting for " in said[0] and "--wait stopped after 3 round(s)" in said[1],
+               "one progress line and the end: %r" % lines)
+        expect(all(name in line and other not in line for line in said), "the wait was on %s: %r" % (name, said))
+
+
 TESTS = [a_busy_lock_is_waited_through,
+         the_human_note_is_only_for_a_wait_of_one_round,
+         a_wait_names_what_it_waits_for,
          merge_human_ends_the_wait,
          merge_returned_ends_the_wait,
          an_unreadable_policy_uses_the_default_bound]
