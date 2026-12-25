@@ -2115,7 +2115,7 @@ check_bash() {
   esac
   gb_now() { # sets gb_ms: the milliseconds gone by
     local u= v=
-    if [ -n "$gb_us" ]; then gb_ms=$(((${EPOCHREALTIME/[!0-9]/} - gb_us) / 1000))
+    if [ -n "$gb_us" ]; then gb_ms=$(((${EPOCHREALTIME/[!0-9]/} - gb_us) / 1000))   # (gb_us is set by BASH_VERSINFO, above)
     elif [ -n "$gb_up" ] && read -r u v < /proc/uptime; then gb_ms=$(((10#${u%.*}${u#*.} - gb_up) * 10))
     else gb_ms=$((SECONDS * 1000)); fi
   }
