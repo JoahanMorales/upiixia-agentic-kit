@@ -4068,3 +4068,16 @@ No test is new. The cases this task keeps true already exist on main and the han
 - **Tests:** a_very_long_pilot_never_opens_the_base; thousands_of_staged_files_are_refused_as_one; every_other_own_hook_runs_as_git_runs_it; another_own_hook_ends_as_it_ends; a_new_worktree_runs_the_own_post_checkout; the_thin_hooks_are_one_text; an_update_keeps_a_hook_already_in_the_kits_folder; before_the_first_task_an_agent_does_not_push_the_base; an_agent_does_not_push_claims_box; a_push_inside_the_own_pre_push_is_said; doctor_asks_the_remote_and_runs_no_hook; a_way_back_to_a_thin_hook_ends
 - **Verify:** `python3 kit/.uak/tests/test_hooks_follow_up.py && python3 kit/.uak/tests/test_hooks_chain_own.py`
 - **Next step:** `git am` of the prepared patches
+## UAK-457 · The token rows and the gate's reasons on claims hold no absolute path
+
+- **Type:** bug
+- **Priority:** P1
+- **Estimate:** 3 h
+- **Depends on:** UAK-443 (both change `tokens#publish_rows`: the publish target first)
+- **Paths:** kit/.uak/bin/tokens#publish_rows, kit/.uak/bin/lib/review-merge.sh#rm_gate_log, kit/.uak/tests/test_claims_no_local_paths.py, kit/.uak/tests/timings/test_claims_no_local_paths.txt, kit/.uak/bin/tokens#coverage,#new:root_id, kit/.uak/tests/test_v43.py#merge_gate_finds_venv_and_explains_scope, kit/.uak/tests/test_gate_reasons_way_out.py#MAIN_GATE_LOG, install.sh#block:blackbox-text
+- **Reads:** kit/.uak/bin/tokens#scan_local, kit/.uak/bin/lib/untrusted.sh
+- **Test-First:** yes
+- **Acceptance:** what was seen (2026-12-16, main 2f26f717b): `tokens` writes `printf 'Root: %s\nRoot: %s-wt\n' "$main" "$main"` (tokens:277), the main checkout's absolute path; `rm_gate_log` returns `(log: PATH)` with the absolute path under the main checkout's git dir (review-merge.sh:1490), and that reason is written to the queue and inbox on claims. In a public project the claims branch carries three machines' home-folder paths with their OS user names, after: `Root:` holds the main checkout's folder name only and, to tell two checkouts of one name apart, the first 8 hex digits of a hash of its absolute path (`Root: NAME #1a2b3c4d`, and the `-wt` line the same); `uak tokens` matches its own rows by the same form, the gate's note becomes `(log: .git/uak-out/FILE)`, relative to the main checkout; the file is where it was, this task touches the gate's library: the merge goes to the human, the test publishes token rows and makes a gate fail in a throwaway project under a folder named after a fake user, and greps the claims tree for `/home/`, `/Users/`, `C:/Users`, `/c/Users` and the fake name: none
+- **Tests:** token_root_has_no_absolute_path, gate_log_note_is_relative, claims_hold_no_user_folder
+- **Verify:** `python3 kit/.uak/tests/test_claims_no_local_paths.py`
+- **Next step:** the `Root:` printf in `publish_rows` of kit/.uak/bin/tokens
