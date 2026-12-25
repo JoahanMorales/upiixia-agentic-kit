@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798234755
+Updated: 1798235306
 AVAILABLE: (19; last 12) ... UAK-411 UAK-417 UAK-434 UAK-460 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-488 UAK-498 UAK-330 
 CLAIMED: UAK-347 UAK-457 UAK-496 
 BLOCKED: -
@@ -23,11 +23,11 @@ UAK-496 | CLAIMED | kit-a186 | until 1798247016
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798203367 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-470 Paths: kit/.uak/bin/start, kit/.uak/bin/lib/adopt.sh, kit/.uak/bin/lib/workspace.js, kit/.uak/tests/tes
 - 1798205059 | deadline abandoned/UAK-358.rejected/1798200833 | ABANDONED | UAK-358 abandoned: owner kit-a180 not seen for 92 min; Claim kept, nothing released.
 - 1798209731 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-496 Paths: kit/.uak/bin/deploy, kit/.uak/bin/lib/smoke-init.sh#smoke_detect, kit/.uak/tests/test_deploy_exp
 - 1798212043 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-358 | Why: scope or criteria fixed before review
 - 1798233056 | UAK-498 | follow-up of UAK-339 by joahanmorales-11: The team's hooks of every name keep running, and nothing long, nested or before the first task opens the base | W
+- 1798235306 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-457 Paths: kit/.uak/bin/tokens#publish_rows, kit/.uak/bin/lib/review-merge.sh#rm_gate_log, kit/.uak/tests/t
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
