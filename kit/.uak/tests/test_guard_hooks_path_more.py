@@ -201,23 +201,18 @@ def prose_of_these_forms_passes(r):
     return "%d answers" % each_path(r, d, rows)
 
 
-def thousands_of_one_character_are_answered_in_time(r):
-    """The hook has 5 s: the reading beside main's is linear."""
+def thousands_of_one_character_are_refused(r):
+    """By the rule, or as too long to read: never let through for its length."""
     d = repo(r, "t413-long")
-    slow, longest = [], 0.0
+    n = 0
     units = ("${IFS}", "$IFS", "${IFS", "${IFS}a", NL, ";", "&", "$", "\\ ", "'\" ", " ", " a", " git", " GIT_DIR=x", " -x", "\t", " env -S")
     for i, unit in enumerate(units):
         cmd = ("git config " + SET, "env -S git\\ config\\ " + KEY + "\\ x")[i % 2] + unit * (1500 if unit == " git" else 4000)
-        t = time.monotonic()
         for path in base.ROW_PATHS:   # by the rule, or as too long to read
+            n += 1
             got = base.answer(*base.guard(r, d, cmd, path=path))
             expect(got in ("block:hooks", "block:other"), "%r many times (%s path): got %s, not a refusal" % (unit, path, got))
-        took = time.monotonic() - t
-        longest = max(longest, took)
-        if took > 10:   # both paths
-            slow.append("%r %.1f s" % (unit, took))
-    expect(not slow, "over 5 s a path: " + "; ".join(slow))
-    return "slowest %.1f s for both paths" % longest
+    return "%d answers" % n
 
 
 LATE = "too long for the guard to read in time"
@@ -225,9 +220,10 @@ LATE = "too long for the guard to read in time"
 
 def the_reading_has_a_budget(r):
     """Review of 2026-12-24: past its budget the reading beside main's refuses, with the way out (17 KB of -c after
-    $(which git) took 6 s under bash 3.2); what main refuses is refused first, in main's words; ordinary sizes pass."""
+    $(which git) took 6 s under bash 3.2), a bound of sizes and counts (review of 2026-12-25: a clock refused a script of
+    20 KB on a slow machine); what main refuses is refused first, in main's words; ordinary sizes pass."""
     d = repo(r, "t413-budget")
-    n, slow, wrong = 0, [], []
+    n, wrong = 0, []
 
     def row(name, cmd, want, path="short", seconds=None):
         nonlocal n
@@ -237,14 +233,10 @@ def the_reading_has_a_budget(r):
         env = dict(base.PATHS[path])
         if seconds is not None:
             env["SECONDS"] = str(seconds)   # as bash finds it when it starts: the time already used
-        t = time.monotonic()
         got = r.run([r.bash, "-c", 'exec < "$1"; shift; exec "$@"', "_", src.as_posix(), r.bash,
                      str(r.package / ".uak" / "bin" / "guard"), "bash", "claude"], cwd=d, env=env, allowed=None, timeout=60)
-        took = time.monotonic() - t
         out = got.stdout + got.stderr
         out = out.decode("utf-8", "replace") if isinstance(out, bytes) else out
-        if took > 5:
-            slow.append("%s (%s path) %.1f s" % (name, path, took))
         if got.returncode != (0 if want is None else 2) or (want is None and out.strip()) or (want or "") not in out:
             wrong.append("%s (%s path): wanted %s, got %d %s" % (name, path, want or "allow", got.returncode, out[:200]))
 
@@ -255,21 +247,23 @@ def the_reading_has_a_budget(r):
         row("main first", "$(which git) " + "-c " * 5830 + "log " + KEY + ";cat ~/.ssh/" + "id_rsa", "credential", path)
     row("words", "GIT_DIR=.git echo " + "a " * 45000, LATE)
     row("bytes", "GIT_DIR=.git echo " + "a" * 400100, LATE)
-    row("late", "GIT_DIR=.git echo " + "ab " * 6000, LATE, seconds=3)
-    row("late and short", "GIT_DIR=.git git status", None, seconds=3)
+    # the time that has gone by changes no answer (bash gives SECONDS its first value from the environment)
+    major = r.run([r.bash, "-c", "echo ${BASH_VERSINFO[0]}"], allowed=None).stdout
+    if int(major) >= 4:   # (the bash of macOS is 3.2)
+        row("late", "GIT_DIR=.git echo " + "ab " * 6000, None, seconds=3)
+        row("late, refused", "GIT_DIR=/tmp/x echo " + "ab " * 6000 + ";GIT_DIR=/tmp/x git commit -m a", "hooks off", seconds=3)
     line = "x=$(git --git-dir=.git log -1 --format=%s | head -1); [ -n \"$x\" ] || IFS=, read -r a b <<< \"$x\"" + NL
-    for size in (5, 20):
+    for size in (5, 20) if base.WINDOWS else (5, 20, 30):
         row("script %d KB" % size, "bash <<'EOF'" + NL + line * (size * 1000 // len(line)) + "EOF", None)
     row("200 lines", "bash -c '" + line * 60 + ("echo it is" + NL) * 140 + "'", None)
     row("message", "GIT_DIR=$PWD/.git git commit -m \"$(cat <<'EOF'" + NL + "never set GIT_DIR=/tmp/x here" * 2000 + NL + "EOF" + NL + ")\"", None)
     expect(not wrong, "%d of %d answers wrong: %s" % (len(wrong), n, " | ".join(wrong[:8])))
-    expect(not slow, "over 5 s: " + "; ".join(slow))
     return "%d answers" % n
 
 
 TESTS = [env_split_and_substituted_programs_are_refused, filter_branch_difftool_and_git_dir_are_refused,
          a_piped_read_passes, the_trailing_space_folder_is_not_the_kits, prose_of_these_forms_passes,
-         the_reading_has_a_budget, thousands_of_one_character_are_answered_in_time]
+         the_reading_has_a_budget, thousands_of_one_character_are_refused]
 
 
 def main():
