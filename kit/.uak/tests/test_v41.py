@@ -31,9 +31,9 @@ def blackbox_records_and_publishes(r):
     secret = r.run([r.bash, ".uak/bin/uak", "bb", "add", "bug", "token ghp_" + "a" * 36],
                    cwd=f.worktrees[0], allowed=None)
     expect(secret.returncode == 2 and "secret" in secret.stderr, "lines that look like secrets are dropped")
-    published = [p for p in f.files("blackbox/") if p.endswith(".md")]
+    published = [p for p in r.g(f.remote, "ls-tree", "-r", "--name-only", "claims-box", "blackbox/").stdout.split() if p.endswith(".md")]
     expect(published, "bb add flushes to claims:blackbox/")
-    body = f.show(published[0])
+    body = r.g(f.remote, "show", "claims-box:" + published[0]).stdout
     expect("wt new needs --agent twice" in body and "fix: read it from .uak-env" in body and "exit2" in body, body)
     calls = r.run([r.bash, ".uak/bin/uak", "bb", "export"], cwd=f.worktrees[1])
     exported = (f.worktrees[1] / ".uak/BLACKBOX.md").read_text(encoding="utf-8")

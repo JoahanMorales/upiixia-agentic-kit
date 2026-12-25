@@ -266,3 +266,9 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-amend-339-pilot-dash.md`](v71-amend-339-pilot-dash.md) | v7.1 amend: UAK-339 says what `Pilot-Paths: -` does in pre-commit | written 2026-12-24 |
 | [`v71-amend-402-434-installer.md`](v71-amend-402-434-installer.md) | v7.1 amend: UAK-402 and UAK-434, lines of the installer that are in no region | written 2026-12-24 |
 | [`v71-amend-409-tests-field.md`](v71-amend-409-tests-field.md) | v7.1 amend: UAK-409 makes two cases main has faster | written 2026-12-24 |
+| [`v71-amend-403-room.md`](v71-amend-403-room.md) | v7.1 amend: UAK-403 makes room in AGENTS.md | written 2026-12-24 |
+| [`v71-amend-419-as-protocol.md`](v71-amend-419-as-protocol.md) | v7.1 amend: UAK-419 keeps the protocol's rules on which reasons are written | written 2026-12-24 |
+| [`v71-amend-433-plan-text.md`](v71-amend-433-plan-text.md) | v7.1 amend: UAK-433 tells the session how to run Verify | written 2026-12-24 |
+| [`v71-amend-443-readers.md`](v71-amend-443-readers.md) | v7.1 amend: UAK-443, its own readers and its sentences | written 2026-12-24 |
+| [`v71-amend-443-session-start-locks.md`](v71-amend-443-session-start-locks.md) | v7.1 amend: UAK-443 declares two moved cases as changed | written 2026-12-24 |
+| [`v71-amend-457-readers-and-installer.md`](v71-amend-457-readers-and-installer.md) | v7.1 amend: UAK-457 covers the reader, the installer's phrase and two test lines | written 2026-12-24 |
