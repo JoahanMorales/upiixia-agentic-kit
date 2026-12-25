@@ -195,6 +195,8 @@ def a_test_that_is_not_run_is_named(w):
     """There is a test and adoption does not run it: the report names it and says why, never that there is none."""
     line = own_check(w.adopted("runner"))
     expect("no test command" not in line and "found and not run: `bash tests/run.sh` in .github/workflows/ci.yml" in line, "adopted: " + line)
+    if WINDOWS:   # the rest starts some 200 processes and reads text alone, the same on every system
+        return "one adoption; the other shapes run on Linux and macOS"
     line = own_check(w.adopted("long"))
     expect("no test command" not in line and "found and not run" in line and "2000 characters" in line, "the pilot's test is too long to read: " + line)
     bad, sh = [], {"tool.sh": "ls\n"}
