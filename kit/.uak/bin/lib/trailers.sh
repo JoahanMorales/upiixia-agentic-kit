@@ -304,6 +304,12 @@ function clean(s,   out, i, n, c, b, b2, k, need, j, ok, chars) {
   }
   return out
 }
+# What the way out of a push deletes: "SHA Nd;Nd;" for each commit with a line that is refused, as sed takes it. A trailer
+# goes whole: a refused key at column 0 takes the lines folded under it (T_GONE), or they would join the trailer above.
+function cut(from, to) {
+  if (T_CUTSHA != sha) { T_PLAN = T_PLAN (T_PLAN == "" ? "" : "\n") sha; T_CUTSHA = sha }
+  for (; from <= to; from++) T_PLAN = T_PLAN from "d;"
+}
 function b3(x, y, z) { return sprintf("%c%c%c", x, y, z) }
 BEGIN {
   for (i = 1; i < 256; i++) ORD[sprintf("%c", i)] = i
@@ -345,7 +351,7 @@ BEGIN {
   if (mode == "tag") { sha = "tag " clean(tag) " "; while ((getline line) > 0 && line !~ /^\r?$/) continue }
 }
 mode == "clean" { print clean($0); next }
-mode == "log" && index($0, HDR) == 1 { if (T_ON && ai_fold(T_PV, T_PN)) hit(sha, pln, pline); T_ON = 0; sha = clean(substr($0, length(HDR) + 1)) " "; ln = 0; stop = 0; T_WHO = 2; next }
+mode == "log" && index($0, HDR) == 1 { if (T_ON && ai_fold(T_PV, T_PN)) { hit(sha, pln, pline); cut(pln, ln) } T_ON = T_GONE = 0; sha = clean(substr($0, length(HDR) + 1)) " "; ln = 0; stop = 0; T_WHO = 2; next }
 # After the header of a commit, its author and then its committer; one line for a commit, which says who is the tool in it.
 mode == "log" && T_WHO == 2 { T_WHO = 1; T_A = $0; T_AI = ai_who($0); next }
 mode == "log" && T_WHO {
@@ -358,16 +364,18 @@ mode == "log" && T_WHO {
   if (stop) next
   line = $0; sub(/\r$/, "", line)
   if (mode == "msg" && index(line, SCISSORS) && line !~ /^[ \t]*[A-Za-z0-9]/) { stop = 1; next }
-  h = ai_line(line)
+  h = ai_line(line); if (T_GONE && line !~ /^[ \t]+[^ \t]/) T_GONE = 0
   # A folded trailer is shown joined, at the line of its key, when the fold has ended.
   if (T_X) {
-    if (T_E) hit(sha, pln, pline)
+    if (T_E) { hit(sha, pln, pline); cut(pln, ln - 1) }
     if (T_K) { pln = ln; pline = line } else if (T_C) { x = line; sub(/^[ \t]+/, "", x); pline = pline " " x }
+    if (h && T_K && line !~ /^[ \t]/) T_GONE = 1
     T_X = T_E = T_K = T_C = 0
   }
+  if (h || T_GONE) cut(ln, ln)
   if (h) hit(sha, ln, line)
 }
-END { if (T_ON && ai_fold(T_PV, T_PN)) hit(sha, pln, pline); if (hits > MAXHITS) printf "  and %d more\n", hits - MAXHITS; if (T_TELL && mode != "clean") printf "%c%d", 30, (T_LEFT > 0) ? T_LEFT : 0; exit hits ? 1 : 0 }'
+END { if (T_ON && ai_fold(T_PV, T_PN)) { hit(sha, pln, pline); cut(pln, ln) } if (hits > MAXHITS) printf "  and %d more\n", hits - MAXHITS; if (T_CUT && mode == "log") printf "%c%s", 30, T_PLAN; if (T_TELL && mode != "clean") printf "%c%d", 30, (T_LEFT > 0) ? T_LEFT : 0; exit hits ? 1 : 0 }'
 
 trailers_scan_text() { LC_ALL=C awk -v mode="${1:-text}" -v tag= "$TRAILERS_AWK"; }
 
@@ -450,7 +458,7 @@ trailers_left() {
 # every tag it names (5 deep), also when the remote already has its commit. The tagger of a tag is not read.
 trailers_pre_push() {
   local refs= lref= lsha= rref= rsha= revs= nots= hits= base= bounds= out= rname= where= how=
-  local lines= author= committer= sha= what= drop= yet= theirs= me=
+  local plan= author= committer= sha= what= drop= yet= theirs= me=
   local obj= gitrc= rs=$'\036' th= thits= tout= tname= tl= depth= bad= nl= rc= left=65536 all= unread= rest= l=
   # The budget of the new readings (T_LEFT) is one for the push: each awk that reads a tag or the commits ends its output
   # with RS and what is left, and the next one starts from there (this TRAILERS_AWK is what the functions called here see).
@@ -525,10 +533,11 @@ EOF
     nots=
     trailers_zeros "${rsha:-0}" || ! git cat-file -e "$rsha^{commit}" 2>/dev/null || nots=$rsha
     # The second look has one budget of its own, shared by the refs.
-    TRAILERS_AWK="$awk0${nl}BEGIN { T_TELL = 1; T_LEFT = $left }"
+    TRAILERS_AWK="$awk0${nl}BEGIN { T_TELL = T_CUT = 1; T_LEFT = $left }"
     # shellcheck disable=SC2086
     hits=$(trailers_scan_revs "$lsha" --not --remotes $nots); rc=$?
     trailers_left
+    plan=${hits##*"$rs"}; hits=${hits%"$rs"*}; hits=${hits%"$nl"}
     [ "$rc" = 1 ] && [ -n "$hits" ] || continue
     if [ -n "$nots" ] && git merge-base --is-ancestor "$rsha" "$lsha" 2>/dev/null; then base=$(git rev-parse --short "$rsha")
     else
@@ -539,12 +548,13 @@ EOF
     fi
     rname=$(printf '%s\n%s' "$rref" "${lref#refs/heads/}" | trailers_clean)
     tname=${rref#refs/tags/}; case "$lref" in refs/tags/*) tname=${lref#refs/tags/};; esac
-    how="git rebase -i $base    then mark each commit above 'reword' and delete the line (each commit keeps its author and date)"
-    # UAK-467: an author or a committer is not a line to delete, and a rebase makes the commits again: a merge that holds an
-    # edit made by hand loses it in silence (review of a92868307). So the names are rewritten and nothing else: filter-branch
-    # copies the tree of each commit. The commits are named by their ids, never by the text of an address.
-    lines=; author=; committer=; theirs=; drop=', without the line'
-    yet='These commits are not on the remote yet, so rewriting them needs no force-push.'
+    # A rebase makes the commits again, and a merge that holds an edit made by hand loses it in silence (review of
+    # a92868307, UAK-467). So only what is refused is rewritten, the names and the lines of the messages: filter-branch
+    # copies the tree of each commit. The commits are named by their ids and the lines by their numbers, never by a text.
+    # This clone only knows what its remote-tracking branches hold: a commit pulled from refs/pull/N/head is listed as new
+    # (review of 2cb61c446). So nothing here says a remote lacks it.
+    author=; committer=; theirs=; l=; drop=; [ -z "$plan" ] || drop=', without the line'
+    yet='No remote-tracking branch of this clone holds these commits; if no remote has them, rewriting them needs no force-push.'
     while IFS= read -r l; do
       l=${l#  }; sha=${l%% *}
       case "$sha" in ''|*[!0-9a-f]*) continue;; esac
@@ -552,17 +562,13 @@ EOF
         "header line author and committer: "*) author="$author${author:+|}$sha*"; committer="$committer${committer:+|}$sha*";;
         "header line author: "*) author="$author${author:+|}$sha*"; theirs="$theirs$(git -c log.showSignature=false log --no-walk --format='%ce%x09%h (committer %cn <%ce>)' "$sha" --)$nl";;
         "header line committer: "*) committer="$committer${committer:+|}$sha*"; theirs="$theirs$(git -c log.showSignature=false log --no-walk --format='%ae%x09%h (author %an <%ae>)' "$sha" --)$nl";;
-        "line "*) lines=1;;
       esac
     done <<EOF
 $hits
 EOF
     if [ -n "$author$committer" ]; then
-      # This clone only knows what its remote-tracking branches hold: a commit pulled from refs/pull/N/head is listed as new
-      # (review of 2cb61c446). So nothing here says a remote lacks it, and an
-      # address of a listed commit that is not user.email is shown, as an address: whose it is, nothing here can know. With
+      # An address of a listed commit that is not user.email is shown, as an address: whose it is, nothing here can know. With
       # user.email unset or a tool's (the commit header rule of the scan decides), her own commits would be listed: no list.
-      yet='No remote-tracking branch of this clone holds these commits; if no remote has them, rewriting them needs no force-push.'
       me=$(git config user.email) || me=
       if [ -z "$me" ] || ! printf '\036x a\n<%s>\n<>\n' "$me" | LC_ALL=C awk -v mode=log -v tag=x "$TRAILERS_AWK" > /dev/null; then theirs=
       else
@@ -571,14 +577,36 @@ EOF
           END { if (n > 5) printf "and %d more\n", n - 5 }' | trailers_clean | awk '{ printf "%s%s", (NR == 1 ? "" : (/^and [0-9]+ more$/ ? " " : ", ")), $0 }')
         [ -z "$theirs" ] || theirs="These commits also carry an address that is not this clone's user.email: $theirs. "
       fi
-      sha=$(git rev-parse --short "$lsha")
-      l="FILTER_BRANCH_SQUELCH_WARNING=1 git filter-branch --original refs/before-$sha --env-filter 'n=\$(git config user.name); e=\$(git config user.email);"
+      l=" --env-filter 'n=\$(git config user.name); e=\$(git config user.email);"
       [ -z "$author" ] || l="$l case \$GIT_COMMIT in $author) GIT_AUTHOR_NAME=\$n; GIT_AUTHOR_EMAIL=\$e;; esac;"
       [ -z "$committer" ] || l="$l case \$GIT_COMMIT in $committer) GIT_COMMITTER_NAME=\$n; GIT_COMMITTER_EMAIL=\$e;; esac;"
-      l="${theirs}Correct only commits that are yours.$nl    Then set git config user.name and user.email to the person's and, in the top folder of that checkout with nothing left to commit, run this one command (an agent that is refused it: a person runs it). It rewrites only those names and addresses: every file, merge, empty commit, message and date stays as it is:$nl    $l' -- HEAD --not --remotes${nots:+ $(git rev-parse --short "$nots")}"
-      l="$l$nl    Check it: git diff $sha HEAD    prints nothing, as no file changed (the commits as they were stay at refs/before-$sha).$nl    What is lost: the signature of a signed commit that is rewritten. A commit that a remote-tracking branch of this clone holds is not touched: to correct that one the owner of its branch rewrites it and pushes with --force-with-lease."
-      if [ -n "$lines" ]; then how="$l$nl    Then, for the lines (the commits have new ids now): $how"
-      else how="$l$nl    Or"; drop=; fi
+      l="$l'"
+    fi
+    sha=$(git rev-parse --short "$lsha")
+    if [ -z "$author$committer" ] && [ "${plan#*"$nl"}" = "$plan" ] && [ "${plan%% *}" = "$(git -c log.showSignature=false log --no-walk --format=%h "$lsha")" ]; then
+      # The last commit alone: an amend with its own message less the line. --only leaves what is staged out of it, and the
+      # test keeps another commit, checked out by mistake, from taking this message.
+      what=${plan#* }; what=${what%;}
+      how="Run this in that checkout (an agent that is refused it: a person runs it). It makes the last commit again without the line, with the same files (each commit keeps its author and date):$nl    [ \"\$(git rev-parse HEAD)\" = $lsha ] && git -c log.showSignature=false log -1 --format=%B | LC_ALL=C sed \"$what\" | git commit --amend --only --cleanup=whitespace -F -"
+      how="$how$nl    Check it: git diff $sha HEAD    prints nothing, as no file changed. What is lost: the signature of a signed commit, unless git signs the new one."
+    else
+      if [ -n "$plan" ]; then
+        l="$l --msg-filter 'export LC_ALL=C; case \$GIT_COMMIT in"
+        while read -r me what; do l="$l $me*) sed \"${what%;}\";;"; done <<< "$plan"
+        l="$l *) cat;; esac'"
+      fi
+      how="n the top folder of that checkout with nothing left to commit, run this one command (an agent that is refused it: a person runs it). It"
+      if [ -z "$author$committer" ]; then how="I$how deletes only those lines: every file, merge, empty commit and the rest of each message stays as it is (each commit keeps its author and date)"
+      else
+        how="${theirs}Correct only commits that are yours.$nl    Then set git config user.name and user.email to the person's and, i$how rewrites only those names and addresses"
+        if [ -z "$plan" ]; then how="$how: every file, merge, empty commit, message and date stays as it is"
+        else how="$how, and deletes only those lines: every file, merge, empty commit, date and the rest of each message stays as it is"; fi
+      fi
+      how="$how:$nl    FILTER_BRANCH_SQUELCH_WARNING=1 git filter-branch --original refs/before-$sha$l -- HEAD --not --remotes${nots:+ $(git rev-parse --short "$nots")}"
+      how="$how$nl    Check it: git diff $sha HEAD    prints nothing, as no file changed (the commits as they were stay at refs/before-$sha).$nl    What is lost: the signature of a signed commit that is rewritten. A commit that a remote-tracking branch of this clone holds is not touched"
+      # A line in a pushed commit has the way out of the CI step, with no force-push (rule 7 of AGENTS.md).
+      if [ -z "$author$committer" ]; then how="$how, and this push is not refused for it: leave it there. If the check of a pull request names it, that check prints the way out: a new branch and a new pull request, no force-push."
+      else how="$how: to correct that one the owner of its branch rewrites it and pushes with --force-with-lease."; fi
     fi
     case "$rref" in
       refs/tags/*)
@@ -589,8 +617,8 @@ ${rname%%
 *}:
 $hits
 $where
-    $how;
-  then point the tag at the new commit (git tag -f $(printf '%s' "$tname" | trailers_clean) <new commit>, a local move) and push again.";;
+    $how
+  Then point the tag at the new commit (git tag -f $(printf '%s' "$tname" | trailers_clean) <new commit>, a local move) and push again.";;
       *)
         case "$lref" in refs/heads/*) where="On ${rname#*
 }:";; *) where="On the branch that holds them:";; esac
@@ -600,7 +628,8 @@ ${rname%%
 }):
 $hits
   $yet $where
-    $how${drop:+; or}, as one commit (a squash: the commits' own authors and dates are lost, the new one is yours, dated now):
+    $how
+    Or, as one commit (a squash: the commits' own authors and dates are lost, the new one is yours, dated now):
     git reset --soft $base && git commit -m \"<the message$drop>\"
   then push again.";;
     esac

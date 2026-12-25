@@ -751,7 +751,7 @@ def the_refusal_needs_no_force_push(r):
         expect(out.returncode != 0, branch + " refused: " + said[-300:])
         expect("--force" not in said and "push -f" not in said and "needs no force-push" in said, "no force-push in the way out: " + said[-600:])
         m = re.search(r"git reset --soft (\S+) && git commit", said)
-        expect(m and "git rebase -i " + m.group(1) in said, "the way out names its base: " + said[-600:])
+        expect(m and "git rebase" not in said and ("git commit --amend " if setup else "git filter-branch ") in said, "the way out names its base and rebases nothing: " + said[-600:])
         r.g(repo, "reset", "-q", "--soft", m.group(1))
         expect(r.run([r.git, "commit", "-q", "-m", branch + ": the work"], cwd=repo, allowed=None).returncode == 0, "one clean commit")
         out = push(r, repo, "origin", branch)

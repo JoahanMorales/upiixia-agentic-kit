@@ -1,0 +1,4 @@
+# not measured by CI yet: 7 s here (6-core ARM); Windows about 5 times slower, an estimate.
+# Write them from the run with scripts/ci_timings.py --write.
+ci 10
+windows 40
