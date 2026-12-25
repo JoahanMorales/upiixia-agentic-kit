@@ -230,7 +230,8 @@ def a_way_back_to_the_kits_hook_ends(t):
     # Every other way back to the kit's hook. Each hook stops itself at the sixth call and each commit has 30 s.
     r.g(after, "config", "core.hooksPath", ".uak/githooks")
     stop = "#!/bin/sh\necho OWN caller >&2\necho x >> .git/calls\n[ \"$(wc -l < .git/calls)\" -le 5 ] || exit 1\n"
-    kits = (after / ".uak/githooks/pre-commit").read_text(encoding="utf-8")
+    # Byte for byte: a Windows checkout can give the kit's file CRLF line ends.
+    kits = (after / ".uak/githooks/pre-commit").read_bytes().decode("utf-8")
     write(after / ".husky/pre-commit", "#!/bin/sh\nexec bash .uak/githooks/pre-commit\n", 0o755)
     write(after / "back.py", "import subprocess, sys\nsys.exit(subprocess.call([sys.argv[1], '.uak/githooks/pre-commit']))\n")
     ways = [("a copy of the kit's", kits, 0), ("husky pointing back", stop + "exec sh .husky/pre-commit\n", 1),
@@ -239,6 +240,8 @@ def a_way_back_to_the_kits_hook_ends(t):
              "bash .uak/githooks/pre-commit\n", 2)]
     if os.name != "nt":   # no links there by default
         ways += [("a link to the kit's", None, 0)]
+    bad = []   # every way is tried, and each that fails is said
+    check = lambda ok, why: ok or bad.append(why)
     for i, (what, body, calls) in enumerate(ways):
         (after / ".git/hooks/pre-commit").unlink()
         (after / ".git/calls").unlink(missing_ok=True)
@@ -250,14 +253,14 @@ def a_way_back_to_the_kits_hook_ends(t):
         r.g(after, "add", "web/loop.js")
         out = r.run([r.git, "commit", "-m", "loop"], cwd=after, env=HUMAN, allowed=None, timeout=30)
         got = (after / ".git/calls").read_text(encoding="utf-8").count("x") if (after / ".git/calls").exists() else 0
-        expect(out.returncode == 0 and got == calls, "%s ends: %d calls, %s" % (what, got, text(out)[-400:]))
-        expect(text(out).count("SECRET_SCAN_PASS") == calls + 1 and "missing or damaged" not in text(out), "%s, the scans: %s" % (what, text(out)[-600:]))
+        check(out.returncode == 0 and got == calls, "%s ends: %d calls, %s" % (what, got, text(out)[-400:]))
+        check(text(out).count("SECRET_SCAN_PASS") == calls + 1 and "missing or damaged" not in text(out), "%s, the scans: %s" % (what, text(out)[-600:]))
         if calls == 0:   # git's own path runs the kit's hook through the link or the copy: it still finds its files
             r.g(after, "config", "--unset", "core.hooksPath")
             write(after / "web/loop.js", "%d again\n" % i)
             r.g(after, "add", "web/loop.js")
             out = r.run([r.git, "commit", "-m", "loop"], cwd=after, env=HUMAN, allowed=None, timeout=30)
-            expect(out.returncode == 0 and text(out).count("SECRET_SCAN_PASS") == 1 and "missing or damaged" not in text(out), "%s, git's path: %s" % (what, text(out)[-400:]))
+            check(out.returncode == 0 and text(out).count("SECRET_SCAN_PASS") == 1 and "missing or damaged" not in text(out), "%s, git's path: %s" % (what, text(out)[-400:]))
             r.g(after, "config", "core.hooksPath", ".uak/githooks")
     own_hook(after, "pre-commit", "#!/bin/sh\necho OWN caller >&2\n")
     # A shell whose own text names the runner (an agent's `bash -c`) is no part of such a chain, however deep it is.
@@ -266,12 +269,13 @@ def a_way_back_to_the_kits_hook_ends(t):
     say = ': "own-hooks.sh run pre-commit x"; '
     out = r.run([r.bash, "-c", say + 'bash -c "$1" _ "$2"; exit $?', "_", say + 'bash -c "$1"; exit $?', say + "git commit -m deep; exit $?"],
                 cwd=after, env=HUMAN, allowed=None, timeout=30)
-    expect(out.returncode == 0 and text(out).count("OWN caller") == 1, "under shells that name the runner: " + text(out)[-400:])
+    check(out.returncode == 0 and text(out).count("OWN caller") == 1, "under shells that name the runner: " + text(out)[-400:])
     # Another manager's folder: git did not run .git/hooks before the kit, so it does not run now.
     write(after / ".husky/pre-commit", "#!/bin/sh\necho OWN husky >&2\nexec bash .uak/githooks/pre-commit\n", 0o755)
     r.g(after, "config", "core.hooksPath", ".husky")
     out = t.commit(after, {"web/z.js": "6\n"})
-    expect(out.returncode == 0 and "OWN husky" in text(out) and "OWN caller" not in text(out), "husky's folder: " + text(out)[-500:])
+    check(out.returncode == 0 and "OWN husky" in text(out) and "OWN caller" not in text(out), "husky's folder: " + text(out)[-500:])
+    expect(not bad, "%d of them: %s" % (len(bad), " || ".join(bad)))
     return "%d ways" % (len(ways) + 1)
 
 
