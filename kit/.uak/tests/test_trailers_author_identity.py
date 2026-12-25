@@ -225,15 +225,20 @@ def the_correction_keeps_an_edit_inside_a_merge(r):
 
 
 def a_commit_already_on_a_remote_stays_the_same(r):
-    """The branch is on the remote with a tool's commit, then another one is made: only the new one is refused and rewritten."""
+    """The branch is on the remote with a tool's commit, then another one is made: only the new one is refused and rewritten.
+    The one there is signed: a filter-branch that walks it, even to change nothing, drops the signature and makes it another."""
     repo, remote = project(r, "pushed")
     r.g(repo, "checkout", "-q", "-b", "feat/pushed")
     make(r, repo, "there\n", CLAUDE, CLAUDE)
+    top, body = r.g(repo, "cat-file", "commit", "HEAD").stdout.split("\n\n", 1)
+    put(repo.parent / "signed", top + "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n made up\n -----END PGP SIGNATURE-----\n\n" + body)
+    r.g(repo, "update-ref", "HEAD", r.g(repo, "hash-object", "-t", "commit", "-w", "--no-filters", str(repo.parent / "signed")).stdout.strip())
     r.run([r.git, "push", "-q", "origin", "feat/pushed"], cwd=repo, env={"UAK_KEEP_AI_LINE": "1"})
     there = head(r, repo)
     new = make(r, repo, "new\n", CLAUDE, CLAUDE)
     said = text(push(r, repo, "origin", "feat/pushed"))
-    expect(new in said and there[:7] not in said, "the new one alone is named: " + said)
+    rows = [l.split()[0] for l in said.splitlines() if " header line " in l]
+    expect(rows == [new], "the new one alone is named: " + said)
     r.run([r.bash, "-c", [l.strip() for l in said.splitlines() if "git filter-branch " in l][0]], cwd=repo)
     expect(head(r, repo) != new and head(r, repo, "HEAD^") == there, "the one on the remote is the same object: %s" % r.g(repo, "log", "--format=%H %an").stdout)
     out = push(r, repo, "origin", "feat/pushed")
