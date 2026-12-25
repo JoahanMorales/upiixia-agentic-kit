@@ -746,3 +746,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798151187 | deadline abandoned/UAK-485.rejected/1798147341 | ABANDONED | UAK-485 abandoned: owner kit-a137 not seen for 99 min; Claim kept, nothing released.
 - 1798154057 | deadline abandoned/UAK-412.rejected/1798152298 | ABANDONED | UAK-412 abandoned: owner kit-a146 not seen for 115 min; Claim kept, nothing released.
 - 1798154057 | deadline abandoned/UAK-413.rejected/1798152313 | ABANDONED | UAK-413 abandoned: owner kit-a151 not seen for 114 min; Claim kept, nothing released.
+- 1798158130 | extend UAK-467 | kit-a177 | +kit/.uak/bin/lib/trailers.sh#trailers_pre_push | Why: its way out says reword and delete the line, which does not correct an author or committer: the refusal must give the command that does

@@ -3557,3 +3557,18 @@ No test is new. The cases this task keeps true already exist on main and the han
 - **Tests:** None
 - **Verify:** `python3 kit/.uak/tests/test_owner_conflicts_once.py && python3 kit/.uak/tests/test_ci_shards.py`
 - **Next step:** `the_lint_output_is_the_same`: the `with_old_code(old)` call and the loop over `corpus()`
+
+## UAK-467 · A commit whose author or committer is an AI tool's address is refused like a co-author line
+
+- **Type:** bug
+- **Priority:** P1
+- **Estimate:** 2 h
+- **Depends on:** UAK-381 (it changes `TRAILERS_AWK` first)
+- **Paths:** kit/.uak/bin/lib/trailers.sh#trailers_scan_revs,#TRAILERS_AWK, kit/.uak/tests/test_trailers_author_identity.py, kit/.uak/tests/timings/test_trailers_author_identity.txt, kit/.uak/bin/lib/trailers.sh#trailers_pre_push
+- **Reads:** kit/.uak/bin/lib/trailers.sh#trailers_range,#trailers_pre_push
+- **Test-First:** yes
+- **Acceptance:** what was seen (2026-12-16, main 2f26f717b): `trailers_scan_revs` logs `%h%n%B` (trailers.sh:224), the message only; the awk already knows tools' addresses (`anthropic.com` with a local part starting `claude`, `cursor.com`, `openai.com`, `devin.ai` …, lines 98 and 203) but only reads them in trailers. One project on 6.13 has 15 commits authored by a tool's default identity, merge commits among them, after: the log adds the author and committer (`%an <%ae>` and `%cn <%ce>`), and a commit whose author or committer address is a tool's (the same test the trailers use) is listed with "author is an AI tool's identity: set git config user.name and user.email to the person's"; the pre-push hook and CI refuse it as they refuse a co-author line, a person's own address and a `users.noreply.github.com` of a person pass, the test: a commit authored as a tool's noreply address is refused by the pre-push check; one committed (not authored) so is refused; a person's address passes
+- **Tests:** a_tool_author_is_refused, a_tool_committer_is_refused, a_persons_address_passes
+- **Verify:** `python3 kit/.uak/tests/test_trailers_author_identity.py`
+- **Next step:** the `--format` of `trailers_scan_revs` in kit/.uak/bin/lib/trailers.sh
+
