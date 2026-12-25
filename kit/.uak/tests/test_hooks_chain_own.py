@@ -439,7 +439,7 @@ def an_unusable_pilot_is_no_pilot(t):
         r.g(d, "add", "-A")
         r.g(d, "commit", "-q", "--no-verify", "-m", "a folder")
         at = head(r, d)
-        for name, inside in (("módulo/b.js", True), ("MÓDULO/b.js", True), ("módulo/a, {b} #1 (x).js", True), ("módulos/b.js", False), ("web/módulo/b.js", False)):
+        for name, inside in (("módulo/b.js", True), ("MÓDULO/b.js", True), ("módulo/a, {b} #1 (x).js", True), ("módulos/b.js", False), ("web/módulo/b.js", False), ("web/é,módulo/b.js", False)):
             made, said = attempt("Pilot-Paths: Módulo/", {name: "1\n"})
             if made == inside:
                 bad.append("%s: made=%s %s" % (name, made, said[-400:]))
