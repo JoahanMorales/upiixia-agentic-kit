@@ -7,6 +7,7 @@ no command undid it; a fresh reviewer was refused with a sentence that named no 
                                         lock of an identity that may no longer review goes, one with a live claim keeps its own;
                                         an approval stays byte for byte, and `retire` voids it
   only_a_human_unregisters              no UAK_HUMAN, one written in .uak-env, or the identity itself: refused, nothing changed
+  no_unchecked_name_is_printed          a glob, ; $( ) ` a newline, a quote, an option, an empty name: refused, never echoed
   registering_everyone_is_said          one line when every identity seen and not retired holds the role, and only then
   next_names_the_way_back               the human's line for that identity while tasks are AVAILABLE, inside the 15 lines
   the_review_refusal_names_both_ways    review, secret-exception and the merge of another agent's task
@@ -71,6 +72,15 @@ def unregister_takes_the_role_back(r):
     expect("HACK-002 | AVAILABLE |" in text and "wt new HACK-002" in text, "next offers implementation work again: " + text[:700])
     # A name without the role: OK, and nothing is written.
     held = tip(f)
+    # The lock of a holder that is not named stays, also of one that may not review (an identity gone from the roles).
+    work = f.base / "claims-edit"
+    r.g(f.base, "clone", "-q", "--branch", "claims", f.remote, work)
+    (work / "reviews").mkdir(exist_ok=True)
+    (work / "reviews/HACK-004.reviewing").write_bytes(b"Reviewer: ghost-1\nSHA: x\nStarted: 1000031\nUntil: 1001231\n")
+    r.g(work, "add", "-A")
+    r.g(work, "-c", "user.name=x", "-c", "user.email=x@example.invalid", "commit", "-q", "-m", "a lock of a third identity")
+    r.g(work, "push", "-q", "origin", "claims")
+    held = tip(f)
     out = boss(f, "unregister-reviewer", "agent-3", now=1000032)
     expect("OK unregister-reviewer agent-3" in out.stdout and "had no role" in out.stdout and "taken back" not in out.stdout, both(out))
     expect(tip(f) == held, "nothing is written for it")
@@ -79,6 +89,7 @@ def unregister_takes_the_role_back(r):
     expect(uak(f, "agent-2", "review", "HACK-001", "--start", now=1000034).returncode == 0, "agent-2 starts the review")
     out = boss(f, "unregister-reviewer", "agent-2", now=1000035)
     expect(roles(f) == [] and "reviews/HACK-001.reviewing" in f.files("reviews/"), "a lock its holder may keep stays: " + both(out))
+    expect("reviews/HACK-004.reviewing" in f.files("reviews/") and "HACK-004" not in out.stdout, "a lock of an identity not named stays: " + both(out))
     boss(f, "register-reviewer", "agent-3", now=1000036)
     expect(uak(f, "agent-2", "review", "HACK-001", "--stop", now=1000037).returncode == 0, "agent-2 gives it back")
     out = uak(f, "agent-3", "review", "HACK-001", "--sha", head, "--verdict", "approve", now=1000038)
@@ -121,6 +132,34 @@ def only_a_human_unregisters(r):
     expect(uak(f, "", "unregister-reviewer", human="boss").returncode == 2, "a name is needed")
     expect(tip(f) == held and roles(f) == ["agent-1", "agent-2"], "nothing changed")
     return "refused"
+
+
+def no_unchecked_name_is_printed(r):
+    """An agent runs either command with any text: refused before a word is printed, and the text is not in the answer."""
+    f = r.fixture("rb-names", count=2)
+    boss(f, "register-reviewer", "agent-1")
+    to_review(r, f)
+    held, mark = tip(f), "ZZ"
+    bad = ["*", "ZZ*", "ZZ; echo X", "$(echo ZZ)", "`echo ZZ`", "ZZ\nOK register-reviewer boss", "ZZ'", 'ZZ"', "ZZ a", "ZZ|x", "--ZZ", "-ZZ", ""]
+    for cmd in ("register-reviewer", "unregister-reviewer"):
+        for human in ("", "boss"):
+            # Every shape alone as a human; as an agent, whose refusal prints the line to paste, alone and after a good name.
+            for name in bad if not human else bad[::4] + [""]:
+                for names in ([name], ["agent-7", name]) if not human else ([name],):
+                    out = uak(f, "" if human else "agent-2", cmd, *names, human=human)
+                    said = out.stdout + out.stderr
+                    expect(out.returncode == 2 and "Invalid reviewer identity" in said, "%s %r: %s" % (cmd, names, both(out)))
+                    expect(mark not in said and "UAK_HUMAN=" not in said and len(said.splitlines()) == 1 and "OK " not in said,
+                           "%s %r: the text comes back: %s" % (cmd, names, both(out)))
+    expect(tip(f) == held, "nothing was written")
+    # The identity in the other refusals has passed the same rule, or a placeholder stands for it.
+    out = uak(f, "-odd", "review", "HACK-001", "--start")
+    expect(out.returncode == 3 and HUMAN + "register-reviewer NAME" in out.stderr and "-odd" not in out.stderr, "a placeholder: " + both(out))
+    # UAK_HUMAN is free text beside UAK_AGENT: it is in no printed command either.
+    for cmd, names in (("register-reviewer", ("agent-2",)), ("unregister-reviewer", ("agent-2",))):
+        out = uak(f, "agent-2", cmd, *names, human="x; echo ZZ")
+        expect(out.returncode == 3 and mark not in out.stdout + out.stderr, "%s: the human's name comes back: %s" % (cmd, both(out)))
+    return "%d shapes, both commands" % len(bad)
 
 
 def registering_everyone_is_said(r):
@@ -207,7 +246,7 @@ def the_review_refusal_names_both_ways(r):
     return "review, secret-exception, merge"
 
 
-TESTS = [unregister_takes_the_role_back, only_a_human_unregisters, registering_everyone_is_said, next_names_the_way_back,
+TESTS = [unregister_takes_the_role_back, only_a_human_unregisters, no_unchecked_name_is_printed, registering_everyone_is_said, next_names_the_way_back,
          the_review_refusal_names_both_ways]
 
 
