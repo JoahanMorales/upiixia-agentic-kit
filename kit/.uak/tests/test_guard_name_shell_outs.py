@@ -521,7 +521,7 @@ def a_script_on_a_later_line_is_read_as_on_the_first(r):
 def a_variable_that_holds_a_name_is_no_secret(r):
     """Review of 2026-12-25: bash -c of the first 5 KB of the kit's own bin/uak was refused for its line
     x=$(eval "printf '%s' \\"\\${$hack_key:-}\\""): once eval has read it, hack_key holds the name of a variable, as in
-    ${!hack_key}, which main allows. A name that says secret by itself in that place, and the variables beside it, count."""
+    ${!hack_key}, which main allows; so in \\$$hack_key and \\${${hack_key}}. A name that says secret by itself in that place, and the variables beside it, count."""
     d = repo(r, "t412-held-name")
     tok, key = "API_" + "TOKEN", "API_" + "KEY"
     line = lambda ref: "x=$(eval \"printf '%s' \\\"" + ref + "\\\"\")"
@@ -529,9 +529,10 @@ def a_variable_that_holds_a_name_is_no_secret(r):
     script = (r.package / ".uak" / "bin" / "uak").read_text(encoding="utf-8")[:5000]
     says, n, wrong = "whose name says it holds a secret", 0, []
     rows = []
-    rows += [(ref, cmd, None) for ref in ("\\${$hack_key:-}", "\\${$key}", "\\${$env_keys-}") for cmd in (line(ref), run(line(ref)))]
-    rows += [(ref, cmd, says) for ref in ["\\${$%s}" % v for v in (tok, key, "DB_" + "PASSWORD", "api_" + "key", "hack_" + "token", "KEY", "hack_key_" + "secret", "x_" + key.lower())]
-             + ["\\${%s}" % tok, "\\$" + key, "\\${hack_key}", "\\${$hack_key:-$%s}" % key, "\\${$hack_key} \\${%s}" % tok]
+    rows += [(ref, cmd, None) for ref in ("\\${$hack_key:-}", "\\${$key}", "\\${$env_keys-}", "\\$$hack_key", "\\$$key/x", "\\${${hack_key}}", "\\${${hack_key}:-}", "\\$${hack_key}") for cmd in (line(ref), run(line(ref)))]
+    rows += [(ref, cmd, says) for ref in [form % v for form in ("\\${$%s}", "\\$$%s", "\\${${%s}}", "\\$${%s}") for v in (tok, key, "DB_" + "PASSWORD", "api_" + "key", "hack_" + "token", "KEY", "hack_key_" + "secret", "x_" + key.lower())]
+             + ["\\${%s}" % tok, "\\$" + key, "\\${hack_key}", "\\${$hack_key:-$%s}" % key, "\\${$hack_key} \\${%s}" % tok,
+                "\\$$hack_key \\$" + key, "\\$$hack_key$" + key, "\\${${hack_key}:-$%s}" % key, "\\${${hack_key}} \\${%s}" % tok, "\\$\\$$hack_key"]
              for cmd in (line(ref), run(line(ref)))]
     rows += [("beside it, on a line of its own", run(line("\\${$hack_key}") + NL + "echo ${%s}" % tok), says)]
     for what, cmd, want in rows:
