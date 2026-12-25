@@ -10,6 +10,7 @@ Git for Windows writes a link as a text file, so there only the refusals and the
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -20,8 +21,8 @@ from test_hack import Runner, expect, resolve_binary
 T0 = 1000000
 MARK = "MARKER-OUTSIDE-THE-CLONE"
 SAYS = re.compile(r"^CONFLICT: the claims branch holds (a symbolic link|a submodule) at (.+?)(?: \(and (\d+) more\))?: uak writes only through plain "
-                  r"files and folders, so nothing was written there\. A person, not an agent, looks at it and removes it from the branch, "
-                  r"in the main folder of a checkout: (git fetch .*)$")
+                  r"files and folders, so nothing was written there\. A person, not an agent, looks at the branch and then takes "
+                  r"every such entry off it, in one commit, with this line in a checkout: (git fetch .*)$")
 RECEIVE = r'''#!/bin/sh
 # pre-receive of the remote: with `next-tip` here, claims moves to that commit under the push, once (another writer won).
 cat > /dev/null
@@ -88,6 +89,17 @@ class World:
         self.git("update-index", "-z", "--index-info", data=("\0".join(rows) + "\0").encode("utf-8"))
         return self.git("commit-tree", "-p", self.good, "-m", "fixture", self.git("write-tree"))
 
+    def raw(self, entries):
+        """As commit(), for names no index takes: (mode, name, text) at the top of the tree, written by git mktree."""
+        rows = [x for x in self.git("ls-tree", "-z", self.good).split("\0") if x]
+        for mode, name, text in entries:
+            rows.append("%s blob %s\t%s" % (mode, self.git("hash-object", "-w", "--stdin", data=str(text).encode("utf-8")), name))
+        tree = self.git("mktree", "-z", data=("\0".join(rows) + "\0").encode("utf-8"))
+        return self.git("commit-tree", "-p", self.good, "-m", "fixture", tree)
+
+    def listing(self, sha):
+        return [x for x in self.git("ls-tree", "-r", "-z", sha).split("\0") if x]
+
     def claims(self, sha):
         self.git("update-ref", "refs/heads/claims", sha)
         return sha
@@ -109,12 +121,18 @@ class World:
         expect((m.group(1), m.group(2)) == (what, name), "%s names the entry: %r" % (who, m.groups()[:2]))
         return m
 
-    def remove(self, m, cwd):
-        """The printed command, run from a file as a person would paste it."""
+    def remove(self, m, cwd, shell=None):
+        """The printed command, run from a file as a person would paste it: one commit on the branch, without the entries
+        that are not plain files, every other entry with its mode; no commit at all when there is no such entry."""
+        tip = self.tip()
+        want = [x for x in self.listing(tip) if x.startswith(("100644 ", "100755 "))]
         script = self.f.base / "remove.sh"
         script.write_bytes((m.group(4) + "\n").encode("utf-8"))
-        out = self.r.run([self.r.bash, script.as_posix()], cwd=cwd, allowed=None)
+        out = self.r.run([shell or self.r.bash, script.as_posix()], cwd=cwd, allowed=None)
         expect(out.returncode == 0, "the printed command failed: %s\n%s" % (m.group(4), out.stderr[-800:]))
+        expect(self.listing(self.tip()) == want, "every plain entry stays as it was, and nothing else: %r" % out.stderr[-300:])
+        commits = self.git("rev-list", "--parents", "%s..%s" % (tip, self.tip())).split()
+        expect(commits == ([] if want == self.listing(tip) else [self.tip(), tip]), "one commit on top of the branch: %r" % commits)
 
     def works_again(self, now):
         out = self.uak("heartbeat", "HACK-001", now=now)
@@ -170,10 +188,8 @@ def a_linked_folder_is_not_written_through(w):
     m = w.refused(tip, "a symbolic link", shown, "heartbeat", "HACK-001")
     expect(m.group(3) == "1", "the other entry is counted: %r" % m.group(0))
     expect(all(32 <= ord(c) < 127 for c in m.group(0)), "the line is printable ASCII: %r" % m.group(0))
+    expect("$(id)" not in m.group(4) and "tasks" not in m.group(4), "no name of the branch is in the command: %r" % m.group(4))
     w.remove(m, w.f.clones[0])
-    m = w.refused(w.tip(), "a symbolic link", "tasks", "heartbeat", "HACK-001")
-    w.remove(m, w.f.clones[0])
-    expect([f for f in w.f.files(".") if not f.startswith(("claims/", "worklog/", "meta/"))] != [], "the rest of the branch stays")
     return "a folder, an odd name, two entries"
 
 
@@ -183,6 +199,36 @@ def a_submodule_entry_is_refused(w):
     w.remove(m, w.f.clones[0])
     w.works_again(T0 + 61)
     return "refused, removed"
+
+
+def the_printed_command_frees_every_name(w):
+    """One paste for the whole branch, also for names git takes into no index, so that no checkout could hold them."""
+    out = (w.out / "notes.txt").as_posix()
+    for name in (".gitmodules", ".git", "git~1", ".."):
+        tip = w.claims(w.raw([("120000", name, out)]))
+        m = w.refused(tip, "a symbolic link", name if "~" not in name else "$'git~1'", "heartbeat", "HACK-001")
+        # A reader cannot check such a branch out either: it says the same line, not only that a checkout failed.
+        said = w.uak("status", now=T0 + 70, UAK_CACHE="off")
+        expect([l for l in said.stderr.splitlines() if SAYS.match(l)], "status names %s and the way out: %r" % (name, said.stderr[-400:]))
+        w.remove(m, w.f.clones[0])
+        w.works_again(T0 + 61)
+    # All of them at once, with a submodule, links in a folder, and names a shell, a terminal or a stream of lines would misread.
+    mixed = w.commit([("120000", "archive/a b", out), ("160000", "archive/extra", ""), ("100755", "archive/run.sh", "x\n"), ("100644", "archive/plain \u00f1", "x\n")])
+    keep, w.good = w.good, mixed
+    odd = ["it's \"$(id)\" `id`\nD tasks\nfrom x", "\"quoted\"", " lead and trail ", "back\\slash", "tab\there", "-n", "\u00f1", "*", "%s"]
+    tip = w.claims(w.raw([("120000", n, out) for n in odd + [".gitmodules", ".git", "git~1", ".."]]))
+    w.good = keep
+    for shell in [None] + [x for x in [shutil.which("zsh")] if x and os.name != "nt"]:
+        w.claims(tip)
+        m = w.refused(tip, "a symbolic link", "$' lead and trail '", "heartbeat", "HACK-001")
+        expect(m.group(3) == str(len(odd) + 5), "all the others are counted: %r" % m.group(3))
+        w.remove(m, w.f.clones[0], shell)
+        w.works_again(T0 + 61)
+    # On a branch of plain files the same line changes nothing, from a folder of the checkout too.
+    before = w.tip()
+    w.remove(m, w.f.clones[0] / ".uak")
+    expect(w.tip() == before, "the command made a commit on an ordinary branch")
+    return "four names no index takes, %d entries in one paste, nothing on an ordinary branch" % (len(odd) + 6)
 
 
 def the_cache_does_not_bring_a_link_back(w):
@@ -278,7 +324,7 @@ def an_ordinary_branch_is_as_before(w):
 
 
 TESTS = [a_linked_state_file_is_not_written_through, a_linked_folder_is_not_written_through, a_submodule_entry_is_refused,
-         the_cache_does_not_bring_a_link_back, no_tag_is_fetched, an_ordinary_branch_is_as_before]
+         the_printed_command_frees_every_name, the_cache_does_not_bring_a_link_back, no_tag_is_fetched, an_ordinary_branch_is_as_before]
 
 
 def main():
