@@ -376,7 +376,7 @@ def a_long_command_is_answered_in_time(r):
 LATE = "too long for the guard to read in time"
 SCRIPT = ("if [ -f \"$f\" ]; then" + NL + "  for x in a b; do echo \"$x\" | grep -c a; done" + NL
           + "  out=$(git status --short | wc -l)   # don't" + NL + "fi" + NL)
-PAGE = "<p class=\"a\">the guard isn't `eval`; {N} is asked, bash -c \"{T}\" is refused</p>" + NL
+PAGE = "<p class=\"a\">the guard isn't `eval`; {N} is asked</p>" + NL + "sh -c \"{T}\" is refused" + NL
 
 
 def told(r, d, cmd, path="short", seconds=None, package=None):
@@ -416,12 +416,14 @@ def the_reading_has_a_budget(r):
     hops = "kubectl exec p -- " * 22
     for path in PATHS:
         # pieces, characters, levels, hops
-        row("padding", "echo hi" + NL + "bash -c \"" + "a;" * 1300 + push + "\"", LATE, path)
+        row("padding", "echo hi" + NL + "bash -c \"" + "a;" * 1300 + push + "\"", "", path)   # read, or refused as too long
+        row("more padding", "echo hi" + NL + "bash -c \"" + "a;" * 2100 + push + "\"", LATE, path)
         row("long text", "echo hi" + NL + "bash -c '" + "a" * 33000 + "; " + push + "'", LATE, path)
         row("levels", "echo hi" + NL + "eval 'x';" + deep, LATE, path)
         row("hops", hops + "env %s=1 uak plan x" % HUMAN, LATE, path)
         for word, times in (("ssh h ", 6600), ("eval ", 7900), ("watch ", 6600), ("env -S ", 5700)):
             row(word + "chain", "su -c x;" + word * times + "ls", LATE, path)
+    row("text of the levels", "echo $(echo $(echo $(echo %s " % HUMAN + "a" * 100000 + ")))", LATE)
     row("payload", "echo %s " % HUMAN + "a" * 262200, LATE)
     # what main refuses is refused first, in its own words
     row("main first", "su -c x;" + "ssh h " * 6600 + "ls;cat ~/.ssh/" + "id_rsa", "credential")
@@ -433,10 +435,10 @@ def the_reading_has_a_budget(r):
     copy = r.scratch / "t412-clock"
     shutil.copytree(r.package / ".uak", copy / ".uak", ignore=shutil.ignore_patterns("tests"))
     code = (copy / ".uak/bin/guard").read_bytes()
-    if code.count(b" rcd=3") != 1:
+    if code.count(b" rcd=4\n") != 1 or code.count(b" rcd=3\n") != 1:
         wrong.append("the line that sets the clock of the second reading has changed: this test edits it")
-    (copy / ".uak/bin/guard").write_bytes(code.replace(b" rcd=3", b" rcd=0"))
-    row("clock", "echo hi" + NL + "bash -c '" + SCRIPT * 10 + "'", LATE, package=copy)
+    (copy / ".uak/bin/guard").write_bytes(code.replace(b" rcd=4", b" rcd=0").replace(b" rcd=3", b" rcd=0"))
+    row("clock", "echo hi" + NL + "bash -c '" + SCRIPT.replace("don't", "do not") * 20 + "'", LATE, package=copy)
     row("clock, a short text", "echo hi" + NL + "bash -c '" + "echo a; " * 9 + "'", None, package=copy)
     # ordinary commands of these sizes pass
     page = PAGE.replace("{N}", HUMAN).replace("{T}", push)
