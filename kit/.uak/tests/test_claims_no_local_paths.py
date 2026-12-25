@@ -148,8 +148,10 @@ def claims_hold_no_user_folder(r):
             for line in r.g(f.remote, "show", "%s:%s" % (branch, name)).stdout.splitlines():
                 if re.match(r"-? ?\**Worktree:", line):
                     continue  # UAK-458
-                if any(mark in line for mark in ("/home/", "/Users/", "C:/Users", "/c/Users", USER)):
-                    bad.append("%s:%s: %s" % (branch, name, line[:300]))
+                # Only the words that hold it: the whole line says "command not found", which `uak red` reads as a broken test.
+                held = [w for w in line.split() if any(mark in w for mark in ("/home/", "/Users/", "C:/Users", "/c/Users", USER))]
+                if held:
+                    bad.append("%s:%s: %s" % (branch, name, " ".join(held)[:300]))
     expect(any(n.startswith("queue/") for n in seen) and any(n.startswith("tokens/") for n in seen), "both are published: %s" % seen)
     expect(not bad, "a user's folder is published:\n" + "\n".join(bad))
     return "%d files" % len(seen)
