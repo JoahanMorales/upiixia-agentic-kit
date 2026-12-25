@@ -187,7 +187,7 @@ case "$CMD" in
     else ID=$(norm_id "$1"); shift; valid_id "$ID" || bad_id "$ID"; fi
     identity;;
   register-reviewer|unregister-reviewer)
-    [ "$#" -gt 0 ] || die "Missing NAME."; REGISTER_REVIEWER=$1; ID=$1; shift; identity;;
+    [ "$#" -gt 0 ] || die "Missing NAME."; for a in "$@"; do case "$a" in ''|-*|*[!A-Za-z0-9_.-]*) die "Invalid reviewer identity: letters, digits, dot, dash or underscore, and no dash first. Nothing was done.";; esac; done; REGISTER_REVIEWER=$1; ID=$1; shift; identity;;
   msg)
     [ "$#" -gt 1 ] || die "Usage: msg TO TEXT [--kind KIND] [--task ID]."
     # A flag is not a recipient: `uak msg --kind request …` sent to "agent:--kind" (audit, Oct 2026).
@@ -296,7 +296,7 @@ while [ "$#" -gt 0 ]; do
          msg) MSG_TEXT="$MSG_TEXT${MSG_TEXT:+ }$opt";;
          learn) MEM_TEXT="$MEM_TEXT${MEM_TEXT:+ }$opt";;
          # One call registers the whole team (Reap: 25 register-reviewer calls, 5 refused as self-grants).
-         register-reviewer|unregister-reviewer) case "$opt" in *[!A-Za-z0-9_.-]*) die "Invalid reviewer identity: $opt";; esac
+         register-reviewer|unregister-reviewer)   # every name was checked above, before anything was printed
                REGISTER_REVIEWER="$REGISTER_REVIEWER $opt";;
          # Unquoted evidence was the most common uak error at UpiixSol (3 times): accept the words.
          done) [ -n "$EVIDENCE" ] || die "Unexpected argument: $opt. Usage: done ID --pr URL --evidence \"TEXT\""

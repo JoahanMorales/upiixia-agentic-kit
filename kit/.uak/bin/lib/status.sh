@@ -1315,6 +1315,7 @@ next_for_role() {
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
       "No eligible candidate"*) line="Nothing to review right now. $AGENT is a registered reviewer: it is offered reviews, never implementation work. Wait for one: bash .uak/bin/uak wait --for message"
+        case "$AGENT" in -*) way=;; esac   # unregister-reviewer takes no such name
         [ -z "$way" ] || line="$line"$'\n'"Tasks are AVAILABLE. For $AGENT to be offered them, a human takes the role back from the main checkout: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak unregister-reviewer $AGENT";;
       "Why: the backlog has no tasks"*) continue;;
     esac

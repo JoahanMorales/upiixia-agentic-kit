@@ -147,7 +147,7 @@ def no_unchecked_name_is_printed(r):
             for name in bad if not human else bad[::4] + [""]:
                 for names in ([name], ["agent-7", name]) if not human else ([name],):
                     out = uak(f, "" if human else "agent-2", cmd, *names, human=human)
-                    said = out.stdout + out.stderr
+                    said = "".join(l + "\n" for l in (out.stdout + out.stderr).splitlines() if not l.startswith("LOOP: "))  # the engine's note on a repeated error
                     expect(out.returncode == 2 and "Invalid reviewer identity" in said, "%s %r: %s" % (cmd, names, both(out)))
                     expect(mark not in said and "UAK_HUMAN=" not in said and len(said.splitlines()) == 1 and "OK " not in said,
                            "%s %r: the text comes back: %s" % (cmd, names, both(out)))

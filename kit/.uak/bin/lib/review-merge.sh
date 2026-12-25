@@ -65,14 +65,14 @@ review_identity_eligible() {
   return 1
 }
 register_reviewer_mutate() {
-  local who=
+  local who=   # bin/uak checked every name before this: the lines below print them inside a command that a person pastes
   [ -n "$HUMAN" ] || UAK_CODE=human-only conflict "register-reviewer needs UAK_HUMAN (a human registers agents). From the main checkout: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak register-reviewer ${REGISTER_REVIEWER:-$ID}"
   mkdir -p "$TX/roles/reviewers"
   for who in ${REGISTER_REVIEWER:-$ID}; do
     case "$who" in ''|*[!A-Za-z0-9_.-]*) die "Invalid reviewer identity.";; esac
     # Why (Reap): 5 refusals came from agents registering themselves from their own worktree (.uak-env).
     [ "$who" != "$AGENT" ] && [ "$who" != "$HUMAN" ] ||
-      conflict "The registrar cannot grant a role to themselves (you are $AGENT). The human runs it from the main checkout: cd \"\$(git rev-parse --git-common-dir)/..\" && UAK_HUMAN=$HUMAN UAK_AGENT= bash .uak/bin/uak register-reviewer NAME..."
+      conflict "The registrar cannot grant a role to themselves (you are $AGENT). The human runs it from the main checkout: cd \"\$(git rev-parse --git-common-dir)/..\" && UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak register-reviewer NAME..."
     RECORD="$TX/roles/reviewers/$who.md"
     [ ! -f "$RECORD" ] || [ "$(field "$RECORD" Reviewer)" != "$who" ] || continue
     printf '%s\n' "Reviewer: $who" 'State: REGISTERED' "Registered-By: $HUMAN" "Registered: $NOW" > "$RECORD"
@@ -100,20 +100,20 @@ register_reviewer_mutate() {
 unregister_reviewer_mutate() {
   local who= back= none= free= stand= l= h='a human'
   if [ "${1:-}" = --ways ]; then
+    case "$2" in ''|-*|*[!A-Za-z0-9_.-]*) set -- --ways NAME;; esac   # what register-reviewer refuses is not printed in its line
     if [ -f "$TX/meta/retired/$2.md" ]; then printf ' %s is retired, and a claim brings it back: bash .uak/bin/wt new ID --agent %s' "$2" "$2"; return 0; fi
     [ "$2" != "$HUMAN" ] || h='another human'
     printf ' Two ways: claim a task with bash .uak/bin/wt new ID --agent %s, or %s registers this identity from the main checkout: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak register-reviewer %s' "$2" "$h" "$2"
     return 0
   fi
-  case "$REGISTER_REVIEWER" in *[!A-Za-z0-9_.\ -]*) die "Invalid reviewer identity.";; esac
   [ -n "$HUMAN" ] || UAK_CODE=human-only conflict "unregister-reviewer needs UAK_HUMAN (a human takes the role back). From the main checkout: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak unregister-reviewer $REGISTER_REVIEWER"
   for who in $REGISTER_REVIEWER; do
-    [ "$who" != "$HUMAN" ] || conflict "Nobody takes the role from themselves (you are $HUMAN): another human runs it."
-    [ "$who" != "$AGENT" ] || conflict "Nobody takes the role from themselves (you are $AGENT). The human runs it from the main checkout: cd \"\$(git rev-parse --git-common-dir)/..\" && UAK_HUMAN=$HUMAN UAK_AGENT= bash .uak/bin/uak unregister-reviewer NAME..."
+    [ "$who" != "$HUMAN" ] || conflict "Nobody takes the role from themselves: another human runs it."
+    [ "$who" != "$AGENT" ] || conflict "Nobody takes the role from themselves (you are $AGENT). The human runs it from the main checkout: cd \"\$(git rev-parse --git-common-dir)/..\" && UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak unregister-reviewer NAME..."
     case " $back$none" in *" $who "*) continue;; esac
     # The exact name: on a disk that ignores case, Ana.md would open the role of ana.
     h=
-    for l in "$TX"/roles/reviewers/*.md; do [ "${l##*/}" != "$who.md" ] || h=$l; done
+    for l in "$TX"/roles/reviewers/*.md "$TX"/roles/reviewers/.*.md; do [ "${l##*/}" != "$who.md" ] || h=$l; done
     if [ -n "$h" ]; then rm -f "$h"; back="$back$who "; else none="$none$who "; fi
   done
   # A review in progress of an identity that may not review any more is free at once, not when its 20 minutes are over.
@@ -122,12 +122,12 @@ unregister_reviewer_mutate() {
     who=$(field "$l" Reviewer)
     case " $back" in *" $who "*) ;; *) continue;; esac
     ! review_identity_eligible "$who" || continue
-    rm -f "$l"; l=${l##*/}; free="$free${l%.reviewing} "
+    rm -f "$l"; l=${l##*/}; ! valid_id "${l%.reviewing}" || free="$free${l%.reviewing} "
   done
   REVIEW_HINT=
   [ -z "$free" ] || REVIEW_HINT="Reviews given back, free for another reviewer: ${free% }"
   if [ -n "$back" ]; then
-    stand="An approval already given stands; to void one, retire who gave it: UAK_HUMAN=$HUMAN UAK_AGENT= bash .uak/bin/uak retire NAME"
+    stand="An approval already given stands; to void one, retire who gave it: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak retire AGENT"
     REVIEW_HINT="$REVIEW_HINT${REVIEW_HINT:+$'\n'}$stand"
   fi
   # The OK line of the transaction prints this State (lib/tx.sh); with nothing changed it prints none, so it is said here.
