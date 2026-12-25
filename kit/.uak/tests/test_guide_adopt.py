@@ -13,31 +13,36 @@ goes away makes it red; so does every sentence of the block its run does not bea
                                            "Install from a terminal and reach the first claim"
   every_command_of_the_block_runs          the six commands of the block's code fence, in order, each copied from the block
                                            (the folder of the kit, ~/.uak-kit, is the package under test): the installer
-                                           adopts, the proposals apply, the issue import writes the draft and asks `gh` only
-                                           to list, the plan line publishes nothing from a draft and publishes a section a
-                                           person filled, `start` names what is left before the first claim (the plan to approve)
-  the_commit_line_takes_none_of_the_teams_own_files   (round 2) the first review's reproduction: the team's own hook (the
-                                           kit's secret scan never runs), a .gitignore without .env, an untracked .env (a fake
-                                           value built from pieces) and junk.tmp; the apply line left out, then run, then a
-                                           project with no hook, no .gitignore, no AGENTS.md: after the block's commit line
-                                           neither file is in the commit or on the remote, everything the installer added
-                                           (its own .uak/installed-files.txt, and every untracked file it left) is, and the
-                                           later commands (issues, plan, start) still pass
-  the_apply_line_is_true_with_nothing_to_propose      no .uak/adopt/proposed.patch: the line is rc 0 under `set -e` and stages
-                                           nothing; with one it applies and stages exactly the patched files
+                                           adopts, the setup commit reaches the remote, the proposals apply, the issue import
+                                           writes the draft and asks `gh` only to list, the plan line publishes nothing from a
+                                           draft and publishes the one section a person filled, `start` names what is left
+  the_commit_line_is_the_one_start_prints  (round 3) in the same project, before it runs, `start` prints that very line; on
+                                           another branch it prints one that does not push to main, as the prose says
+  the_commit_line_takes_none_of_the_teams_own_files   the reproductions of the two reviews: the team's own hook (the kit's
+                                           secret scan never runs), a .gitignore that names nothing, and untracked files of the
+                                           team, inside the kit's folders too (THE_TEAMS: .env, .claude/settings.local.json,
+                                           .codex/auth.json, .mcp.json, a folder with a space, ...); the apply line left out,
+                                           then run, then a project with no hook, no .gitignore, no AGENTS.md: after the block's
+                                           commit line none of them is in the commit or on the remote, everything the installer
+                                           added is, and the later commands (issues, plan, start) still pass
+  the_apply_line_is_true_with_nothing_to_propose      no .uak/adopt/proposed.patch: the line is rc 0 under `set -e` and changes
+                                           nothing; with one it applies, changes exactly the patched files and stages none
   the_names_in_the_prose_are_those_of_the_run  each `.uak/...` path and each Xxx-Yyy key the prose names exists after the run
   the_block_says_what_is_never_changed     the sentence that says no file of the project changes is in the block, and after
                                            the adoption and again after the block's last command no tracked file has other
-                                           bytes, mode or blob (but the files the reader patched), nothing tracked is missing
-                                           and git status shows only new paths; ADOPTION.md's sections are those the block names
+                                           bytes, mode or blob (but the files the reader patched), no untracked file of the
+                                           team has other bytes, nothing is missing and git status shows only new paths
+  the_teams_hooks_and_tests_do_what_the_block_says    (round 3) the team's own hook runs on the setup commit, the installer
+                                           prints how the kit's hooks are added, and the team's test command ran once
 
-One adoption for the whole file (the heavy step on Windows). Run: python3 kit/.uak/tests/test_guide_adopt.py [--case NAME]
+Three adoptions for the whole file, one per scenario (the heavy step on Windows). Run: python3 kit/.uak/tests/test_guide_adopt.py [--case NAME]
 [--package KIT]"""
 import argparse
 import hashlib
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -115,8 +120,9 @@ def stub_gh(r, tag="a"):
 
 def team_project(r, tag="a", hook=True, gitignore=True, agents=True, own_files=True):
     """A project that exists: history, own tests, CI, own hook, README, AGENTS.md, a server/ and a web/ folder; origin looks
-    like GitHub and is a local bare repository. Round 2 (the first review's reproduction): a .gitignore that does not name
-    .env, and, never committed, a .env and a junk.tmp of the team's (the .env value is built from pieces, no key shape)."""
+    like GitHub and is a local bare repository. The reviews' reproductions: a .gitignore that does not name .env and, never
+    committed, the files of THE_TEAMS (their value is built from pieces, no key shape). The hook and the test leave a mark
+    in .git each time they run."""
     bare = r.scratch / ("remote-%s.git" % tag)
     d = r.scratch / ("team-" + tag)
     r.g(r.scratch, "init", "-q", "--bare", "-b", "main", str(bare))
@@ -131,7 +137,8 @@ def team_project(r, tag="a", hook=True, gitignore=True, agents=True, own_files=T
         (d / ".gitignore").write_text("node_modules/\n", encoding="utf-8")
     (d / "server").mkdir()
     (d / "server/package.json").write_text('{"name": "widgets", "scripts": {"test": "node --test"}}\n', encoding="utf-8")
-    (d / "server/app.test.js").write_text("require('node:test')('ok', () => {});\n", encoding="utf-8")
+    (d / "server/app.test.js").write_text("require('node:test')('ok', () => {\n"
+                                           "  require('fs').appendFileSync(__dirname + '/../.git/team-test-ran', 'x');\n});\n", encoding="utf-8")
     (d / "web").mkdir()
     (d / "web/index.html").write_text("<!doctype html><title>Widgets</title>\n", encoding="utf-8")
     (d / ".github/workflows").mkdir(parents=True)
@@ -139,7 +146,7 @@ def team_project(r, tag="a", hook=True, gitignore=True, agents=True, own_files=T
                                                  "    steps:\n      - run: npm test\n", encoding="utf-8")
     if hook:
         hook_file = d / ".git/hooks/pre-commit"
-        hook_file.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        hook_file.write_text("#!/bin/sh\necho x >> .git/team-hook-ran\n", encoding="utf-8")
         hook_file.chmod(0o755)
     r.g(d, "add", "-A")
     r.g(d, "commit", "-q", "-m", "first")
@@ -148,9 +155,12 @@ def team_project(r, tag="a", hook=True, gitignore=True, agents=True, own_files=T
     r.g(d, "remote", "add", "origin", URL)
     r.g(d, "config", "url.%s.insteadOf" % bare.as_posix(), URL)
     r.g(d, "push", "-q", "origin", "main")
+    if hook:
+        (d / ".git/team-hook-ran").unlink()   # the mark of the project's own two commits
     if own_files:
-        (d / ".env").write_text("DB_" + "PASS" + "WORD=hunter" + "2-" + "not-a-" + "key\n", encoding="utf-8")
-        (d / "junk.tmp").write_text("scratch of the team\n", encoding="utf-8")
+        for name in sorted(THE_TEAMS):
+            (d / name).parent.mkdir(parents=True, exist_ok=True)
+            (d / name).write_text('{"DB_' + "PASS" + 'WORD": "hunter' + "2-" + "not-a-" + 'key"}\n', encoding="utf-8")
     return d, bare
 
 
@@ -172,15 +182,25 @@ def refs(r, bare):
     return r.g(bare, "for-each-ref", "--format=%(refname) %(objectname)").stdout
 
 
+# never committed by the team; the second review found them in the setup commit (all but junk.tmp and .env, the first's)
+THE_TEAMS = {".env", "junk.tmp", ".claude/settings.local.json", ".claude/.env", ".github/.env", ".codex/auth.json",
+             ".gemini/oauth.json", ".cursor/mcp.json", ".mcp.json", ".github/ISSUE TEMPLATE/bug.md"}
 SCENARIOS = {
-    # the first review's reproduction: the team's own hook (so the kit's secret scan never runs), a .gitignore without .env,
-    # an untracked .env and junk.tmp; the apply line run, then the same with the line left out; then a project with no hook,
-    # no .gitignore and no AGENTS.md, which gives the installer nothing to propose
+    # the reviews' reproduction (the team's own hook, a .gitignore without .env, THE_TEAMS untracked) with the apply line left
+    # out, then run; then a project with no hook, no .gitignore and no AGENTS.md, which gives the installer nothing to propose
     "skipped": dict(apply=False, hook=True, gitignore=True, agents=True),
     "applied": dict(apply=True, hook=True, gitignore=True, agents=True),
     "bare": dict(apply=True, hook=False, gitignore=False, agents=False),
 }
-THE_TEAMS = {".env", "junk.tmp"}
+
+
+def untracked(r, d):
+    """The untracked, not ignored paths, one by one (NUL between them: a name with a space is not quoted)."""
+    return {n for n in r.g(d, "ls-files", "-z", "-o", "--exclude-standard").stdout.split("\0") if n}
+
+
+def the_teams_bytes(d):
+    return {n: (d / n).read_bytes() if (d / n).is_file() else None for n in THE_TEAMS}
 
 
 def run_block_line(r, d, line, stub, extra=None, strict=False):
@@ -205,8 +225,8 @@ def adopted(r, key="applied"):
     cmds = commands_of(chunk)
     expect(len(cmds) == 6, "the block's code fence has six commands, found %d: %r" % (len(cmds), cmds))
     shapes = [r"^bash ~/\.uak-kit/install\.sh --adopt --pilot server/ \.$",
-              r"^(?:.* \|\| )?git apply (?:--index )?\.uak/adopt/proposed\.patch +# optional\b",
-              r"^git add .* && git commit -m 'chore: uak setup' && git push -u origin HEAD:main$",
+              r"^git add .* && git commit .* && git push -u origin HEAD:main$",
+              r"^(?:.* \|\| )?git apply \.uak/adopt/proposed\.patch +# optional\b",
               r"^bash \.uak/bin/uak adopt issues$",
               r"^UAK_HUMAN=\w+ bash \.uak/bin/uak plan \.uak/adopt/issues-plan\.md$",
               r"^bash \.uak/bin/uak start$"]
@@ -216,13 +236,14 @@ def adopted(r, key="applied"):
     stub, log = stub_gh(r, key)
     before = tracked_bytes(r, d)
     head = r.g(d, "rev-parse", "HEAD").stdout.strip()
-    facts = {"d": d, "bare": bare, "before": before, "cfg": cfg}
+    facts = {"d": d, "bare": bare, "before": before, "cfg": cfg, "own_before": the_teams_bytes(d), "setup_line": cmds[1]}
     out = run_block_line(r, d, cmds[0], stub)
     expect(out.returncode == 0, "adopt: %d %s %s" % (out.returncode, out.stdout[-600:], out.stderr[-600:]))
     facts["adopt_out"] = out.stdout
     facts["after"] = tracked_bytes(r, d)
     facts["status"] = r.g(d, "status", "--porcelain").stdout
-    facts["untracked"] = sorted(l[3:] for l in r.g(d, "status", "--porcelain", "-uall").stdout.split("\n") if l.startswith("?? "))
+    facts["untracked"] = untracked(r, d)
+    facts["test_runs"] = len((d / ".git/team-test-ran").read_text()) if (d / ".git/team-test-ran").exists() else 0
     record = d / ".uak/installed-files.txt"
     facts["installed"] = [l for l in record.read_text(encoding="utf-8").split("\n") if l and not l.startswith("#")] if record.exists() else None
     facts["head"] = (head, r.g(d, "rev-parse", "HEAD").stdout.strip())
@@ -231,17 +252,29 @@ def adopted(r, key="applied"):
     patch = d / ".uak/adopt/proposed.patch"
     facts["patch"] = patch.read_text(encoding="utf-8") if patch.exists() else None
     facts["patched"] = re.findall(r"(?m)^diff --git a/(\S+) b/", facts["patch"] or "") if cfg["apply"] else []
+    facts["start_before"] = run_block_line(r, d, cmds[5], stub).stdout
+    if key == "skipped":
+        r.g(d, "checkout", "-q", "-b", "topic")
+        facts["start_on_a_branch"] = run_block_line(r, d, cmds[5], stub).stdout
+        r.g(d, "checkout", "-q", "main")
+    hook_mark = d / ".git/team-hook-ran"
+    facts["hook_runs"] = [hook_mark.exists()]
+    out = run_block_line(r, d, cmds[1], stub)
+    facts["hook_runs"].append(hook_mark.exists())
+    facts["push"] = (out.returncode, out.stdout + out.stderr)
+    facts["commit_tree"] = r.g(d, "ls-tree", "-r", "-z", "--name-only", "HEAD").stdout.split("\0")
+    facts["remote_tree"] = r.g(bare, "ls-tree", "-r", "-z", "--name-only", "main").stdout.split("\0")
+    facts["left_after_commit"] = untracked(r, d)
+    facts["changed_after_commit"] = r.g(d, "status", "--porcelain", "-uno").stdout
     if cfg["apply"]:
-        out = run_block_line(r, d, cmds[1], stub, strict=True)
+        out = run_block_line(r, d, cmds[2], stub, strict=True)
         facts["apply_rc"] = out.returncode
         facts["apply_err"] = out.stderr[-300:]
+        facts["changed_by_apply"] = r.g(d, "diff", "--name-only").stdout.split()
         facts["staged_by_apply"] = r.g(d, "diff", "--cached", "--name-only").stdout.split()
+        if facts["changed_by_apply"]:   # the person's part: "commit what it changed"
+            r.g(d, "commit", "-q", "-m", "the kit's proposals", "--", *facts["changed_by_apply"])
     facts["agents_after"] = (d / "AGENTS.md").read_text(encoding="utf-8") if (d / "AGENTS.md").exists() else None
-    out = run_block_line(r, d, cmds[2], stub)
-    facts["push"] = (out.returncode, out.stdout + out.stderr)
-    facts["commit_tree"] = r.g(d, "ls-tree", "-r", "--name-only", "HEAD").stdout.split("\n")
-    facts["remote_tree"] = r.g(bare, "ls-tree", "-r", "--name-only", "main").stdout.split("\n")
-    facts["status_after_commit"] = sorted(l for l in r.g(d, "status", "--porcelain", "-uall").stdout.split("\n") if l)
     facts["main_has_kit"] = "PROJECT.md" in r.g(bare, "ls-tree", "-r", "--name-only", "main", ".uak").stdout
     refs0 = refs(r, bare)
     out = run_block_line(r, d, cmds[3], stub)
@@ -256,7 +289,8 @@ def adopted(r, key="applied"):
     facts["plan_draft"] = (out.returncode, out.stdout + out.stderr)
     facts["refs_after_draft_plan"] = refs(r, bare) == refs0
     if facts["draft"]:
-        # the person's part: fill one section's Paths, Tests and Verify, take DRAFT out of its heading, drop the rest
+        # the person's part: fill one section's Paths, Tests and Verify, take DRAFT out of its heading, delete the
+        # other (a section left as a draft is no task, but its text would go to the backlog with the file)
         text = facts["draft"]
         head_text, rest = text.split("## DRAFT P-001", 1)
         one = re.split(r"(?m)^(?=## )", rest, maxsplit=1)[0]
@@ -266,9 +300,11 @@ def adopted(r, key="applied"):
     out = run_block_line(r, d, cmds[4], stub)
     facts["plan_filled"] = (out.returncode, out.stdout + out.stderr)
     facts["refs_after_filled_plan"] = refs(r, bare)
+    facts["backlog"] = r.g(bare, "show", "claims:backlog/TASKS.md").stdout if "refs/heads/claims" in facts["refs_after_filled_plan"] else ""
     out = run_block_line(r, d, cmds[5], stub)
     facts["start"] = (out.returncode, out.stdout + out.stderr)
     facts["after_last"] = tracked_bytes(r, d)
+    facts["own_after_last"] = the_teams_bytes(d)
     STATE[key] = facts
     return facts
 
@@ -302,16 +338,35 @@ def every_command_of_the_block_runs(r):
     expect(f["refs_after_draft_plan"], "the draft's plan run left the remote as it was")
     rc, text = f["plan_filled"]
     expect(rc == 0 and "OK plan" in text, "the plan line publishes the section a person filled: %d %s" % (rc, text[-400:]))
-    expect("claims" in f["refs_after_filled_plan"], "the filled section reached the claims branch")
+    expect(re.findall(r"(?m)^## (?:DRAFT )?P-\d{3}", f["backlog"]) == ["## P-001"],
+           "the filled section, and it alone, reached the claims branch: %r" % f["backlog"][-600:])
+    expect("deletes the rest" in prose_of(block_lines()[2]), "the block says to delete the draft sections that are not kept")
     rc, text = f["start"]
     expect(re.search(r"(?i)plan is not approved|approve the plan", text),
            "start says the plan is still to be approved: %d %s" % (rc, text[-600:]))
     return "6 commands"
 
 
+def the_commit_line_is_the_one_start_prints(r):
+    """Round 3 (UAK-470): `start` works the line out of the adoption's own record; the block shows that line, not another."""
+    for key in SCENARIOS:
+        f = adopted(r, key)
+        lines = [l.strip() for l in f["start_before"].split("\n")]
+        expect(f["setup_line"] in lines, "%s: start does not print the block's commit line %r: %r" % (
+            key, f["setup_line"], [l for l in lines if "git add" in l]))
+    printed = [l.strip() for l in adopted(r, "skipped")["start_on_a_branch"].split("\n")]
+    ours = [l for l in printed if l.startswith("git add ")]
+    expect(ours and not any("git push" in l for l in ours) and any("topic" in l and "main" in l for l in printed),
+           "on another branch start gives a line that does not push to main, and says to merge: %r" % printed[-8:])
+    _, _, chunk = block_lines()
+    prose = prose_of(chunk)
+    expect(re.search(r"`uak start` prints", prose) and "another branch" in prose, "the block says where its line comes from: %r" % prose)
+    return "3 projects"
+
+
 def the_commit_line_takes_none_of_the_teams_own_files(r):
-    """Round 2: with the team's own hook the kit's secret scan never runs, and `git add -A` committed and pushed the team's
-    untracked .env and junk. The line stages what the installer added and nothing else; the commands after it still pass."""
+    """Rounds 2 and 3: with the team's own hook the kit's secret scan never runs; `git add -A`, and then a line made of the
+    kit's folder names, committed and pushed the team's untracked credentials. The line takes the installer's files only."""
     notes = []
     for key in SCENARIOS:
         f = adopted(r, key)
@@ -319,20 +374,16 @@ def the_commit_line_takes_none_of_the_teams_own_files(r):
         for where in ("commit_tree", "remote_tree"):
             leaked = sorted(THE_TEAMS & set(f[where]))
             expect(not leaked, "%s: the team's own untracked files are in the %s: %r" % (key, where.replace("_", " "), leaked))
-        added = [p for p in f["untracked"] if p not in THE_TEAMS]
-        # the team's .env is untracked when nothing ignores it; the installer's own new .gitignore (the bare project) ignores it
-        expect("junk.tmp" in f["untracked"] and (key == "bare" or ".env" in f["untracked"]),
-               "%s: the fixture has the team's untracked files: %r" % (key, [p for p in f["untracked"] if p in THE_TEAMS]))
-        for where in ("commit_tree", "remote_tree"):
-            missing = [p for p in added + (f["installed"] or []) if p not in set(f[where])]
-            expect(not missing, "%s: what the installer added is not all in the %s: %r" % (key, where.replace("_", " "), missing[:5]))
+        added = f["untracked"] - THE_TEAMS
+        # nothing ignores the team's files, but for the bare project, where the installer's own new .gitignore names .env
+        seen = THE_TEAMS & f["untracked"]
+        expect(seen == THE_TEAMS if key != "bare" else "junk.tmp" in seen, "%s: the fixture has the team's untracked files: %r" % (key, sorted(seen)))
         expect(f["installed"], "%s: the installer's record .uak/installed-files.txt lists the files it placed" % key)
-        left = f["status_after_commit"]
-        # .env stays untracked, or the applied proposals ignore it (a patch line for .gitignore); junk.tmp stays untracked
-        expect("?? junk.tmp" in left and set(left) <= {"?? .env", "?? junk.tmp"},
-               "%s: after the line git status shows only the team's own files: %r" % (key, left[:8]))
-        patched_in_commit = [n for n in f["patched"] if f["before"][n][3] != r.g(f["d"], "rev-parse", "HEAD:" + n).stdout.strip()]
-        expect(sorted(patched_in_commit) == sorted(f["patched"]), "%s: the patched files are in the commit: %r" % (key, f["patched"]))
+        for where in ("commit_tree", "remote_tree"):
+            missing = sorted((added | set(f["installed"])) - set(f[where]))
+            expect(not missing, "%s: what the installer added is not all in the %s: %r" % (key, where.replace("_", " "), missing[:5]))
+        expect(f["left_after_commit"] == seen, "%s: after the line only the team's own files are untracked: %r" % (key, sorted(f["left_after_commit"] ^ seen)[:8]))
+        expect(f["changed_after_commit"] == "", "%s: after the line nothing is staged or changed: %r" % (key, f["changed_after_commit"][:300]))
         rc, text = f["issues"]
         expect(rc == 0 and f["draft"], "%s: the commands after the commit line still pass (issues): %d %s" % (key, rc, text[-300:]))
         rc, text = f["plan_filled"]
@@ -344,16 +395,16 @@ def the_commit_line_takes_none_of_the_teams_own_files(r):
 
 
 def the_apply_line_is_true_with_nothing_to_propose(r):
-    """Round 2: where the installer proposes nothing there is no .uak/adopt/proposed.patch; the line is then a no-op that
-    succeeds (a reader who pastes the fence under `set -e` is not stopped), and where there is one it is applied and staged."""
+    """Where the installer proposes nothing there is no .uak/adopt/proposed.patch; the line is then a no-op that succeeds (a
+    reader who pastes the fence under `set -e` is not stopped), and where there is one it is applied, for a person to commit."""
     f = adopted(r, "bare")
     expect(f["patch"] is None, "the project with no AGENTS.md has nothing to propose, so no patch: %r" % (f["patch"] or "")[:200])
     expect(f["apply_rc"] == 0, "with no patch the apply line is rc 0 under `set -e`: rc %s" % f["apply_rc"])
-    expect(f["staged_by_apply"] == [], "with no patch the apply line stages nothing: %r" % f["staged_by_apply"])
+    expect(f["changed_by_apply"] == [], "with no patch the apply line changes nothing: %r" % f["changed_by_apply"])
     g = adopted(r, "applied")
-    expect(g["apply_rc"] == 0 and g["patch"], "with a patch the apply line runs it: rc %s" % g["apply_rc"])
-    expect(sorted(g["staged_by_apply"]) == sorted(g["patched"]) and g["patched"],
-           "the apply line stages the patched files: %r vs %r" % (g["staged_by_apply"], g["patched"]))
+    expect(g["apply_rc"] == 0 and g["patch"], "with a patch the apply line runs it: rc %s %s" % (g["apply_rc"], g["apply_err"]))
+    expect(sorted(g["changed_by_apply"]) == sorted(g["patched"]) and g["patched"] and not g["staged_by_apply"],
+           "the apply line changes the patched files and stages none: %r vs %r, staged %r" % (g["changed_by_apply"], g["patched"], g["staged_by_apply"]))
     return "no patch: rc 0"
 
 
@@ -387,6 +438,8 @@ def the_block_says_what_is_never_changed(r):
         expect(not bad, "%s: tracked files changed (bytes, mode) or gone after the adoption: %r" % (key, bad[:5]))
         lines = [l for l in f["status"].split("\n") if l]
         expect(lines and all(l.startswith("?? ") for l in lines), "%s: git status shows only new paths: %r" % (key, lines[:6]))
+        own = sorted(n for n, b in f["own_before"].items() if b is None or f["own_after_last"][n] != b)
+        expect(not own, "%s: untracked files of the team changed or gone: %r" % (key, own))
         # and again after the block's last command, for every file the reader did not choose to patch
         late = [n for n, h in f["before"].items() if n not in f["patched"] and f["after_last"].get(n) != h]
         expect(not late, "%s: tracked files changed (bytes, mode) or gone after the block's last command: %r" % (key, late[:5]))
@@ -394,12 +447,29 @@ def the_block_says_what_is_never_changed(r):
     expect("apply it or leave it" in (f["adoption"] or ""), "ADOPTION.md says each proposal is applied or left")
     expect("## What was found" in (f["adoption"] or "") and "## Only you decide" in (f["adoption"] or "") and "## Proposals" in (f["adoption"] or ""),
            "ADOPTION.md lists the proposals and what only you decide: %r" % (f["adoption"] or "")[:300])
-    return "no tracked file changed"
+    expect(".mcp.json" in f["adoption"].split("## Only you decide", 1)[1], "ADOPTION.md names a file of the team's to merge by hand")
+    return "no file of the team changed"
 
 
-TESTS = [the_adopt_block_is_at_most_twenty_lines, every_command_of_the_block_runs,
+def the_teams_hooks_and_tests_do_what_the_block_says(r):
+    _, _, chunk = block_lines()
+    prose = prose_of(chunk)
+    expect(re.search(r"hooks keep running", prose), "the block says the team's Git hooks keep running: %r" % prose)
+    expect(re.search(r"test command\b.*\bonce", prose), "the block says the installer runs the project's test command once: %r" % prose)
+    for key in SCENARIOS:
+        f = adopted(r, key)
+        expect(f["hook_runs"] == [False, f["cfg"]["hook"]], "%s: the team's hook ran on the setup commit, and not before: %r" % (key, f["hook_runs"]))
+        if f["cfg"]["hook"]:
+            expect(".uak/githooks/pre-commit" in f["adopt_out"], "%s: the installer prints how the kit's hooks are added" % key)
+        if shutil.which("npm") and shutil.which("node"):
+            expect(f["test_runs"] == 1, "%s: the team's test command ran once during the adoption: %d" % (key, f["test_runs"]))
+    return "hook and test marks" if shutil.which("npm") else "hook marks (no npm here: the test's mark is not checked)"
+
+
+TESTS = [the_adopt_block_is_at_most_twenty_lines, every_command_of_the_block_runs, the_commit_line_is_the_one_start_prints,
          the_commit_line_takes_none_of_the_teams_own_files, the_apply_line_is_true_with_nothing_to_propose,
-         the_names_in_the_prose_are_those_of_the_run, the_block_says_what_is_never_changed]
+         the_names_in_the_prose_are_those_of_the_run, the_block_says_what_is_never_changed,
+         the_teams_hooks_and_tests_do_what_the_block_says]
 
 
 def main():
