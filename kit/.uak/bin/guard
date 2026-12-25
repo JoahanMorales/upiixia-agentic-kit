@@ -1830,9 +1830,8 @@ hooks_path_off() { # $1 the words of a command's segments (shell_words), one seg
         local hb= hbn=0 hbe=$'\001uak-hp-end' HPB=1 hbl="this command is too long for the guard to read in time for a setting that turns the kit's git hooks off, and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Split it into smaller commands, or put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE."
         while [ "$hbn" -lt "$HPBN" ]; do
           set -- "${HPBW[$hbn]}" "${HPBT[$hbn]}" "${HPBV[$hbn]}"; hbn=$((hbn + 1))
-          # (main's rules took the time already: SECONDS reaches 3 between 2 s and 3 s; the hook has 5 s)
+          # (sizes and counts, not a clock: the same answer on every machine)
           [ "${#1}" -le "$HPBL" ] || block "$hbl"
-          [ "${#1}" -le 16384 ] || case "$SECONDS" in [3-9]) block "$hbl";; esac
           case "$1$2" in *[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]*) hb=1;; *) hb=0;; esac
           hb=$(printf '%s\n' "$1" | awk -v K="$hb" -v LV="$3" -v left="$HPBL" -v cut="$HPBC" 'BEGIN { K += 0; LV += 0; left += 0; cut += 0; B = sprintf("%c", 92) }
             function refuse() { R = "refuse"; exit }
