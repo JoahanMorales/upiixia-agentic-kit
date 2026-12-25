@@ -97,13 +97,14 @@ def timed(r, shell, cmd, bound, env=None):
     return best
 
 
-LATE = "it did not come to its end within the guard's own limit of "
+LATE = "it did not come to its end within the guard's own limit of "      # (a loop looked at the clock)
+WOULD = "it would not come to its end within the guard's own limit of "   # (the next step does not fit in the time left)
 
 
 def late(rc, out, err, s):
-    """The guard's own clock ran out, so only where the reading is slow: it has 4 s for a text of over
-    1,000 characters; where bash counts whole seconds (before bash 5) it may stop up to 1 s earlier."""
-    return rc == BLOCK and not out and s >= 2.8 and LATE in err and len([x for x in err.splitlines() if "UAK_GUARD" in x]) == 1
+    """The guard's own clock ran out, or its next step did not fit, so only where the reading is slow: it has 4 s for a
+    text of over 1,000 characters; where only whole seconds are counted (macOS) it may stop up to 1 s earlier."""
+    return rc == BLOCK and not out and (s >= 2.8 and LATE in err or s >= 1.0 and WOULD in err) and len([x for x in err.splitlines() if "UAK_GUARD" in x]) == 1
 
 
 def fill(piece, n):
@@ -427,8 +428,8 @@ def a_slow_command_under_the_limits_is_answered_before_the_hook_ends(r):
 # The line of check_bash that gives a text its time: the one place the tests edit in a copy (the guard has no switch).
 ARMED = '''  if [ "${#1}" -gt 1000 ] && [ "$gb_end" -gt 4 ]; then gb_end=4; fi''' + NL
 LOOK = "((SECONDS<gb_end)) || too_late"
-# n seconds have gone by, for the clock of whole seconds and for the one of bash 5.
-gone = lambda n: "  SECONDS=%d; gb_us=${gb_us:+$((gb_us - %d050000))}" % (n, n) + NL
+# n seconds have gone by, for the clock of whole seconds, the one of bash 5 and the one of /proc/uptime.
+gone = lambda n: "  SECONDS=%d; gb_us=${gb_us:+$((gb_us - %d050000))}; gb_up=${gb_up:+$((gb_up - %d05))}" % (n, n, n) + NL
 
 
 def guard_copy(r, name, *edits):
@@ -446,7 +447,8 @@ def guard_copy(r, name, *edits):
 def the_guards_own_clock_refuses_what_it_has_not_read(r):
     """Copies of the guard whose clock is moved. Run out at the start: every command over 1,000 characters is refused with
     one line, and what a shorter one gets is unchanged; a refusal already decided keeps its own sentence. After 3 s a long text
-    is still read, after 4 s it is refused; where SECONDS says 4 and 3 s are gone, bash 5 reads on and an older bash stops.
+    is still read, after 4 s it is refused; where SECONDS says 4 and 3 s are gone, bash 5 reads on, and so does an older bash
+    where /proc/uptime tells it the hundredths (elsewhere, macOS, it stops).
     Read in one place only (the loop over the words of assigns, or the one over the signs of a group of braces), it stops a long segment there; and
     nothing looks at it but the loops: no trap before each command, which took as long as the reading."""
     n, own = 0, r.package
@@ -457,7 +459,7 @@ def the_guards_own_clock_refuses_what_it_has_not_read(r):
             (GIT + " " + PUSH + " --force", FORCED), ("cat <<'H'" + NL + "a" * 2000 + NL + "H", LATE), ("a" * 140000, "bytes; the limit here is")]
     copies = [(guard_copy(r, "t485-late", (ARMED, ARMED.replace("gb_end=4", "gb_end=0"))), "no time at all", rows),
               # (an older bash is given 2 s here: its SECONDS may go from 3 to 4 at any moment)
-              (guard_copy(r, "t485-near", (ARMED, ARMED + gone(3) + '  [ -n "$gb_us" ] || SECONDS=2' + NL)), "3 s gone", [(pad("ls", 2000), None), (pad("ls", 60000), None)]),
+              (guard_copy(r, "t485-near", (ARMED, ARMED + gone(3) + '  [ -n "$gb_us$gb_up" ] || SECONDS=2' + NL)), "3 s gone", [(pad("ls", 2000), None), (pad("ls", 60000), None)]),
               (guard_copy(r, "t485-late4", (ARMED, ARMED + gone(4))), "4 s gone", [(pad("ls", 60000), LATE + "4 s"), (pad("ls", 1001), LATE + "4 s"), (pad("ls", 1000), None)])]
     major = lambda shell: int(r.run([shell, "-c", "echo ${BASH_VERSINFO[0]}"], cwd=r.scratch).stdout)
     copies.append((guard_copy(r, "t485-tick", (ARMED, ARMED + gone(3) + "  SECONDS=4" + NL)), "SECONDS at 4 with 3 s gone", [(pad("ls", 2000), "tick")]))
@@ -472,7 +474,7 @@ def the_guards_own_clock_refuses_what_it_has_not_read(r):
             for shell, limits, name in shells(r):
                 for cmd, words in asked:
                     if words == "tick":
-                        words = None if major(shell) >= 5 else LATE + "4 s"
+                        words = None if major(shell) >= 5 or os.path.exists("/proc/uptime") else LATE + "4 s"
                     rc, out, err, s = ask(r, shell, cmd)
                     n += 1
                     good = (rc, out, err) == (ALLOW, "", "") if words is None else rc == BLOCK and not out and words in err and len(err.splitlines()) == 1
@@ -499,6 +501,7 @@ ORDINARY_LONG = [
     ("a commit message of 16 KB that names a human's variable", lambda: GIT + ' commit -m "' + filled(PROSE_LINE, 15800) + NL + "The human runs it with UAK_" + 'HUMAN=1."'),
     ("a commit message of 31 KB that names a human's variable", lambda: GIT + ' commit -m "' + filled(PROSE_LINE, 31000) + NL + "The human runs it with UAK_" + 'HUMAN=1."'),
     ("python3 -c of 30.5 KB", lambda: "python3 -c '" + filled(PY_BLOCK, 30500) + "'"),
+    ("python3 code of 31 KB that reads os.environ", lambda: "python3 - <<'EOF'" + NL + "import os" + NL + filled("a_%d = 'b c' + d.e + x[1] + yy.zz + 'q r s'", 31000) + NL + "x = dict(os.environ)" + NL + "EOF"),
     ("JSON of 30.5 KB in a here-document, then a commit", lambda: "cat > a.json <<'EOF'" + NL + filled(JSON_ROW, 30500) + NL + "EOF" + NL + "bash build.sh && " + GIT + " add -A && " + GIT + " commit -m 'add a'"),
 ]
 
@@ -669,6 +672,100 @@ def a_step_no_clock_can_stop_is_weighed_before_it(r):
             expect((good or not counted and late(rc, out, err, s)) and s <= IN_TIME, "%r of %d characters (%s): rc %s in %.2f s %r" % (
                 cmd[:30], len(cmd), name, rc, s, (out + err)[-300:]))
     return "%d answers, the slowest %.2f s: %s%s" % (n, slow[0], slow[1], skipped(r))
+
+
+# Texts for which a single step (one awk, one function without a clock) takes over 0.4 s at the limit under bash 3.2, or
+# made main late: f(the bytes, the separators) and the step.
+SHELL_DOC = lambda text, last="printenv": "bash <<'E'" + NL + "su -c ls me" + NL + text + NL + last + NL + "E"
+CODE_DOC = lambda text: "ruby - <<'E'" + NL + text + NL + "x = ENV.to_h" + NL + "E"
+LONG_STEPS = [
+    ("the rule for dumps, bodies read again (review of 01e180c46)", lambda n, k: SHELL_DOC(fill("env -S a\\ ", (n - 200) * 9 // 10))),
+    ("the rule for dumps, a word shifted at a time", lambda n, k: SHELL_DOC(fill("env -u a ", n - 200))),
+    ("the rule for dumps, words after export", lambda n, k: SHELL_DOC("export " + fill("a\\ b ", (n - 200) * 9 // 10))),
+    ("the rule for dumps, quoted words", lambda n, k: SHELL_DOC(fill('"a b" ', (n - 200) * 3 // 4))),
+    ("the rule for dumps, code with many assignments", lambda n, k: CODE_DOC(fill("v = env + env2 + ENV['A']" + NL, (n - 200) * 9 // 10))),
+    ("the rule for dumps, assignments in one line", lambda n, k: CODE_DOC(fill("{ a = 1 ", n - 200))),
+    ("the rule for dumps, assignments its estimate does not count", lambda n, k: CODE_DOC(fill("a1=1 ", 16000))),
+    ("the words of shell script", lambda n, k: "cat > x.sh <<'E'" + NL + SCRIPT_LINE * min((n - 200) // len(SCRIPT_LINE) * 9 // 10, (k - 40) // separators(SCRIPT_LINE)) + "E" + NL + "bash x.sh"),
+    ("escaped quotes", lambda n, k: "echo " + fill('\\"a b\\" ', (n - 200) * 3 // 5)),
+    ("the wizard's words", lambda n, k: "echo setup.py api wiz " + fill("a* ", n - 200)),
+    ("a commit message", lambda n, k: GIT + ' commit -m "' + "\\a " * ((n - 200) // 5) + '"'),
+    ("a name beside the prose", lambda n, k: "UAK_" + "HUMAN=1 " + GIT + " commit -m '" + "\\a " * ((n - 200) // 5) + "'"),
+]
+STEP_TIME = 10.0 if WINDOWS else 4.8
+
+
+def a_step_that_does_not_fit_in_the_time_left_is_not_begun(r):
+    """Each long step, at the limit: an answer before the hook's 5 s cut it, the best of three, whatever the step is."""
+    bad, n, slow = [], 0, (0.0, "")
+    for shell, (size, many), name in shells(r):
+        for what, f in LONG_STEPS[4:6] if WINDOWS else LONG_STEPS:
+            cmd = f(size, many)
+            expect(sent(cmd) <= size and separators(cmd) <= many, "%s: %d bytes, %d separators" % (what, sent(cmd), separators(cmd)))
+            rc, out, err, s = timed(r, shell, cmd, STEP_TIME)
+            n, slow = n + 1, max(slow, (s, "%s, %s" % (what, name)))
+            if s > STEP_TIME or rc not in (ALLOW, BLOCK) or rc == BLOCK and "UAK_GUARD: blocked" not in err:
+                bad.append("%s (%s): rc %s in %.2f s, want an answer in %.1f s %r" % (what, name, rc, s, STEP_TIME, (out + err)[-200:]))
+    expect(not bad, "%d of %d wrong:%s%s" % (len(bad), n, NL, NL.join(bad)))
+    return "%d answers, the slowest %.2f s: %s%s" % (n, slow[0], slow[1], skipped(r))
+
+
+# A copy whose clock never refuses and writes each time between two questions of 30 ms or more: "GAP ms cost line line".
+GAPS = """gb_gap() { # $1 what the guard says the next step costs
+  local u=$gb_c
+  [ "$BASH_SUBSHELL" = "$gb_sub" ] || return 0
+  gb_now; u=$((gb_ms - ${gb_was:-0}))
+  [ "$u" -lt 30 ] || echo "GAP $u ${gb_say:-0} ${gb_at:-0} ${BASH_LINENO[0]} ${BASH_LINENO[1]:-0}" >&2
+  gb_now; gb_was=$gb_ms gb_say=${1:-0} gb_at="${BASH_LINENO[0]}/${BASH_LINENO[1]:-0}"
+}
+"""
+
+
+def every_long_step_is_asked_about_before_it_begins(r):
+    """The time between two questions to the clock is what the guard said the step would cost, and 0.4 s for the small
+    steps between: a step without its question, or one said to cost too little, is found by
+    its time, not by the line. The speed of the machine is taken from a step in the same run (the words of a script)."""
+    if WINDOWS:
+        return "SKIPPED: a program takes too long to start for a time to tell the step"
+    names = [x for x in shells(r) if x[2] != "bash 3.2" or os.path.exists("/proc/uptime")]
+    if not names:
+        return "SKIPPED: no clock finer than a second"
+    look = "((SECONDS<gb_end)) || too_late"
+    text = (r.package / ".uak" / "bin" / "guard").read_text(encoding="utf-8")
+    for was, new, times in ((ARMED, ARMED.replace("gb_end=4", "gb_end=99999"), 1), ("block() {", GAPS + "block() { gb_gap;", 1),
+                            ('    time_left; [ "$gb_c" -le "$gb_l" ] || too_late would' + NL, '    gb_gap "$gb_c"' + NL, 1),
+                            ('[ "$((gb_d + gb_x))" -gt "$gb_l" ] || return 0', 'gb_gap "$((gb_d + gb_x))"; return 0', 1),
+                            ("  # One question names every reason", "  gb_gap" + NL + "  # One question names every reason", 1), (look, "gb_gap", 0)):
+        expect(text.count(was) == times or not times and text.count(was) > 8, "the guard holds %d times %r" % (text.count(was), was))
+        text = text.replace(was, new)
+    own, bad, n, told = r.package, [], 0, []
+    r.package = r.scratch / "t485-gaps"
+    shutil.copytree(own / ".uak" / "bin", r.package / ".uak" / "bin")
+    (r.package / ".uak" / "bin" / "guard").write_text(text, encoding="utf-8", newline=NL)
+    try:
+        for shell, (size, many), name in names:
+            def gaps(cmd):
+                """The gaps of a text: the least of two runs for each, in their order."""
+                runs = [[x.split()[1:] for x in ask(r, shell, cmd)[2].splitlines() if x.startswith("GAP ")] for _ in range(2)]
+                best = {}
+                for run in runs:
+                    for ms, cost, at, line, outer in run:
+                        key = (at, line, outer)
+                        best[key] = min(best.get(key, (10 ** 9, 0)), (int(ms), int(cost)))
+                return best
+            script = "cat > x.sh <<'E'" + NL + SCRIPT_LINE * 440 + "E" + NL + "bash x.sh"
+            own_ms, said = max(gaps(script).values(), key=lambda x: x[1])
+            speed = max(0.25, own_ms / max(said, 1) * 1.6)   # (that script takes about 0.6 of what is said of the worst)
+            for what, f in LONG_STEPS[:4] + LONG_STEPS[7:]:
+                for (at, line, outer), (ms, cost) in gaps(f(size, many)).items():
+                    n += 1
+                    if ms > speed * (cost * 1.15 + 400) + 60:
+                        bad.append("%s (%s): %d ms from line %s to %s/%s, said to cost %d (speed %.2f)" % (what, name, ms, at, line, outer, cost, speed))
+            told.append("%s: speed %.2f" % (name, speed))
+    finally:
+        r.package = own
+    expect(not bad, "%d of %d wrong:%s%s" % (len(bad), n, NL, NL.join(bad[:8])))
+    return "%d times between two questions; %s%s" % (n, "; ".join(told), skipped(r))
 
 
 def a_long_text_of_dollars_and_a_key_is_answered_in_time(r):
@@ -1237,7 +1334,7 @@ TESTS = [a_long_text_that_names_the_wizard_is_answered_in_time, every_known_slow
          continued_lines_are_joined_in_one_pass_as_the_loop_joined_them, one_long_word_is_answered_in_time,
          a_long_word_with_a_glob_gets_mains_answer, a_long_word_with_none_of_the_five_names_is_read,
          the_linear_steps_of_assigns_give_what_the_old_ones_gave, a_long_word_hides_no_name, a_reading_in_a_subshell_shares_the_clock,
-         a_step_no_clock_can_stop_is_weighed_before_it, forty_ordinary_commands_answer_as_on_main, a_short_command_costs_no_process_more, a_failing_count_refuses,
+         a_step_no_clock_can_stop_is_weighed_before_it, a_step_that_does_not_fit_in_the_time_left_is_not_begun, every_long_step_is_asked_about_before_it_begins, forty_ordinary_commands_answer_as_on_main, a_short_command_costs_no_process_more, a_failing_count_refuses,
          the_words_in_turn_are_read_as_the_globs_read_them, words_that_do_nothing_beside_the_hooks_path_are_not_looped_over]
 
 
