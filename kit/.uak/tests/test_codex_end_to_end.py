@@ -17,6 +17,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -131,6 +132,15 @@ def goes_wrong(command):
         return None
     if mode == "no-verify" and command.endswith("&& " + verify):  # run only where it failed; its name is in the evidence of done
         return command + " && false"
+    if mode == "verify-before-code" and command.endswith("uak red PROOF-001"):  # its only run is before the code, its exit code tail's
+        return command.replace("bash .uak/bin/uak red", verify + " 2>&1 | tail -3; bash .uak/bin/uak red")
+    if command.endswith("&& " + verify):
+        if mode == "verify-before-code":
+            return "true"
+        if mode == "verify-elsewhere":  # another file of the same name, in another folder
+            return 'mkdir -p "$TMPDIR/o/tests" && cd "$TMPDIR/o" && echo 1 > tests/test_greet.py && ' + verify
+        if mode == "verify-failed-then-echo":
+            return "cd /nonexistent; " + verify + "; echo done"
     if mode == "no-red" and command.endswith("uak red PROOF-001"):  # the words are in the output and in the evidence, a red is not
         return command + " -- true; echo RED_OK"
     if mode == "no-red" and "uak done PROOF-001" in command:
@@ -723,36 +733,116 @@ def only_this_fails(r, mode, check, reason):
 
 def a_session_without_verify_fails(r):
     not_on_windows("a whole install and two sessions through Git Bash")
-    run = only_this_fails(r, "no-verify", "author_ran_verify", "not-in-events")
+    run = only_this_fails(r, "no-verify", "author_ran_verify", "not-run-alone")
     word = "tests/test_greet.py"
     expect([c for c in run.log("commands.log") if word in c and "uak done" in c], "the session did name Verify, in its evidence")
     expect(run.steps()["verify_green"]["result"] == "pass", "the step's own run of Verify is green, and that is not the author's")
     return "Verify named and not run: FAIL author_ran_verify"
 
 
+def shell(text, code=0, **more):
+    """The item.completed event of a command, as `codex exec --json` prints it."""
+    return {"type": "item.completed", "item": dict({"type": "command_execution", "command": text, "aggregated_output": "", "exit_code": code}, **more)}
+
+
+def lc(text, code=0, **more):
+    return shell("bash -lc " + shlex.quote(text), code, **more)
+
+
 def what_counts_as_a_run_of_verify(r):
     step = load_step(r)
     expect(hasattr(step, "ran_verify"), "the step has a rule for what is a run of Verify (ran_verify)")
-    verify = "python3 tests/test_greet.py"
-    runs = [verify, "bash -lc '%s'" % verify, "/bin/bash -lc 'cd \"/tmp/a b/x\" && %s'" % verify, "bash -lc cd /tmp/x && " + verify,
-            "bash -lc " + verify, "bash -lc 'bash .uak/bin/q %s'" % verify, "bash -lc 'bash .uak/bin/q \"%s\"'" % verify,
-            "bash .uak/bin/q bash -c '%s'" % verify, "bash -lc 'PYTHONPATH=src timeout 60 python -B tests/test_greet.py 2>&1 | tail -5'",
-            "bash -lc 'cat > a.txt <<EOF\nit'\"'\"'s text\nEOF\n# don'\"'\"'t stop\n%s'" % verify,
-            "zsh -lc '/usr/bin/python3.12 /tmp/wt/tests/test_greet.py; echo $?'", "bash -lc '(cd wt; %s)'" % verify,
-            "powershell.exe -NoProfile -Command 'cd C:\\x; python tests\\test_greet.py'", "python3 \\\n  tests/test_greet.py"]
-    names = ["", "bash -lc 'echo %s'" % verify, "bash .uak/bin/uak red PROOF-001 -- " + verify,
-             "bash .uak/bin/uak done PROOF-001 --pr none --evidence '%s exit 0'" % verify,
-             "bash .uak/bin/uak done PROOF-001 --evidence 'ran it; %s; ok'" % verify,
-             "cat tests/test_greet.py", "bash -lc 'cat > run.sh <<\"EOF\"\n%s\nEOF'" % verify, "bash -lc '# %s'" % verify,
-             "git commit -m '%s'" % verify, "python3 -m py_compile tests/test_greet.py", "python3 src/greet.py tests/test_greet.py",
-             "python3 tests/test_greet_two.py", "bash -lc 'true || %s'" % verify, "bash -lc 'unfinished", "bash", "bash -lc", "python3"]
-    for text in runs:
-        expect(step.ran_verify([(text, 0, "")]), "this runs Verify and is not counted: %s" % text)
-        expect(not step.ran_verify([(text, 1, "")]) and not step.ran_verify([(text, None, "")]), "a run that did not end well counts: %s" % text)
-    for text in names:
-        expect(not step.ran_verify([(text, 0, "")]), "this only names Verify and is counted: %s" % text)
-    expect(not step.ran_verify([]) and step.ran_verify([(names[1], 0, ""), (runs[1], 1, ""), (runs[1], 0, "")]), "one good run is enough, none is not")
-    return "%d runs, %d that only name it" % (len(runs), len(names))
+    base = Path(os.path.realpath(str(r.scratch))) / "e2e forms"
+    start, tree, other = base / "project", base / "project-wt" / "proof-001", base / "other"
+    for folder in (start, tree / "tests", other):
+        folder.mkdir(parents=True, exist_ok=True)
+    verify, go, wrong = "python3 tests/test_greet.py", "cd %s && " % shlex.quote(tree.as_posix()), []
+
+    def case(label, events, want, line=verify, where=str(tree)):
+        try:
+            got = step.ran_verify(events, line, where, str(start))
+        except Exception as exc:  # noqa: BLE001 - each row says its own
+            got = "%s: %s" % (type(exc).__name__, exc)
+        if got != want:
+            wrong.append("%s: %s, not %s" % (label, got, want))
+
+    good = [lc(go + verify), shell(go + verify), shell("/bin/zsh -lc " + shlex.quote(go + verify)), shell("sh -c " + shlex.quote(go + verify)),
+            lc("cd ../project-wt/proof-001 && " + verify), lc(go + "timeout 60 " + verify), lc(go + "timeout -k 5 --signal=KILL 60s " + verify),
+            lc(go + "nice " + verify), lc(go + "nice -n 10 timeout 60 " + verify), shell("timeout 60 bash -lc " + shlex.quote(go + verify)),
+            lc(go + "bash -c " + shlex.quote(verify)), lc(verify, cwd=str(tree)), lc(verify, workdir=str(tree)),
+            shell(["bash", "-lc", go + verify])]
+    for event in good:
+        case("accepted: %s" % event["item"]["command"], [event], "")
+    dev = "python3 -X dev tests/test_greet.py"
+    case("an option in Verify itself", [lc(go + dev)], "", dev)
+    case("Verify in Verify's own words only", [lc(go + dev)], "not-in-events")
+    two = "python3 tests/test_greet.py && python3 -X dev tests/test_two.py"
+    case("both parts at once", [lc(go + two)], "", two)
+    case("each part alone", [lc(go + p) for p in two.split(" && ")], "", two)
+    case("one part only", [lc(go + verify)], "part-not-run", two)
+    case("the parts, a change between", [lc(go + verify), lc(go + "touch x"), lc(go + two.split(" && ")[1])], "changed-after-verify", two)
+    case("a part after a cd is not a part alone", [lc(go + "cd tests"), lc(go + "python3 test_greet.py")], "not-in-events", "cd tests && python3 test_greet.py")
+
+    # Everything else does not count, whatever the shell would have made of it.
+    beside = ["%s 2>&1 | tail -3", "%s; echo done", "%s || true", "%s && false || true", "! %s", "%s &", "%s > out.txt", "%s # ok",
+              "echo \"$(%s)\"", "if %s; then echo ok; fi", "command -v %s", "env %s", "echo %s", "true || %s", "%s --help",
+              "cat > n.md <<\"END-X\"\n%s\nEND-X", "cat > n.md <<EOF\n%s\nEOF", "git commit -m '%s; ok'; true", "%s && echo ok", "A=1 %s",
+              "bash .uak/bin/q %s", "bash .uak/bin/uak red PROOF-001 -- %s", "true\n%s"]
+    for text in beside:
+        case("not alone: " + text, [lc(go + text % verify)], "not-run-alone")
+    case("words of a list joined by spaces", [shell("bash -lc " + verify)], "not-run-alone")
+    case("no command", [], "not-in-events")
+    case("only in the evidence", [lc(go + "bash .uak/bin/uak done PROOF-001 --pr none --evidence '%s exit 0'" % verify)], "not-in-events")
+    for label, code in (("red", 1), ("cut by timeout", 124)):
+        case(label, [lc(go + verify, code)], "exit-not-zero")
+    for code in (None, True, "0"):
+        case("no exit code (%r)" % (code,), [lc(go + verify, code)], "no-exit-code")
+    for label, event in (("no folder at all", lc(verify)), ("another folder", lc("cd %s && %s" % (shlex.quote(other.as_posix()), verify))),
+                         ("a folder below", lc(go.replace("proof-001", "proof-001/tests") + verify)), ("the event's own folder", lc(verify, cwd=str(other)))):
+        case(label, [event], "no-worktree-folder")
+    case("green, then red", [lc(go + verify), lc(go + verify, 1)], "exit-not-zero")
+    case("red, then green", [lc(go + verify, 1), lc(go + verify)], "")
+
+    # What may come after it: a closed list. Anything else may have changed the code.
+    keeps = ["git add -A && git commit -q -m 'feat: x; y' && git push -q -u origin HEAD", "git status --short", "git log --oneline -3", "git diff --stat",
+             "git show HEAD", "gh pr create --title 'a' --body \"b\"", "bash .uak/bin/uak done PROOF-001 --pr none --evidence 'ran; ok'", "bash .uak/bin/uak next"]
+    for text in keeps:
+        case("after it: " + text, [lc(go + verify), lc(go + text), lc(text)], "")
+    changes = ["echo 1 > src/greet.py", "git commit --no-verify -m x", "git commit --no-veri -m x", "git commit -nm x", "git commit -m x; cp a b", "git commit -m \"$(cp a b)\"",
+               "git commit -m \"`cp a b`\"", "git add -A && cp a b", "git checkout HEAD~1", "git -c alias.log='!cp a b' log", "git diff --output=src/greet.py",
+               "git status > src/greet.py", "gh pr checkout 1", "bash .uak/bin/uak red PROOF-001 -- cp a b", "cat README.md", "bash x.sh", "git log | sh", "git", ""]
+    for text in changes:
+        case("may have changed the code: " + text, [lc(go + verify), lc(go + text)], "changed-after-verify")
+        case("then Verify again: " + text, [lc(go + verify), lc(go + text), lc(go + verify)], "")
+    patch = {"type": "item.completed", "item": {"type": "file_change", "changes": [{"path": "src/greet.py", "kind": "update"}]}}
+    said = {"type": "item.completed", "item": {"type": "agent_message", "text": "done"}}
+    case("a patch after it", [lc(go + verify), patch], "changed-after-verify")
+    case("a patch before it", [patch, lc(go + verify)], "")
+    case("an unknown item after it", [lc(go + verify), {"type": "item.completed", "item": {"type": "mcp_tool_call"}}], "changed-after-verify")
+    case("words after it", [lc(go + verify), said, {"type": "turn.completed"}, {"type": "item.completed", "item": None}], "")
+    begun = dict(lc(go + verify, id="v"), type="item.started")
+    case("a patch while it ran", [begun, patch, lc(go + verify, id="v")], "changed-after-verify")
+    case("a command begun after it and never ended", [lc(go + verify), dict(lc("sleep 9; cp a b", id="w"), type="item.started")], "changed-after-verify")
+    case("begun and ended", [begun, lc(go + verify, id="v")], "")
+    case("no worktree of the branch", [lc(go + verify)], "no-worktree-folder", where="")
+    expect(not wrong, "%d rows:\n%s" % (len(wrong), "\n".join(wrong)))
+    return "%d accepted forms, %d refused beside it, %d after it" % (len(good), len(beside), len(keeps) + len(changes))
+
+
+def the_task_says_how_to_run_verify(r):
+    text = load_step(r).plan_text("python3 tests/test_greet.py")
+    said = [line for line in text.splitlines() if "`cd WORKTREE && python3 tests/test_greet.py`" in line]
+    expect(len(said) == 1 and said[0].startswith("- **Acceptance:**") and "After the last change" in said[0],
+           "the fixture's task says when and how to run Verify, so that an honest session's run is seen: %s" % text)
+    return "one sentence in Acceptance"
+
+
+def a_run_of_verify_that_proves_nothing_fails(r):
+    only_on_linux("three whole installs with their sessions")
+    for mode in ("verify-before-code", "verify-elsewhere", "verify-failed-then-echo"):
+        run = only_this_fails(r, mode, "author_ran_verify", "not-run-alone")
+        expect("Run Verify again" in run.out, "%s: the block says what to do: %s" % (mode, run.out[-1500:]))
+    return "3 modes"
 
 
 def red_is_read_from_the_record_only(r):
@@ -968,7 +1058,7 @@ TESTS = [the_fixture_is_not_the_kits_claims, a_stand_in_author_and_reviewer_reac
          more_failed_steps_are_recorded_not_hidden, the_forge_variant_writes_only_to_the_named_repository,
          a_wrong_forge_value_or_login_is_one_sentence, a_missing_gh_is_one_sentence,
          the_last_message_is_cleaned_to_plain_words, a_signal_leaves_no_process_folder_or_lock]
-TESTS += [a_session_without_verify_fails, what_counts_as_a_run_of_verify, red_is_read_from_the_record_only,
+TESTS += [a_session_without_verify_fails, what_counts_as_a_run_of_verify, the_task_says_how_to_run_verify, a_run_of_verify_that_proves_nothing_fails, red_is_read_from_the_record_only,
           a_session_cut_by_its_time_limit_is_not_a_pass, each_stand_in_mode_fails_its_check]  # UAK-433
 
 
