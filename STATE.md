@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798198389
+Updated: 1798199458
 AVAILABLE: (21; last 12) ... UAK-417 UAK-434 UAK-457 UAK-460 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-488 UAK-496 UAK-330 
 CLAIMED: UAK-470 
 BLOCKED: -
@@ -30,11 +30,11 @@ UAK-497 | REVIEW | kit-a187 | until 1798279629
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798194484 | deadline lease/UAK-463/1798194481 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798196190 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-470 | Why: scope or criteria fixed before review
 - 1798196220 | deadline lease/UAK-470/1798196096 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798196220 | deadline abandoned/UAK-470.lease/1798196096 | ABANDONED | UAK-470 abandoned: lease expired 2 min ago; Claim kept, nothing released.
 - 1798197893 | deadline abandoned/UAK-412.rejected/1798197813 | ABANDONED | UAK-412 abandoned: owner kit-a146 not seen for 127 min; Claim kept, nothing released.
+- 1798199458 | deadline abandoned/UAK-358.rejected/1798194007 | ABANDONED | UAK-358 abandoned: owner kit-a180 not seen for 105 min; Claim kept, nothing released.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
