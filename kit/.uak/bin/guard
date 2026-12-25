@@ -1826,8 +1826,7 @@ hooks_path_off() { # $1 the words of a command's segments (shell_words), one seg
     [ -n "$hb" ] || case "$1" in *'$'*) case "$1" in *[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]*|*[Cc][Oo][Rr][Ee].[Hh]*) hb=1;; esac;; esac
     if [ -n "$hb" ]; then
       declare -F guard_rule_y_hooks_beside >/dev/null || HPBN=0 HPBL=400000 HPBC=1000
-      HPBW[HPBN]=$1 HPBT[HPBN]=$hbt HPBV[HPBN]=${3:-1} HPBN=$((HPBN + 1))
-      guard_rule_y_hooks_beside() {
+      HPBW[HPBN]=$1 HPBT[HPBN]=$hbt HPBV[HPBN]=${3:-1} HPBN=$((HPBN + 1)); guard_rule_y_hooks_beside() {
         local hb= hbn=0 hbe=$'\001uak-hp-end' HPB=1 hbl="this command is too long for the guard to read in time for a setting that turns the kit's git hooks off, and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Split it into smaller commands, or put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE."
         while [ "$hbn" -lt "$HPBN" ]; do
           set -- "${HPBW[$hbn]}" "${HPBT[$hbn]}" "${HPBV[$hbn]}"; hbn=$((hbn + 1))
