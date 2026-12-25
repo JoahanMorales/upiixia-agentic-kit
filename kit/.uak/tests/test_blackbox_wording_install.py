@@ -127,7 +127,7 @@ class Project:
         """The token counts on the remote's claims branch, waited for: the hook publishes them in the background."""
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
-            if "refs/heads/claims" in self.refs():
+            if "refs/heads/claims-box" in self.refs():
                 text = self.published("tokens/")
                 if text:
                     return text
@@ -138,8 +138,8 @@ class Project:
         return self.run("git", "ls-remote", str(self.remote))
 
     def published(self, folder):
-        names = self.run("git", "--git-dir", str(self.remote), "ls-tree", "-r", "--name-only", "claims", folder).split()
-        return "\n".join(self.run("git", "--git-dir", str(self.remote), "show", "claims:" + n) for n in names)
+        names = self.run("git", "--git-dir", str(self.remote), "ls-tree", "-r", "--name-only", "claims-box", folder).split()
+        return "\n".join(self.run("git", "--git-dir", str(self.remote), "show", "claims-box:" + n) for n in names)
 
 
 def the_closing_text_says_who_the_commit_names(tmp, install):
@@ -152,7 +152,7 @@ def the_closing_text_says_who_the_commit_names(tmp, install):
     p.record_and_publish(" ".join(x for kind in NOTE.values() for x in kind))
     expect("refs/heads/claims" in p.refs(), "the note was pushed to the claims branch: " + p.refs())
     expect("claims branch" in low and "pushed" in low, "it says where the notes go: " + text)
-    who = p.run("git", "--git-dir", str(p.remote), "log", "-1", "--format=%an <%ae>", "claims").strip()
+    who = p.run("git", "--git-dir", str(p.remote), "log", "-1", "--format=%an <%ae>", "claims-box").strip()
     named = who == "%s <%s>" % (PERSON, EMAIL)
     expect(named == ("commits with your git name and email" in low), "commit by '%s', and it says: %s" % (who, text))
     notes = p.published("blackbox/")

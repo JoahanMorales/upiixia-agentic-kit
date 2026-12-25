@@ -20,7 +20,7 @@
 # Step of a task: author (work in its worktree), review (`uak review ID`), merge (`uak merge ID`: the gate), lead
 # (coordination: the main checkout, `uak claim|done|status … ID` from there). Only counts, model names and task IDs
 # are read out of a transcript, never its text.
-# --publish writes this machine's totals to claims:tokens/<machine>.md (one file per machine, replaced); a failed
+# --publish writes this machine's totals to claims-box:tokens/<machine>.md (one file per machine, replaced); a failed
 # publish leaves one black box line with the reason; after a failure to reach the remote the quiet publish of the hooks
 # waits 24 h (git dir uak-tokens.unreachable). --team adds every machine's file (the agent column comes from the
 # task owner on claims), names the machines that worked but never published, and shows the main checkout's share.
@@ -278,7 +278,7 @@ utc_time() { awk -v t="$1" 'BEGIN { s = t % 86400; z = (t - s) / 86400 + 719468;
   mp = int((5 * doy + 2) / 153); d = doy - int((153 * mp + 2) / 5) + 1; m = (mp < 10) ? mp + 3 : mp - 9; y = yoe + era * 400 + (m <= 2)
   printf "%04d-%02d-%02d %02d:%02d:%02d UTC", y, m, d, int(s / 3600), int((s % 3600) / 60), s % 60 }'; }
 publish_rows() {
-  local url ok=1 rel attempt who mail
+  local url ok=1 rel attempt who mail heads=
   PUB_WHY= PUB_UNREACHED=no
   url=$(git -C "$top" config --get "remote.$REMOTE.url") || { PUB_WHY="no remote $REMOTE"; return 1; }
   case "$url" in /*|[A-Za-z]:*|*://*|*@*:*) ;; *) url="$main/$url";; esac
@@ -297,6 +297,8 @@ publish_rows() {
     if [ "$reach" = 0 ]; then
       git -C "$tmp/repo" fetch -q --depth 1 origin refs/heads/claims-box 2> "$tmp/pub-err" && git -C "$tmp/repo" checkout -q -B box FETCH_HEAD || { PUB_WHY="fetch of claims-box failed: $(head -n 1 "$tmp/pub-err" 2>/dev/null)"; return 1; }
     elif [ "$reach" = 2 ]; then
+      # Never the first branch of a remote, as in publish of bin/bb: GitHub makes that one the repository's default.
+      if heads=$(git -C "$tmp/repo" ls-remote --heads origin 2>/dev/null) && [ -z "$heads" ]; then PUB_WHY="the remote $REMOTE has no branch yet: push the base branch first"; return 1; fi
       git -C "$tmp/repo" checkout -q --orphan "box-$attempt" 2> "$tmp/pub-err" && git -C "$tmp/repo" rm -rfq --ignore-unmatch . 2> "$tmp/pub-err" || { PUB_WHY="no claims-box branch to publish to: $(grep -v '^[[:space:]]*$' "$tmp/pub-err" 2>/dev/null | head -n 1)"; return 1; }
     else
       PUB_UNREACHED=yes
@@ -319,7 +321,7 @@ publish_rows() {
   return "$ok"
 }
 team_rows() {
-  local d
+  local d f b old new
   git -C "$top" fetch -q "$REMOTE" claims 2>/dev/null || die "no remote claims branch"
   # Each directory on its own: a pathspec that matches nothing makes git archive fail and print nothing, and a claims
   # branch with no blackbox/ yet (or no tokens/ on an older one) must not take the others with it. bsdtar (macOS)
@@ -328,6 +330,27 @@ team_rows() {
     git -C "$top" cat-file -e "FETCH_HEAD:$d" 2>/dev/null || continue
     git -C "$top" archive FETCH_HEAD "$d" 2>/dev/null | tar -x -C "$tmp" 2>/dev/null
   done
+  # The rows of claims-box (UAK-443) join those an older kit left on claims. A machine's token file on both: the newer by
+  # the `updated` of its first line, else the one of claims-box. Of the black box only the names count here (coverage).
+  # Plain files alone, and never through a link that claims carries.
+  if git -C "$top" fetch -q "$REMOTE" refs/heads/claims-box 2> "$tmp/box-err"; then
+    mkdir -p "$tmp/box"
+    for d in tokens blackbox; do
+      git -C "$top" cat-file -e "FETCH_HEAD:$d" 2>/dev/null || continue
+      git -C "$top" archive FETCH_HEAD "$d" 2>/dev/null | tar -x -C "$tmp/box" 2>/dev/null
+      [ ! -L "$tmp/$d" ] && mkdir -p "$tmp/$d" 2>/dev/null || die "claims holds something else where the folder $d goes"
+      for f in "$tmp/box/$d"/*.md; do
+        [ -f "$f" ] && [ ! -L "$f" ] || continue
+        b="$tmp/$d/${f##*/}"
+        if [ "$d" = tokens ] && [ -f "$b" ] && [ ! -L "$b" ]; then
+          old=$(sed -n '1s/^# Tokens .* updated \([0-9TZ:-]*\) .*/\1/p' "$b"); new=$(sed -n '1s/^# Tokens .* updated \([0-9TZ:-]*\) .*/\1/p' "$f")
+          [ -z "$old" ] || [ -z "$new" ] || ! [[ "$old" > "$new" ]] || continue
+        fi
+        [ ! -d "$b" ] || [ -L "$b" ] || continue
+        rm -f "$b"; mv "$f" "$b"
+      done
+    done
+  elif ! grep -qi "couldn't find remote ref" "$tmp/box-err"; then die "could not read the branch claims-box: $(shown_why "$(head -n 1 "$tmp/box-err")")"; fi
   [ -d "$tmp/tokens" ] || die "no machine has published yet: bash .uak/bin/tokens --publish (the Stop hook does it every 30 min)"
   cat "$tmp"/tokens/*.md | sed -n 's/^- //p' | sed 's/ | /|/g' | fold
   for f in "$tmp"/tasks/*.md; do [ -f "$f" ] && printf '%s %s\n' "$(sed -n 's/^ID: //p' "$f" | head -n 1)" "$(sed -n 's/^Owner: //p' "$f" | head -n 1)"; done > "$tmp/owners"
@@ -475,7 +498,7 @@ else
     fi
     if publish_rows "$tmp/view"; then
       rm -f "$unreached" 2>/dev/null || :
-      [ "$quiet" = yes ] || say "TOKENS: published to claims:tokens/$(machine).md"
+      [ "$quiet" = yes ] || say "TOKENS: published to claims-box:tokens/$(machine).md"
     else
       # The pause is said only when its stamp was written (an unwritable git directory sets none), with the time it
       # ends, to a person only: the hooks have nobody to tell. Why (review of UAK-262): a person was not told.
@@ -488,7 +511,7 @@ else
       [ "$quiet" = yes ] || say "TOKENS: could not publish: $why" >&2
       [ "$quiet" = yes ] || [ -z "$paused" ] || say "TOKENS: the hooks' automatic publish waits until $(utc_time "$paused") ($((pause / 3600)) h after this failure); to try at once: bash .uak/bin/tokens --publish (a success ends the wait)" >&2
       # A silent background failure left a whole machine out of the bill. Why (deus-ex-machina): 1 of 3 Macs published.
-      bash "$here/bb" add friction "tokens publish failed: $why" --fix "tokens --publish must reach claims from every machine; check the remote and the claims branch permissions" --cmd "uak tokens --publish" > /dev/null 2>&1 || true
+      bash "$here/bb" add friction "tokens publish failed: $why" --fix "tokens --publish must reach claims-box from every machine; check the remote and the permissions of the branch claims-box" --cmd "uak tokens --publish" > /dev/null 2>&1 || true
     fi
     [ "$quiet" = no ] || exit 0
   fi

@@ -3,10 +3,10 @@
 #   bb add KIND TEXT... [--fix IDEA] [--cmd CMD] [--task ID]   KIND: bug|friction|idea|need|praise|manual (agents and humans)
 #   bb note manual "what I did by hand" --fix "what the kit should do"   (note = add; UAK-121: work done outside the kit)
 #   bb auto CODE CMD TEXT                           internal: uak/guard call this on every error (local, ~1 ms)
-#   bb flush [--quiet]                              publish pending lines to claims:blackbox/ (one push)
+#   bb flush [--quiet]                              publish pending lines to claims-box:blackbox/ (one push)
 #   bb show [N] · bb export [FILE] · bb status
-# Storage: pending lines in <git-common-dir>/uak-blackbox.pending; published lines on the claims branch,
-# one file per day and machine (blackbox/YYYY-MM-DD-<host>.md), so pushes never conflict.
+# Storage: pending lines in <git-common-dir>/uak-blackbox.pending; published lines on the branch claims-box
+# (UAK-443; an older kit's are on claims), one file per day and machine (blackbox/YYYY-MM-DD-<host>.md), so pushes never conflict.
 # `bb export` writes .uak/BLACKBOX.md to commit by PR: public repos become crawlable (path:.uak/BLACKBOX.md).
 # Privacy: no identities, no paths, no code. Lines with anything that looks like a secret are dropped.
 # Off: `Blackbox: off` in .uak/PROJECT.md (team) or UAK_BLACKBOX=off (one person).
@@ -138,6 +138,8 @@ publish() { # $1 file with black box lines (may be empty) · $2 ledger lines (op
     if git -C "$tmp" ls-remote --exit-code --heads origin refs/heads/claims-box >/dev/null 2>&1; then
       git -C "$tmp" fetch -q --depth 1 origin refs/heads/claims-box && git -C "$tmp" checkout -q -B box FETCH_HEAD || break
     else
+      # Never the first branch of a remote: GitHub makes that one the default of the repository. The lines wait.
+      if heads=$(git -C "$tmp" ls-remote --heads origin 2>/dev/null) && [ -z "$heads" ]; then break; fi
       # A new orphan each time, empty: the lines of an attempt whose push failed are not added on top of themselves.
       git -C "$tmp" checkout -q --orphan "box-$attempt" 2>/dev/null && git -C "$tmp" rm -rfq --ignore-unmatch . || break
     fi
@@ -189,19 +191,23 @@ flush() {
     awk -F'\t' -v OFS='\t' -v now="$(date +%s)" '$1 !~ /^[0-9]+$/ { $1 = now } { print }' "$lsnap" > "$lsnap.d" && mv "$lsnap.d" "$lsnap"
   fi
   if publish "$snap" "$lsnap"; then
-    [ -n "$quiet" ] || say "BB: published $(awk 'END{print NR}' "$snap") line(s) to claims:blackbox/"
+    [ -n "$quiet" ] || say "BB: published $(awk 'END{print NR}' "$snap") line(s) to claims-box:blackbox/"
     rm -f "$snap" "$lsnap"; touch "${common:-${TMPDIR:-/tmp}}/uak-blackbox.flushed" 2>/dev/null
   else
     cat "$snap" >> "$pending"; rm -f "$snap"
     [ -z "$lsnap" ] || { cat "$lsnap" >> "$lpend"; rm -f "$lsnap"; }
-    [ -n "$quiet" ] || say "BB: could not push (offline?); lines stay pending" >&2
+    [ -n "$quiet" ] || say "BB: could not push to claims-box (offline, or a remote with no branch yet?); lines stay pending" >&2
   fi
   return 0
 }
 
-all_lines() { # published (from remote claims) + pending
-  url=$(git config --get "remote.$REMOTE.url" 2>/dev/null) && git fetch -q "$REMOTE" claims 2>/dev/null &&
-    git ls-tree -r --name-only FETCH_HEAD blackbox/ 2>/dev/null | while IFS= read -r f; do git show "FETCH_HEAD:$f"; done | grep '^- '
+all_lines() { # published (claims, where an older kit writes, and claims-box) + pending; file by file, so day by day
+  local b= c= tab=$'\t'
+  for b in claims claims-box; do
+    git config --get "remote.$REMOTE.url" >/dev/null 2>&1 && git fetch -q "$REMOTE" "refs/heads/$b" 2>/dev/null || continue
+    c=$(git rev-parse -q --verify 'FETCH_HEAD^{commit}' 2>/dev/null) || continue
+    git ls-tree -r --name-only "$c" blackbox/ 2>/dev/null | awk -v b="$b" -v c="$c" '{ print $0 "\t" b "\t" c }'
+  done | sort | while IFS=$tab read -r f b c; do git show "$c:$f"; done | grep '^- '
   [ ! -s "$pending" ] || cat "$pending"
 }
 

@@ -32,10 +32,10 @@ Keep it to one line. Write it at the moment it happens, or in `/uak-handoff` and
 ## Where it goes
 1. Lines are appended locally to `.git/uak-blackbox.pending` (about 1 ms, works offline).
 2. `uak bb flush` (or the Stop hook, at most every 10 min, and the next session start for leftovers) pushes them
-   to the claims branch at `blackbox/YYYY-MM-DD-<machine>.md`. There is one file per machine and day, so pushes
+   to the branch `claims-box` at `blackbox/YYYY-MM-DD-<machine>.md`. There is one file per machine and day, so pushes
    never conflict. Identical lines become one line with `(xN)`.
 3. That is enough to share it: the harvester finds any public repo with `.uak/PROJECT.md` and reads
-   `claims:blackbox/` directly. `uak bb export` (optional) writes a readable `.uak/BLACKBOX.md` for a PR.
+   `claims-box:blackbox/` (and `claims:blackbox/`, where a kit before v7.1 writes) directly. `uak bb export` (optional) writes a readable `.uak/BLACKBOX.md` for a PR.
 4. Harness: detected from the environment, else the one the session-start hook recorded for the worktree.
 
 To read it: `uak bb show 30` · `uak bb status`.
