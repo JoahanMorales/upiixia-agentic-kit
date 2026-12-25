@@ -43,6 +43,7 @@ function page(options) {
           res.on('error', reject);
           res.on('end', () => {
             log('goto', w, target.pathname, res.statusCode, body);
+            if (process.env.FAKE_POLLS) return reject(Error('page.goto: Timeout 60000ms exceeded.'));
             resolve({ok: () => res.statusCode >= 200 && res.statusCode < 300, status: () => res.statusCode});
           });
         });
@@ -191,6 +192,18 @@ def an_http_error_is_not_a_capture(e):
     assert not list(variant.glob("*.png")) and not (variant / "qa.json").exists(), "captured an HTTP error page"
 
 
+def a_page_that_never_goes_idle_is_still_captured(e):
+    root = project(e, "playwright")
+    result = e.design(root, "shoot", "R1", env={"FAKE_POLLS": "1"}, ok=(0, 1))
+    variant = root / ".uak/design/rounds/R1/v1"
+    assert "captured v1" in result.stdout and (variant / "qa.json").is_file(), result.stdout + result.stderr
+    qa = json.loads((variant / "qa.json").read_text(encoding="utf-8"))
+    for width, _, _ in VIEWS:
+        q = qa[str(width)]
+        assert q["errors"] == 1 and q["first"].startswith("load: ") and "Timeout" in q["first"], q
+        assert all((variant / (str(width) + end)).read_bytes() == PNG for end in (".png", "-full.png")), width
+
+
 def python_playwright_stays_first(e):
     root = project(e, "playwright")
     cmd, how = detect(e, root, python=True)
@@ -199,7 +212,8 @@ def python_playwright_stays_first(e):
 
 
 TESTS = [node_playwright_is_found_from_the_project, the_node_capture_writes_what_python_writes,
-         a_linked_round_loads_the_variant_over_http, an_http_error_is_not_a_capture, python_playwright_stays_first]
+         a_linked_round_loads_the_variant_over_http, an_http_error_is_not_a_capture,
+         a_page_that_never_goes_idle_is_still_captured, python_playwright_stays_first]
 
 
 def main():
@@ -213,7 +227,7 @@ def main():
         missing = e.tmp / "missing"
         missing.mkdir()
         (missing / "playwright.py").write_text("raise ImportError('Python Playwright unavailable')\n", encoding="utf-8")
-        for key in ("NODE_PATH", "NODE_OPTIONS", "UAK_TEST_NODE_PLAYWRIGHT", "FAKE_TIMEOUT", "FAKE_MISSING"):
+        for key in ("NODE_PATH", "NODE_OPTIONS", "UAK_TEST_NODE_PLAYWRIGHT", "FAKE_TIMEOUT", "FAKE_MISSING", "FAKE_POLLS"):
             e.base.pop(key, None)
         e.base.update(HOME=tmp, USERPROFILE=tmp, PYTHONPATH=str(missing), PYTHONNOUSERSITE="1",
                       FAKE_PW_LOG=str(e.log), PLAYWRIGHT_BROWSERS_PATH=str(e.tmp / "no-browsers"))
