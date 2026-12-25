@@ -304,7 +304,7 @@ def ran_verify(events, verify, worktree, start):
             kind, rest = {".uak/bin/uak": "uak"}.get(line[0], line[0]), line[1:]
             if line[:2] == ["gh", "pr"]:
                 kind, rest = "gh pr", line[2:]
-            if not rest or rest[0] not in AFTER.get(kind, "").split() or "--" in rest and kind == "uak":
+            if not rest or rest[0] not in AFTER.get(kind, "").split():
                 return False
             if kind == "git" and any(w.startswith("--ou") or rest[0] == "commit" and re.match(r"--no-v|-[A-Za-z]*n", w) for w in rest):
                 return False

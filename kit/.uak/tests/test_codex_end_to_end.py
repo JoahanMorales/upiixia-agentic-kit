@@ -138,7 +138,7 @@ def goes_wrong(command):
         if mode == "verify-before-code":
             return "true"
         if mode == "verify-elsewhere":  # another file of the same name, in another folder
-            return 'mkdir -p "$TMPDIR/o/tests" && cd "$TMPDIR/o" && echo 1 > tests/test_greet.py && ' + verify
+            return 'mkdir -p ../project-wt/o/tests && cd ../project-wt/o && echo 1 > tests/test_greet.py && ' + verify
         if mode == "verify-failed-then-echo":
             return "cd /nonexistent; " + verify + "; echo done"
     if mode == "no-red" and command.endswith("uak red PROOF-001"):  # the words are in the output and in the evidence, a red is not
@@ -825,6 +825,8 @@ def what_counts_as_a_run_of_verify(r):
     case("a command begun after it and never ended", [lc(go + verify), dict(lc("sleep 9; cp a b", id="w"), type="item.started")], "changed-after-verify")
     case("begun and ended", [begun, lc(go + verify, id="v")], "")
     case("no worktree of the branch", [lc(go + verify)], "no-worktree-folder", where="")
+    case("no worktree of the branch, and the folder this runs in", [lc(verify, cwd=os.getcwd())], "no-worktree-folder", where="")
+    case("a cd that is a program's name", [lc("nice " + go + verify)], "not-run-alone")
     expect(not wrong, "%d rows:\n%s" % (len(wrong), "\n".join(wrong)))
     return "%d accepted forms, %d refused beside it, %d after it" % (len(good), len(beside), len(keeps) + len(changes))
 
