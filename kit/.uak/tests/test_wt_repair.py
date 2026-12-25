@@ -107,6 +107,8 @@ def another_identitys_claim_is_left(r):
     line = report(result, "HACK-001")
     expect("repaired" in line and "claim" in line and any(word in line for word in ("not", "unchanged", "left")),
            "the foreign claim must be distinguished from an updated one: " + line)
+    # wt itself must see the other owner. Without that check the engine's refusal still leaves the claim alone, but exits 1.
+    expect(result.returncode == 0 and "claim not this identity's" in line, "wt did not check the owner: " + line)
     expect("not found" in report(result, "HACK-002"), "the absent checkout needs its own line")
     path = wts / "hack-001"
     expect(same_path(r.g(path, "rev-parse", "--show-toplevel").stdout.strip(), path), "Git link not repaired")
@@ -179,6 +181,9 @@ def a_checkout_that_stayed_outside_is_repaired_too(r):
     for path in (other, wts / "hack-001"):
         admin = r.g(path, "rev-parse", "--absolute-git-dir").stdout.strip()
         expect(Path(admin).resolve().parent == (root / ".git/worktrees").resolve(), "%s belongs to %s" % (path, admin))
+    said = [line for line in result.stdout.splitlines() if line.startswith("Also linked to this project: ")]
+    expect(len(said) == 1 and "/outside" in said[0] and "/seed/.git/worktrees/outside" in said[0],
+           "Expected: one line names the checkout outside and what its .git named: " + result.stdout)
     return "a worktree outside the task folder does not stop the repair of a move"
 
 
@@ -237,10 +242,239 @@ def repair_never_recreates_a_released_claim(r):
     return "a missing claim stays missing only in repair mode"
 
 
+def owned_by(r, path, root):
+    admin = Path(r.g(path, "rev-parse", "--absolute-git-dir").stdout.strip()).resolve()
+    record = Path((admin / "gitdir").read_text(encoding="utf-8").strip()).resolve()
+    return admin.parent == (root / ".git/worktrees").resolve() and record == (path / ".git").resolve()
+
+
+def links(*folders):
+    # The two sides of every link: the .git file of each worktree and the records of each main checkout.
+    found = {}
+    for folder in folders:
+        for pattern in ("*/.git", ".git/worktrees/*/gitdir"):
+            found.update((path, path.read_bytes()) for path in folder.glob(pattern) if path.is_file())
+    return found
+
+
+def refused(result, *words):
+    lines = result.stderr.splitlines()
+    expect(result.returncode == 2 and not result.stdout and len(lines) == 1 and "Refusing repair" in lines[0],
+           "Expected: one line that refuses: %s %s" % (result.returncode, result.stdout + result.stderr))
+    for word in words:
+        expect(word in lines[0], "the refusal must say %s: %s" % (word, lines[0]))
+
+
+def a_copy_whose_original_moved_is_refused(r):
+    f = r.fixture("copy-moved", paths={"HACK-001": "one.txt", "HACK-002": "two.txt"}, count=0)
+    for task, owner in TASKS.items():
+        command(r, f.seed, "wt", "new", task, "--agent", owner, agent="", now=1000200)
+    old, copy, third = f.base / "seed-wt", f.base / "it's a copy", f.base / "third"
+    copy_wts, third_wts = f.base / "it's a copy-wt", f.base / "third-wt"
+    shutil.copytree(f.seed, copy, symlinks=True)
+    shutil.copytree(old, copy_wts, symlinks=True)
+    f.seed.rename(third)
+    before = links(old, copy, copy_wts, third)
+    expect(len(before) == 8, "the fixture has two tasks on each side: %s" % sorted(before))
+    claims = {task: f.show("claims/%s.md" % task) for task in TASKS}
+    result = command(r, copy, "wt", "repair", allowed=None)
+    expect(links(old, copy, copy_wts, third) == before, "Expected: a refused repair rewrites no link: " + result.stdout)
+    expect({task: f.show("claims/%s.md" % task) for task in TASKS} == claims, "a refused repair moved a claim")
+    refused(result, "/seed-wt/hack-001 ", "/it'\\''s a copy-wt/hack-001' ", "nothing was changed", "run wt repair again")
+    # What the line says to do works, and neither project gets the other's worktrees.
+    old.rename(third_wts)
+    for root in (copy, third):
+        result = command(r, root, "wt", "repair", allowed=None)
+        expect(result.returncode == 0, "repair after the way out: " + result.stdout + result.stderr)
+    for root, wts in ((copy, copy_wts), (third, third_wts)):
+        for task in TASKS:
+            expect(owned_by(r, wts / task.lower(), root), "%s of %s has the wrong Git record" % (task, root.name))
+    return "nothing is written while both folders exist, and each project gets its own after the way out"
+
+
+@lru_cache(maxsize=1)
+def neighbours(r):
+    return r.fixture("neighbours", paths={"HACK-001": "one.txt", "HACK-002": "two.txt"}, count=0)
+
+
+def project(r, shape):
+    # Links only: no claim, so wt repair ends at "repaired (claim not matched ...)".
+    f = neighbours(r)
+    base = f.base / shape
+    base.mkdir()
+    p = base / "p"
+    r.g(base, "clone", "-q", f.remote, p)
+    for task in TASKS:
+        r.g(p, "worktree", "add", "-q", "-b", "feat/" + task.lower(), base / "p-wt" / task.lower())
+    return base, p, base / "p-wt", base / "p2", base / "p2-wt"
+
+
+def check_repaired(r, root, wts):
+    result = command(r, root, "wt", "repair", allowed=None)
+    expect(result.returncode == 0, "Expected: repaired: " + result.stdout + result.stderr)
+    for task in TASKS:
+        expect("repaired" in report(result, task), result.stdout)
+        expect(owned_by(r, wts / task.lower(), root), "%s has the wrong Git record" % task)
+
+
+def one_copied_task_of_two_is_refused(r):
+    base, p, old, root, wts = project(r, "one-copied")
+    shutil.copytree(p, root, symlinks=True)
+    shutil.copytree(old / "hack-002", wts / "hack-002", symlinks=True)
+    p.rename(base / "p3")
+    before = links(old, root, wts, base / "p3")
+    result = command(r, root, "wt", "repair", allowed=None)
+    expect(links(old, root, wts, base / "p3") == before, "Expected: no link rewritten: " + result.stdout)
+    refused(result, "/p-wt/hack-002 ", "/p2-wt/hack-002 ")
+    return "the task that was not copied is not taken either"
+
+
+def a_worktree_in_both_places_with_a_live_link_is_refused(r):
+    _, p, old, root, wts = project(r, "live-link")
+    p.rename(root)
+    r.g(root, "worktree", "repair")
+    expect(owned_by(r, old / "hack-001", root), "fixture: Git links the folder that stayed")
+    shutil.copytree(old, wts, symlinks=True)
+    before = links(old, root, wts)
+    result = command(r, root, "wt", "repair", allowed=None)
+    expect(links(old, root, wts) == before, "Expected: no link rewritten: " + result.stdout)
+    refused(result, "/p-wt/hack-001 ", "/p2-wt/hack-001 ")
+    return "a copy next to a worktree that still works does not replace it"
+
+
+def an_old_folder_that_links_to_the_new_one_is_repaired(r):
+    _, p, old, root, wts = project(r, "old-links")
+    p.rename(root)
+    old.rename(wts)
+    old.symlink_to(wts, target_is_directory=True)
+    check_repaired(r, root, wts)
+    _, p, old, root, wts = project(r, "old-task-links")
+    p.rename(root)
+    old.rename(wts)
+    old.mkdir()
+    for task in TASKS:
+        (old / task.lower()).symlink_to(wts / task.lower(), target_is_directory=True)
+    check_repaired(r, root, wts)
+    return "the link of the whole folder and of each task are one folder, not two"
+
+
+def a_new_folder_that_links_to_the_old_one_is_left(r):
+    _, p, old, root, wts = project(r, "new-links")
+    p.rename(root)
+    wts.symlink_to(old, target_is_directory=True)
+    before = links(old, root)
+    result = command(r, root, "wt", "repair", allowed=None)
+    expect(result.returncode == 2 and "is a symbolic link" in result.stderr, result.stdout + result.stderr)
+    expect(links(old, root) == before, "a link was followed")
+    _, p, old, root, wts = project(r, "new-task-links")
+    p.rename(root)
+    wts.mkdir()
+    for task in TASKS:
+        (wts / task.lower()).symlink_to(old / task.lower(), target_is_directory=True)
+    before = links(old, root)
+    result = command(r, root, "wt", "repair", allowed=None)
+    expect(result.returncode == 0 and all("not found" in report(result, task) for task in TASKS),
+           "one folder is not a copy: " + result.stdout + result.stderr)
+    expect(links(old, root) == before, "a link was followed")
+    return "never followed, never called a copy"
+
+
+def an_empty_old_folder(r):
+    _, p, old, root, wts = project(r, "empty-folder")
+    p.rename(root)
+    old.rename(wts)
+    old.mkdir()
+    check_repaired(r, root, wts)
+    _, p, old, root, wts = project(r, "empty-task")
+    p.rename(root)
+    old.rename(wts)
+    (old / "hack-002").mkdir(parents=True)
+    before = links(root, wts)
+    result = command(r, root, "wt", "repair", allowed=None)
+    expect(links(root, wts) == before, "Expected: no half of the tasks repaired: " + result.stdout)
+    refused(result, "/p-wt/hack-002")
+    return "an empty worktree folder is repaired past, an empty task folder is refused before any write"
+
+
+def the_copy_first_and_the_original_afterwards(r):
+    base, p, old, root, wts = project(r, "copy-first")
+    shutil.copytree(p, root, symlinks=True)
+    shutil.copytree(old, wts, symlinks=True)
+    p.rename(base / "p3")
+    old.rename(base / "p3-wt")
+    check_repaired(r, root, wts)
+    check_repaired(r, base / "p3", base / "p3-wt")
+    for task in TASKS:
+        expect(owned_by(r, wts / task.lower(), root), "the second repair took %s of the copy" % task)
+    return "each project ends with its own two worktrees"
+
+
+def a_worktree_of_a_missing_repository_is_not_taken_in_silence(r):
+    # The recorded place was used again by another repository, which is not there now (a disk that is not mounted).
+    def shape(name, other_name):
+        base, p, old, root, wts = project(r, name)
+        place, first = base / "place" / "shared", base / "other" / other_name
+        r.g(p, "worktree", "add", "-q", "--detach", place, "HEAD")
+        place.rename(base / "gone")
+        r.g(base, "clone", "-q", neighbours(r).remote, base / "q")
+        r.g(base / "q", "worktree", "add", "-q", "--detach", first, "HEAD")
+        r.g(base / "q", "worktree", "move", first, place)
+        (base / "q").rename(base / "unmounted")
+        p.rename(root)
+        old.rename(wts)
+        return place, root, wts
+    place, root, wts = shape("other-name", "different")
+    before = links(root, wts, place.parent)
+    result = command(r, root, "wt", "repair", allowed=None)
+    expect(links(root, wts, place.parent) == before, "Expected: another repository's worktree is not taken: " + result.stdout)
+    refused(result, "/place/shared ", "another repository")
+    # The same record name in both repositories: only the path tells them apart, so it is said.
+    place, root, wts = shape("same-name", "shared")
+    result = command(r, root, "wt", "repair", allowed=None)
+    said = [line for line in result.stdout.splitlines() if line.startswith("Also linked to this project: ")]
+    expect(result.returncode == 0 and len(said) == 1 and "/place/shared " in said[0]
+           and "/q/.git/worktrees/shared," in said[0], "Expected: it is said: " + result.stdout + result.stderr)
+    return "refused when its record has another name, said when only the path differs"
+
+
+def a_release_during_repair_is_not_claimed_again(r):
+    f, old, root, wts = copied_or_moved(r, "race")
+    f.seed.rename(root)
+    old.rename(wts)
+    # wt has read the claim when it calls uak: this stand-in releases it first, then runs the real uak once.
+    tool = root / ".uak/bin/uak"
+    tool.rename(tool.with_name("uak-real"))
+    tool.write_text('#!/usr/bin/env bash\nreal="$(dirname "$0")/uak-real"\n'
+                    'env -u UAK_WT_REPAIR -u UAK_WT_RESUME bash "$real" release HACK-001 >/dev/null || exit 9\n'
+                    'exec bash "$real" "$@"\n', encoding="utf-8", newline="\n")
+    result = command(r, root, "wt", "repair", allowed=None)
+    expect(field(f.show("tasks/HACK-001.md"), "State") == "AVAILABLE" and not f.files("claims/"),
+           "Expected: a claim released during repair stays released: " + result.stdout + result.stderr)
+    expect(result.returncode == 1 and "claim not updated" in report(result, "HACK-001"), result.stdout)
+    return "wt repair tells the engine that it may only resume"
+
+
+# On Windows this file is near its time limit: these say nothing about Windows (links of a file system, or the engine alone).
+NOT_ON_WINDOWS = {
+    "repair_never_recreates_a_released_claim": "the engine alone, the same on every system",
+    "a_release_during_repair_is_not_claimed_again": "the engine alone, the same on every system",
+    "one_copied_task_of_two_is_refused": "the same check as a_copy_whose_original_moved_is_refused",
+    "a_worktree_in_both_places_with_a_live_link_is_refused": "the same check as a_copy_whose_original_moved_is_refused",
+    "an_old_folder_that_links_to_the_new_one_is_repaired": "symbolic links need a privilege there",
+    "a_new_folder_that_links_to_the_old_one_is_left": "symbolic links need a privilege there",
+    "an_empty_old_folder": "time", "the_copy_first_and_the_original_afterwards": "time",
+    "a_worktree_of_a_missing_repository_is_not_taken_in_silence": "time",
+}
+
 TESTS = [repair_fixes_the_git_links, repair_updates_the_owned_claims, another_identitys_claim_is_left,
          repair_never_recreates_a_released_claim, repair_leaves_a_live_original_alone,
          a_live_detached_checkout_blocks_the_whole_sweep, a_checkout_that_stayed_outside_is_repaired_too,
-         moving_only_the_main_folder_names_what_is_not_there, repair_rejects_a_mismatched_backlink]
+         moving_only_the_main_folder_names_what_is_not_there, repair_rejects_a_mismatched_backlink,
+         a_copy_whose_original_moved_is_refused, one_copied_task_of_two_is_refused,
+         a_worktree_in_both_places_with_a_live_link_is_refused, an_old_folder_that_links_to_the_new_one_is_repaired,
+         a_new_folder_that_links_to_the_old_one_is_left, an_empty_old_folder,
+         the_copy_first_and_the_original_afterwards, a_worktree_of_a_missing_repository_is_not_taken_in_silence,
+         a_release_during_repair_is_not_claimed_again]
 
 
 def main():
@@ -248,7 +482,7 @@ def main():
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--case", action="append", choices=[test.__name__ for test in TESTS])
     args = parser.parse_args()
-    failed = 0
+    failed = skipped = 0
     with tempfile.TemporaryDirectory(prefix="uak-repair-") as tmp:
         r = Runner(args.package.resolve(), Path(tmp).resolve(), resolve_binary("bash"), resolve_binary("git"))
         for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
@@ -259,12 +493,16 @@ def main():
         for test in TESTS:
             if args.case and test.__name__ not in args.case:
                 continue
+            if os.name == "nt" and test.__name__ in NOT_ON_WINDOWS:
+                skipped += 1
+                print("SKIP %s (%s)" % (test.__name__, NOT_ON_WINDOWS[test.__name__]))
+                continue
             try:
                 print("PASS %s (%s)" % (test.__name__, test(r)))
             except Exception as exc:  # noqa: BLE001
                 failed += 1
                 print("FAIL %s (%s: %s)" % (test.__name__, type(exc).__name__, str(exc)[:1500]))
-    print("WT_REPAIR_RESULT %s failed=%d" % ("FAIL" if failed else "PASS", failed))
+    print("WT_REPAIR_RESULT %s failed=%d skipped=%d" % ("FAIL" if failed else "PASS", failed, skipped))
     return int(bool(failed))
 
 
