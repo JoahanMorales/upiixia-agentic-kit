@@ -392,6 +392,8 @@ integrate_approved_ancestor() { # TIP; sets INT_SHA, RM_PROOF, APPROVED_BY; fail
 # human `Role: human`). Why (review of UAK-114): UAK_AGENT=agent-1 UAK_HUMAN=agent-1 passed the plain check.
 integrate_human_only() {
   [ -n "$HUMAN" ] && [ "$AGENT" = "$HUMAN" ] || return 1
+  # land checks this before touching the forge. Validate without writing a role to claims.
+  coord_mark_human --check-only
   case "$HUMAN" in *[!A-Za-z0-9_.-]*) return 1;; esac
   [ ! -f "$TX/meta/agents/$HUMAN.md" ] || [ "$(coord_read "$TX/meta/agents/$HUMAN.md" Role)" = human ] || return 1
   [ -z "${UAK_AGENT:-}" ]
