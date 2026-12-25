@@ -1,5 +1,5 @@
-# UAK-385: estimated, not measured: the branch has no CI run yet. Here (6-core ARM) the case took 36 s inside test_land.py and
-# takes 45 s alone on a busier machine; the macOS runner's awk gets a margin. Windows skips it, as before (a start and a line).
-# Write them from a ci-full run with scripts/ci_timings.py --write.
-ci 90
-windows 5
+# measured 2026-12-24 51664232274
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 26.0 s (51664232274), macos 46.3 s (51664232274), windows 0.1 s (51664232274)
+# UAK-385: taken out of test_land.py. Windows skips the case, as before (a start and a line).
+ci 58
+windows 3
