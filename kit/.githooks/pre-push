@@ -7,8 +7,17 @@
 # maintainer's own shell) passes too: only an agent identity (UAK_AGENT, the worktree's .uak-env, uak.agent) is refused.
 # Deleting a ref is refused only for those two branches as well; creating the base on a remote without it passes.
 set -u
-root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
 refs=$(cat)
+# UAK-339: first the team's own pre-push in .git/hooks (lib/own-hooks.sh); when it fails, its exit code ends this.
+# A runner that is missing or damaged is the kit's failure: it is said, and nobody is stopped for it.
+uak_own=${0%/*}/../bin/lib/own-hooks.sh; [ -f "$uak_own" ] || uak_own=${0%/*}/../.uak/bin/lib/own-hooks.sh
+[ -f "$uak_own" ] || uak_own=.uak/bin/lib/own-hooks.sh   # run through a link or a copy in .git/hooks
+uak_rc=0; { [ -z "$refs" ] || printf '%s\n' "$refs" 2>/dev/null; } | bash "$uak_own" run pre-push "$0" "$@" || uak_rc=$?
+if [ "$uak_rc" != 0 ]; then
+  ! bash -n "$uak_own" 2>/dev/null || exit "$uak_rc"
+  printf '%s\n' "pre-push: the kit's own-hooks.sh is missing or damaged, so a pre-push of your own in .git/hooks, if there is one, was not run from here: restore .uak/bin/lib/own-hooks.sh" >&2
+fi
+root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
 # UAK-247: before every exit below (no backlog yet, a human, no identity, UAK_DIRECT_MAIN=1), the commits about to be
 # sent that no remote has are read for a line that names an AI tool as co-author or source (.uak/bin/lib/trailers.sh:
 # the rule, the range, the way out without a force-push), in any project with the kit, a fresh install with no
