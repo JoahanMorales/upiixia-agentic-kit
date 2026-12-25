@@ -157,7 +157,8 @@ THE CONTRACT (keys in this order; a key never goes missing, an unknown thing is 
                  path       "server/" (ends in "/"; "./" is the root)
                  files      how many code files it holds (a known code extension; at most 50000 files are read in all)
                  languages  the languages of those files, most files first, then by name:
-                            javascript typescript python go rust java kotlin ruby php csharp swift c cpp vue svelte
+                            javascript typescript python go rust java kotlin ruby php csharp swift c cpp vue svelte;
+                            shell only in a project with a file of none of these (see _languages)
                  stack      express, vite, nextjs, fastapi, django, go, spring-boot, expo or "" (from the folder's own
                             package.json dependencies, pyproject/requirements, go.mod, pom.xml, build.gradle; a folder
                             with no manifest of its own takes the root's)
@@ -269,6 +270,7 @@ LANGUAGES = {".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".
              ".go": "go", ".rs": "rust", ".java": "java", ".kt": "kotlin", ".kts": "kotlin", ".rb": "ruby",
              ".php": "php", ".cs": "csharp", ".swift": "swift", ".c": "c", ".h": "c", ".cc": "cpp", ".cpp": "cpp",
              ".hpp": "cpp", ".vue": "vue", ".svelte": "svelte"}
+SHELL = {".sh": "shell", ".bash": "shell"}
 AGENT_FILES = ("AGENTS.md", "CLAUDE.md", ".claude/settings.json", ".claude/CLAUDE.md", "GEMINI.md", ".cursor/rules/",
                ".github/copilot-instructions.md")
 GITLAB_RESERVED = ("stages", "variables", "default", "include", "workflow", "image", "services", "cache", "before_script",
@@ -1731,12 +1733,18 @@ def _first_word(command):
     return words[0] if words else ""
 
 
+def _languages(files):
+    """The code extensions of this project. Shell scripts are its code only when it has no other (UAK-496): beside another
+    language they are its helpers, and scripts/ would be its smallest module, take the root's test and be the pilot proposed."""
+    return LANGUAGES if any(os.path.splitext(f)[1].lower() in LANGUAGES for f in files) else SHELL
+
+
 def _modules(root, files):
     """Each folder that holds code, as (path, [code files]); the root as "" when code sits directly in it."""
-    held = {}
+    held, known = {}, _languages(files)
     for rel in files:
         ext = os.path.splitext(rel)[1].lower()
-        if ext not in LANGUAGES:
+        if ext not in known:
             continue
         top = rel.split("/")[0] if "/" in rel else ""
         if top.startswith("."):
@@ -1903,11 +1911,12 @@ def _layout(root, files, ci_found):
     Pilot-Paths value). The files below a folder are counted with one sort and a binary search per folder."""
     package_manager = "pnpm" if _is_file(root, "pnpm-lock.yaml") else "npm"
     held = _modules(root, files)
-    order = sorted(f for f in files if os.path.splitext(f)[1].lower() in LANGUAGES)
-    names = sorted(set(LANGUAGES.values()))
+    known = _languages(files)
+    order = sorted(f for f in files if os.path.splitext(f)[1].lower() in known)
+    names = sorted(set(known.values()))
     sums = dict((lang, [0]) for lang in names)
     for f in order:
-        lang = LANGUAGES[os.path.splitext(f)[1].lower()]
+        lang = known[os.path.splitext(f)[1].lower()]
         for name in names:
             sums[name].append(sums[name][-1] + (name == lang))
 
@@ -1956,7 +1965,7 @@ def _layout(root, files, ci_found):
         else:
             counts = {}
             for f in held[""]:
-                lang = LANGUAGES[os.path.splitext(f)[1].lower()]
+                lang = known[os.path.splitext(f)[1].lower()]
                 counts[lang] = counts.get(lang, 0) + 1
         if not counts:
             continue

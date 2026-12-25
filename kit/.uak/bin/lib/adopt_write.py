@@ -6,10 +6,11 @@
 READER is the answer of adopt_read.py (UAK-334): commits (int), modules [{path, files, languages, stack, test}] (test a
 string or null), ci [{file, kind, jobs: [{id, name, run}]}], agent_files, shared and left_alone (lists of strings).
 FACTS is one object:
-  pilot       the --pilot value (a string) or null
+  pilot       the --pilot value (a string; "-" is the whole repository, chosen by a person) or null (nobody chose)
   proposals   [{file, what, command?}]: what adoption proposes and does not apply; `command` is the one line that applies
               it, else `git apply .uak/adopt/proposed.patch`
-  check       {command, result, exit?}: UAK-337; result is pass, red, missing-tool or none
+  all         the one line that applies every proposal at once (a string) or null
+  check       {command, result, exit?, tool?, for?, note?}: UAK-337; result is pass, red, missing-tool or none
   ci          UAK-338's answer (an object; `exception` may hold the command for a false positive)
   secrets     [{path, line, rule}]: findings of the scan, never a value
 It writes ROOT/.uak/PROJECT.md (from templates/PROJECT.adopt.md), MAP.md, OWNERS.md (the template's header, no row) and
@@ -50,6 +51,8 @@ RESULTS = {"pass": "it passes on HEAD, and it is now the gate's product check",
            "red": "it is red on HEAD (exit %s): the adapter is written, nothing calls it green",
            "missing-tool": "its tool is not on this machine: nothing was run and no adapter was written",
            "none": "the project has no test command: the gate checks secrets and syntax only until a person runs init-smoke"}
+NOT_FOUND = ("it ended with exit 127 on HEAD, which a shell gives when a program is not found, so nothing says that a test "
+             "failed: the adapter is written, nothing calls it green")
 
 
 class Refused(Exception):
@@ -198,6 +201,8 @@ def project_md(template, reader, facts):
     out = re.sub(r"@([A-Z]+)@", fill, template)   # one pass: a value that holds @PILOT@ stays as it is
     if out.count("\n") > 40:
         raise Refused("PROJECT.md would have more than 40 lines")
+    if facts.get("pilot") == "-":   # --pilot -: a person's choice, told apart from the default by a line of its own (UAK-496)
+        out = out.replace("\nPilot-Paths: -\n", "\nPilot-Paths: -\nPilot-Chosen: yes\n", 1)
     return out
 
 
@@ -296,6 +301,11 @@ def owners_md(template):
     return template[:j + 1]
 
 
+def is_red(check):
+    """The project's test ran and failed. Exit 127 is the shell's word for a program that is not there, not a red test."""
+    return isinstance(check, dict) and check.get("result") == "red" and check.get("exit") != 127
+
+
 def check_line(facts):
     check = facts.get("check")
     if check is None or (isinstance(check, dict) and check.get("result") in (None, "")):
@@ -306,7 +316,15 @@ def check_line(facts):
     if c not in (None, "") and (not isinstance(c, str) or c.strip(" ") == ""):
         raise Refused("FACTS.check.command is not a command: %s" % shown(c))
     say = RESULTS[check["result"]]
-    if check["result"] == "red":
+    if check["result"] == "missing-tool" and check.get("tool"):
+        name = code(check["tool"], "FACTS.check.tool")
+        where = " for " + code(check["for"], "FACTS.check.for") if check.get("for") else ""
+        say = say.replace("its tool is", "its %s %s is" % ("module" if where else "tool", name)).replace("machine", "machine" + where)
+    elif check["result"] == "none" and check.get("note") and the_pilot(facts) != "-":
+        say = say.replace("the project", "the pilot " + code(the_pilot(facts), "the pilot"))   # another part may have one
+    elif check["result"] == "red" and not is_red(check):
+        say = NOT_FOUND
+    elif check["result"] == "red":
         e = check.get("exit")
         say = say % ("code not given" if e is None else str(count(e, "FACTS.check.exit")))
     return "- The project's own check%s: %s." % ("" if c in (None, "") else " " + code(c, "FACTS.check.command"), say)
@@ -353,14 +371,22 @@ def adoption_md(reader, facts, rows, props, shown_props, left_out):
                  % (len(props) - shown_props, len(props)))
     if not props:
         L.append("- none")
+    elif facts.get("all") is not None:
+        L.append("- everything in the patch at once, apply: " + code(facts["all"], "FACTS.all"))
     secrets = secret_lines(facts)
+    pilot = code(the_pilot(facts), "the pilot")
+    if facts.get("pilot") == "-":
+        pilot += ", chosen (`Pilot-Chosen: yes`)"
+    elif the_pilot(facts) == "-":
+        pilot += (", which nobody chose yet: set a folder, or add the line `Pilot-Chosen: yes` under it to choose the whole "
+                  "repository, then push the file")
     L += secrets
     L += ["", "## Only you decide", "",
-          "- the pilot (`Pilot-Paths` in .uak/PROJECT.md; `-` is the whole repository): now " + code(the_pilot(facts), "the pilot"),
+          "- the pilot (`Pilot-Paths` in .uak/PROJECT.md; `-` is the whole repository): now " + pilot,
           "- each proposal%s: apply it or leave it" % (" (above and in .uak/MAP.md)" if shown_props < len(props) else " above"),
           "- a secret finding: rotate it, or except it if it is a false positive" if secrets else "- a secret finding: none to decide",
           "- a red own check: fix the test or keep working without the gate's product check"
-          if isinstance(facts.get("check"), dict) and facts["check"].get("result") == "red" else "- a red own check: none"]
+          if is_red(facts.get("check")) else "- a red own check: none"]
     L += ["", "## Next", "", "`bash .uak/bin/uak start`"]
     return "\n".join(L) + "\n"
 

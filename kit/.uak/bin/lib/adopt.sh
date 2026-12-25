@@ -397,12 +397,16 @@ elif cmd == "settings":
     with open(out, "w", encoding="utf-8", newline="") as f:
         f.write(text)
 elif cmd == "facts":
+    # Each proposal's command applies its file alone (UAK-496): --include takes a pattern, so what git reads as one in a
+    # name is escaped, and the whole word is quoted for the shell. It is run in the project's top folder.
+    import shlex
     pilot, props, checkp, cip, out = sys.argv[2:7]
-    proposals = []
+    proposals, patch = [], ".uak/adopt/proposed.patch"
     with open(props, encoding="utf-8") as f:
         for line in f:
             p = line.rstrip("\n").split("\t")
-            proposals.append({"file": p[0], "what": p[2]})
+            alone = shlex.quote("--include=" + re.sub(r"([\\*?\[])", r"\\\1", p[0]))
+            proposals.append({"file": p[0], "what": p[2], "command": "git apply %s %s" % (alone, patch)})
     check = load(checkp)
     if not isinstance(check, dict) or check.get("result") not in ("pass", "red", "missing-tool", "none"):
         check = None
@@ -415,8 +419,8 @@ elif cmd == "facts":
     if ex:
         ci["exception"] = ex
     with open(out, "w", encoding="utf-8") as f:
-        json.dump({"pilot": pilot if pilot not in ("", "-") else None, "proposals": proposals, "check": check, "ci": ci,
-                   "secrets": secrets}, f)
+        json.dump({"pilot": pilot or None, "proposals": proposals, "all": "git apply " + patch if proposals else None,
+                   "check": check, "ci": ci, "secrets": secrets}, f)
 elif cmd == "ours":   # ROOT LIST SHAFILE KIT EDITS GENERATED: each line of .uak/installed-files.txt, judged
     # ok<TAB>SHA<TAB>PATH: the kit's (kit_file); gone<TAB>-<TAB>PATH: a recorded file removed since; bad<TAB>-<TAB>PATH:
     # a line not taken (a file the kit only edits or never makes, out of the project, in .git, through a link, no sha).
@@ -1443,7 +1447,14 @@ if [ "$ad_update" = no ]; then
   for ad_n in .uak/bin/smoke-project .uak/bin/.smoke-project.provenance; do
     if { [ -e "$tp/$ad_n" ] || [ -L "$tp/$ad_n" ]; } && ! ad_mine "$ad_n"; then ad_smoke_ok=no; fi
   done
-  if [ "$(ad_f runnable)" != 0 ] && [ "$ad_nocheck" = yes ]; then
+  if [ "$(ad_f runnable)" = 0 ] && [ "$ad_hidden" = 0 ] && [ ! -e "$tp/.uak/bin/smoke-project" ] && [ ! -L "$tp/.uak/bin/smoke-project" ]; then
+    # No test command (UAK-496). That the project has none is said only when all that could hold one was read.
+    ad_part=$(ad_f incomplete | tr ',' '\n' | grep -x -e files -e ci -e modules -e reader | tr '\n' ' ')
+    ad_part="${ad_part:+could not be read: ${ad_part% }}" ad_left=$(ad_f cut)
+    ad_part="$ad_part${ad_left:+${ad_part:+; }left out by a bound of the reader: $ad_left}"
+    if [ -z "$ad_part" ]; then printf '{"command":null,"result":"none"}\n' > "$ad_work/check.json"
+    else ad_unv="UNVERIFIED: no test command was found, and not everything was read ($ad_part)"; fi
+  elif [ "$(ad_f runnable)" != 0 ] && [ "$ad_nocheck" = yes ]; then
     ad_unv="UNVERIFIED: not run (\`--no-check\`)"
     ad_say "  ! the project's own check was not run (--no-check): UNVERIFIED, not passed; the gate has no product check until a person runs bash .uak/bin/uak init-smoke --command 'THE COMMAND'"
   elif [ "$(ad_f runnable)" != 0 ] && [ "$ad_smoke_ok" = no ]; then
