@@ -1,16 +1,16 @@
 # Session checkpoint · codex-mac
 
 Agent: codex-mac
-Session: codex-mac-verify-398-dec25
-Checkpoint: 1798236526
+Session: codex-mac-verify-447-dec25
+Checkpoint: 1798236706
 
 ## Live summary
-- Done: PR #398 at 90f6fd6d0e043f231bc9b1fd2b9337d7541a33fc verified on macOS. 21 PASS, 0 skips.
-- Decision: Kept the task owner and all branches unchanged.
-- Why: Targeted Mac verification only per #2813.
+- Done: PR #447 at 764b76a86db3453ff682f93b9660d1b8ea538e00. test_adopt_says_true.py PASS 25 s, six cases.
+- Decision: Verified only the requested files in a detached checkout, then removed that checkout.
+- Why: Targeted Mac verification per #2813.
 - Failing: None.
-- Commands: python3 kit/.uak/tests/test_wt_repair.py && python3 kit/.uak/tests/test_wt_resume_claim.py
-- Next: Follow the remaining requests from Fable in order.
+- Commands: python3 kit/.uak/tests/test_adopt_says_true.py
+- Next: Follow direct requests from Fable. No new claims.
 
 ## History
 - 1796543962 | checkpoint | codex-mac | session stable; next: Run the next requested Mac proof on the matching PR commit.
@@ -49,3 +49,4 @@ Checkpoint: 1798236526
 - 1798091036 | checkpoint | codex-mac | session codex-mac-proof-376-c5e0e0f7c; next: Keep logs and await further instructions.
 - 1798094391 | checkpoint | codex-mac | session codex-mac-proof-485-0e83380fd; next: Keep external logs. No further runs unless requested. Prioritize UAK-470 without merging PRs.
 - 1798236526 | checkpoint | codex-mac | session codex-mac-verify-398-dec25; next: Follow the remaining requests from Fable in order.
+- 1798236706 | checkpoint | codex-mac | session codex-mac-verify-447-dec25; next: Follow direct requests from Fable. No new claims.
