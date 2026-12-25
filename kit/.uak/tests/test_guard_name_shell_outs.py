@@ -535,12 +535,12 @@ def a_rule_that_fails_there_refuses(r):
     awk that fails before it each refuse, as guard_rules refuses them in the first reading (where these pass)."""
     d = repo(r, "t412-failing")
     own, wrong, cmd = r.package, [], "cd app" + NL + "bash -c 'git commit -F " + "." + "env'"
-    awk = r.scratch / "t412-awk"
-    awk.mkdir()
-    (awk / "awk").write_text("#!/bin/sh\ncase \"$1\" in *tolower*'\"\\f\"'*) exit 1;; esac\nexec %s \"$@\"\n" % Path(shutil.which("awk")).as_posix(), encoding="utf-8")
-    (awk / "awk").chmod(0o755)
     rows = [("status", "return 1", {}), ("program", "t412_no_such_program; return 0", {})]
     if not WINDOWS:
+        awk = r.scratch / "t412-awk"
+        awk.mkdir()
+        (awk / "awk").write_text("#!/bin/sh\ncase \"$1\" in *tolower*'\"\\f\"'*) exit 1;; esac\nexec %s \"$@\"\n" % Path(shutil.which("awk")).as_posix(), encoding="utf-8")
+        (awk / "awk").chmod(0o755)
         rows.append(("awk", "", {"PATH": "%s:%s" % (awk.as_posix(), r.env["PATH"])}))
     try:
         for name, body, more in rows:
