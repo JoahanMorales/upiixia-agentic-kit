@@ -6127,3 +6127,15 @@ UAK_HUMAN=NAME bash .uak/bin/uak plan docs/plans/v71-urgent.md
 - **Acceptance:**
   - The way out for an AI trailer line keeps every tree as it is, merges included
 - **Verify:** `python3 kit/.uak/tests/test_trailers_author_identity.py`
+
+## UAK-498 · The team's hooks of every name keep running, and nothing long, nested or before the first task opens the base (follow-up of UAK-339)
+
+- **Type:** follow-up
+- **Priority:** P1
+- **Depends on:** UAK-339
+- **Follow-up of:** UAK-339
+- **Paths:** kit/.githooks/pre-commit, kit/.githooks/pre-push, kit/.githooks/commit-msg, kit/.uak/bin/lib/own-hooks.sh, kit/.uak/tests/test_hooks_chain_own.py, kit/.uak/tests/timings/test_hooks_chain_own.txt
+- **Freeze-Allowed:** no
+- **Acceptance:**
+  - The team's hooks of every name keep running, and nothing long, nested or before the first task opens the base
+- **Verify:** `python3 kit/.uak/tests/test_hooks_chain_own.py && python3 kit/.uak/tests/test_v41.py`
