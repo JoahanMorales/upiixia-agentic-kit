@@ -836,7 +836,7 @@ def what_counts_as_a_run_of_verify(r):
                "bash .uak/bin/uak loop --verify 'echo x >> src/greet.py'", "bash .uak/bin/uak up 1 --tool 'cp a b'", "bash .uak/bin/uak deploy --write",
                "bash .uak/bin/uak red PROOF-001", "bash .uak/bin/uak merge PROOF-001", "bash .uak/bin/uak no-such-command", "bash .uak/bin/uak --json next",
                "bash .uak/bin/uak init-smoke --command 'cp a b'", "bash .uak/bin/uak done PROOF-001 && bash .uak/bin/uak loop --verify 'cp a b'",
-               "bash .uak/bin/q bash .uak/bin/uak loop --verify 'cp a b'", "uak done PROOF-001", "bash other/uak done PROOF-001"]
+               "bash .uak/bin/q bash .uak/bin/uak loop --verify 'cp a b'", "uak done PROOF-001", "bash other/uak done PROOF-001", "bash git status"]
     for text in changes:
         case("may have changed the code: " + text, [lc(go + verify), lc(go + text)], "changed-after-verify")
         case("then Verify again: " + text, [lc(go + verify), lc(go + text), lc(go + verify)], "")
