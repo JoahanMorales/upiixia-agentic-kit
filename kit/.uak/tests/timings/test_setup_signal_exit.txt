@@ -1,3 +1,3 @@
-# UAK-424: 24 local setup processes on POSIX. Windows skips both signal cases. Estimates pending CI.
+# UAK-424: 25 local setup processes on POSIX. Windows skips all three cases. Estimates pending CI.
 ci 35
 windows 1
