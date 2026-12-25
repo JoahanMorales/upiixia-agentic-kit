@@ -5360,17 +5360,20 @@ def main():
                 print("Could not open a browser. Open the launcher file above in your browser.", flush=True)
 
         def watch():
-            while not received:
-                time.sleep(1)
-                if received:
-                    break
-                server.expire_if_idle()
-                found = server.end_reason()
-                if found:
-                    why[0] = found
-                    break
-            # shutdown waits for serve_forever to finish, so only the watcher can call it.
-            server.shutdown()
+            try:
+                while not received:
+                    time.sleep(1)
+                    if received:
+                        break
+                    server.expire_if_idle()
+                    found = server.end_reason()
+                    if found:
+                        why[0] = found
+                        break
+            finally:
+                # shutdown waits for serve_forever to finish, so only the watcher can call it. Also when the watcher
+                # fails (its notice goes to a terminal that is gone): nothing else would act on a signal after it.
+                server.shutdown()
 
         if not received:
             threading.Thread(target=watch, daemon=True).start()
