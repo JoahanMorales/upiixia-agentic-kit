@@ -93,26 +93,32 @@ fresh_state() {
     # go through it. The commit looked at is the one checked out, and every retry looks again. A command that only reads
     # goes on (the branch stays readable while a person repairs it). core.symlinks=false: no link of the branch is ever
     # made on this disk, it is a text file with the name it points at, so a reader reads nothing behind it either.
+    # A link with a name git checks out nowhere (.git, .gitmodules, ..) stops a reader's checkout too: then it is told the same.
     case "$CMD:$ATTEMPT" in
-      status:*|next:*|digest:*|lint:*|wait:*|recall:*|inbox:read) ;;
-      *)
-        tx_plain_tree "$TX" refs/uak/claims || odd=$?
-        [ "$odd" != 2 ] || gitfail "Could not list the files of the claims branch in $TX. Nothing was written there; run the command again."
-        if [ "$odd" = 1 ]; then
-          odd_name=${TX_ODD#*$'\t'}
-          case "$TX_ODD" in 120000*) odd_what='a symbolic link';; 160000*) odd_what='a submodule';; *) odd_what="an entry of mode ${TX_ODD%% *}";; esac
-          # git's C quotes are what $'…' reads in bash and zsh; only the single quote needs its backslash.
-          case "$odd_name" in
-            *[!A-Za-z0-9._/-]*) odd_name=${odd_name#\"}; odd_name=${odd_name%\"}; odd_name="\$'$(printf '%s' "$odd_name" | sed "s/'/\\\\'/g")'";;
-          esac
-          # With plumbing and an index of its own: nothing of the branch is checked out, and the person's files stay.
-          odd_fix="git fetch -q $REMOTE claims && (export GIT_INDEX_FILE=\"\$(mktemp -u)\" && git read-tree FETCH_HEAD && git update-index --force-remove -- $odd_name"
-          odd_fix="$odd_fix && UAK_DIRECT_MAIN=1 git push $REMOTE \"\$(git commit-tree -p FETCH_HEAD -m 'claims: remove an entry that is not a plain file' \"\$(git write-tree)\"):refs/heads/claims\")"
-          [ "$TX_ODD_N" -eq 1 ] || odd_more=" (and $((TX_ODD_N - 1)) more)"
-          conflict "the claims branch holds $odd_what at $odd_name$odd_more: uak writes only through plain files and folders, so nothing was written there. A person, not an agent, looks at it and removes it from the branch, in the main folder of a checkout: $odd_fix"
-        fi;;
+      status:*|next:*|digest:*|lint:*|wait:*|recall:*|inbox:read)
+        git -C "$TX" -c core.symlinks=false checkout -q -b claims refs/uak/claims 2> "$TXROOT/checkout-error" && odd=read;;
     esac
-    git -C "$TX" -c core.symlinks=false checkout -q -b claims refs/uak/claims || gitfail "checkout claims failed."
+    if [ "$odd" != read ]; then
+      tx_plain_tree "$TX" refs/uak/claims || odd=$?
+      [ "$odd" != 2 ] || gitfail "Could not list the files of the claims branch in $TX. Nothing was written there; run the command again."
+      if [ "$odd" = 1 ]; then
+        odd_name=${TX_ODD#*$'\t'}
+        case "$TX_ODD" in 120000*) odd_what='a symbolic link';; 160000*) odd_what='a submodule';; *) odd_what="an entry of mode ${TX_ODD%% *}";; esac
+        # git's C quotes are what $'…' reads in bash and zsh; only the single quote needs its backslash.
+        case "$odd_name" in
+          *[!A-Za-z0-9._/-]*) odd_name=${odd_name#\"}; odd_name=${odd_name%\"}; odd_name="\$'$(printf '%s' "$odd_name" | sed "s/'/\\\\'/g")'";;
+        esac
+        # The same text for every branch: it lists the entries itself, by mode, so no name of the branch is ever shell text.
+        # ls-tree quotes a name as fast-import reads it, one per line; fast-import takes names no index does (.git, ..). With no
+        # such entry awk writes nothing, so there is no commit and the push has nothing to send. Never a forced push.
+        odd_fix="git fetch -q --no-tags $REMOTE +refs/heads/claims:refs/uak/repair && git ls-tree -r --full-tree refs/uak/repair | WHO=\"\$(git var GIT_COMMITTER_IDENT)\" awk '"
+        odd_fix="$odd_fix"'$1 != "100644" && $1 != "100755" { if (n++ == 0) printf "commit refs/uak/repair\ncommitter %s\ndata <<.\nclaims: keep plain files only\n.\nfrom refs/uak/repair^0\n", ENVIRON["WHO"]; sub(/^[^\t]*\t/, "D "); print }'
+        odd_fix="$odd_fix' | git fast-import --quiet && UAK_DIRECT_MAIN=1 git push $REMOTE refs/uak/repair:refs/heads/claims"
+        [ "$TX_ODD_N" -eq 1 ] || odd_more=" (and $((TX_ODD_N - 1)) more)"
+        conflict "the claims branch holds $odd_what at $odd_name$odd_more: uak writes only through plain files and folders, so nothing was written there. A person, not an agent, looks at the branch and then takes every such entry off it, in one commit, with this line in a checkout: $odd_fix"
+      fi
+      git -C "$TX" -c core.symlinks=false checkout -q -b claims refs/uak/claims || gitfail "checkout claims failed."
+    fi
   else
     git -C "$TX" checkout -q --orphan claims || gitfail "Cannot initialize claims."
   fi
