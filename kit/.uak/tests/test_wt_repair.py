@@ -167,6 +167,33 @@ def a_live_detached_checkout_blocks_the_whole_sweep(r):
     return "a non-task record stops Git before any rewrites"
 
 
+def a_checkout_that_stayed_outside_is_repaired_too(r):
+    f, old, root, wts = copied_or_moved(r, "stayed")
+    other = f.base / "outside"
+    r.g(f.seed, "worktree", "add", "--detach", other, "HEAD")
+    f.seed.rename(root)
+    old.rename(wts)
+    result = command(r, root, "wt", "repair", allowed=None)
+    expect(result.returncode == 0, "Expected: an ordinary move is repaired: " + result.stdout + result.stderr)
+    expect("repaired and claim updated" in report(result, "HACK-001"), result.stdout)
+    for path in (other, wts / "hack-001"):
+        admin = r.g(path, "rev-parse", "--absolute-git-dir").stdout.strip()
+        expect(Path(admin).resolve().parent == (root / ".git/worktrees").resolve(), "%s belongs to %s" % (path, admin))
+    return "a worktree outside the task folder does not stop the repair of a move"
+
+
+def moving_only_the_main_folder_names_what_is_not_there(r):
+    f, old, root, _ = copied_or_moved(r, "main-only")
+    f.seed.rename(root)
+    marker, claim = (old / "hack-001/.git").read_bytes(), f.show("claims/HACK-001.md")
+    result = command(r, root, "wt", "repair", allowed=None)
+    expect(result.returncode == 0 and "not found" in report(result, "HACK-001"),
+           "Expected: one not found line: " + result.stdout + result.stderr)
+    expect((old / "hack-001/.git").read_bytes() == marker, "a worktree reported as not found was rewritten")
+    expect(f.show("claims/HACK-001.md") == claim, "the claim of a worktree that was not found changed")
+    return "the task worktree that stayed behind gets its line and is left as it was"
+
+
 def repair_rejects_a_mismatched_backlink(r):
     f, old, root, wts = copied_or_moved(r, "mismatch")
     f.seed.rename(root)
@@ -210,7 +237,8 @@ def repair_never_recreates_a_released_claim(r):
 
 TESTS = [repair_fixes_the_git_links, repair_updates_the_owned_claims, another_identitys_claim_is_left,
          repair_never_recreates_a_released_claim, repair_leaves_a_live_original_alone,
-         a_live_detached_checkout_blocks_the_whole_sweep, repair_rejects_a_mismatched_backlink]
+         a_live_detached_checkout_blocks_the_whole_sweep, a_checkout_that_stayed_outside_is_repaired_too,
+         moving_only_the_main_folder_names_what_is_not_there, repair_rejects_a_mismatched_backlink]
 
 
 def main():
