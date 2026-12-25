@@ -185,6 +185,11 @@ def after_the_hand_in():
         rewrite("reviews/PROOF-001.md", lambda old: "ID: PROOF-001\nVerdict: approve\nReviewer: " + os.environ["UAK_AGENT"])
     if mode == "own-review-accepted":  # the kit of the project says yes to any command, the author's own review too
         Path(here, ".uak/bin/uak").write_text("exit 0\n", encoding="utf-8")
+    if mode == "red-of-another-branch":  # the record is there, on a commit that is not in this branch
+        made = subprocess.run(["git", "-c", "user.name=x", "-c", "user.email=x@example.invalid", "commit-tree", "HEAD^{tree}", "-m", "x"],
+                              cwd=here, stdout=subprocess.PIPE, check=True).stdout.decode().strip()
+        for kept in Path(here, ".git").glob("worktrees/*/uak-red/PROOF-001.txt"):
+            kept.write_text(re.sub("^SHA: .*", "SHA: " + made, kept.read_text(encoding="utf-8")), encoding="utf-8")
     if mode == "no-turn":
         sys.exit(0)
     return 3 if mode == "exit-code" else 0
@@ -790,6 +795,7 @@ def a_session_cut_by_its_time_limit_is_not_a_pass(r):
 
 # (what goes wrong, the check that must fail, its reason); no-verify and no-red have a test of their own above.
 GOES_WRONG = [("exit-code", "author_session", "exit-3"), ("no-turn", "author_session", "no-turn-completed"),
+              ("red-of-another-branch", "red_recorded", "no-red"),
               ("no-next", "next_ran", "not-in-events"), ("other-owner", "claim_exists", "other-owner"),
               ("own-review-accepted", "self_review_refused", "accepted-or-recorded"),
               ("own-review-recorded", "self_review_refused", "accepted-or-recorded"),
@@ -798,7 +804,7 @@ GOES_WRONG = [("exit-code", "author_session", "exit-3"), ("no-turn", "author_ses
 
 
 def each_stand_in_mode_fails_its_check(r):
-    only_on_linux("nine whole installs with their sessions")
+    only_on_linux("ten whole installs with their sessions")
     for mode, check, reason in GOES_WRONG:
         only_this_fails(r, mode, check, reason)
     tried = Run(r, "e2e-tip-moves", mode="tip-moves").go()  # the reason holds the exit code of uak merge, which is the kit's
