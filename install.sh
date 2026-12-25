@@ -330,8 +330,8 @@ while [ "$#" -gt 0 ]; do
     --no-open) no_open=--no-open; shift;;
     --harness) harness=${2:-}; shift 2;;
 # uak-region:begin help-flag
-    # The header, by its marks and not by line numbers: a line added to it is printed too.
-    -h|--help) awk '/^# uak-region:end usage/ { exit } on { print } /^# uak-region:begin usage/ { on = 1 }' "$0"; exit 0;;
+    # The header, by its marks and not by line numbers: a line added to it is printed too. [:] keeps this line from being a mark itself.
+    -h|--help) awk '/^# uak-region[:]end usage/ { exit } on { print } /^# uak-region[:]begin usage/ { on = 1 }' "$0"; exit 0;;
 # uak-region:end help-flag
     -*) printf 'Unknown option: %s\n' "$1" >&2; exit 2;;
     *) target=$1; shift;;
@@ -473,8 +473,8 @@ mkdir -p "$target/.uak"
 # The project's own smoke adapter lives in .uak/bin but is project data: an --update keeps it.
 # Why (MLB hackathon): an update deleted .uak/bin/smoke-project and its provenance; the team restored them by hand.
 keep=$(mktemp -d)
-ext_tmp=
-trap 'rm -rf "$keep" "$ext_tmp"' EXIT
+ext_tmp= mode_probe=
+trap 'rm -rf "$keep" "$ext_tmp" "$mode_probe"' EXIT
 # The files this install places or changes, for setup's "Publish the kit to main": ownership is what the installer
 # wrote, never a directory prefix (a person's own file under .github/ or .uak/ is not the kit's). Why (UI-005 review):
 # publishing by prefix pushed .github/private-note.txt. A snapshot of the kit's paths now, another at the end.
@@ -523,15 +523,23 @@ hashlist() { # hashlist DIR PART...: "<blob hash> <path from DIR>" per file as i
 clean() { printf '%s' "$1" | tr '\001-\037\177' '?'; }   # a name as shown: a control byte (ESC…) never reaches the terminal raw
 lfhash() { tr -d '\r' < "$1" | git hash-object --no-filters --stdin 2>/dev/null; }
 same_text() { # same_text: what local_patches passes over, said: files with the kit's text and other line endings (in $keep/crlf) or another executable bit
-  local n=0 cr_n=0
+  local n=0 cr_n=0 kept=
   cr_n=$(wc -l < "$keep/crlf" | tr -d ' ')
   case "$cr_n" in 0) ;;
     1) say "  = 1 file in the kit's folders differs from the kit's in carriage returns alone (CRLF line endings): nothing to save, its text is the kit's and an update writes the kit's own line endings.";;
     *) say "  = $cr_n files in the kit's folders differ from the kit's in carriage returns alone (CRLF line endings): nothing to save, their text is the kit's and an update writes the kit's own line endings.";;
   esac
   # The owner's executable bit, against what an install gives: the new kit's own, and one on every file of bin/ itself. Not
-  # on Git Bash, which makes modes up, nor on a disk that shows every file as executable (the stamp was just written without it).
-  [ -n "$uc_grp" ] && [ ! -x "$target/.uak/INSTALLING" ] || return 0
+  # on Git Bash, which makes modes up, nor on a disk that never shows the bit (FAT, some mounts) or shows it on every file: a
+  # file of our own beside them is given the bit and loses it, and both must be seen.
+  [ -n "$uc_grp" ] || return 0
+  mode_probe=$(mktemp "$target/.uak/.mode-probe.XXXXXX" 2>/dev/null) || { mode_probe=; return 0; }
+  chmod u+x "$mode_probe" 2>/dev/null || true
+  [ -z "$(find "$mode_probe" -perm -100 -print 2>/dev/null)" ] || kept=yes
+  chmod u-x "$mode_probe" 2>/dev/null || true
+  [ -z "$(find "$mode_probe" -perm -100 -print 2>/dev/null)" ] || kept=
+  rm -f "$mode_probe"; mode_probe=
+  [ -n "$kept" ] || return 0
   # shellcheck disable=SC2086
   (cd "$target/.uak" && find $parts -type f -perm -100 -print 2>/dev/null) > "$keep/x.here" || true
   # shellcheck disable=SC2086
@@ -545,8 +553,8 @@ same_text() { # same_text: what local_patches passes over, said: files with the 
              if (((p in want) || p ~ /^bin\/[^\/.][^\/]*$/) != (p in has)) n++ }
            END { print n + 0 }' "$keep/shipped" "$keep/kitnew" "$keep/x.kit" "$keep/x.here" "$keep/now") || n=0
   case "$n" in 0) ;;
-    1) say "  = 1 file in the kit's folders differs from the kit's in its executable bit alone: nothing to save, its content is the kit's and an update sets that bit itself.";;
-    *) say "  = $n files in the kit's folders differ from the kit's in their executable bit alone: nothing to save, their content is the kit's and an update sets that bit itself.";;
+    1) say "  = 1 file in the kit's folders differs from the kit's in its executable bit alone (this project or the new kit changed it): nothing to save, its content is the kit's and an update sets that bit itself.";;
+    *) say "  = $n files in the kit's folders differ from the kit's in their executable bit alone (this project or the new kit changed it): nothing to save, their content is the kit's and an update sets that bit itself.";;
   esac
 }
 local_patches() {
