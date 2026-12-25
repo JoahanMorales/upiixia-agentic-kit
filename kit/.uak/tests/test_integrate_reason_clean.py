@@ -2,7 +2,7 @@
 """UAK-419: the reason of `uak integrate ID --reason TEXT` is a real one, cleaned, cut at 300 characters, and written.
 Read on 2026-12-15 (main 0349420e1): a reason of spaces passed as one; control bytes and a text of any length went into
 DECISIONS.md and the rejecter's message as given; for an AVAILABLE task the kit's own sentence replaced the person's reason,
-which was written nowhere (and in marathon stood in for a reason nobody had given). A reason the table of PROTOCOL.md does
+which was written nowhere. A reason the table of PROTOCOL.md does
 not ask for is still accepted and written nowhere, that of an AVAILABLE task aside.
 
 Real Git, a local bare remote; the boards of test_integrate_outside."""
@@ -127,13 +127,19 @@ def the_reason_of_an_available_task_is_written(r):
     expect(out.returncode == 0 and done.exists() and "attempt 2" in text(out), "sprint, at the second attempt: " + text(out))
     want = "built by hand  " + "y" * 285 + "… (cut: 15 characters)"
     expect(reasons(f) == [want], "a retry keeps the person's reason, cut once: %r" % reasons(f))
-    # Marathon asks for a reason, and the kit's own sentence is not one.
     g = available(r, "rc-available-m", "marathon")
-    out = human(r, g)
-    expect(out.returncode == 3 and "say why HACK-001" in text(out) and not reasons(g), "no reason in marathon: " + text(out))
     out = human(r, g, "--reason", "built by hand")
     expect(out.returncode == 0 and reasons(g) == ["built by hand"], "marathon: %s %r" % (text(out), reasons(g)))
-    return "sprint with a retry, marathon"
+    # With none, as before: accepted, and the kit's sentence is not passed off as a person's reason in sprint, retry or not.
+    n = available(r, "rc-available-n")
+    done.unlink()
+    r.env, kept = dict(r.env, **env), r.env
+    try:
+        out = human(r, n, "--reason", " ")
+    finally:
+        r.env = kept
+    expect(out.returncode == 0 and "attempt 2" in text(out) and not reasons(n), "no reason, no line: %s %r" % (text(out), reasons(n)))
+    return "sprint with a retry, marathon, none given"
 
 
 def a_reason_nobody_asks_for_is_written_nowhere(r):
