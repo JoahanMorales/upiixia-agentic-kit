@@ -838,8 +838,45 @@ ext_fetch() { # ext_fetch NAME URL COMMIT SUB TREE: prints the reason on failure
   fi
   [ -d "$ext_tmp" ] || { printf 'no temp dir'; return 1; }
   ( cd "$ext_tmp" && "$g" init -q fetch ) >/dev/null 2>&1 || { printf 'git init failed'; return 1; }
-  ( cd "$ext_tmp/fetch" && GIT_TERMINAL_PROMPT=0 "$g" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch -q --depth 1 "$2" "$3" ) >/dev/null 2>&1 \
-    || { printf 'could not fetch %s at %s (offline or refused)' "$2" "$(printf %.7s "$3")"; return 1; }
+  # The fetch has UAK_EXTERNAL_SKILLS_SECONDS (whole seconds; 60 when it is anything else): git's low-speed limit cuts a
+  # transfer that stalls, not a connection that is never answered, and an install waited on one for ever (UAK-476). git stays
+  # in the foreground, so a Ctrl-C or a closed terminal ends it as any command; it writes its PID and its parent's (this
+  # subshell's) first. macOS has no `timeout`: a watchdog looks at both, and ends git past the limit, or when the installer
+  # alone was ended. While this subshell waits for git, that PID is git's. git's helper (git-remote-https) would stay up to
+  # 30 s more after it: it is killed first, where `ps` shows it.
+  local lim=${UAK_EXTERNAL_SKILLS_SECONDS:-60} pidf=$ext_tmp/pid late=$ext_tmp/late rc=0 dog=
+  case "$lim" in ''|*[!0-9]*|???????*) lim=60;; esac
+  lim=$((10#$lim)); [ "$lim" -gt 0 ] || lim=60
+  # Both have the file open from here on (git's sh writes to 4, the watchdog reads from 3): an installer that is ended in the
+  # first moment takes the folder away before the watchdog's first look. The watchdog closes it once it has the PID, this
+  # subshell when git is back, before the folder is removed (Git Bash).
+  {
+  ( set +e; t0=$SECONDS p='' sub='' gone=''
+    while sleep 0.3 3<&- || sleep 1 3<&-; do
+      # an installer that was ended takes its folder away; its PID can stay a while (nobody has waited for it)
+      [ -d "$ext_tmp" ] && kill -0 "$$" || gone=yes
+      # after that look: a git that starts with no folder ends by itself, one that had it has written its PID
+      [ -n "$sub" ] || { read -r p sub <&3 && exec 3<&-; }
+      if [ -z "$gone" ]; then
+        [ -e "$pidf" ] || continue   # git is back and this ends now, or the folder is on its way out: the next look tells
+        [ $((SECONDS - t0)) -gt "$lim" ] || continue   # past it, not at it: SECONDS counts whole seconds
+        : > "$late"
+      fi
+      [ -n "$sub" ] && kill -0 "$sub" || exit 0
+      kill -KILL $({ ps -A -o pid= -o ppid= || ps -e; } | awk -v p="$p" '{ a = $1; b = $2; if (a !~ /^[0-9]+$/) { a = $2; b = $3 } up[a] = b }
+        END { do { n = 0; for (a in up) if (!(a in d) && (up[a] == p || (up[a] in d))) { d[a] = 1; n = 1 } } while (n); for (a in d) print a }')
+      kill -TERM "$p"; sleep 1
+      # this subshell takes the file away, then ends the watchdog, as soon as git is back
+      if [ -n "$gone" ] || [ -e "$pidf" ]; then kill -0 "$sub" && kill -KILL "$p"; fi
+      exit 0
+    done ) >/dev/null 2>&1 </dev/null 4>&- &
+  dog=$!; exec 3<&-
+  GIT_TERMINAL_PROMPT=0 sh -c 'echo "$$ $PPID" >&4 || exit 1; exec "$@" 4>&-' _ \
+    "$g" -C "$ext_tmp/fetch" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch -q --depth 1 "$2" "$3" >/dev/null 2>&1
+  } 4>"$pidf" 3<"$pidf" || rc=$?
+  rm -f "$pidf"; { kill "$dog"; wait "$dog"; } 2>/dev/null || true
+  [ "$rc" = 0 ] || [ ! -e "$late" ] || { printf 'the fetch did not end within %s s (the network, or the remote, did not answer)' "$lim"; return 1; }
+  [ "$rc" = 0 ] || { printf 'could not fetch %s at %s (offline or refused)' "$2" "$(printf %.7s "$3")"; return 1; }
   got=$(cd "$ext_tmp/fetch" && "$g" rev-parse "$3:$4" 2>/dev/null) || got=
   [ "$got" = "$5" ] || { printf 'tree %s is not the pinned %s' "${got:-missing}" "$5"; return 1; }
   mkdir -p "$ext_tmp/out"
