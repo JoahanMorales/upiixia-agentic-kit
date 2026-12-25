@@ -1,13 +1,13 @@
 # kit-a171
 Agent: kit-a171
 Started: 1798160013
-Events: 1
-Events-Since-Checkpoint: 1
+Events: 2
+Events-Since-Checkpoint: 2
 Checkpoints: 0
 Sessions: 1
 Last-Checkpoint: 0
 Human: JoahanMorales
 Last-Session: kit-a171-1798160012
-Updated: 1798160013
+Updated: 1798165551
 Machine: 89398
-Machine-Seen: 1798160013
+Machine-Seen: 1798165551
