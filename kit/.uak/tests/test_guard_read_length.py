@@ -734,7 +734,7 @@ def every_long_step_is_asked_about_before_it_begins(r):
     text = (r.package / ".uak" / "bin" / "guard").read_text(encoding="utf-8")
     for was, new, times in ((ARMED, ARMED.replace("gb_end=4", "gb_end=99999"), 1), ("block() {", GAPS + "block() { gb_gap;", 1),
                             ('    time_left; [ "$gb_c" -le "$gb_l" ] || too_late would' + NL, '    gb_gap "$gb_c"' + NL, 1),
-                            ('[ "$((gb_d + gb_x))" -gt "$gb_l" ] || return 0', 'gb_gap "$((gb_d + gb_x))"; return 0', 1),
+                            ('[ "$((gb_d + gb_x))" -le "$gb_l" ] || too_late would', 'gb_gap "$((gb_d + gb_x))"', 1),
                             ("  # One question names every reason", "  gb_gap" + NL + "  # One question names every reason", 1), (look, "gb_gap", 0)):
         expect(text.count(was) == times or not times and text.count(was) > 8, "the guard holds %d times %r" % (text.count(was), was))
         text = text.replace(was, new)
