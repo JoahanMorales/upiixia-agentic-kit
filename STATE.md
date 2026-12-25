@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798165581
+Updated: 1798165591
 AVAILABLE: (25; last 12) ... UAK-434 UAK-457 UAK-458 UAK-460 UAK-466 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-488 UAK-330 
 CLAIMED: UAK-412 UAK-419 UAK-433 UAK-485 
 BLOCKED: -
@@ -33,11 +33,11 @@ UAK-494 | REVIEW | kit-a148 | until 1798220154
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798163240 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-443 Paths: kit/.uak/bin/bb#publish, kit/.uak/bin/tokens#publish_rows, kit/.uak/docs/CLI.md#new:row:claims-b
 - 1798163256 | allow | JoahanMorales | test change: UAK-443 | Why: eleven existing tests read the published black box, ledger and token rows from the branch claims-box instead of c
 - 1798164050 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-443 Paths: kit/.uak/bin/bb, kit/.uak/bin/tokens, kit/.uak/docs/BLACKBOX.md, kit/.uak/docs/CLI.md#new:row:cl
 - 1798164628 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-433 Paths: scripts/codex_proof_steps/e2e.py#run,#report, kit/.uak/tests/test_codex_end_to_end.py, kit/.uak/
 - 1798165016 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-443 | Why: scope or criteria fixed before review
+- 1798165591 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-419 | Why: scope or criteria fixed before review
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
