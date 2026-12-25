@@ -6,7 +6,9 @@ a copy of the kit into disposable Git repositories; no network."""
 import argparse
 import os
 import re
+import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -92,6 +94,32 @@ def an_update_says(r, d, text, files):
     return line
 
 
+def a_disk_without_modes(r, d, changed):
+    """A disk that never shows the bit (FAT, some mounts), and one that shows it on every file (a Windows disk under WSL): no
+    word of modes, and nothing left of the look. A chmod of our own stands in for each: what it is asked in .uak/ does not take."""
+    real, stand = shutil.which("chmod"), r.scratch / "no-modes"
+    stand.mkdir()
+    path = r.env["PATH"]
+    for label, does in (("never", ":"), ("always", "'%s' 755 \"$last\"" % real)):
+        (stand / "chmod").write_text("#!/bin/sh\nfor last in \"$@\"; do :; done\ncase \"$last\" in '%s'/.uak/*) %s;; *) exec '%s' \"$@\";; esac\n"
+                                     % (d, does, real), encoding="utf-8")
+        (stand / "chmod").chmod(0o755)
+        for p in (d / ".uak").rglob("*"):
+            if p.is_file():
+                p.chmod(0o644 if label == "never" else 0o755)
+        try:
+            r.env["PATH"] = str(stand) + os.pathsep + path
+            out = installed(r, source(r), d, "--update", "--no-check")
+        finally:
+            r.env["PATH"] = path
+        expect("executable bit" not in out, "a disk that %s shows the bit is not read for it: %s" % (label, out[:800]))
+        expect(not [p.name for p in (d / ".uak").iterdir() if "probe" in p.name], "nothing is left of the look")
+    installed(r, source(r), d, "--update", "--no-check")   # with the real chmod: the modes are the kit's again
+    changed.chmod(0o755)
+    line = line_with(installed(r, source(r), d, "--update", "--no-check"), MODE.replace("their", "its"))
+    expect(not [p.name for p in (d / ".uak").iterdir() if "probe" in p.name], "nor where modes are kept: " + line)
+
+
 def a_mode_only_change_is_named(r):
     if WINDOWS:
         return "SKIP Git Bash makes a file's mode up from its name and first line, so no mode is compared there"
@@ -102,6 +130,7 @@ def a_mode_only_change_is_named(r):
     less.chmod(0o644)
     line = an_update_says(r, d, MODE, ("CLI.md", "bin/uak"))
     expect(line.startswith("  = 2 files "), "how many: " + line)
+    expect("(this project or the new kit changed it)" in line, "it does not say that the person did it: " + line)
     expect(not more.stat().st_mode & 0o100 and less.stat().st_mode & 0o100, "the update set both back, as it says")
     more.chmod(0o755)
     expect(an_update_says(r, d, MODE.replace("their", "its"), ("CLI.md",)).startswith("  = 1 file "), "one file, in the singular")
@@ -112,13 +141,7 @@ def a_mode_only_change_is_named(r):
     more.write_bytes(more.read_bytes() + b"ours\n")
     out = installed(r, source(r), d, "--update", "--no-check")
     expect("executable bit" not in out and "      .uak/docs/CLI.md" in out.splitlines(), "an edited file is listed as one: " + out[:1500])
-    # A disk that shows every file as executable (a Windows disk under WSL) says nothing of a change: the stamp the installer
-    # writes tells it. Here the stamp is there already, with that mode.
-    more.chmod(0o755)
-    (d / ".uak/INSTALLING").write_bytes(b"")
-    (d / ".uak/INSTALLING").chmod(0o755)
-    out = installed(r, source(r), d, "--update", "--no-check")
-    expect("executable bit" not in out, "a disk without modes is not read for them: " + out[:800])
+    a_disk_without_modes(r, d, more)
     # With no manifest and no tag the update cannot tell and saves the folders whole: it does not say "nothing to save" too.
     more.chmod(0o755)
     (d / ".uak/MANIFEST").unlink()
@@ -159,6 +182,13 @@ def a_crlf_only_change_is_named(r):
     expect("exit 1 when it cannot save an edited kit file" in flat, "--help says the exit code: " + said)
     expect(said.startswith("# UPIIXIA Agentic Kit installer.") and "--mcp adds the server back." in said and "uak-region" not in said
            and all(ln.startswith("#") for ln in said.splitlines()), "--help prints the header, whole, and nothing else: " + said)
+    # That header is in a marked region, and the text that prints it is no marker: tasks can claim regions of install.sh.
+    out = subprocess.run([sys.executable, str(r.package / ".uak/bin/lib/regions.py"), "list", str(r.package.parent / "install.sh")],
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=60)
+    names = [ln.split("\t")[0] for ln in out.stdout.decode("utf-8").splitlines()]
+    expect(out.returncode == 0, "the regions of install.sh can be read: " + "; ".join(names))
+    want = ["block:usage", "block:help-flag", "same_text", "local_patches", "block:githooks-kept", "block:hook-manager-words", "block:adopt"]
+    expect(all(names.count(n) == 1 for n in want), "each region is there: %s" % names)
     return "2 files, none"
 
 
