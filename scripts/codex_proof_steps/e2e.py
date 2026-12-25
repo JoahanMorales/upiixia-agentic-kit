@@ -246,14 +246,18 @@ def ran_verify(events, verify, worktree, start):
     - The command IS the VERIFY line, character for character, once these are taken off: a `bash`, `sh` or `zsh` with `-c` or
       `-lc` around it, a leading `cd FOLDER &&`, `timeout [options] N`, `nice [-n N]`. Or each `&&` part of VERIFY was run alone
       that way (not when a part sets something for the next one: cd, export, NAME=value). Nothing else beside it: no pipe, `;`,
-      `||`, redirection, here-document or substitution.
+      `||`, redirection, here-document or substitution. `bash .uak/bin/q VERIFY`, as the uak-ship skill writes it, is the same
+      run, since q ends with the exit code of what it ran; only for a VERIFY that is one plain command, because of an `A && B`
+      q would run A alone.
     - Its exit code is there and is 0.
     - It ran in WORKTREE, the worktree of the task's branch: by the `cd`, or by the event's own folder (cwd or workdir) when it
       has one. Without either the folder is START, where the session began.
     - After it began, nothing that may change the code: no item but words (a message, reasoning, a list, a search, an error),
       and no command but Verify itself, `git add`, `commit` (not --no-verify), `push`, `status`, `log`, `diff` and `show`,
-      `gh pr` create, view, list, status, checks and diff, `.uak/bin/smoke` (also through `.uak/bin/q`) and every `uak`
-      command, but not one that is given another command to run after `--`; alone or joined by `&&`.
+      `gh pr` create, view, list, status, checks and diff, `.uak/bin/smoke` (also through `.uak/bin/q`), and of `.uak/bin/uak`
+      only done, wait, status, next, heartbeat, inbox, msg, log and checkpoint; alone or joined by `&&`. Those nine take no
+      command to run and write no file of the worktree: only the claims branch, Git's own folder and temporary files. Every
+      other `uak` command counts as a change, known or not (loop, up, deploy, red and merge run a command or write files).
     What the record holds: the command, its exit code and the order of the events. It has no time, so "after" is the order; a
     program left running by an earlier command is not seen. The folder field was not seen in a real event: no real Codex event was
     available when this was written, and the first real run must look at it."""
@@ -263,7 +267,8 @@ def ran_verify(events, verify, worktree, start):
     CD = re.compile(r"cd +(%s) +&& +(.*)" % WORD, re.S)
     LIMIT = re.compile(r"(?:nice(?: +-n *-?\d+| +-\d+)?|timeout(?: +(?:(?:-k|--kill-after)[ =]?\d+[smhd]?|(?:-s|--signal)[ =]?\w+"
                        r"|--foreground|--preserve-status|-v|--verbose))* +\d+(?:\.\d+)?[smhd]?) +(.*)", re.S)
-    AFTER = {"git": "add commit push status log diff show", "gh pr": "create view list status checks diff"}
+    AFTER = {"git": "add commit push status log diff show", "gh pr": "create view list status checks diff",
+             ".uak/bin/uak": "done wait status next heartbeat inbox msg log checkpoint"}
     WORDS_ONLY = ("agent_message", "reasoning", "todo_list", "web_search", "error")
 
     def bare(word):
@@ -303,8 +308,9 @@ def ran_verify(events, verify, worktree, start):
             if own[:1] == [".uak/bin/q"]:
                 own = own[2:] if own[1:2] == ["bash"] else own[1:]
                 own = own if own[:1] == [".uak/bin/smoke"] else []
-            if own[:1] == [".uak/bin/smoke"] or own[:1] == [".uak/bin/uak"] and len(own) > 1 and "--" not in own:
+            if own[:1] == [".uak/bin/smoke"]:
                 continue
+            line = own if own[:1] == [".uak/bin/uak"] else line
             kind, rest = line[0], line[1:]
             if line[:2] == ["gh", "pr"]:
                 kind, rest = "gh pr", line[2:]
@@ -322,6 +328,7 @@ def ran_verify(events, verify, worktree, start):
     parts = [p.strip(" ") for p in verify.split("&&")]
     if len(parts) == 1 or any(re.match(r"(cd|pushd|popd|export|set|unset|source|\.|eval|exec)\b|\. |\w+=", p) for p in parts):
         parts = []
+    by_q = "bash .uak/bin/q " + verify if re.fullmatch(LINE, verify) else verify
     began, runs, changed, why = {}, {}, -1, "not-in-events"  # runs: a line of Verify -> where its last good run began
     for at, event in enumerate(events):
         item = event.get("item")
@@ -339,7 +346,7 @@ def ran_verify(events, verify, worktree, start):
             continue
         folder = next((item[k] for k in ("cwd", "workdir") if isinstance(item.get(k), str) and item[k]), start)
         seen = list(forms(text, os.path.join(start, folder)))
-        found = [(t, f) for t, f in seen if t == verify or t in parts]
+        found = [(verify if t == by_q else t, f) for t, f in seen if t in (verify, by_q) or t in parts]
         if found and ended:
             line, where = found[0]
             code = item.get("exit_code")
