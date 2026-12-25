@@ -1,0 +1,3 @@
+# UAK-354: an estimate from a local run, to be measured on CI.
+ci 60
+windows 200
