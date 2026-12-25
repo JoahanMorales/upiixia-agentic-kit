@@ -1,3 +1,4 @@
-# UAK-457: an estimate from a local run (about 45 s on a loaded 6-core ARM machine), to be measured on CI.
+# measured 2026-12-25 51849129206
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 22.6 s (51849129206), windows 124.9 s (51849129206); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (35)
 ci 35
-windows 110
+windows 157
