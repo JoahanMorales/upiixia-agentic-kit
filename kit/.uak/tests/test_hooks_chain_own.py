@@ -9,10 +9,11 @@ and pre-commit refused every product commit on main once the project had a task.
   a_failing_own_hook_stops_the_commit  with its own exit code, before the kit's checks; the push too
   doctor_fix_keeps_own_hooks_running   the sequence that silenced them
   outside_the_pilot_a_commit_on_main_passes / inside_the_pilot_the_main_checkout_rule_holds
-  the_kits_checks_are_unchanged        the scan, the AI line, the agent's push; and a kit part that cannot run"""
+  the_kits_checks_are_unchanged        the scan, the AI line, the agent's push; a check that cannot run is no pass"""
 import argparse
 import os
 import shutil
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -51,6 +52,7 @@ def write(path, body, mode=None):
 
 
 def own_hook(d, name, body=None):
+    (d / ".git/hooks" / name).unlink(missing_ok=True)   # never through a link
     write(d / ".git/hooks" / name, body if body is not None else OWN % {"name": name, "body": FAIL[name] + "\nexit 0"}, 0o755)
 
 
@@ -152,6 +154,22 @@ def own_hooks_run_before_the_kits(t):
         expect(out.returncode == 0, "the hooks that change things pass: " + text(out)[-400:])
         expect(r.g(d, "show", "HEAD:web/y.js").stdout == "formatted\n" and r.g(d, "log", "-1", "--format=%s").stdout == "JIRA-1 words\n",
                "what the own hooks changed is in the commit")
+    # A commit made inside an own hook: git runs the own pre-commit and commit-msg for it, and so it does with the kit.
+    for d in (before, after):
+        own_hook(d, "pre-push", "#!/bin/sh\ngit commit -q --allow-empty -m inner\n")
+        own_hook(d, "pre-commit")
+        own_hook(d, "commit-msg")
+        out = t.push(d, "main")
+        expect(out.returncode == 0 and text(out).count("OWN pre-commit") == 1 and text(out).count("OWN commit-msg") == 1
+               and r.g(d, "log", "-1", "--format=%s").stdout == "inner\n", "a commit inside an own pre-push: " + text(out)[-500:])
+    # Windows line ends: git starts such a hook or stops the commit, by the system; the kit does the same.
+    got = []
+    for d in (before, after):
+        own_hook(d, "pre-commit", "#!/bin/sh\r\necho OWN crlf >&2 #\r\n")
+        out = t.commit(d, {"web/crlf.js": "1\n"})
+        got.append((out.returncode == 0, "OWN crlf" in text(out)))
+        r.g(d, "reset", "-q")
+    expect(got[0] == got[1], "a hook with Windows line ends, without the kit and with it (passed, ran): %r" % got)
     # A hook that reads nothing of a push, and one with no `#!` line (git gives it to sh).
     own_hook(after, "pre-push", "#!/bin/sh\necho OWN deaf >&2\nexit 0\n")
     out = t.push(after, "main")
@@ -160,6 +178,15 @@ def own_hooks_run_before_the_kits(t):
         own_hook(after, "pre-commit", "echo \"OWN bare $0\" >&2\n")
         out = t.commit(after, {"web/z.js": "1\n"})
         expect(out.returncode == 0 and "OWN bare .git/hooks/pre-commit" in text(out), "a hook with no first line: " + text(out)[-300:])
+        # A link to a script the team keeps in its files.
+        write(after / "tools/check.sh", "#!/bin/sh\necho \"OWN linked $0\" >&2\nexit ${LINKED:-0}\n", 0o755)
+        (after / ".git/hooks/pre-commit").unlink()
+        (after / ".git/hooks/pre-commit").symlink_to("../../tools/check.sh")
+        out = t.commit(after, {"web/z.js": "link\n"})
+        expect(out.returncode == 0 and text(out).count("OWN linked .git/hooks/pre-commit") == 1, "a link to the team's script: " + text(out)[-300:])
+        out = t.commit(after, {"web/z.js": "link 2\n"}, env={"LINKED": "3"})
+        expect(out.returncode != 0 and "SECRET_SCAN" not in text(out), "and it can fail: " + text(out)[-300:])
+        (after / ".git/hooks/pre-commit").unlink()
         # git ignores a hook with no executable bit: so does the kit.
         own_hook(after, "pre-commit", "#!/bin/sh\necho OWN off >&2\nexit 1\n")
         (after / ".git/hooks/pre-commit").chmod(0o644)
@@ -170,20 +197,55 @@ def own_hooks_run_before_the_kits(t):
     out = t.commit(after, {"web/z.js": "3\n"})
     expect(out.returncode == 0 and "SECRET_SCAN_PASS" in text(out), "a missing one and a sample are skipped: " + text(out)[-300:])
     # The own hook that calls the kit's, as the adoption's report says to: no loop, and it runs once.
-    own_hook(after, "pre-commit", "#!/bin/sh\necho OWN caller >&2\nexec bash .uak/githooks/pre-commit\n")
+    # It stops by itself at the sixth call: without the kit's mark this is an endless chain of processes (2026-12-24).
+    own_hook(after, "pre-commit", "#!/bin/sh\necho OWN caller >&2\necho x >> .git/calls\n"
+             "[ \"$(wc -l < .git/calls)\" -le 5 ] || exit 1\nexec bash .uak/githooks/pre-commit\n")
     out = t.commit(after, {"web/z.js": "4\n"})
     expect(out.returncode == 0 and text(out).count("OWN caller") == 1, "an own hook that calls the kit's: " + text(out)[-500:])
     # The same hook with git's own hooks path (nobody ran doctor --fix): git runs it, and the kit's does not run it again.
     r.g(after, "config", "--unset", "core.hooksPath")
     out = t.commit(after, {"web/z.js": "5\n"})
     expect(out.returncode == 0 and text(out).count("OWN caller") == 1 and "SECRET_SCAN_PASS" in text(out), "git's own path: " + text(out)[-500:])
+    # Every other way back to the kit's hook. Each hook stops itself at the sixth call and each commit has 30 s.
+    r.g(after, "config", "core.hooksPath", ".uak/githooks")
+    stop = "#!/bin/sh\necho OWN caller >&2\necho x >> .git/calls\n[ \"$(wc -l < .git/calls)\" -le 5 ] || exit 1\n"
+    kits = (after / ".uak/githooks/pre-commit").read_text(encoding="utf-8")
+    write(after / ".husky/pre-commit", "#!/bin/sh\nexec bash .uak/githooks/pre-commit\n", 0o755)
+    write(after / "back.py", "import subprocess, sys\nsys.exit(subprocess.call([sys.argv[1], '.uak/githooks/pre-commit']))\n")
+    ways = [("a copy of the kit's", kits, 0), ("husky pointing back", stop + "exec sh .husky/pre-commit\n", 1),
+            ("a program that is not a shell", stop + 'exec "%s" back.py "%s"\n' % (Path(sys.executable).as_posix(), Path(r.bash).as_posix()), 1),
+            ("a cleared environment", stop + 'exec env -i PATH="$PATH" HOME="$HOME" SYSTEMROOT="${SYSTEMROOT:-}" TMP="${TMP:-/tmp}" TEMP="${TEMP:-/tmp}" '
+             "bash .uak/githooks/pre-commit\n", 2)]
+    if os.name != "nt":   # no links there by default
+        ways += [("a link to the kit's", None, 0)]
+    for i, (what, body, calls) in enumerate(ways):
+        (after / ".git/hooks/pre-commit").unlink()
+        (after / ".git/calls").unlink(missing_ok=True)
+        if body is None:
+            (after / ".git/hooks/pre-commit").symlink_to("../../.uak/githooks/pre-commit")
+        else:
+            own_hook(after, "pre-commit", body)
+        write(after / "web/loop.js", "%d\n" % i)
+        r.g(after, "add", "web/loop.js")
+        out = r.run([r.git, "commit", "-m", "loop"], cwd=after, env=HUMAN, allowed=None, timeout=30)
+        got = (after / ".git/calls").read_text(encoding="utf-8").count("x") if (after / ".git/calls").exists() else 0
+        expect(out.returncode == 0 and got == calls, "%s ends: %d calls, %s" % (what, got, text(out)[-400:]))
+        expect(text(out).count("SECRET_SCAN_PASS") == calls + 1 and "missing or damaged" not in text(out), "%s, the scans: %s" % (what, text(out)[-600:]))
+        if calls == 0:   # git's own path runs the kit's hook through the link or the copy: it still finds its files
+            r.g(after, "config", "--unset", "core.hooksPath")
+            write(after / "web/loop.js", "%d again\n" % i)
+            r.g(after, "add", "web/loop.js")
+            out = r.run([r.git, "commit", "-m", "loop"], cwd=after, env=HUMAN, allowed=None, timeout=30)
+            expect(out.returncode == 0 and text(out).count("SECRET_SCAN_PASS") == 1 and "missing or damaged" not in text(out), "%s, git's path: %s" % (what, text(out)[-400:]))
+            r.g(after, "config", "core.hooksPath", ".uak/githooks")
+    own_hook(after, "pre-commit", "#!/bin/sh\necho OWN caller >&2\n")
     # Another manager's folder: git did not run .git/hooks before the kit, so it does not run now.
     write(after / ".husky/pre-commit", "#!/bin/sh\necho OWN husky >&2\nexec bash .uak/githooks/pre-commit\n", 0o755)
     r.g(after, "config", "core.hooksPath", ".husky")
     out = t.commit(after, {"web/z.js": "6\n"})
     expect(out.returncode == 0 and "OWN husky" in text(out) and "OWN caller" not in text(out), "husky's folder: " + text(out)[-500:])
     # A linked worktree has the hooks of the repository.
-    d = t.copy()
+    d = t.copy(name="w=1 é")   # there the hook's path is absolute: a = in it
     r.g(d, "worktree", "add", "-q", "-b", "feat/w", "../w")
     out = t.commit(d.parent / "w", {"server/w.js": "1\n"})
     expect(out.returncode == 0 and text(out).count("OWN pre-commit") == 1 and "OWN commit-msg" in text(out), "a worktree: " + text(out)[-400:])
@@ -242,6 +304,8 @@ def outside_the_pilot_a_commit_on_main_passes(t):
             ("Pilot-Paths: -", False, {"server/x.js": "1\n"}),      # no pilot was chosen: today's rule, and no task yet
             ("", False, {"server/x.js": "1\n"}),
             ("<!-- Pilot-Paths: server/ -->", False, {"server/x.js": "1\n"})]
+    if os.name == "nt":   # the list is read by the same awk everywhere, and each row costs seconds there
+        rows = rows[:4]
     for pilot, tasks, files in rows:
         d = t.copy(pilot=pilot, tasks=tasks)
         out = t.commit(d, files)
@@ -256,11 +320,14 @@ def inside_the_pilot_the_main_checkout_rule_holds(t):
             ("Pilot-Paths: web/, ./server", False, {"server/x.js": "1\n"}),
             ("- **Pilot-Paths:** `server/`\r", False, {"server/x.js": "1\n"}),
             ("Pilot-Paths: Server/", False, {"server/x.js": "1\n"}),      # letter case folds, as in Paths
+            ("Pilot-Paths: server/", False, {"Server/y.js": "1\n"}),
             ("Pilot-Paths: server/index.js", False, {"server/index.js": "2\n"}),
             ("Pilot-Paths: -", True, {"web/x.js": "1\n"}),                # today's rule, once there is a task
             ("", True, {"web/x.js": "1\n"})]
     if os.name != "nt":
         rows.append(("Pilot-Paths: server/", False, {'server/é "q".js': "1\n"}))
+    if os.name == "nt":   # the list is read by the same awk everywhere, and each row costs seconds there
+        rows = rows[:4]
     for pilot, tasks, files in rows:
         d = t.copy(pilot=pilot, tasks=tasks)
         at = head(r, d)
@@ -283,7 +350,7 @@ def inside_the_pilot_the_main_checkout_rule_holds(t):
 
 def the_kits_checks_are_unchanged(t):
     r = t.r
-    d = t.copy()
+    d = t.copy(tasks=True)   # pre-push reads an agent's push only in a project with a .uak/TASKS.md (an adopted one has none)
     at = head(r, d)
     key = "AKIA" + "Q7ZP4M2X" + "9KD3VT6W"
     out = t.commit(d, {"web/k.js": 'const k = "%s"\n' % key})
@@ -301,20 +368,13 @@ def the_kits_checks_are_unchanged(t):
     t.commit(d, {"web/x.js": "3\n"}, msg="work\n\n" + line, args=("--no-verify",))
     out = t.push(d, "main:refs/heads/feat/y")
     expect(out.returncode != 0 and "AI tool" in text(out), "pre-push reads the messages: " + text(out)[-400:])
-    # A part of the kit that cannot run (no answer, not a refusal) stops nobody outside the pilot, and says so.
+    # A check of the kit that cannot run is no pass: the commit is refused, in the pilot and outside it, as today.
     for rel in (".uak/bin/secret-scan", ".uak/bin/lib/trailers.sh"):
         d = t.copy()
         write(d / rel, "if then (\n", 0o755)
+        at = head(r, d)
         out = t.commit(d, {"web/x.js": "1\n"})
-        expect(out.returncode == 0 and "could not run" in text(out), "%s broken, outside: passes and is said: %s" % (rel, text(out)[-400:]))
-        out = t.push(d, "main:refs/heads/feat/z")
-        expect(out.returncode == 0, "%s broken: the push passes: %s" % (rel, text(out)[-400:]))
-        r.g(d, "checkout", "-q", "-b", "feat/in")
-        out = t.commit(d, {"server/x.js": "1\n"})
-        expect(out.returncode != 0, "%s broken, inside: refused, as today: %s" % (rel, text(out)[-400:]))
-        d = t.copy(pilot="")
-        write(d / rel, "if then (\n", 0o755)
-        expect(t.commit(d, {"web/x.js": "1\n"}).returncode != 0, "%s broken and no pilot: refused, as today" % rel)
+        expect(out.returncode != 0 and head(r, d) == at and "OWN pre-commit" in text(out), "%s broken: refused, as today: %s" % (rel, text(out)[-400:]))
     # The runner itself missing or damaged: the commit is not stopped, and what did not run is said.
     lib = ".uak/bin/lib/own-hooks.sh"
     d = t.copy()
