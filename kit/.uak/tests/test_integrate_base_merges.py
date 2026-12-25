@@ -199,6 +199,8 @@ class Shape:
         self.r, self.name, self.dir = r, name, r.scratch / "shapes" / name
         self.dir.mkdir(parents=True)
         self.git("init", "-q")
+        self.git("config", "user.name", "t")
+        self.git("config", "user.email", "t@example.invalid")
         self.git("symbolic-ref", "HEAD", "refs/heads/main")
         self.commit("docs/readme.txt", "start")
         self.git("checkout", "-q", "-b", "feat/hack-001")
