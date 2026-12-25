@@ -710,6 +710,54 @@ def a_step_that_does_not_fit_in_the_time_left_is_not_begun(r):
     return "%d answers, the slowest %.2f s: %s%s" % (n, slow[0], slow[1], skipped(r))
 
 
+# A text of some 5 KB that reaches each step the guard asks about, by the name its cost has.
+REACHES = [("words", "ls 'a b' " + "a " * 2500), ("words", GIT + " status " + "a " * 2500), ("message", GIT + " commit -m " + "a " * 2500),
+           ("wizard", "ls setup.py " + "a " * 2500), ("escape", 'ls \\"a ' + "a " * 2500), ("dump", "export A=1 " + "a " * 2500),
+           ("bodies", "bash <<'H'" + NL + "export A=1" + NL + "a " * 2500 + NL + "H"), ("secret", "ls KEY print $a " + "a " * 2500),
+           ("code", CODE_DOC(("a = b" + NL) * 1200)), ("later", "ls " + "a " * 2500)]
+# The same for a step asked about in more than one place: only the question with that number is dear, and the text
+# reaches it (the prose of a command beside a name; the redirections beside one; the text joined for the hooks path;
+# the message with its \\t read as blanks).
+AGAIN = [("words", 2, "echo 'the UAK_" + "NOW of it' " + "a " * 2500), ("words", 2, "echo UAK_" + "NOW >f " + "a " * 2500),
+         ("words", 3, "x=1 " + GIT + " -c 'core.hooks" + "Path=a b c' status " + "a " * 2500), ("message", 2, GIT + " commit -m a\\ta " + "a " * 2500)]
+
+
+def each_step_is_refused_when_its_cost_does_not_fit(r):
+    """In a copy where one step costs a hundred thousand times as much, a text that reaches it is refused at once for time; in the
+    guard as it is, that text is answered. So a step that loses its question is found on any machine, without a time."""
+    n, own = 0, r.package
+    rule = "guard_rules() {"
+    try:
+        for i, (step, cmd) in enumerate(REACHES + [(a, (b, c)) for a, b, c in AGAIN]):
+            nth = 0
+            if isinstance(cmd, tuple):
+                nth, cmd = cmd
+            extra = [(rule, "guard_rule_z_t485() { :; }" + NL + rule)] if step == "later" else []
+            text = (own / ".uak" / "bin" / "guard").read_text(encoding="utf-8")
+            was = re.search(r"\b%s\) gb_c=\d+;;" % step, text)
+            expect(was, "the guard has no cost for the step " + step)
+            cost = "gb_nth=$((${gb_nth:-0} + 1)); gb_c=$((gb_nth == %d ? 9999999 : 0));;" % nth if nth else "gb_c=9999999;;"
+            dear = guard_copy(r, "t485-dear%d" % i, (was.group(0), step + ") " + cost), *extra)
+            for shell, limits, name in shells(r):
+                for r.package, words in ((dear, WOULD), (own, None)):
+                    rc, out, err, s = ask(r, shell, cmd)
+                    n += 1
+                    expect(rc == BLOCK and not out and WOULD in err if words else rc in (ALLOW, BLOCK) and WOULD not in err and LATE not in err,
+                           "%s, %r (%s): rc %s %r" % (step, cmd[:20], name, rc, (out + err)[-250:]))
+        # The two limits by a count shrink with the time left: with 1 ms left, and no step that costs anything, few words
+        # beside the hooks path and few quotes are too many.
+        late = guard_copy(r, "t485-dear-late", ('[ "$gb_l" -gt 0 ] || gb_l=0', "gb_l=1"), ("    gb_c=0" + NL + '    [ "$2" -gt 4096 ] || return 0', "    gb_c=0; return 0"))
+        for cmd, words in ((GIT + " config core.hooks" + "Path x " + "a=b " * 900, "words must be read one by one"), ("ls " + "'a' " * 5000, "quotes in ")):
+            for shell, limits, name in shells(r):
+                for r.package, refused in ((late, True), (own, False)):
+                    rc, out, err, s = ask(r, shell, cmd)
+                    n += 1
+                    expect((rc == BLOCK and words in err) if refused else words not in err, "%r (%s): rc %s %r" % (cmd[:30], name, rc, (out + err)[-250:]))
+    finally:
+        r.package = own
+    return "%d answers%s" % (n, skipped(r))
+
+
 # A copy whose clock never refuses and writes each time between two questions of 30 ms or more: "GAP ms cost line line".
 GAPS = """gb_gap() { # $1 what the guard says the next step costs
   local u=$gb_c
@@ -1334,7 +1382,7 @@ TESTS = [a_long_text_that_names_the_wizard_is_answered_in_time, every_known_slow
          continued_lines_are_joined_in_one_pass_as_the_loop_joined_them, one_long_word_is_answered_in_time,
          a_long_word_with_a_glob_gets_mains_answer, a_long_word_with_none_of_the_five_names_is_read,
          the_linear_steps_of_assigns_give_what_the_old_ones_gave, a_long_word_hides_no_name, a_reading_in_a_subshell_shares_the_clock,
-         a_step_no_clock_can_stop_is_weighed_before_it, a_step_that_does_not_fit_in_the_time_left_is_not_begun, every_long_step_is_asked_about_before_it_begins, forty_ordinary_commands_answer_as_on_main, a_short_command_costs_no_process_more, a_failing_count_refuses,
+         a_step_no_clock_can_stop_is_weighed_before_it, a_step_that_does_not_fit_in_the_time_left_is_not_begun, each_step_is_refused_when_its_cost_does_not_fit, every_long_step_is_asked_about_before_it_begins, forty_ordinary_commands_answer_as_on_main, a_short_command_costs_no_process_more, a_failing_count_refuses,
          the_words_in_turn_are_read_as_the_globs_read_them, words_that_do_nothing_beside_the_hooks_path_are_not_looped_over]
 
 

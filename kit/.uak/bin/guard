@@ -2138,13 +2138,15 @@ check_bash() {
   #   dump     guard_rule_environment_dump: 1.4 s for 58 KB; bodies, when it reads them again as shell: 2.7 s for 65 KB
   #   secret   its awk for names of secrets and for code: 1.0 s for 64 KB; code, for each thousand characters times
   #            assignments: 4.3 s for 32 KB of python3 with 3,545 of them
+  #   later    a rule whose name comes after those (UAK-413, on a trial merge): 0.7 s for 65 KB
   # The two steps that grow with a count, strip_prose and hooks_path_off, are weighed by quotes and no_colons below.
   # bash 4 and later: a fifth (code: 5/8, as gawk took 9.1 s for 125 KB of it with 2,970 assignments; mawk 4.2 s). A text of at most 4,096 characters costs nothing and is not asked about.
   gb_c=0
   cost() { # $1 the step, $2 its characters → gb_c, milliseconds
     gb_c=0
     [ "$2" -gt 4096 ] || return 0
-    case $1 in words) gb_c=35;; message) gb_c=20;; wizard) gb_c=13;; escape) gb_c=10;; dump) gb_c=25;; bodies) gb_c=45;; secret) gb_c=16;; code) gb_c=40;; esac
+    case $1 in words) gb_c=35;; message) gb_c=20;; wizard) gb_c=13;; escape) gb_c=10;; dump) gb_c=25;; bodies) gb_c=45;; secret) gb_c=16;; code) gb_c=40;;
+      later) gb_c=15;; esac
     gb_c=$((gb_c * $2 / 1000))
     [ "${BASH_VERSINFO[0]}" -lt 4 ] || case $1 in code) gb_c=$((gb_c * 5 / 8));; *) gb_c=$((gb_c / 5));; esac
   }
@@ -3169,6 +3171,7 @@ UAK_SEGMENTS
       awk() { time_left; ( ulimit -t "$((gb_l < 2000 ? 1 : gb_l / 1000))" 2>/dev/null; exec awk "$@" ); };;
     esac
   fi
+  if [ "${#1}" -gt 4096 ] && compgen -A function guard_rule_z >/dev/null; then : && guard_rule_y_time() { fits later "$GR_RAW"; }; fi
   # guard_rule_credential_paths reads a text that names .env word by word in one awk, and its own limit of time is not
   # looked at there: a script of 60 KB took it 4.9 s with the awk of busybox (7.2 s in all). Under bash 3.2 such a text
   # of over 32,768 characters is refused before it (quotes and backslashes dropped, as the rule does); of over 16,384 when
