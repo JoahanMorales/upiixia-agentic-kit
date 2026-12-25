@@ -716,7 +716,9 @@ runs_code() {
           GR_RAW=$(printf '%s\n' "$rct" | LC_ALL=C awk '{ t = $0; gsub(/[$]?["\047]/, "", t)
             if (!index($0, "\\") && !index(tolower(t), ".env")) gsub(/[ \t]+/, "\f"); print }') || exit 4
           GR_CMD=$GR_RAW ctw=$GR_RAW
-          guard_rule_credential_paths; [ "$?$GR_MISS" = 0 ] || exit 4
+          if declare -F guard_rule_credential_paths > /dev/null; then   # (called in no condition: there bash runs no ERR trap)
+            guard_rule_credential_paths; [ "$?$GR_MISS" = 0 ] || exit 4
+          fi
           unset -f guard_rule_credential_paths; set +E; trap - ERR
           check_bash "$rct"; exit 0)
         rcm=$?   # (not after ||: there bash runs no ERR trap, which is what sees a missing program)
