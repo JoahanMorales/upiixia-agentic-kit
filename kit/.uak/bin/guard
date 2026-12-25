@@ -921,14 +921,17 @@ assigns() { # $1 NAME, $2 words → 0 when they set NAME; assigns -m NAME SEGMEN
       esac
       # A brace expansion in a place that names a variable (env UAK_HUMA{N,}=1, export UAK_{HUMAN,X}=1): each group
       # stands for any text, and a name of the five that fits is a name the guard cannot read (ASDYN).
-      case "$st$x" in [cxprfmd]*"$lb"*[,.]*"$rb"*)
+      # (UAK-485: the { , } looked for one after the other, and a sign taken with ${y:0:1}: a glob with three stars, and
+      # ${y%"${y#?}"}, take the square of a long word or more, in one step that no clock can stop)
+      y=; case "$st$x" in [cxprfmd]*"$lb"*) y=${x%%"$lb"*}; y=${x:${#y}}; v=${y%%[,.]*}; y=${y:${#v}};; esac
+      case "$y" in *"$rb"*)
         v=${x%%=*}
         case "$v" in *'$'*|*[!A-Za-z0-9_,.$lb$rb]*) ;; *)
-          while case "$v" in *"$lb"*"$rb"*) true;; *) false;; esac; do
-            y=${v#*"$lb"} bd=1 bo=
+          while y=${v%%"$lb"*}; y=${v:${#y}}; case "$y" in *"$rb"*) true;; *) false;; esac; do
+            y=${y:1} bd=1 bo=
             while [ -n "$y" ] && [ "$bd" -gt 0 ]; do
               case "$y" in "$lb"*) bd=$((bd + 1));; "$rb"*) bd=$((bd - 1));; esac
-              [ "$bd" = 0 ] || bo=$bo${y%"${y#?}"}; y=${y#?}
+              [ "$bd" = 0 ] || bo=$bo${y:0:1}; y=${y:1}
             done
             case "$bo" in *,*) bo='*';; [A-Za-z]..[A-Za-z]) bo='?';; *[0-9]..*[0-9]) bo=0;; *) bo='*';; esac
             v=${v%%"$lb"*}$bo$y
@@ -945,7 +948,8 @@ assigns() { # $1 NAME, $2 words → 0 when they set NAME; assigns -m NAME SEGMEN
       esac
       case $st in
         c)
-          y=$x; case "$x" in */*) y=${x##*/};; esac
+          # (UAK-485: ${x##*/} and ${x#*=} take the square of a long word; this way of writing them does not)
+          y=$x; case "$x" in */*) y=${x%/*}; y=${x:$((${#y} + 1))};; esac
           case "$x" in
             *=*)
               n=${x%%=*}; n=${n%+}; n=${n%%\[*}
@@ -954,7 +958,7 @@ assigns() { # $1 NAME, $2 words → 0 when they set NAME; assigns -m NAME SEGMEN
                 ''|[0-9]*|*[!A-Za-z0-9_]*) st=a ac=$y;;
                 *)
                   case "$five" in *" $n "*) ASN="$ASN$n "; [ "$ev" = 0 ] || ASNE="$ASNE$n ";; esac
-                  v=${x#*=}; v=${v#!}; n=${v%%=*}
+                  v=${x%%=*}; v=${x:$((${#v} + 1))}; v=${v#!}; n=${v%%=*}
                   case "$v" in
                     *=*) case "$five" in *" $n "*) ASN="$ASN$n "; ASNE="$ASNE$n ";; esac;;
                     env|eval|bash|sh|zsh|dash|ksh|nice|nohup|timeout|xargs|command|exec|export|declare) ev=$((ev + 1));;
@@ -1003,7 +1007,7 @@ assigns() { # $1 NAME, $2 words → 0 when they set NAME; assigns -m NAME SEGMEN
           case "$cm" in
             sh)
               if [ -n "$shc" ]; then ev=$((ev + 1))
-              else case "$x" in /dev/stdin|/dev/fd/*|/proc/self/fd/*|-) ASGEN=1;; esac; st=a ac=${x##*/}; continue; fi;;
+              else case "$x" in /dev/stdin|/dev/fd/*|/proc/self/fd/*|-) ASGEN=1;; esac; st=a ac=$x; case "$x" in */*) ac=${x%/*}; ac=${x:$((${#ac} + 1))};; esac; continue; fi;;
             ssh|watch) ev=$((ev + 1));;
             env) ea=1;;
           esac
@@ -1019,7 +1023,7 @@ assigns() { # $1 NAME, $2 words → 0 when they set NAME; assigns -m NAME SEGMEN
           case "$x" in
             *=*)
               case "$five" in *" $n "*) ASN="$ASN$n "; [ "$ev" = 0 ] || ASNE="$ASNE$n ";; esac
-              v=${x#*=}; n=${v%%=*}
+              v=${x%%=*}; v=${x:$((${#v} + 1))}; n=${v%%=*}
               case "$v" in *=*) ;; *) case "$o" in *n*) case "$v" in *'$'*) ASDYN=1;; esac;; *) n=;; esac;; esac
               case "$five" in *" ${n:--} "*) ASN="$ASN$n "; ASNE="$ASNE$n ";; esac;;
             *) case "$o" in *[pfFn]*) ;; *) case "$five" in *" $x "*) ASN="$ASN$x "; [ "$ev" = 0 ] || ASNE="$ASNE$x ";; esac;; esac;;
@@ -1044,7 +1048,7 @@ assigns() { # $1 NAME, $2 words → 0 when they set NAME; assigns -m NAME SEGMEN
             run) [ -z "$gb" ] || st=c;;
           esac;;
         gc)  # git -c KEY=VALUE: a value that is a command (alias.x=!…, core.pager, core.sshCommand) is read as one
-          st=g v=${x#*=}; v=${v#!}
+          st=g v=${x%%=*}; v=${x:$((${#v} + 1))}; v=${v#!}
           case "$x" in *=*) ;; *) continue;; esac
           case "$v" in
             *=*|env|eval|export|declare|typeset|readonly|local|nice|nohup|timeout|stdbuf|xargs|command|exec|builtin|time|printf|read|bash|sh|zsh|dash|ksh)
@@ -1065,7 +1069,7 @@ assigns() { # $1 NAME, $2 words → 0 when they set NAME; assigns -m NAME SEGMEN
             --*) continue;;
             -*c*)   # a cluster of letters up to its first c, then the text attached to it (-c'…', -qcTEXT, -cenv …)
               v=${x%%c*}; case "${v#-}" in *[!A-Za-z]*) continue;; esac
-              v=${x#"$v"c};;
+              v=${x:$((${#v} + 1))};;
             *) continue;;
           esac
           [ "$ev" != 0 ] || [ -n "${ASCG-1}" ] || continue
@@ -2107,79 +2111,6 @@ check_bash() {
     if [ "$1" -lt "$gb_len" ]; then [ -z "$gb_on" ] || { trap - DEBUG; gb_on=; }
     else [ -n "$gb_on" ] || { gb_on=1; trap '((SECONDS<gb_end))||too_late' DEBUG; }; fi
   }
-  # assigns reads a long word in steps that take the square of its length (${x##*/} on a slash and 60 KB of a: 4 s under
-  # bash 5, 7 s under 3.2; one word of 104 KB of {a,b}: 9 s in one ${y%…}), and no clock stops a step: a word of over
-  # 16,384 characters is refused before it.
-  long_word() {
-    local lb_n=
-    [ "${#1}" -gt 16384 ] || return 0
-    lb_n=$(printf '%s\n' "$1" | awk '{ n = split($0, W, /[ \t]+/); for (i = 1; i <= n; i++) if (length(W[i]) > m) m = length(W[i]) } END { print m + 0 }')
-    case "$lb_n" in ''|*[!0-9]*) block "$swfail";; esac
-    [ "$lb_n" -le 16384 ] || block "this command is too long for the guard to read in time ($lb_n characters in one word; the limit here is 16384), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE."
-  }
-  # SHT: $1, the words assigns is to read, refused by long_word only where one of the five names is in play. In a text
-  # with none of them (its backslashes dropped) assigns can find one thing, a name it cannot read (ASDYN), so a word of
-  # over 16,384 characters (a file as base64, JSON) is made short first, in one pass, with the same answer. What assigns
-  # asks of a word: whether what stands before its first = is a name, holds a $ or is a group of braces; its value the same
-  # way, up to three deep; a short last part of a path; and, in code, each piece between ; & | ( ) < >. So of each part
-  # between those signs, = and $ only the start is kept, with a sign for what makes it no name, and of the pieces in the
-  # middle those that may set a name. A group of braces, which may give one of the five, is kept as it is.
-  short_words() {
-    SHT=$1
-    [ "${#1}" -gt 16384 ] || return 0
-    SHT=$(printf '%s\n' "$1" | awk 'BEGIN { TOP = 16384 }
-      # {a,b} or {a..b} somewhere (one step a sign: as one expression mawk took the square of a row of {).
-      function group(s,    k) {
-        k = index(s, "{"); if (!k) return 0
-        s = substr(s, k + 1); if (!match(s, /[,.]/)) return 0
-        return index(substr(s, RSTART + 1), "}")
-      }
-      function part(s,    u, b, t, k) {
-        if (length(s) <= 64) return s
-        if (s ~ /^[-!]/) {   # an option, or a value after !: its letters, then the text that may be attached
-          match(s, /^[-!]+[A-Za-z0-9]*/); if (RLENGTH > 32) return s
-          k = RLENGTH; return substr(s, 1, k) part(substr(s, k + 1))
-        }
-        t = ""; if (index(s, "/")) { t = s; sub(/^.*\//, "", t); t = "/" (length(t) > 32 ? ":" : t) }
-        b = index(s, "["); u = b ? substr(s, 1, b - 1) : s
-        k = (!b && u ~ /[+]$/); if (k) u = substr(u, 1, length(u) - 1)
-        s = substr(u, 1, 32)
-        if (u ~ /[^A-Za-z0-9_{},.]/) s = s ":"
-        else if (index(u, "{") || index(u, "}")) { if (group(u)) return u (k ? "+" : "") (b ? "[:" : ""); s = s ":" }
-        else if (u ~ /[,.]/) s = s "."
-        return s (b ? "[:" : "") (t != "" ? t : k ? "+" : "")
-      }
-      function cut(w,    P, n, i, c, at, cur, eq, dol, any, out, ops, lost, sets, d1, e1, mid, nx) {
-        n = split(w, P, /[=$;&|()<>]/); at = 0; cur = part(P[1]); eq = dol = any = ops = lost = sets = 0; out = mid = ""
-        e1 = index(w, "="); d1 = index(w, "$")
-        for (i = 1; i < n; i++) {
-          at += length(P[i]) + 1; c = substr(w, at, 1)
-          if (c != "=" && c != "$") {
-            if (!ops++) out = cur c
-            else if (sets || group(cur)) mid = mid cur ";"
-            else lost = 1
-            cur = part(P[i + 1]); eq = dol = any = sets = 0; continue
-          }
-          if (c == "=") { eq++; dol = 0; if (eq == 1 && any) sets = 1 } else { dol++; any++ }
-          # Left out: what stands between two $ of one part, and past the third = all but the first $ and the last piece.
-          nx = (i < n - 1) ? substr(w, at + length(P[i + 1]) + 1, 1) : ";"
-          if ((nx == "$" && c == "$" && dol > 1) || (nx ~ /[=$]/ && eq > 3 && !(c == "$" && any == 1))) continue
-          cur = cur c part(P[i + 1])
-        }
-        if (!ops) return cur
-        if (lost) out = out ((d1 && (!e1 || d1 < e1)) ? "$;" (e1 ? "=;" : "") : (e1 ? "=;" : "") (d1 ? "$;" : ""))
-        return out mid cur
-      }
-      { L[NR] = $0; t = $0; gsub(/\\/, "", t); if (t ~ /UAK_(HUMAN|KEEP_AI_LINE|DIRECT_MAIN|NOW|TEST_CLOCK)/) named = 1 }
-      END { for (r = 1; r <= NR; r++) {
-          if (named || length(L[r]) <= TOP) { print L[r]; continue }
-          m = split(L[r], W, /[ \t]/)
-          for (j = 1; j <= m; j++) printf "%s%s", (j > 1 ? " " : ""), (length(W[j]) > TOP ? cut(W[j]) : W[j])
-          print "" }
-        printf "." }')
-    case "$SHT" in *"$NL.") SHT=${SHT%"$NL."};; *) block "$swfail";; esac
-    long_word "$SHT"
-  }
   # NOC: $1 as hooks_path_off reads it. That one asks of each word whether git ends it, after any colon (*:*git), which
   # under bash 3.2 takes the colons times the length (60 KB of ab: had no answer in 20 s) in a step no clock can stop.
   # No colon means anything to it, so there each one of a long text is written as a comma, in one pass.
@@ -2835,7 +2766,6 @@ UAK_SEGMENTS
         asb+=$asw$NL
       done <<< "$SW"
     fi
-    short_words "$asb"; asb=$SHT
     while IFS= read -r asw; do
       [ -n "$asw" ] || continue
       turn "${#asw}"
@@ -2898,7 +2828,6 @@ UAK_SEGMENTS
           done
           [ "$ast" = 0 ] || asj=1
         done <<< "$SW" 3<<< "$SEGS"
-        long_word "$asb"
         while IFS= read -r asw; do
           [ -n "$asw" ] || continue
           turn "${#asw}"
