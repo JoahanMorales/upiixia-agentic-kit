@@ -235,14 +235,155 @@ def an_approved_ancestor_with_a_base_merge_is_reviewed(r):
     return "Reviewer kept"
 
 
+def merged(r, f, ref, msg="Merge x"):
+    seed_pull(r, f)
+    seed(r, f, "merge", "-q", "--no-ff", "-m", msg, ref)
+    seed(r, f, "push", "-q", "origin", "main")
+
+
+def squashed(r, f, msg, extra=None):
+    """The squash of the task's branch, with its subject; extra: a file it holds and the branch does not."""
+    seed_pull(r, f)
+    seed(r, f, "merge", "--squash", "-q", "origin/" + f.branches[0])
+    if extra:
+        (Path(f.seed) / extra).write_text("extra\n", encoding="utf-8")
+        seed(r, f, "add", extra)
+    seed(r, f, "commit", "-q", "-m", msg)
+    seed(r, f, "push", "-q", "origin", "main")
+
+
+def side(r, f):
+    """A later commit of the task on a branch of its own, merged into main first."""
+    w = f.worktrees[0]
+    r.g(w, "checkout", "-q", "-b", "feat/side")
+    commit_file(r, w, "src/x.txt", "x\n", "HACK-001: x, not reviewed")
+    r.g(w, "push", "-q", "origin", "feat/side")
+    r.g(w, "checkout", "-q", f.branches[0])
+    merged(r, f, "origin/feat/side", "Merge side")
+
+
+UNPROVEN = "nothing proves that what landed on main is the approved work"
+
+
+def a_squash_that_does_not_name_the_task_proves_nothing(r):
+    want = ["Merge feat/other", "OTHER: not reviewed"]
+    for later in ("", "HACK-001: changelog"):
+        # The other branch lands later: main as it is now is not main as it was.
+        f = approved(r, "ibm-unnamed-%d" % bool(later))
+        another_branch(r, f)
+        main_gets(r, f, "docs/a.txt", "a\n", "HACK-009: other work")
+        squashed(r, f, "Squashed commit of the following:")
+        merged(r, f, "origin/feat/other")
+        if later:
+            main_gets(r, f, "docs/b.txt", "b\n", later)
+        unreviewed(f, want, agent=0, why="later: " + later)
+    # Only merges of main, but no commit says which one was the landing.
+    f = approved(r, "ibm-unnamed-clean")
+    main_gets(r, f, "docs/a.txt", "a\n", "HACK-009: other work")
+    take_main(r, f)
+    push(r, f)
+    squashed(r, f, "Squashed commit of the following:")
+    unreviewed(f, [], agent=0, why="no name")
+    return "three shapes"
+
+
+def two_commits_that_name_the_task_prove_nothing(r):
+    f = approved(r, "ibm-two-names")
+    main_gets(r, f, "docs/a.txt", "a\n", "HACK-009: other work")
+    take_main(r, f)
+    push(r, f)
+    squashed(r, f, "HACK-001: the work")
+    main_gets(r, f, "docs/b.txt", "b\n", "HACK-001: changelog")
+    unreviewed(f, [], agent=0, why="two candidates")
+    return "which one is not guessed"
+
+
+def a_commit_of_the_task_that_landed_apart_is_unreviewed(r):
+    w = lambda f: f.worktrees[0]  # noqa: E731
+    f = approved(r, "ibm-apart")
+    side(r, f)
+    r.g(w(f), "merge", "-q", "--no-ff", "-m", "Merge side here", "feat/side")
+    push(r, f)
+    back_to_claimed(r, f)
+    land(r, f, "merge")
+    unreviewed(f, ["Merge side here", "HACK-001: x, not reviewed"], agent=0, why="its branch merged")
+    # The branch took main, with that commit in it: a clean merge of the base, and still the task's own work.
+    f = approved(r, "ibm-apart-main")
+    side(r, f)
+    take_main(r, f)
+    push(r, f)
+    back_to_claimed(r, f)
+    land(r, f, "merge")
+    unreviewed(f, ["HACK-001: x, not reviewed"], agent=0, why="with main")
+    return "both ways"
+
+
+def another_branch_that_reached_main_first_is_unreviewed(r):
+    for take in (False, True):
+        f = approved(r, "ibm-first-%d" % take)
+        another_branch(r, f)
+        merged(r, f, "origin/feat/other")
+        if take:
+            take_main(r, f)
+            push(r, f)
+        back_to_claimed(r, f)
+        land(r, f, "merge")
+        # Its commit was on main before this task's merge: it is that branch's work, and the merge is this task's.
+        unreviewed(f, ["Merge feat/other"], agent=0, why="main taken: %s" % take)
+    return "with and without main taken after"
+
+
+def a_landing_with_more_is_unreviewed(r):
+    for how in ("squash", "merge"):
+        f = approved(r, "ibm-more-" + how)
+        main_gets(r, f, "docs/a.txt", "a\n", "HACK-009: other work")
+        take_main(r, f)
+        push(r, f)
+        if how == "squash":
+            squashed(r, f, "HACK-001: the work", extra="src/evil.txt")
+        else:
+            back_to_claimed(r, f)
+            seed_pull(r, f)
+            seed(r, f, "merge", "-q", "--no-ff", "--no-commit", "origin/" + f.branches[0])
+            (Path(f.seed) / "src" / "evil.txt").write_text("extra\n", encoding="utf-8")
+            seed(r, f, "add", "src/evil.txt")
+            seed(r, f, "commit", "-q", "-m", "Merge pull request #1")
+            seed(r, f, "push", "-q", "origin", "main")
+        out = integrate(f, agent=0)
+        text, rec = out.stdout + out.stderr, record(f, "HACK-001")
+        expect(out.returncode == 0 and "Unreviewed: yes" in rec and UNPROVEN in text and not NAMED.search(text), how + ": " + rec + text)
+    return "squash and merge commit"
+
+
+def clean_parts_between_other_tasks_are_reviewed(r):
+    f = approved(r, "ibm-parts")
+    main_gets(r, f, "docs/a.txt", "a\n", "HACK-009: before")
+    take_main(r, f)
+    push(r, f)
+    back_to_claimed(r, f)
+    main_gets(r, f, "docs/b.txt", "b\n", "docs: plan HACK-001 and others")
+    land(r, f, "merge")
+    main_gets(r, f, "docs/c.txt", "c\n", "HACK-009: between")
+    take_main(r, f)
+    push(r, f)
+    main_gets(r, f, "docs/d.txt", "d\n", "HACK-009: before the second")
+    land(r, f, "merge")
+    main_gets(r, f, "docs/e.txt", "e\n", "HACK-009: after")
+    reviewed(f, agent=0, why="two clean parts")
+    return "two parts"
+
+
 TESTS = [a_base_merge_after_the_approval_is_not_unreviewed, a_merge_commit_on_main_counts_the_same,
          the_bases_commits_are_not_named, a_task_commit_after_the_approval_still_is, each_of_two_landings_is_named,
          a_change_inside_the_merge_is_unreviewed, a_conflict_resolved_by_hand_is_unreviewed,
-         a_merge_of_another_branch_is_unreviewed, an_approved_ancestor_with_a_base_merge_is_reviewed]
+         a_merge_of_another_branch_is_unreviewed, an_approved_ancestor_with_a_base_merge_is_reviewed,
+         a_squash_that_does_not_name_the_task_proves_nothing, two_commits_that_name_the_task_prove_nothing,
+         a_commit_of_the_task_that_landed_apart_is_unreviewed, another_branch_that_reached_main_first_is_unreviewed,
+         a_landing_with_more_is_unreviewed, clean_parts_between_other_tasks_are_reviewed]
 
 
-# Windows runs the three cases of the acceptance: the others ask Git the same questions there, and a file of nine fixtures
-# takes about six minutes on it (test_ci_shards keeps every Windows shard under its limit).
+# Windows runs the three cases of the acceptance: the others ask Git the same questions there, and a file of all these
+# fixtures takes over ten minutes on it (test_ci_shards keeps every Windows shard under its limit).
 WINDOWS = TESTS[:1] + TESTS[2:4]
 
 
