@@ -1,4 +1,4 @@
-# UAK-419: estimated, not measured by CI yet: 79 s here (6-core ARM, load 7) x 1.25; Windows runs two cases, 26 s here x 6 x 1.25.
+# UAK-419: estimated, not measured by CI yet: 72 s here (6-core ARM, load 8) x 1.25; Windows runs one case, 13 s here x 6 x 1.25.
 # Write them from the run with scripts/ci_timings.py --write.
-ci 99
-windows 195
+ci 90
+windows 98

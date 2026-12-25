@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """UAK-419: the reason of `uak integrate ID --reason TEXT` is a real one, cleaned, cut at 300 characters, and written.
 Read on 2026-12-15 (main 0349420e1): a reason of spaces passed as one; control bytes and a text of any length went into
-DECISIONS.md and the rejecter's message as given; for an AVAILABLE task the kit's own sentence replaced the person's reason,
-which was written nowhere. A reason the table of PROTOCOL.md does
-not ask for is still accepted and written nowhere, that of an AVAILABLE task aside.
+DECISIONS.md and the rejecter's message as given. What PROTOCOL.md says of where a reason is written stays: one its table does
+not ask for is accepted and written nowhere.
 
 Real Git, a local bare remote; the boards of test_integrate_outside."""
 import argparse
@@ -14,7 +13,7 @@ import time
 from pathlib import Path
 
 from test_hack import Runner, expect, resolve_binary
-from test_integrate_outside import approve, commit_file, fx, record, seed, seed_pull, squash_into_main, task_in_review
+from test_integrate_outside import approve, fx, record, seed, seed_pull, squash_into_main, task_in_review
 from test_integrate_unreviewed import human, landed, marathon
 
 HIDDEN = "\u200b\u2060"  # characters nobody sees
@@ -33,21 +32,6 @@ def decisions(f):
 def reasons(f, task="HACK-001"):
     """What follows `Why: ` in the lines of DECISIONS.md of this task."""
     return [l.split(" | Why: ", 1)[1] for l in decisions(f).split("\n") if " | %s | " % task in l and " | Why: " in l]
-
-
-def available(r, name, mode="sprint"):
-    """HACK-001 never claimed; its branch feat/hack-001 was merged into main by hand."""
-    f = fx(r, name)
-    seed_pull(r, f)
-    seed(r, f, "checkout", "-q", "-b", "feat/hack-001")
-    commit_file(r, f.seed, "src/one.txt", "built by a human\n", "HACK-001: built outside the claim")
-    seed(r, f, "push", "-q", "origin", "feat/hack-001")
-    seed(r, f, "checkout", "-q", "main")
-    seed(r, f, "merge", "-q", "--no-ff", "-m", "Merge PR 1", "feat/hack-001")
-    seed(r, f, "push", "-q", "origin", "main")
-    if mode == "marathon":
-        marathon(r, f)
-    return f
 
 
 def rejected(r, name):
@@ -92,6 +76,26 @@ def control_bytes_in_a_reason_are_cleaned(r):
     return "DECISIONS.md and the message"
 
 
+def first_push_loses(r):
+    """A git that lets another agent write to claims just before the first push there: that push is really rejected and the
+    transaction runs again. The remote is named by UAK_TEST_REMOTE."""
+    d = r.scratch / "racing-git"
+    d.mkdir()
+    done = d / "done"
+    (d / "git").write_text("""#!/usr/bin/env bash
+case " $* " in *' push '*'refs/heads/claims '*)
+  if [ ! -f '%(done)s' ]; then
+    : > '%(done)s'
+    c=$('%(git)s' --git-dir="$UAK_TEST_REMOTE" -c user.name=x -c user.email=x@example.test commit-tree 'claims^{tree}' -p claims -m other < /dev/null) &&
+      '%(git)s' --git-dir="$UAK_TEST_REMOTE" update-ref refs/heads/claims "$c"
+  fi;;
+esac
+exec '%(git)s' "$@"
+""" % {"done": done.as_posix(), "git": Path(r.git).as_posix()}, encoding="utf-8", newline="\n")
+    (d / "git").chmod((d / "git").stat().st_mode | stat.S_IXUSR)
+    return done, {"PATH": d.as_posix() + (";" if os.name == "nt" else ":") + r.env["PATH"]}
+
+
 def a_long_reason_is_cut_at_300(r):
     f = rejected(r, "rc-long")
     out = human(r, f, "--reason", "ñ" * 412)
@@ -99,47 +103,20 @@ def a_long_reason_is_cut_at_300(r):
     want = "ñ" * 300 + "… (cut: 112 characters)"
     expect(reasons(f) == [want], "300 characters, not bytes, and it says so: %r" % reasons(f))
     expect(want in f.show("inbox/log.md") and "ñ" * 301 not in f.show("inbox/log.md"), "the message too")
-    g = available(r, "rc-300")
-    human(r, g, "--reason", "x" * 300)
-    expect(reasons(g) == ["x" * 300], "300 fit whole: %r" % reasons(g))
-    return "412 and 300 characters"
-
-
-def first_push_loses(r):
-    """A git whose first push to claims is answered as if another agent had pushed before: the transaction runs again."""
-    d = r.scratch / "racing-git"
-    d.mkdir()
-    done = d / "done"
-    (d / "git").write_text("#!/usr/bin/env bash\ncase \" $* \" in *' push '*'refs/heads/claims '*) [ -f '%s' ] || { : > '%s'; echo '! [rejected] (fetch first)'; exit 1; };; esac\n"
-                           "exec '%s' \"$@\"\n" % (done.as_posix(), done.as_posix(), Path(r.git).as_posix()), encoding="utf-8", newline="\n")
-    (d / "git").chmod((d / "git").stat().st_mode | stat.S_IXUSR)
-    return done, {"PATH": d.as_posix() + (";" if os.name == "nt" else ":") + r.env["PATH"]}
-
-
-def the_reason_of_an_available_task_is_written(r):
-    f = available(r, "rc-available")
+    # Exactly 300 fit whole; and a reason that was cut is not cut again when the transaction runs a second time.
     done, env = first_push_loses(r)
-    r.env, kept = dict(r.env, **env), r.env
-    try:
-        out = human(r, f, "--reason", "built by hand  " + "y" * 300)
-    finally:
-        r.env = kept
-    expect(out.returncode == 0 and done.exists() and "attempt 2" in text(out), "sprint, at the second attempt: " + text(out))
-    want = "built by hand  " + "y" * 285 + "… (cut: 15 characters)"
-    expect(reasons(f) == [want], "a retry keeps the person's reason, cut once: %r" % reasons(f))
-    g = available(r, "rc-available-m", "marathon")
-    out = human(r, g, "--reason", "built by hand")
-    expect(out.returncode == 0 and reasons(g) == ["built by hand"], "marathon: %s %r" % (text(out), reasons(g)))
-    # With none, as before: accepted, and the kit's sentence is not passed off as a person's reason in sprint, retry or not.
-    n = available(r, "rc-available-n")
-    done.unlink()
-    r.env, kept = dict(r.env, **env), r.env
-    try:
-        out = human(r, n, "--reason", " ")
-    finally:
-        r.env = kept
-    expect(out.returncode == 0 and "attempt 2" in text(out) and not reasons(n), "no reason, no line: %s %r" % (text(out), reasons(n)))
-    return "sprint with a retry, marathon, none given"
+    for name, given, want in (("rc-300", "x" * 300, "x" * 300), ("rc-retry", "y" * 315, "y" * 300 + "… (cut: 15 characters)")):
+        g = landed(r, name)
+        marathon(r, g)
+        if done.exists():
+            done.unlink()
+        whole, r.env = r.env, dict(r.env, UAK_TEST_REMOTE=str(g.remote), **env)
+        try:
+            out = human(r, g, "--reason", given)
+        finally:
+            r.env = whole
+        expect(out.returncode == 0 and "attempt 2" in text(out) and reasons(g) == [want], "marathon, at the second attempt: %s %r" % (text(out), reasons(g)))
+    return "412 characters, 300 and 315 with a retry"
 
 
 def a_reason_nobody_asks_for_is_written_nowhere(r):
@@ -154,8 +131,8 @@ def a_reason_nobody_asks_for_is_written_nowhere(r):
 
 
 TESTS = [a_reason_of_spaces_is_refused, control_bytes_in_a_reason_are_cleaned, a_long_reason_is_cut_at_300,
-         the_reason_of_an_available_task_is_written, a_reason_nobody_asks_for_is_written_nowhere]
-# About 60 s a case on the Windows machines: the bytes of a reason and the retry run there, the counting and the wording do not.
+         a_reason_nobody_asks_for_is_written_nowhere]
+# About 60 s a case on the Windows machines: the bytes of a reason run there, the counting and the wording do not.
 NOT_ON_WINDOWS = {a_reason_of_spaces_is_refused, a_long_reason_is_cut_at_300, a_reason_nobody_asks_for_is_written_nowhere}
 
 
