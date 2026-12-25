@@ -1027,7 +1027,8 @@ def a_long_word_hides_no_name(r):
     rows = ["env 'A" + b + "\\c=" + d + "' $N=1 ls", "env A_" + b + "_c=" + d + " $N=1 ls", "env A=" + "QUJDRGVm" * 2100 + " $N=1 ls", "export " + "_" * 30000 + "=1 $N=1",
             "bash -" + e + "c" + e + " '" + NAME + "=1 x'", "bash '-" + e + "\\c" + e + "' '" + NAME + "=1 x'", "bash -" + e + "_c_" + e + " '" + NAME + "=1 x'",
             "bash -" + "e" * 9000 + "c" + "e" * 9000 + " '" + NAME + "=1 x'", "env -" + "i" * 400 + "S '" + NAME + "=1 ls'",
-            "env " + "{,x}" * 150 + NAME + "{,x}" * 150 + "=1 ls"]
+            "env " + "{,x}" * 150 + NAME + "{,x}" * 150 + "=1 ls", "bash -" + e + "c" + e + " 'export $N=1'", "bash '-" + e + "\\c" + e + "' 'export $N=1'",
+            "bash -" + e + "_c_" + e + " 'export $N=1'", "env " + "{x,}" * 150 + "UAK_HUMA{N,}" + "{,x}" * 150 + "=1 ls"]
     for shell, limits, name in shells(r):
         for cmd in rows[:1] + rows[4:6] if WINDOWS else rows:
             rc, out, err, s = timed(r, shell, cmd, AT_LIMIT)
