@@ -65,6 +65,19 @@ def the_folder_is_named_only_when_known(r):
     expect(got == FULL + real(r, tx) + WHERE + "\n", got)
 
 
+def a_folder_with_a_control_character_is_not_printed(r):
+    if os.name == "nt":
+        print("SKIP a_folder_with_a_control_character_is_not_printed: Windows allows no such name")
+        return
+    repo = folder_of(r, "cntrl/re\033[31mpo")
+    r.g(repo, "init", "-q")
+    temp = folder_of(r, "cntrl/ok")
+    got = hint(r, NO_SPACE + "\n", temp, repo)
+    expect(got == FULL + real(r, temp) + WHERE + "\n", repr(got))
+    got = hint(r, NO_SPACE + "\n", folder_of(r, "cntrl/te\nmp"), repo)
+    expect(got == FULL.replace(" in ", "") + WHERE + "\n", repr(got))
+
+
 def the_servers_full_disk_is_not_this_one(r):
     tx = folder_of(r, "server/hack.a1B2c3")
     for error in ("remote: fatal: write error: No space left on device\nfatal: early EOF\n",
@@ -116,6 +129,7 @@ fresh_state
 
 CASES = (a_full_disk_is_not_the_network,
          the_folder_is_named_only_when_known,
+         a_folder_with_a_control_character_is_not_printed,
          the_servers_full_disk_is_not_this_one,
          the_other_causes_keep_their_words,
          a_disk_too_full_for_gits_words_is_seen,
