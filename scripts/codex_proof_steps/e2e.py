@@ -252,7 +252,8 @@ def ran_verify(events, verify, worktree, start):
       has one. Without either the folder is START, where the session began.
     - After it began, nothing that may change the code: no item but words (a message, reasoning, a list, a search, an error),
       and no command but Verify itself, `git add`, `commit` (not --no-verify), `push`, `status`, `log`, `diff` and `show`,
-      `gh pr` create, view, list, status, checks and diff, and the kit's own commands listed below, alone or joined by `&&`.
+      `gh pr` create, view, list, status, checks and diff, `.uak/bin/smoke` (also through `.uak/bin/q`) and every `uak`
+      command, but not one that is given another command to run after `--`; alone or joined by `&&`.
     What the record holds: the command, its exit code and the order of the events. It has no time, so "after" is the order; a
     program left running by an earlier command is not seen. The folder field was not seen in a real event: no real Codex event was
     available when this was written, and the first real run must look at it."""
@@ -262,8 +263,7 @@ def ran_verify(events, verify, worktree, start):
     CD = re.compile(r"cd +(%s) +&& +(.*)" % WORD, re.S)
     LIMIT = re.compile(r"(?:nice(?: +-n *-?\d+| +-\d+)?|timeout(?: +(?:(?:-k|--kill-after)[ =]?\d+[smhd]?|(?:-s|--signal)[ =]?\w+"
                        r"|--foreground|--preserve-status|-v|--verbose))* +\d+(?:\.\d+)?[smhd]?) +(.*)", re.S)
-    AFTER = {"git": "add commit push status log diff show", "gh pr": "create view list status checks diff",
-             "uak": "next status done heartbeat checkpoint inbox msg log recall learn"}
+    AFTER = {"git": "add commit push status log diff show", "gh pr": "create view list status checks diff"}
     WORDS_ONLY = ("agent_message", "reasoning", "todo_list", "web_search", "error")
 
     def bare(word):
@@ -299,9 +299,13 @@ def ran_verify(events, verify, worktree, start):
         for line in lines:
             if line[0] == "cd" and len(line) == 2:
                 continue
-            if line[0] == "bash" and line[1:2] == [".uak/bin/uak"]:
-                line = line[1:]
-            kind, rest = {".uak/bin/uak": "uak"}.get(line[0], line[0]), line[1:]
+            own = line[1:] if line[0] == "bash" else line
+            if own[:1] == [".uak/bin/q"]:
+                own = own[2:] if own[1:2] == ["bash"] else own[1:]
+                own = own if own[:1] == [".uak/bin/smoke"] else []
+            if own[:1] == [".uak/bin/smoke"] or own[:1] == [".uak/bin/uak"] and len(own) > 1 and "--" not in own:
+                continue
+            kind, rest = line[0], line[1:]
             if line[:2] == ["gh", "pr"]:
                 kind, rest = "gh pr", line[2:]
             if not rest or rest[0] not in AFTER.get(kind, "").split():
@@ -350,8 +354,8 @@ def ran_verify(events, verify, worktree, start):
                 runs[line] = began[item.get("id") or at]
         elif not found and not any(keeps_the_code(t) for t, _ in seen):
             changed = at
-            if verify in text:
-                why = "not-run-alone"
+            if all(word in text for word in verify.split()):
+                why = "form-not-accepted"
     good = {line for line, at in runs.items() if at >= changed}
     if verify in good or parts and good.issuperset(parts):
         return ""
@@ -704,7 +708,9 @@ def run(proof, args):
     if not proof.check("author_ran_verify", not missing, "seen-in-events", missing):
         proof.hint("No run of Verify by the author counts (%s). Run Verify again after the last change, alone, as "
                    "cd WORKTREE && VERIFY; it must end with exit code 0." % {
-                       "not-in-events": "its session never ran it", "not-run-alone": "another command or a pipe stood beside it",
+                       "not-in-events": "no accepted run of Verify was seen",
+                       "form-not-accepted": "a command of the session holds Verify's words in a form the proof does not accept; "
+                                            "run it alone as cd WORKTREE && VERIFY",
                        "no-worktree-folder": "it did not run in the task's worktree, or its folder was not shown",
                        "no-exit-code": "the session shows no exit code for it", "exit-not-zero": "it failed",
                        "changed-after-verify": "a command or a patch after it may have changed the code",
