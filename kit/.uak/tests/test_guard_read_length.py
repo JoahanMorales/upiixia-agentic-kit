@@ -433,7 +433,8 @@ def guard_copy(r, name, *edits):
 def the_guards_own_clock_refuses_what_it_has_not_read(r):
     """Copies of the guard whose clock is moved. Run out at the start: every command over 1,000 characters is refused with
     one line, and what a shorter one gets is unchanged; a refusal already decided keeps its own sentence. After 3 s a text
-    of 32,768 characters is still read and one more character is refused; after 4 s both are. Read in one place only (the
+    of 32,768 characters is still read and one more character is refused; after 4 s both are; where SECONDS says 4 and 3 s
+    are gone, bash 5 reads on and an older bash stops. Read in one place only (the
     loop over the words of assigns, or the one over the signs of a group of braces), it stops a long segment there; and
     nothing looks at it but the loops: no trap before each command, which took as long as the reading."""
     n, own = 0, r.package
@@ -445,6 +446,8 @@ def the_guards_own_clock_refuses_what_it_has_not_read(r):
     copies = [(guard_copy(r, "t485-late", (ARMED, ARMED.replace("gb_end=4", "gb_end=0").replace("gb_end=3", "gb_end=0"))), "no time at all", rows),
               (guard_copy(r, "t485-late3", (ARMED, ARMED + gone(3))), "3 s gone", [(pad("ls", 32768), None), (pad("ls", 32769), LATE + "3 s")]),
               (guard_copy(r, "t485-late4", (ARMED, ARMED + gone(4))), "4 s gone", [(pad("ls", 32768), LATE + "4 s"), (pad("ls", 1000), None)])]
+    major = lambda shell: int(r.run([shell, "-c", "echo ${BASH_VERSINFO[0]}"], cwd=r.scratch).stdout)
+    copies.append((guard_copy(r, "t485-tick", (ARMED, ARMED + gone(3) + "  SECONDS=4" + NL)), "SECONDS at 4 with 3 s gone", [(pad("ls", 2000), "tick")]))
     loops = [("words", '    while [ "$#" -gt 0 ]; do' + NL + "      " + LOOK, "env A=1 " + "a " * 600 + HUMAN[2:]),
              ("signs", '            while [ -n "$y" ] && [ "$bd" -gt 0 ]; do' + NL + "              " + LOOK, "env {" + "A_," * 400 + "}=1 ls")]
     for what, head, cmd in loops:   # (the time runs out inside the loop: 4 s are gone after its first turn)
@@ -455,6 +458,8 @@ def the_guards_own_clock_refuses_what_it_has_not_read(r):
         for r.package, where, asked in copies:
             for shell, limits, name in shells(r):
                 for cmd, words in asked:
+                    if words == "tick":
+                        words = None if major(shell) >= 5 else LATE + "4 s"
                     rc, out, err, s = ask(r, shell, cmd)
                     n += 1
                     good = (rc, out, err) == (ALLOW, "", "") if words is None else rc == BLOCK and not out and words in err and len(err.splitlines()) == 1
