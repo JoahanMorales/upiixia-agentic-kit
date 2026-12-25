@@ -35,7 +35,7 @@ goes away makes it red; so does every sentence of the block its run does not bea
   the_teams_hooks_and_tests_do_what_the_block_says    (round 3) the team's own hook runs on the setup commit, the installer
                                            prints how the kit's hooks are added, and the team's test command ran once
 
-Three adoptions for the whole file, one per scenario (the heavy step on Windows). Run: python3 kit/.uak/tests/test_guide_adopt.py [--case NAME]
+One adoption per scenario for the whole file (the heavy step on Windows, which runs two of the three). Run: python3 kit/.uak/tests/test_guide_adopt.py [--case NAME]
 [--package KIT]"""
 import argparse
 import hashlib
@@ -192,6 +192,10 @@ SCENARIOS = {
     "applied": dict(apply=True, hook=True, gitignore=True, agents=True),
     "bare": dict(apply=True, hook=False, gitignore=False, agents=False),
 }
+if os.name == "nt":
+    # The same project as "applied" with one line of the block left out: nothing in it depends on the system, and three
+    # adoptions took 191 s of a Windows shard (run 51860676979; a file has 180 s there). Linux runs the three.
+    del SCENARIOS["skipped"]
 
 
 def untracked(r, d):
@@ -253,7 +257,7 @@ def adopted(r, key="applied"):
     facts["patch"] = patch.read_text(encoding="utf-8") if patch.exists() else None
     facts["patched"] = re.findall(r"(?m)^diff --git a/(\S+) b/", facts["patch"] or "") if cfg["apply"] else []
     facts["start_before"] = run_block_line(r, d, cmds[5], stub).stdout
-    if key == "skipped":
+    if key == "applied":
         r.g(d, "checkout", "-q", "-b", "topic")
         facts["start_on_a_branch"] = run_block_line(r, d, cmds[5], stub).stdout
         r.g(d, "checkout", "-q", "main")
@@ -354,14 +358,14 @@ def the_commit_line_is_the_one_start_prints(r):
         lines = [l.strip() for l in f["start_before"].split("\n")]
         expect(f["setup_line"] in lines, "%s: start does not print the block's commit line %r: %r" % (
             key, f["setup_line"], [l for l in lines if "git add" in l]))
-    printed = [l.strip() for l in adopted(r, "skipped")["start_on_a_branch"].split("\n")]
+    printed = [l.strip() for l in adopted(r, "applied")["start_on_a_branch"].split("\n")]
     ours = [l for l in printed if l.startswith("git add ")]
     expect(ours and not any("git push" in l for l in ours) and any("topic" in l and "main" in l for l in printed),
            "on another branch start gives a line that does not push to main, and says to merge: %r" % printed[-8:])
     _, _, chunk = block_lines()
     prose = prose_of(chunk)
     expect(re.search(r"`uak start` prints", prose) and "another branch" in prose, "the block says where its line comes from: %r" % prose)
-    return "3 projects"
+    return "%d projects" % len(SCENARIOS)
 
 
 def the_commit_line_takes_none_of_the_teams_own_files(r):
