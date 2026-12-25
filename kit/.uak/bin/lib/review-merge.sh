@@ -65,7 +65,8 @@ review_identity_eligible() {
   return 1
 }
 register_reviewer_mutate() {
-  local who=   # bin/uak checked every name before this: the lines below print them inside a command that a person pastes
+  local who=
+  # bin/uak checked every name before this: the lines below print them inside a command that a person pastes.
   [ -n "$HUMAN" ] || UAK_CODE=human-only conflict "register-reviewer needs UAK_HUMAN (a human registers agents). From the main checkout: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak register-reviewer ${REGISTER_REVIEWER:-$ID}"
   mkdir -p "$TX/roles/reviewers"
   for who in ${REGISTER_REVIEWER:-$ID}; do

@@ -12,7 +12,7 @@ no command undid it; a fresh reviewer was refused with a sentence that named no 
   next_names_the_way_back               the human's line for that identity while tasks are AVAILABLE, inside the 15 lines
   the_review_refusal_names_both_ways    review, secret-exception and the merge of another agent's task
 
-Real Git, a local bare remote. Standard library only. Run: python3 kit/.uak/tests/test_reviewer_role_back.py [--case NAME]."""
+Windows runs the other four. Real Git, a local bare remote. Standard library only. Run: python3 kit/.uak/tests/test_reviewer_role_back.py [--case NAME]."""
 import argparse
 import os
 import sys
@@ -28,6 +28,7 @@ from test_reviewer_next import to_review  # noqa: E402
 
 WINDOWS = os.name == "nt"
 HUMAN = "UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak "
+SLOW = "skipped on Windows (the file would pass 180 s there; the same shell code, nothing of the system in it)"
 EVERYONE = "Nobody is offered implementation work now"
 
 
@@ -163,6 +164,8 @@ def no_unchecked_name_is_printed(r):
 
 
 def registering_everyone_is_said(r):
+    if WINDOWS:
+        return SLOW
     f = r.fixture("rb-all", count=3)
     out = boss(f, "register-reviewer", "agent-1")
     expect(EVERYONE not in out.stdout, "no identity was seen yet: " + both(out))
@@ -189,6 +192,8 @@ def registering_everyone_is_said(r):
 
 
 def next_names_the_way_back(r):
+    if WINDOWS:
+        return SLOW
     f = r.fixture("rb-next", {"HACK-001": "src/one.txt"}, count=3)
     boss(f, "register-reviewer", "agent-3")
     line = HUMAN + "unregister-reviewer agent-3"
