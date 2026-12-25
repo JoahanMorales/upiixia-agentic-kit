@@ -5,8 +5,9 @@
 # Run by kit/.githooks/*, from the folder git gives a hook (the top of the working tree). It works for a hook of any name:
 #   bash own-hooks.sh run NAME SELF [ARG…]  the team's NAME hook, with the ARGs and this standard input; its exit code, or 0
 #                                           when there is none to run. SELF is the kit's hook that asks ($0 there).
-#   bash own-hooks.sh pilot                 Pilot-Paths of .uak/PROJECT.md; nothing without the key or with - (no pilot)
-#   bash own-hooks.sh staged LIST           the staged files inside LIST, one per line
+#   bash own-hooks.sh pilot                 nothing without Pilot-Paths in .uak/PROJECT.md or with - (no pilot); "list" and
+#                                           its entries, folded, one per line; or "bad", the value and why it is unusable
+#   bash own-hooks.sh staged LIST           the staged files inside LIST (those entries), one per line
 # Bash 3.2, POSIX tools. Sourced, it only defines its functions.
 
 own_hook_run() {
@@ -60,22 +61,44 @@ own_hook_depth() {
   printf '%s\n' "${n:-0}"
 }
 
-own_pilot() {
-  local top= CFG=
-  top=$(git rev-parse --show-toplevel 2>/dev/null) && [ -f "$top/.uak/PROJECT.md" ] || return 0
-  . "$(dirname "${BASH_SOURCE[0]}")/config.sh" || return 0
-  uak_cfg_var "$top/.uak/PROJECT.md" Pilot-Paths
-  case "$CFG" in ''|-) ;; *) printf '%s\n' "$CFG";; esac
-}
+# The pilot is judged by plan_pilot_check (lib/plan.sh, UAK-340), the one that plan, claim and extend ask, so a value they
+# cannot use is none here either. Why (review of UAK-339): `./`, `server/**` or `/server/` was read here as a list that
+# holds no file, and the refusal on the base was off in silence. That function reads coord-source in $TXROOT and the
+# base's tree; here they are the PROJECT.md of this checkout and HEAD.
+own_pilot() (
+  top=$(git rev-parse --show-toplevel 2>/dev/null) && [ -f "$top/.uak/PROJECT.md" ] || exit 0
+  LC_ALL=C grep -q 'Pilot-Paths:' "$top/.uak/PROJECT.md" || exit 0
+  lib=$(dirname "${BASH_SOURCE[0]}")
+  TX=$top; BASE=${UAK_BASE:-main}; TXROOT=; PILOT_STATE=; PILOT_RAW=; PILOT_WHY=
+  if [ -f "$lib/backlog.sh" ] && [ -f "$lib/plan.sh" ] && . "$lib/backlog.sh" && . "$lib/plan.sh" &&
+     TXROOT=$(mktemp -d "${TMPDIR:-/tmp}/uak-pilot.XXXXXX" 2>/dev/null) && [ -n "$TXROOT" ]; then
+    trap 'rm -rf "$TXROOT"' EXIT
+    git() { command git -C "$top" ls-tree --full-tree -r -t --name-only -z HEAD; }   # the one git call of that function
+    cp "$top/.uak/PROJECT.md" "$TXROOT/coord-source" 2>/dev/null && { plan_pilot_check pilot "" "" || :; }
+  fi
+  case "$PILOT_STATE" in
+    all) ;;
+    list) printf 'list\n'; cat "$TXROOT/pilot-paths";;
+    bad) printf 'bad (it says "%s"): %s\n' "$PILOT_RAW" "$PILOT_WHY" | LC_ALL=C tr -d '\001-\011\013-\037\177';;
+    *) printf 'bad: it could not be read here (the kit'\''s lib/plan.sh or a temporary folder is missing)\n';;
+  esac
+)
 
-# Entries as Paths reads them: ./ and a last / drop, letter case folds, an entry is the file or the folder of that name.
+# LIST is folded as Paths fold; so is each name. A name with a byte beyond ASCII goes through normalize_paths itself, its
+# characters that mean something there written as a byte no entry can hold; it is printed folded, the rest as they are.
 own_staged() {
+  local all= wide='' lib=
   [ -n "${1:-}" ] || return 0
-  git diff --cached --name-only --no-renames -z 2>/dev/null | tr '\000' '\n' | UAK_PILOT=$1 LC_ALL=C awk '
-    BEGIN { n = split(tolower(ENVIRON["UAK_PILOT"]), raw, ",")
-      for (i = 1; i <= n; i++) { e = raw[i]; gsub(/^[ \t]+|[ \t]+$/, "", e); while (e ~ /^\.\//) e = substr(e, 3)
-        sub(/\/+$/, "", e); if (e != "") inside[++m] = e } }
-    { f = tolower($0); for (i = 1; i <= m; i++) if (f == inside[i] || index(f, inside[i] "/") == 1) { print; next } }'
+  lib=$(dirname "${BASH_SOURCE[0]}")
+  all=$(git diff --cached --name-only --no-renames -z 2>/dev/null | LC_ALL=C tr '\n\000' '\002\n')
+  wide=$(printf '%s\n' "$all" | LC_ALL=C grep "$(printf '[\200-\377]')" | LC_ALL=C tr ' \t,{}#*?[\\`(' '\002\002\002\002\002\002\002\002\002\002\002\002')
+  if [ -n "$wide" ]; then
+    . "$lib/backlog.sh" || return 1
+    all=$(printf '%s\n' "$all" | LC_ALL=C grep -v "$(printf '[\200-\377]')"; normalize_paths "$wide")
+  fi
+  printf '%s\n' "$all" | UAK_PILOT=$1 LC_ALL=C awk '
+    BEGIN { n = split(ENVIRON["UAK_PILOT"], inside, "\n") }
+    { f = tolower($0); for (i = 1; i <= n; i++) if (inside[i] != "" && (f == inside[i] || index(f, inside[i] "/") == 1)) { print; next } }'
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

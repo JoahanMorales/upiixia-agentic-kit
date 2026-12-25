@@ -17,8 +17,13 @@ if [ "$uak_rc" != 0 ]; then
 fi
 root=$(git rev-parse --show-toplevel) || exit 2
 # UAK-339: with a pilot (Pilot-Paths of .uak/PROJECT.md names paths) only staged files inside it are refused on the base,
-# whether or not TASKS.md has a task; the rest of the repository commits as before the kit. Without one, today's rule.
-pilot=
+# whether or not TASKS.md has a task; the rest of the repository commits as before the kit. Without one, today's rule; a
+# value plan and claim cannot use is no pilot either, and the refusal says why.
+pilot= pilot_bad=
+read_pilot() {
+  pilot=$(bash "$uak_own" pilot 2>/dev/null) || pilot='bad: it could not be read here'
+  case "$pilot" in list*) pilot=${pilot#list}; pilot=${pilot#?};; bad*) pilot_bad=${pilot#bad}; pilot=;; *) pilot=;; esac
+}
 staged() { if [ -n "$pilot" ]; then bash "$uak_own" staged "$pilot"; else git diff --cached --name-only --no-renames; fi; }
 has_task() {
   [ -f "$root/.uak/TASKS.md" ] &&
@@ -29,7 +34,7 @@ if [ -n "$gd" ] && git rev-parse -q --verify HEAD >/dev/null 2>&1 &&
    [ "$(git symbolic-ref -q --short HEAD 2>/dev/null)" = "${UAK_BASE:-main}" ] &&
    [ "$(cd "$gd" && pwd -P)" = "$(cd "$common" && pwd -P)" ] &&
    [ ! -f "$gd/MERGE_HEAD" ] && [ ! -f "$gd/CHERRY_PICK_HEAD" ] && [ ! -d "$gd/rebase-merge" ] && [ ! -d "$gd/rebase-apply" ] &&
-   { pilot=$(bash "$uak_own" pilot 2>/dev/null) || pilot=; [ -n "$pilot" ] || has_task; } &&
+   { read_pilot; [ -n "$pilot" ] || has_task; } &&
    # Only product work is refused: a commit of the backlog, the project file or a kit install/update (all of it under
    # the kit's own paths) stays on main. Why (v6.0.1 CI): the solo marathon flow commits its plan on main.
    staged | awk '
@@ -41,6 +46,7 @@ if [ -n "$gd" ] && git rev-parse -q --verify HEAD >/dev/null 2>&1 &&
     printf '%s %s %s\n' "$(date +%s 2>/dev/null)" "${UAK_AGENT:-${UAK_HUMAN:-human}}" "${UAK_BASE:-main}" >> "$common/uak-direct-main.log" 2>/dev/null || true
   else
     printf '%s\n' "main takes work through tasks: bash .uak/bin/wt new ID (or a human: UAK_DIRECT_MAIN=1 git commit … for a hotfix)" >&2
+    [ -z "$pilot_bad" ] || printf '%s\n' "Pilot-Paths in .uak/PROJECT.md is not applied, so this covers the whole repository$pilot_bad" >&2
     exit 1
   fi
 fi
