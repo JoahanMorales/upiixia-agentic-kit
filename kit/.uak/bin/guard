@@ -26,13 +26,14 @@ mode() { mode_var; printf '%s' "$m"; }
 # The reasons for a push to the base or the claims branch, said by the text filter and by the pre-push hook alike.
 push_base_msg() {
   # Only the words depend on the backlog; every caller blocks whatever they are. Before the first task (no `## ID `
-  # heading without `<` in .uak/TASKS.md, the test pre-commit uses) there is no task to merge, so the words name the
-  # person's way. Why (UAK-265): right after the install the kit's first push was refused with "uak merge ID", and one
-  # project's setup commit landed 69 minutes later. Run only on a refusal, so its processes cost nothing on a pass.
+  # heading in .uak/TASKS.md whose title is more than the template's one <placeholder>; UAK-388: `Support <video> tags`
+  # is a task; pre-commit holds the same pattern) there is no task to merge, so the words name the person's way.
+  # Why (UAK-265): right after the install the kit's first push was refused with "uak merge ID", and one project's
+  # setup commit landed 69 minutes later. Run only on a refusal, so its processes cost nothing on a pass.
   local top f way
   way="from their own bash terminal (UAK_DIRECT_MAIN=1 git push origin $1) or with \"Publish the kit to main\" on the setup page (bash .uak/bin/uak start --wizard)"
   if top=$(git rev-parse --show-toplevel 2>/dev/null) && f=$top/.uak/TASKS.md && [ -f "$f" ] && [ -r "$f" ]; then
-    if grep -E '^## [A-Z][A-Z0-9]*-[0-9]{3,} ' "$f" | grep -qv '<'; then
+    if LC_ALL=C grep -E '^## [A-Z][A-Z0-9]*-[0-9]{3,} ' "$f" | LC_ALL=C grep -Eqv '^## [A-Z][A-Z0-9]*-[0-9]{3,} +((·|—|–|-|:) *)?<[^<>]*>[[:space:]]*$'; then
       printf 'a push to %s skips the merge gate. Push your feat/ branch; bash .uak/bin/uak merge ID lands it on %s.' "$1" "$1"
     else
       printf 'a push to %s skips the merge gate. This project has no task yet (.uak/TASKS.md), so nothing can land through the gate: until it has one, a person pushes to %s (the kit'"'"'s setup first) %s. An agent does not push to %s.' "$1" "$1" "$way" "$1"
