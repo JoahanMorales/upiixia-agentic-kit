@@ -3825,3 +3825,16 @@ No test is new. The cases this task keeps true already exist on main and the han
 - **Tests:** gate_files_reach_the_candidate, a_missing_tool_is_an_env_reason, tracked_or_absent_files_are_skipped
 - **Verify:** `python3 kit/.uak/tests/test_gate_files_and_env.py`
 - **Next step:** `rm_gate_env` in kit/.uak/bin/lib/review-merge.sh, after the virtualenv loop
+## UAK-434 · A kit skill the team removed stays out on `install.sh --update`
+
+- **Type:** bug
+- **Priority:** P2
+- **Estimate:** 2 h
+- **Depends on:** None
+- **Paths:** install.sh, kit/.uak/tests/test_install_removed_kit_skill.py, kit/.uak/tests/timings/test_install_removed_kit_skill.txt, kit/.uak/bin/skill
+- **Reads:** install.sh, kit/.uak/bin/skill, kit/.uak/tests/test_skill_remove.py
+- **Test-First:** yes
+- **Acceptance:** what was seen (follow-up 66; read on main 0349420e1 on 2026-12-15): install.sh line 510 `for s in $skills; do putdir …` places every kit skill of the mode; only the fetch of external skills (lines 519 to 525) reads `.uak/skills-removed`, which `uak skill remove` writes for any skill; so a kit skill removed with `uak skill remove` comes back on the next `install.sh --update`, after: a name in `.uak/skills-removed` is not placed by an install or an update, and the installer says it once ("kept out: NAME (your team removed it; uak skill add NAME brings it back)"); an unreadable record stops the kit skills as it stops the external ones today; with no record every skill is placed as today, what must not change: every case of test_skill_remove.py
+- **Tests:** a_removed_kit_skill_stays_out_on_update, no_record_places_every_skill
+- **Verify:** `python3 kit/.uak/tests/test_install_removed_kit_skill.py && python3 kit/.uak/tests/test_skill_remove.py`
+- **Next step:** line 510 of install.sh: the loop moves into the block and reads the record as `ext_fetch` does
