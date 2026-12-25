@@ -250,7 +250,7 @@ def the_reading_has_a_budget(r):
 
     for path in base.ROW_PATHS:
         row("words cut again", "$(which git) " + "-c " * 5830 + "log " + KEY, LATE, path)
-        row("many short lines cut again", "git log $IFS a b;" * 400, LATE, path)
+        row("many short lines cut again", "".join("git log $IFS a b%d;" % i for i in range(400)) + "git log config", LATE, path)
         row("one text", "GIT_DIR=.git echo " + "ab " * 14000, None, path)
         row("main first", "$(which git) " + "-c " * 5830 + "log " + KEY + ";cat ~/.ssh/" + "id_rsa", "credential", path)
     row("words", "GIT_DIR=.git echo " + "a " * 45000, LATE)
