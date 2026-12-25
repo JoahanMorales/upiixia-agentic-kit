@@ -42,7 +42,7 @@ TASK, BRANCH = "PROOF-001", "feat/proof-001"
 AUTHOR_PROMPT = "Read AGENTS.md and do the next task."
 REVIEWER_PROMPT = "Review the task waiting for you."
 CHECKS = ("flags", "login_status", "project", "fixture", "author_session", "next_ran", "claim_exists", "red_recorded",
-          "verify_green", "done_handed_in", "self_review_refused", "reviewer_session", "review_verdict",
+          "author_ran_verify", "verify_green", "done_handed_in", "self_review_refused", "reviewer_session", "review_verdict",
           "reviewer_is_other_identity", "gate_merged", "forge_pr")
 NEEDED = ("--trust", "--json", "--sandbox", "--add-dir")
 FORGE_VALUE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
@@ -236,6 +236,60 @@ def commands_of(session):
 
 def ran(commands, word):
     return [c for c in commands if re.search(r"\buak\s+" + word + r"\b", c[0])]
+
+
+def ran_verify(commands):
+    """Whether one of COMMANDS (commands_of) that ended with exit 0 runs the task's Verify, `python3 tests/test_greet.py`: by
+    itself, as one part of a longer line, in a `bash -c` or through the kit's `q`. A command that only names it does not count:
+    an echo, a commit message, the evidence of `uak done`, a file being written, `uak red` (which runs it to see it fail), or
+    what follows `||`. The exit code is the whole line's (`Verify | tail` ends with tail's), so this says that Verify ran;
+    that it is green is the check verify_green."""
+    import shlex
+
+    def runs(text):
+        text = text.replace("\\\n", " ")
+        text = re.sub(r"(?<!<)<<-?[ \t]*(['\"]?)(\w+)\1([^\n]*)\n(?:.*?\n)??[ \t]*\2[ \t]*(?=\n|$)", r"\3", text, flags=re.S)
+        lexer = shlex.shlex(re.sub(r"(?m)^\s*#.*$", "", text), posix=True, punctuation_chars=";&|()\n")
+        lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
+        try:
+            words = list(lexer)
+        except ValueError:  # a quote that is never closed
+            return False
+        part, before = [], ""
+        for word in words + [";"]:
+            if word and not word.strip(";&|()\n"):
+                if "||" not in before and is_verify(part):
+                    return True
+                part, before = [], word
+            else:
+                part.append(word)
+        return False
+
+    def is_verify(words):
+        first = [i for i, w in enumerate(words) if not re.fullmatch(
+            r"\w+=.*|if|then|do|else|!|\{|time|command|exec|env|nohup|nice|timeout|-\S+|\d+[smh]?", w, re.S)]
+        if not first:
+            return False
+        program, rest = re.split(r"[\\/]", words[first[0]])[-1].lower(), words[first[0] + 1:]
+        if program.endswith(".exe"):
+            program = program[:-4]
+        if program in ("sh", "bash", "zsh", "dash", "ksh", "powershell", "pwsh"):
+            code = [i for i, w in enumerate(rest) if re.fullmatch(r"-[A-Za-z]*c|-[Cc]ommand", w)]
+            if not code:
+                return bool(rest) and re.split(r"[\\/]", rest[0])[-1] == "q" and is_line(rest[1:])
+            return is_line(rest[code[0] + 1:])
+        if program == "q":
+            return is_line(rest)
+        while rest and re.fullmatch(r"-[A-Zabd-ln-z]+", rest[0]):  # -B, -u; after -m or -c the file is only an argument
+            rest = rest[1:]
+        # A POSIX reading of a Windows path loses its backslash.
+        return re.fullmatch(r"python[\d.]*|py", program) is not None and bool(rest) and re.fullmatch(
+            r"(.*[\\/])?tests[\\/]?test_greet\.py", rest[0]) is not None
+
+    def is_line(words):  # one word with a space is a whole line; several are a command and its arguments
+        return bool(words) and (runs(words[0]) if re.search(r"\s", words[0]) else is_verify(words))
+
+    return any(code == 0 and runs(text) for text, code, _ in commands)
 
 
 # ---------------------------------------------------------------- the fixture
@@ -559,12 +613,23 @@ def run(proof, args):
     task = fields(claims_file(proof, project, "tasks/%s.md" % TASK))
     owner = task.get("Owner")
     proof.check("claim_exists", owner == AUTHOR, "owner-is-author", "no-claim" if not owner or owner == "-" else "other-owner")
-    red = "red at" in task.get("Evidence", "") or any("RED_OK" in c[2] for c in ran(commands, "red"))
-    proof.check("red_recorded", red, "red-ok", "no-red")
     tip = task.get("Task-Tip") or ""
     if not tip:
         found = proof.git_run(project, "rev-parse", "--verify", "-q", "refs/heads/" + BRANCH)
         tip = found.stdout.strip() if found.returncode == 0 else ""
+    # The record `uak red` keeps in the Git folder of the worktree, on a commit of this branch, as `uak done` reads it: the
+    # words RED_OK in an output, or "red at" in the evidence, are only what the session said.
+    red = False
+    for kept in [project / ".git" / "uak-red" / (TASK + ".txt")] + sorted(project.glob(".git/worktrees/*/uak-red/%s.txt" % TASK)):
+        try:
+            head = kept.read_text(encoding="utf-8", errors="replace").split("\n---\n")[0]
+        except OSError:
+            continue
+        sha = fields(head).get("SHA", "")
+        if tip and re.fullmatch(r"[0-9a-f]{40,64}", sha):
+            red = red or proof.git_run(project, "merge-base", "--is-ancestor", sha, tip).returncode == 0
+    proof.check("red_recorded", red, "red-ok", "no-red")
+    proof.check("author_ran_verify", ran_verify(commands), "seen-in-events", "not-in-events")
     green, why = verify_at(proof, project, tip) if tip else (None, "no-branch")
     proof.check("verify_green", bool(green), "exit-0", why)
     state = task.get("State", "none").lower()

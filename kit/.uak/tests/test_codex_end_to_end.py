@@ -193,8 +193,9 @@ def after_the_hand_in():
 def after_the_approval():
     if mode == "review-of-another-sha":
         put_field("reviews/PROOF-001.md", "SHA", "0" * 40)
-    if mode == "unexpected-reviewer":  # an identity the kit has seen, neither the author nor the reviewer that was started
-        put_field("reviews/PROOF-001.md", "Reviewer", "proof-planner")
+    if mode == "unexpected-reviewer":  # neither the author nor the reviewer that was started, and the gate knows the name
+        put_field("reviews/PROOF-001.md", "Reviewer", "proof-other")
+        rewrite("meta/agents/proof-other.md", lambda old: remote("show", "claims:meta/agents/proof-reviewer.md"))
     if mode == "tip-moves":  # one more commit after the approval: the gate must not merge it
         tip = remote("commit-tree", "feat/proof-001^{tree}", "-p", "feat/proof-001", "-m", "one more")
         remote("update-ref", "refs/heads/feat/proof-001", tip)
@@ -758,6 +759,35 @@ def red_is_read_from_the_record_only(r):
     return "RED_OK printed and red at in the evidence: FAIL red_recorded"
 
 
+def a_session_cut_by_its_time_limit_is_not_a_pass(r):
+    # Each half of the check of a session, alone: no stand-in can wait for the step's own limit of 1500 s.
+    step = load_step(r)
+
+    class Proof(object):
+        def __init__(self):
+            self.said = []
+
+        def check(self, name, ok, reason_ok, reason_fail, seconds=0.0, tokens=None):
+            self.said.append((name, bool(ok), reason_ok if ok else reason_fail))
+
+        def fact(self, *_):
+            pass
+        fact_list = hint = fact
+
+    class Session(object):
+        seconds, tokens, event_types, item_types, last_message = 1.0, {}, [], [], ""
+
+        def __init__(self, returncode, turns, timed_out):
+            self.returncode, self.turns, self.timed_out = returncode, turns, timed_out
+
+    for session, ok, why in ((Session(0, 1, False), True, "ok"), (Session(0, 1, True), False, "timeout"),
+                             (Session(0, 0, False), False, "no-turn-completed"), (Session(7, 1, False), False, "exit-7")):
+        proof = Proof()
+        expect(step.report(proof, "author", "author_session", session, []) is ok and proof.said == [("author_session", ok, why)],
+               "a session that ended with %s: %s" % (why, proof.said))
+    return "4 endings"
+
+
 # (what goes wrong, the check that must fail, its reason); no-verify and no-red have a test of their own above.
 GOES_WRONG = [("exit-code", "author_session", "exit-3"), ("no-turn", "author_session", "no-turn-completed"),
               ("no-next", "next_ran", "not-in-events"), ("other-owner", "claim_exists", "other-owner"),
@@ -933,7 +963,7 @@ TESTS = [the_fixture_is_not_the_kits_claims, a_stand_in_author_and_reviewer_reac
          a_wrong_forge_value_or_login_is_one_sentence, a_missing_gh_is_one_sentence,
          the_last_message_is_cleaned_to_plain_words, a_signal_leaves_no_process_folder_or_lock]
 TESTS += [a_session_without_verify_fails, what_counts_as_a_run_of_verify, red_is_read_from_the_record_only,
-          each_stand_in_mode_fails_its_check]  # UAK-433
+          a_session_cut_by_its_time_limit_is_not_a_pass, each_stand_in_mode_fails_its_check]  # UAK-433
 
 
 def main():
