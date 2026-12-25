@@ -4132,6 +4132,180 @@ gr_ask() {
   fi
   dyn="${dyn:+$dyn Also: }$gr_t"
 }
+# UAK-378: an option that the kit's settings ask about, written so that their patterns do not see it, is asked here. Why
+# (follow-up 24, review of UAK-254, seen on main 0349420e1): the settings allow git blame, git log, rg, gh pr view … and
+# ask some of their options (they read any file, write one or run a program) by patterns on the text as it is typed.
+# git blame --c""ontents=/etc/passwd holds no --con, so nothing asked; since UAK-379 the same is true of the -q of gh after
+# a quote, a TAB or a joined line, and in braces ({-q,env}).
+# Read: the words of each command as the shell reads them (gr_words, then a comma list in braces written out), beside the
+# segment as it is typed. A word that is an asked option whose key the typed segment does not hold is asked, with the
+# option's name; a key that is there is left to the settings, so nobody is asked twice. --hostname-bin of rg runs a
+# program: asked in any spelling. The keys are those of the ask lists of settings.sprint.json and settings.marathon.json.
+# GR_CMD has lost what the settings see: a TAB and a joined line are blanks there and a quoted text of three words is
+# empty. So a payload with one of those, or with a quote before a -, is read a second time with them kept (a joined line
+# as \003, a quoted text that starts with - as its first word).
+# HONEST LIMIT: an option in a variable or made by a substitution, a range ({p..r}), an alias, what a script holds.
+# Cost: a few cases (one literal each) for a command with no quote, backslash or brace, that names none of the five programs,
+# or whose words hold no key of such an option; else gr_words and one awk, linear, and up to seven short processes for the second reading.
+guard_rule_asked_options() {
+  local ao_t=${ctw-$GR_RAW} ao_p= ao_s= ao_w= ao_o= ao_x= SEGS= rs= SW= SWN= cmd=
+  case "$GR_RAW" in *[\"\'\\{]*) ;; *) case "$GR_RAW" in *--hostname-bin*) ;; *) return 0;; esac;; esac
+  case "$ao_t" in *git*|*gh*|*rg*|*wc*|*du*) ;; *) return 0;; esac
+  # No process for a command that cannot hold such an option (an ordinary commit): its key stands in the words, or braces
+  # or a joined line may make it.
+  case "$GR_RAW" in *'{'*|*'\\n'*) ;; *)
+    case "$ao_t" in *--ou*|*--con*|*--ignore-r*|*--upl*|*--exclude-*|*--no-i*|*--pre*|*--hostname-b*|*--f*|*--jq*) ;; *)
+      case "$ao_t" in *gh*) case "$ao_t" in *q*) ao_o=1;; esac;; esac
+      case "$ao_t" in *blame*) case "$ao_t" in *S*) ao_o=1;; esac;; esac
+      case "$ao_t" in *ls-files*) case "$ao_t" in *X*) ao_o=1;; esac;; esac
+      [ -n "$ao_o" ] || return 0;;
+    esac;;
+  esac
+  for ao_p in 1 2; do
+    # UAK-485: each reading first asks whether it fits, as one more reading of the words (35 us a character under bash 3.2;
+    # the slowest text found took 29 for the first reading with its awk, 26 for the second); and the clock is looked at
+    # after each program it waits for.
+    if [ "$ao_p" = 1 ]; then
+      fits words "$GR_CMD"
+      gr_words; ao_w=$GR_WORDS
+      ((SECONDS<gb_end)) || too_late
+      bt_marks "$GR_CMD"; ((SECONDS<gb_end)) || too_late; rule_segments "$rs"; ao_s=$SEGS
+    else
+      case "$GR_RAW" in *[\"\']-*|*'\t'*|*$'\t'*|*'\\n'*) ;; *) break;; esac
+      fits words "$GR_RAW"
+      # norm_cmd, strip_heredocs and strip_prose, with what they drop kept as said above. A backslash is read as one step
+      # with the character after it, so \" ends no text.
+      cmd=$(printf '%s' "$GR_RAW" | awk 'BEGIN { RS = "\001"; ORS = "" } { gsub(/\\\\n/, "\003"); gsub(/\\\n/, "\003"); gsub(/\\t/, "\t"); print }') || return 1
+      ((SECONDS<gb_end)) || too_late
+      if [ "${code-}" = no ]; then
+        case "$cmd" in *'<<'*) strip_heredocs "$cmd"; ((SECONDS<gb_end)) || too_late;; esac
+        cmd=$(printf '%s' "$cmd" | awk 'BEGIN { RS = "\001"; ORS = ""; q = sprintf("%c", 39); D = sprintf("%c", 34); b = sprintf("%c", 92) }
+          { n = split($0, C, ""); i = 1
+            while (i <= n) {
+              c = C[i]
+              if (c == b) { printf "%s%s", c, C[i + 1]; i += 2; continue }
+              if (c != q && c != D) { printf "%s", c; i++; continue }
+              a = (c == q && C[i - 1] == "$"); w = 1; f = 0; s = 0
+              for (j = i + 1; j <= n && C[j] != c; j++) {
+                if (C[j] == b && (c == D || a)) { j++; continue }
+                if (C[j] ~ /[ \t\n]/) { if (!s) w++; if (!f) f = j; s = 1 } else s = 0
+                if (c == D && (C[j] == "`" || (C[j] == "$" && C[j + 1] == "("))) w = -n
+              }
+              if (j <= n && w >= 3) {
+                printf "%s", c
+                if (C[i + 1] == "-") for (k = i + 1; k < f; k++) printf "%s", C[k]
+                printf "%s", c
+              } else for (k = i; k <= j && k <= n; k++) printf "%s", C[k]
+              i = j + 1
+            } }') || return 1
+        ((SECONDS<gb_end)) || too_late
+      fi
+      bt_marks "$cmd"; ((SECONDS<gb_end)) || too_late; rule_segments "$rs"; ao_s=$SEGS
+      ((SECONDS<gb_end)) || too_late
+      ao_x=$(printf '%s' "$ao_s" | tr -d '\003')
+      ((SECONDS<gb_end)) || too_late
+      shell_words "$ao_x" "$swl" || block "$swfail"
+      ((SECONDS<gb_end)) || too_late
+      ao_w=$SW
+      [ "$SWN" = 1 ] || ao_w=$(printf '%s\n' "$SW" | awk 'NR % 2 == 0') || block "$swfail"
+    fi
+    ((SECONDS<gb_end)) || too_late
+    # The segments as typed, a line \001, then their words: one line each, two for a segment with a TAB (shell_words).
+    ao_o=$(printf '%s\n\001\n%s\n' "$ao_s" "$ao_w" | awk -v two="$ao_p" '
+      # K[…]: the options asked of a command (its program, or git or gh and its subcommand).
+      BEGIN {
+        G = " log show diff blame rev-list fetch ls-files "; H = " pr-view pr-list pr-checks issue-view issue-list repo-view run-list run-view release-list release-view "
+        PRE = "^(env|command|exec|builtin|nohup|nice|time|timeout|sudo|xargs|(ba|z|da|k)?sh|eval|then|do|else|elif|if|while|until|[{]|[{][}]|!)$"
+      }
+      function base(x) { sub(/^.*\//, "", x); sub(/[.]exe$/, "", x); return x }
+      # The key of an asked option that the word x is for the command c, or "" ; NAME: the option.
+      function key(c, x,   r) {
+        if (substr(x, 1, 1) != "-") return ""
+        if (c == "rg") {
+          if (x ~ /^--hostname-bin(=|$)/) { NAME = "--hostname-bin of rg"; return "!" }
+          if (x ~ /^--pre(=|$)/) { NAME = "--pre of rg"; return "--pre" }
+          return ""
+        }
+        if (c == "wc" || c == "du") { if (x ~ /^--f/) { NAME = "--files0-from of " c; return "--f" } return "" }
+        if (substr(c, 1, 3) == "gh ") {
+          if (x ~ /^--jq(=|$)/) { NAME = "--jq of " c; return "--jq" }
+          if (match(x, /^-[acdvw]*q/)) { NAME = "-q of " c; return substr(x, 1, RLENGTH) }
+          return ""
+        }
+        r = substr(c, 5)
+        if (x ~ /^--ou/ && r ~ /^(log|show|diff|blame|rev-list)$/) { NAME = "--output of " c; return "--ou" }
+        if (r == "blame") {
+          if (x ~ /^--con/) { NAME = "--contents of " c; return "--con" }
+          if (x ~ /^--ignore-revs/) { NAME = "--ignore-revs-file of " c; return "--ignore-revs" }
+          if (match(x, /^-[a-z]*S/)) { NAME = "-S of " c; return substr(x, 1, RLENGTH) }
+        }
+        if (r == "fetch" && x ~ /^--upl/) { NAME = "--upload-pack of " c; return "--upl" }
+        if (r == "diff" && x ~ /^--no-i/) { NAME = "--no-index of " c; return "--no-i" }
+        if (r == "ls-files") {
+          if (x ~ /^--exclude-f/) { NAME = "--exclude-from of " c; return "--exclude-f" }
+          if (x ~ /^--exclude-p/) { NAME = "--exclude-per-directory of " c; return "--exclude-p" }
+          if (match(x, /^-[a-wyz]*X/)) { NAME = "-X of " c; return substr(x, 1, RLENGTH) }
+        }
+        return ""
+      }
+      # TY, the segment as typed, is no argument: an awk copies those at each call, a square on a long segment. A key
+      # found in it is kept (HAS), so each is looked for once a segment.
+      function try(c, x,   y) {
+        y = key(c, x)
+        if (y == "" || (NAME in SAID) || (y in HAS)) return
+        if (y != "!" && (y == "-q" ? TY ~ /(^| )-q/ : index(TY, y))) { HAS[y] = 1; return }
+        SAID[NAME] = 1; OUT = OUT (OUT == "" ? "" : ", ") NAME
+      }
+      # The word with its comma lists in braces written out, the inner ones first; past 64 words, or 1,024 characters,
+      # each of its pieces alone.
+      function word(c, x,   n, i, j, p, a, z, m) {
+        if (index(x, "{") == 0) { try(c, x); return }
+        n = 1; Q[1] = x
+        for (i = 1; i <= n && n <= 64 && length(x) <= 1024; i++) {
+          if (!match(Q[i], /[{][^{}]*,[^{}]*[}]/)) { try(c, Q[i]); continue }
+          a = substr(Q[i], 1, RSTART - 1); z = substr(Q[i], RSTART + RLENGTH); m = split(substr(Q[i], RSTART + 1, RLENGTH - 2), P, ",")
+          for (j = 1; j <= m; j++) Q[++n] = a P[j] z
+        }
+        if (i > n) return
+        m = split(x, P, /[{},]/)
+        for (j = 1; j <= m; j++) if (P[j] ~ /^-/) try(c, P[j])
+      }
+      !w && $0 == "\001" { w = 1; k = 1; seen = 0; next }
+      !w { L[++nl] = $0; next }
+      { TY = L[k]; split("", HAS)
+        if (two == 2 && !seen && index(TY, "\t")) seen = 1; else { k++; seen = 0 }
+        c = ""; v = ""; t = 0
+        for (i = 1; i <= NF; i++) {
+          x = $i
+          if (c == "") {
+            if (x ~ /^[A-Za-z_][A-Za-z0-9_]*=/ || x ~ PRE || x ~ /^-/ || x ~ /^[0-9.]+[smhd]?$/) continue
+            v = base(x)
+            if (v == "rg" || v == "wc" || v == "du") { c = v; continue }
+            if (v != "git" && v != "gh") break
+            c = v; t = 1; continue
+          }
+          if (t) {   # the subcommand of git or gh, after their own options
+            if (x == "-C" || x == "-c" || x == "-R" || x == "--repo" || x == "--git-dir" || x == "--work-tree" || x == "--namespace") { i++; continue }
+            if (x ~ /^-/) continue
+            if (c == "git") { if (!index(G, " " x " ")) break; c = "git " x; t = 0; continue }
+            if (x == "search") { c = "gh search"; t = 0; continue }
+            if (t == 1) { v = x; t = 2; continue }
+            if (!index(H, " " v "-" x " ")) break
+            c = "gh " v " " x; t = 0; continue
+          }
+          if (x == "--search" && substr(c, 1, 3) == "gh ") { i++; continue }   # its value, whatever it begins with
+          if (x == "--" && $(i - 1) !~ /^-/) break   # names of files from here (after an option it may be its value)
+          if (index(x, "-")) word(c, x)
+        } }
+      END { printf "%s.", OUT }') || return 1
+    ((SECONDS<gb_end)) || too_late
+    # An awk that stops short has written no dot.
+    case "$ao_o" in .) ;; *.) break;; *) return 1;; esac
+  done
+  ao_o=${ao_o%.}
+  [ -n "$ao_o" ] || return 0
+  gr_ask "this command uses $ao_o: an option that reads any file, writes one, runs a program or filters with the environment at hand, which the kit's settings ask about, or would if it were typed plainly. Run it only if the human asked for exactly this."
+}
 strip_prose() {
   awk 'BEGIN { q = sprintf("%c", 39); re = "\"[^\"]*\"|" q "[^" q "]*" q }
   {
