@@ -2117,14 +2117,34 @@ check_bash() {
   }
   # NOC: $1 as hooks_path_off reads it. That one asks of each word whether git ends it, after any colon (*:*git), which
   # under bash 3.2 takes the colons times the length (60 KB of ab: had no answer in 20 s) in a step no clock can stop.
-  # No colon means anything to it, so there each one of a long text is written as a comma, in one pass.
+  # No colon means anything to it, so there each one of a long text is written as a comma.
+  # And its loop takes 0.2 ms a word under bash 3.2 and does not ask the clock: git config core.hooksPath x and 20,000
+  # times é took 5.2 s, over the hook's time. A word that is no option and holds none of the signs and words below is
+  # only counted there (a subcommand, the key, its value, one more), so of a run of them all after the eighth are left out
+  # (env: UAK-413 reads env -S in this text too). What is left is weighed before the loop, as no clock stops it: 60 KB of
+  # $x took 5.6 s. So over 10,000 words left (bash 4 and later, 75 us a word: 30,000), half of that once 1 s to 3 s have
+  # gone by and a quarter at 2 s to 4 s, the command is refused; a line without git or $ is not looped over, nor counted.
   no_colons() {
     NOC=$1
-    [ "${#1}" -gt 1024 ] && [ "${BASH_VERSINFO[0]}" -lt 4 ] || return 0
-    case "$1" in *:*) ;; *) return 0;; esac
-    NOC=$(printf '%s.' "$1" | tr : ,)
-    [ "${#NOC}" -eq "$((${#1} + 1))" ] || block "$swfail"
-    NOC=${NOC%.}
+    [ "${#1}" -gt 1024 ] || return 0
+    local nc_e=$'\001uak-nc-end' nc_c= nc_m=30000
+    [ "${BASH_VERSINFO[0]}" -ge 4 ] || nc_c=1 nc_m=10000
+    case "$1" in *[Cc][Oo][Nn][Ff][Ii][Gg]*|*[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]*) ;; *) [ -n "$nc_c" ] || return 0; case "$1" in *-c*) ;; *) return 0;; esac;; esac   # (without them it reads no word, or few)
+    ((SECONDS<2)) || nc_m=$((nc_m / 2))
+    ((SECONDS<3)) || nc_m=$((nc_m / 2))
+    NOC=$(printf '%s\n' "$1" | LC_ALL=C awk -v C="$nc_c" -v M="$nc_m" '{ r = 0; g = index($0, "$") || tolower($0) ~ /git/
+        for (i = 1; i <= NF; i++) {
+          w = tolower($i)
+          if (w ~ /^-|[]["\047$`{}*?=\\]|git|core|xargs|env/) r = 0
+          else if (++r > 8) continue
+          w = $i; if (C) gsub(/:/, ",", w)
+          printf "%s ", w; n += g
+        }
+        print "" } END { printf "%s", (n > M ? "\001uak-nc-long" : "\001uak-nc-end") }' 2>/dev/null)
+    case "$NOC" in *"$nc_e") ;;
+      *$'\001uak-nc-long') block "this command is too long for the guard to read in time (it may set core.hooksPath, and over $nc_m of its words must be read one by one), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE.";;
+      *) block "$swfail";; esac
+    NOC=${NOC%"$NL$nc_e"}
   }
   # strip_prose copies the rest of the text at each quoted span, one awk no clock can stop (65 KB of '' took 3.9 s under
   # bash 3.2 with the awk of busybox, 130 KB 1.7 s under bash 5 with mawk), so its text is weighed first, characters x
