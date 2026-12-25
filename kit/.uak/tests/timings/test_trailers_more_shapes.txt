@@ -1,4 +1,4 @@
-# measured 2026-12-22 51199285305 (Linux 46.2 s, Windows 153.3 s; max x 1.25 rounded up, never less than max + 2 s; macOS not
-# measured, so ci keeps its estimate). Two cases came after that run (9 s on the dev machine) and on Windows 72 short runs went away.
-ci 100
-windows 192
+# measured 2026-12-25 51754303674
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 62.8 s (51723673956), macos 165.9 s (51754303674), windows 160.2 s (51721707851)
+ci 208
+windows 201
