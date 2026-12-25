@@ -209,7 +209,9 @@ def thousands_of_one_character_are_answered_in_time(r):
     for i, unit in enumerate(units):
         cmd = ("git config " + SET, "env -S git\\ config\\ " + KEY + "\\ x")[i % 2] + unit * (1500 if unit == " git" else 4000)
         t = time.monotonic()
-        each_path(r, d, refused([cmd]))
+        for path in base.ROW_PATHS:   # by the rule, or as too long to read
+            got = base.answer(*base.guard(r, d, cmd, path=path))
+            expect(got in ("block:hooks", "block:other"), "%r many times (%s path): got %s, not a refusal" % (unit, path, got))
         took = time.monotonic() - t
         longest = max(longest, took)
         if took > 10:   # both paths
@@ -248,7 +250,7 @@ def the_reading_has_a_budget(r):
 
     for path in base.ROW_PATHS:
         row("words cut again", "$(which git) " + "-c " * 5830 + "log " + KEY, LATE, path)
-        row("many short lines cut again", "echo $IFS a b;" * 400, LATE, path)
+        row("many short lines cut again", "git log $IFS a b;" * 400, LATE, path)
         row("one text", "GIT_DIR=.git echo " + "ab " * 14000, None, path)
         row("main first", "$(which git) " + "-c " * 5830 + "log " + KEY + ";cat ~/.ssh/" + "id_rsa", "credential", path)
     row("words", "GIT_DIR=.git echo " + "a " * 45000, LATE)
