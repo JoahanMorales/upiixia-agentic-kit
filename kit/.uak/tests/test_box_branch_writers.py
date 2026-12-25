@@ -178,7 +178,52 @@ def a_missing_box_branch_is_created(r):
     return "an orphan, tried again, both at once"
 
 
-TESTS = [the_black_box_goes_to_claims_box, token_rows_go_to_claims_box, claims_gains_no_commit, a_missing_box_branch_is_created]
+def show_and_team_read_both_branches(r):
+    w = World(r, "bw-read")
+    w.bb(0, "add", "friction", "a new line")
+    w.tokens(0, 700000)
+    # What an older kit left on claims: a black box day, an older copy of machine one's tokens and a machine of its own.
+    work = w.f.base / "claims-edit"
+    r.g(w.f.base, "clone", "-q", "--branch", "claims", w.f.remote, work)
+    row = "- HACK-001 | claude | m | main | 1 | %d | 0 | 0 | 0 | -\n"
+    for name, text in (("blackbox/2026-01-01-7.md", "- 2026-01-01T00:00Z | v7 | h | sprint | manual | friction | c | an old line | -\n"),
+                       ("tokens/%s.md" % w.ids[0], "# Tokens · machine %s · updated 2020-01-01T00:00Z · last 7 days\n\n" % w.ids[0] + row % 111000000),
+                       ("tokens/7.md", "# Tokens · machine 7 · updated 2020-01-01T00:00Z · last 7 days\n\n" + row % 5000000)):
+        (work / name).parent.mkdir(exist_ok=True)
+        (work / name).write_bytes(text.encode())
+    r.g(work, "add", "-A")
+    r.g(work, "-c", "user.name=x", "-c", "user.email=x@example.invalid", "commit", "-q", "-m", "an older kit")
+    r.g(work, "push", "-q", "origin", "claims")
+    shown = w.bb(1, "show")
+    expect("a new line" in shown.stdout and "an old line" in shown.stdout, "bb show reads both: " + both(shown))
+    team = r.run([r.bash, ".uak/bin/tokens", "--team"], cwd=w.f.clones[1], env=w.env(1), allowed=None)
+    expect("5.0M" in team.stdout and "111" not in team.stdout, "machine 7 of claims counts, the older copy of machine one does not: " + both(team))
+    r.g(w.f.remote, "update-ref", "-d", "refs/heads/" + BOX)
+    shown = w.bb(1, "show")
+    expect(shown.returncode == 0 and "an old line" in shown.stdout, "no claims-box is no error: " + both(shown))
+    return "both branches, the newer copy"
+
+
+def an_empty_remote_gets_no_branch(r):
+    """The first branch pushed to an empty GitHub repository becomes its default."""
+    w = World(r, "bw-empty")
+    keep = [l.split() for l in w.refs().splitlines()]
+    for ref, _ in keep:
+        r.g(w.f.remote, "update-ref", "-d", ref)
+    w.bb(0, "add", "friction", "too early")
+    w.bb(0, "flush")
+    out = w.tokens(0, 700000)
+    expect(w.refs() == "", "no branch is made: " + w.refs())
+    expect("has no branch yet" in out.stdout + out.stderr, "the token publish says why: " + both(out))
+    for ref, sha in keep:
+        r.g(w.f.remote, "update-ref", ref, sha)
+    out = w.bb(0, "flush")
+    expect(w.one("blackbox", 0).count("too early") == 1, "the line waited: " + both(out))
+    return "waits for the first branch"
+
+
+TESTS = [the_black_box_goes_to_claims_box, token_rows_go_to_claims_box, claims_gains_no_commit, a_missing_box_branch_is_created,
+         show_and_team_read_both_branches, an_empty_remote_gets_no_branch]
 
 
 def main():

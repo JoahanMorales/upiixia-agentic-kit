@@ -1,3 +1,3 @@
-# UAK-443: an estimate from a local run, to be measured on CI.
-ci 40
-windows 130
+# UAK-443: an estimate from a local run (about 90 s on a loaded 6-core ARM machine), to be measured on CI.
+ci 55
+windows 175
