@@ -3170,7 +3170,10 @@ UAK_SEGMENTS
     # stopped leaves no answer, which each rule refuses (-t sets the hard limit too: it is killed, and writes no core).
     # Not in Git Bash, which has no such limit.
     case "$OSTYPE" in msys*|cygwin*) ;; *)
-      awk() { time_left; ( ulimit -t "$((gb_l < 2000 ? 1 : gb_l / 1000))" 2>/dev/null; exec awk "$@" ); };;
+      awk() {
+        time_left; ( ulimit -t "$((gb_l < 2000 ? 1 : gb_l / 1000))" 2>/dev/null; exec awk "$@" )
+      }
+      ;;
     esac
   fi
   if [ "${#1}" -gt 4096 ] && compgen -A function guard_rule_z >/dev/null; then : && guard_rule_y_time() { fits later "$GR_RAW"; }; fi
