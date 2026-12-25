@@ -178,16 +178,53 @@ def a_missing_box_branch_is_created(r):
     return "an orphan, tried again, both at once"
 
 
+def links_are_not_followed(w, work):
+    """A link on either branch: no row is read through it and nothing is written where it points."""
+    r, f = w.r, w.f
+    out = f.base / "outside"
+    out.mkdir()
+    (out / "9.md").write_bytes(b"# Tokens\n\n- HACK-001 | claude | m | main | 1 | 9000000 | 0 | 0 | 0 | -\n")
+    box = f.base / "box-edit"
+    r.g(f.base, "clone", "-q", "--branch", BOX, f.remote, box)
+
+    def push(d, branch):
+        r.g(d, "add", "-A")
+        r.g(d, "-c", "user.name=x", "-c", "user.email=x@example.invalid", "commit", "-q", "-m", "a link")
+        r.g(d, "push", "-q", "origin", branch)
+
+    def team():
+        return r.run([r.bash, ".uak/bin/tokens", "--team"], cwd=f.clones[1], env=w.env(1), allowed=None)
+    (box / "tokens/9.md").symlink_to(out / "9.md")
+    push(box, BOX)
+    got = team()
+    expect("TOKENS total 8.7M" in got.stdout, "a file of claims-box that is a link is not read: " + both(got))
+    keep = {p.name: p.read_bytes() for p in (work / "tokens").iterdir()}
+    r.g(work, "rm", "-rq", "tokens")
+    (work / "tokens").symlink_to(out)
+    push(work, "claims")
+    got = team()
+    expect(got.returncode != 0 and "claims holds something else" in got.stderr, "a linked folder is said: " + both(got))
+    expect([p.name for p in out.iterdir()] == ["9.md"], "nothing is written through it: %s" % sorted(out.iterdir()))
+    (work / "tokens").unlink()
+    (work / "tokens").mkdir()
+    for name, data in keep.items():
+        (work / "tokens" / name).write_bytes(data)
+    push(work, "claims")
+
+
 def show_and_team_read_both_branches(r):
     w = World(r, "bw-read")
     w.bb(0, "add", "friction", "a new line")
     w.tokens(0, 700000)
-    # What an older kit left on claims: a black box day, an older copy of machine one's tokens and a machine of its own.
+    w.tokens(1, 700000)
+    # What an older kit left on claims: a black box day, an older copy of machine one's tokens, a machine of its own, and
+    # machine two's newer copy (it went back to the older kit).
     work = w.f.base / "claims-edit"
     r.g(w.f.base, "clone", "-q", "--branch", "claims", w.f.remote, work)
     row = "- HACK-001 | claude | m | main | 1 | %d | 0 | 0 | 0 | -\n"
     for name, text in (("blackbox/2026-01-01-7.md", "- 2026-01-01T00:00Z | v7 | h | sprint | manual | friction | c | an old line | -\n"),
                        ("tokens/%s.md" % w.ids[0], "# Tokens · machine %s · updated 2020-01-01T00:00Z · last 7 days\n\n" % w.ids[0] + row % 111000000),
+                       ("tokens/%s.md" % w.ids[1], "# Tokens · machine %s · updated 2099-01-01T00:00Z · last 7 days\n\n" % w.ids[1] + row % 3000000),
                        ("tokens/7.md", "# Tokens · machine 7 · updated 2020-01-01T00:00Z · last 7 days\n\n" + row % 5000000)):
         (work / name).parent.mkdir(exist_ok=True)
         (work / name).write_bytes(text.encode())
@@ -197,7 +234,9 @@ def show_and_team_read_both_branches(r):
     shown = w.bb(1, "show")
     expect("a new line" in shown.stdout and "an old line" in shown.stdout, "bb show reads both: " + both(shown))
     team = r.run([r.bash, ".uak/bin/tokens", "--team"], cwd=w.f.clones[1], env=w.env(1), allowed=None)
-    expect("5.0M" in team.stdout and "111" not in team.stdout, "machine 7 of claims counts, the older copy of machine one does not: " + both(team))
+    expect("TOKENS total 8.7M" in team.stdout, "machine 7 (5M), the newer copy of machine two (3M) and of machine one (0.7M): " + both(team))
+    if os.name != "nt":
+        links_are_not_followed(w, work)
     r.g(w.f.remote, "update-ref", "-d", "refs/heads/" + BOX)
     shown = w.bb(1, "show")
     expect(shown.returncode == 0 and "an old line" in shown.stdout, "no claims-box is no error: " + both(shown))
