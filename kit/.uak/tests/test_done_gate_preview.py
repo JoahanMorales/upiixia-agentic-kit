@@ -222,11 +222,19 @@ def what_the_gate_resolves_is_not_announced(r):
     lands(r, rows, [(CLI, sub(DOC, (DONE1, DONE1X)))])
     out = hand_in(r, rows)
     expect(FIX not in out and not record(rows, "Base-Conflict"), "rows the gate joins: " + out)
-    return "generated, generated with another, rows"
+    keys = "KEYS = {\n%s}\n"
+    items = scene(r, "items", paths="src/one.txt, src/keys.py#KEYS:item:alpha", files=[("src/keys.py", keys % '    "alpha": 1,\n    "beta": 1,\n')])
+    own(r, items, "src/keys.py", keys % '    "alpha": 2,\n    "beta": 1,\n')
+    lands(r, items, [("src/keys.py", keys % '    "alpha": 1,\n    "beta": 2,\n')])
+    out = hand_in(r, items)
+    expect(FIX not in out and not record(items, "Base-Conflict"), "list entries the gate joins: " + out)
+    return "generated, generated with another, rows, list entries"
 
 
 TESTS = [no_product_pass_is_said, a_matching_stamp_is_a_pass, a_base_conflict_is_named, a_clean_tip_says_nothing,
          an_old_git_says_it_once, what_the_gate_resolves_is_not_announced]
+# Each hand-in takes about 30 s on the Windows machines, and these read no path and start no program the two others do not.
+NOT_ON_WINDOWS = {no_product_pass_is_said, a_clean_tip_says_nothing, an_old_git_says_it_once, what_the_gate_resolves_is_not_announced}
 
 
 def main():
@@ -239,6 +247,9 @@ def main():
         runner = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
         for test in TESTS:
             if args.case and test.__name__ not in args.case:
+                continue
+            if os.name == "nt" and test in NOT_ON_WINDOWS:
+                print("SKIP %s (Windows: the same branches run on Linux and macOS)" % test.__name__)
                 continue
             started = time.monotonic()
             try:
