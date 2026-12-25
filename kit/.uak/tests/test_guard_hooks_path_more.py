@@ -193,11 +193,14 @@ def prose_of_these_forms_passes(r):
     text = ("The guard's `core.hooksPath` isn't read: `git${IFS}config` or su, `eval` and bash with $(which git) -c"
             + NL + "a page about GIT_DIR=/tmp/x git commit, difftool --extcmd=sh and filter-branch --msg-filter, `xargs`" + NL)
     rows = []
+    # bash 3.2 (macOS) reads no command over 65,536 bytes: the bound of UAK-485, accepted. There the message is of 60 KB.
+    modern = int(r.run([r.bash, "-c", "echo ${BASH_VERSINFO[0]}"], allowed=None).stdout) >= 4
     for size in (1, 5, 70):
         page = text * (size * 1000 // len(text) + 1)
+        message = page if modern else text * (min(size, 60) * 1000 // len(text) + 1)
         rows += [("git commit -F - <<'EOF'" + NL + page + "EOF", "allow"),
                  ("cat > n.md <<'EOF'" + NL + page + "EOF" + NL + "git add n.md", "allow"),
-                 ("git commit -m \"$(cat <<'EOF'" + NL + page + "EOF" + NL + ")\"", "allow")]
+                 ("git commit -m \"$(cat <<'EOF'" + NL + message + "EOF" + NL + ")\"", "allow")]
     return "%d answers" % each_path(r, d, rows)
 
 
