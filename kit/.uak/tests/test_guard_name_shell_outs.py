@@ -518,6 +518,31 @@ def a_script_on_a_later_line_is_read_as_on_the_first(r):
     return "%d answers" % n
 
 
+def a_variable_that_holds_a_name_is_no_secret(r):
+    """Review of 2026-12-25: bash -c of the first 5 KB of the kit's own bin/uak was refused for its line
+    x=$(eval "printf '%s' \\"\\${$hack_key:-}\\""): once eval has read it, hack_key holds the name of a variable, as in
+    ${!hack_key}, which main allows. A name that says secret by itself in that place, and the variables beside it, count."""
+    d = repo(r, "t412-held-name")
+    tok, key = "API_" + "TOKEN", "API_" + "KEY"
+    line = lambda ref: "x=$(eval \"printf '%s' \\\"" + ref + "\\\"\")"
+    run = lambda t: "bash -c '" + t.replace("'", "'\\''") + "'"
+    script = (r.package / ".uak" / "bin" / "uak").read_text(encoding="utf-8")[:5000]
+    says, n, wrong = "whose name says it holds a secret", 0, []
+    rows = [("the kit's own script", run(script), None)]
+    rows += [(ref, cmd, None) for ref in ("\\${$hack_key:-}", "\\${$key}", "\\${$env_keys-}") for cmd in (line(ref), run(line(ref)))]
+    rows += [(ref, cmd, says) for ref in ["\\${$%s}" % v for v in (tok, key, "DB_" + "PASSWORD", "api_" + "key", "hack_" + "token", "KEY", "hack_key_" + "secret", "x_" + key.lower())]
+             + ["\\${%s}" % tok, "\\$" + key, "\\${hack_key}", "\\${$hack_key:-$%s}" % key, "\\${$hack_key} \\${%s}" % tok]
+             for cmd in (line(ref), run(line(ref)))]
+    rows += [("beside it, on a line of its own", run(line("\\${$hack_key}") + NL + "echo ${%s}" % tok), says)]
+    for what, cmd, want in rows:
+        n += 1
+        rc, out = told(r, d, "cd app" + NL + cmd)
+        if rc != (2 if want else 0) or (want or "") not in out or (not want and out.strip()):
+            wrong.append("%s: wanted %s, got %d %s" % (what, want or "allow", rc, out[:120]))
+    expect(not wrong, "%d of %d answers wrong: %s" % (len(wrong), n, " | ".join(wrong[:20])))
+    return "%d answers" % n
+
+
 def a_step_that_does_not_end_is_refused(r):
     """Review of 2026-12-25: the last resort (ulimit -t). A grep that never comes back while check_bash reads those texts
     stands for the pattern of bash 3.2 that does not end; it stops by itself after 20 s, and then the row is red."""
@@ -564,7 +589,7 @@ def a_rule_that_fails_there_refuses(r):
 
 TESTS = [a_name_through_a_reader_shell_out_is_asked, a_name_written_into_a_startup_file_is_asked, su_c_is_read_as_code,
          plain_reads_of_the_name_pass, code_on_a_later_line_is_read, the_reading_has_a_budget,
-         a_script_on_a_later_line_is_read_as_on_the_first, a_step_that_does_not_end_is_refused, a_rule_that_fails_there_refuses,
+         a_script_on_a_later_line_is_read_as_on_the_first, a_variable_that_holds_a_name_is_no_secret, a_step_that_does_not_end_is_refused, a_rule_that_fails_there_refuses,
          every_awk_reads_it_the_same, a_long_command_is_answered]
 
 
