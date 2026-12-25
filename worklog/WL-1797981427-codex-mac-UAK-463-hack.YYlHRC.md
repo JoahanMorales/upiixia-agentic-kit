@@ -21,3 +21,4 @@
 - 1798104303 | CLAIMED | codex-mac | heartbeat; lease until 1798118703 | Harness: codex | Model: gpt-6.3-astra
 - 1798108081 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/399; evidence: macOS, Python 3.12 at 93419a41961d6050888aa2e67bdd1067982a04c2. The human placeholder checks, integration, landing and freeze-move regressions passed. kit_lint passed. GitHub Actions runs the full suites. · red at 857fa31: exit 1 (no assertion line recognized: the reviewer reads the log) · red at 857fa31: exit 1 (no assertion line recognized: the reviewer reads the log); reviewer: - | Harness: codex | Model: gpt-6.3-astra
 - 1798112562 | REVIEW | kit-r2 | review; reject; SHA 93419a41961d6050888aa2e67bdd1067982a04c2; reviewer kit-r2; cause other (checks running) | Harness: claude-code | Model: claude-opus-5-6
+- 1798194491 | CLAIMED | kit-a166 | handover; codex-mac → kit-a166 by kit-a166 | Harness: claude-code | Model: claude-opus-5-6
