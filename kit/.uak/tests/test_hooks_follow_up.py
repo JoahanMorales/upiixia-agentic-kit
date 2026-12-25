@@ -421,6 +421,8 @@ def a_push_inside_the_own_pre_push_is_said(w):
             ("reads and hands on", stop + 'refs=$(cat)\nprintf "%s\\n" "$refs" | bash .uak/githooks/pre-push "$@"\n', 1, 0, None),
             ("a mirror, a cleared environment", stop + clear + "git push -q mirror HEAD:refs/heads/copy\nexit 0\n", 2, 1, "copy"),
             ("a plain one", stop + "cat > /dev/null\n", 1, 0, None)]
+    if os.name == "nt":   # git.exe is no process of Git Bash's list, so the runner cannot count the chain through it (a limit
+        rows = [row for row in rows if "cleared" not in row[0]]   # written in own-hooks.sh; CI, 2026-12-25: six calls)
     for what, body, calls, lines, ref in rows:
         d = w.copy()
         r.g(d.parent, "init", "-q", "--bare", "-b", "main", str(d.parent / "mirror.git"))

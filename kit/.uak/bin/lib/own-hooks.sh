@@ -14,7 +14,9 @@
 # Limits (UAK-498). A team's reference-transaction and post-index-change stay silent: git starts them at nearly every
 # command, `git status` too, and a kit's file under those names would slow every one. A worktree on a branch older than the
 # kit runs no hook at all, the kit's or the team's: core.hooksPath is relative, and that folder is not in its tree (an
-# absolute path would stop every hook, with no word, once the repository is moved).
+# absolute path would stop every hook, with no word, once the repository is moved). On Windows a team's hook that clears its
+# environment (env -i) and starts git again for its own name is not stopped here: git.exe is not in Git Bash's process list,
+# so own_hook_depth counts one each time.
 # Bash 3.2, POSIX tools. Sourced, it only defines its functions.
 
 own_hook_run() {
