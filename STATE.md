@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798163099
+Updated: 1798163109
 AVAILABLE: (26; last 12) ... UAK-457 UAK-458 UAK-460 UAK-466 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-488 UAK-330 UAK-403 
 CLAIMED: UAK-412 UAK-419 UAK-443 UAK-485 
 BLOCKED: -
@@ -32,11 +32,11 @@ UAK-494 | REVIEW | kit-a148 | until 1798220154
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798161347 | extend UAK-433 | kit-a182 | +scripts/codex_proof_steps/e2e.py#new:ran_verify | Why: whether a session's command runs Verify or only names it is a rule of its own, so
 - 1798162464 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-419 Paths: kit/.uak/bin/lib/done.sh#integrate_normal,#integrate_new_record,#integrate_unreviewed_record,#in
 - 1798162476 | allow | JoahanMorales | test change: UAK-419 | Why: test_integrate_truthful.py, one expected value: the older-approval row of a_human_record_without_approval_names_n
 - 1798162998 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-403 Paths: AGENTS.md#new:block:windows-traps → AGENTS.md, docs/perf-windows.md; | Why: scope or criteria 
 - 1798163099 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-412 | Why: scope or criteria fixed before review
+- 1798163109 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-485 | Why: scope or criteria fixed before review
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.

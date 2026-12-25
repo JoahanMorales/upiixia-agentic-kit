@@ -757,3 +757,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798162476 | allow | JoahanMorales | test change: UAK-419 | Why: test_integrate_truthful.py, one expected value: the older-approval row of a_human_record_without_approval_names_no_reviewer expects the line with the human's reason instead of none, and its label in LINES; no other assertion changes; decided 2026-12-24 under the maintainer's standing delegation
 - 1798162998 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-403 Paths: AGENTS.md#new:block:windows-traps → AGENTS.md, docs/perf-windows.md; | Why: scope or criteria fixed before review
 - 1798163099 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-412 | Why: scope or criteria fixed before review
+- 1798163109 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-485 | Why: scope or criteria fixed before review
