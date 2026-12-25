@@ -1863,10 +1863,10 @@ rm_gate_node() {
   done
   return 0
 }
-# Keeps a failed gate log (the temp dir is deleted) and returns ": last error line (log: PATH)".
+# Keeps a failed gate log (the temp dir is deleted) and returns ": last error line (log: PATH)", PATH from the main checkout.
 # Why (MLB, Codex): "merge smoke failed without exposing the diagnostic log".
 rm_gate_log() {
-  local src="$TXROOT/gate-$1.log" dir= dst= line= rc=
+  local src="$TXROOT/gate-$1.log" dir= dst= line= rc= common=
   dir="$(git -C "$ROOT" rev-parse --absolute-git-dir 2>/dev/null)/uak-out"; mkdir -p "$dir" 2>/dev/null || return 0
   dst="$dir/gate-$ID-$1-$NOW.log"; cp "$src" "$dst" 2>/dev/null || return 0
   # What the gate did with node_modules explains most "command not found" in a candidate.
@@ -1901,6 +1901,15 @@ rm_gate_log() {
       *) line="the last error line is not shown: the kit's cleaner of untrusted text failed (exit $rc)";;
     esac
   fi
+  # The note goes to the queue, the inbox and the worklog on claims: the path from the main checkout (`.git/uak-out/FILE`, or
+  # `.git/worktrees/NAME/uak-out/FILE` when the gate ran in a worktree), never the absolute one, which names the person's
+  # home folder (UAK-457). A git folder with another name or place (a submodule, --separate-git-dir) is not called .git.
+  common=$(cd "$ROOT" 2>/dev/null && CDPATH= cd -- "$(git rev-parse --git-common-dir 2>/dev/null)" && pwd -P) || common=
+  dir=$(cd "$dir" 2>/dev/null && pwd -P) || dir=
+  case "$common" in
+    */.git) case "$dir" in "$common"/*) dst=".git${dir#"$common"}/${dst##*/}";; *) dst="<git folder>/uak-out/${dst##*/}";; esac;;
+    *) dst="<git folder>/uak-out/${dst##*/}";;
+  esac
   printf ': %s (log: %s)' "$line" "$dst"
 }
 # Merge-Smoke: affected (PROJECT.md on the base): the gate hands the project's smoke only the test files that name a changed

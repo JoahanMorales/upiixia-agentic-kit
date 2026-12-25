@@ -1102,7 +1102,7 @@ kit_snapshot > "$keep/kit-after"
 rm -f "$target/.uak/INSTALLING"  # every step above succeeded (set -eu stops at the first failure)
 # What the black box publishes, as bin/bb and the Stop hook do it, and the state bin/bb reads in the project now, not the
 # flag. Why (UAK-472): the text promised "no code, paths or identities" and a note with all three was published.
-bb_text="Black box: on. Kit problems, the uak commands run and token counts (with this folder's path) are pushed to this
+bb_text="Black box: on. Kit problems, the uak commands run and token counts (with this folder's name) are pushed to this
 repository's claims branch, in commits with your Git name and email. Notes can contain names, paths or code, and anyone
 who can read the repository can read them. Turn off: commit 'Blackbox: off' in .uak/PROJECT.md."
 if box_is_off; then bb_text="Black box: off."
