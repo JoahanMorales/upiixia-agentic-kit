@@ -1,3 +1,3 @@
-# UAK-358 provisional: 23 fixtures (Linux; the first eleven took 63 s in CI) and four on Windows (184 s in CI, run 51759083210).
-ci 145
+# UAK-358 provisional: 25 fixtures on Linux (the first 13 took 63 s in CI) and four on Windows (184 s in CI, run 51759083210).
+ci 130
 windows 190

@@ -354,18 +354,22 @@ integrate_new_record() {
   set_summary
 }
 # Commits after the approved SHA that reached the base: unreviewed code in main. Named (say + the event), never refused:
-# it is there already. Sets INT_UNREVIEWED, and INT_CARRIED=yes when only merges of the base follow the approved SHA.
-# The rule is rm_main_merges_only, read against the base as it was before the task's merge (UAK-358): the merge itself puts
-# all the branch holds in the base's history, another branch merged into it too. A branch may have landed in parts, so each
-# part is read against the base before its own merge, the newest first. What the base had then is the base's own work.
-# Where that base cannot be told (the branch was pushed as the base, no merge commit) nothing is carried and all is named.
+# it is there already. Sets INT_UNREVIEWED, and INT_CARRIED=yes only when it is proven that nothing but the base's own work
+# was added to what was approved (UAK-358): each later commit is a clean merge (rm_main_merges_only) of a commit of the
+# base's own line, and what landed is the tip merged with the base as it was just before. In doubt: not carried.
+# - A commit of the base's line that the tip contains was on the base before the tip was made. The tip of another branch is
+#   not on that line, also when that branch reached the base by itself later or first.
+# - The base before the landing is known only from the merge commit that brought the tip, or from the one squash that names the task;
+#   never the base as it is now. The branch pushed as the base has neither.
+# A branch may have landed in parts: each part is read against the base before its own merge, the newest first.
 # Why (v6.13, 2026-12-04): commits of another task, approved, that came with a merge of main were recorded as unreviewed.
 integrate_name_unreviewed() { # APPROVED_SHA TIP
-  local sha=$1 tip=$2 n=0 now= before= next= c= p1= p2= line= sub= lo= hi= mid= chain="$TXROOT/unreviewed-chain"
+  local sha=$1 tip=$2 n=0 now= before= seen= known= next= c= h= p1= p2= more= line= sub= own= lo= hi= mid= pr= chain="$TXROOT/unreviewed-chain" list="$TXROOT/unreviewed-list" tab=$'\t'
   INT_UNREVIEWED= INT_CARRIED=
   git -C "$TX" merge-base --is-ancestor "$sha" "$tip" 2>/dev/null || return 0
   now=$(git -C "$TX" rev-parse -q --verify refs/uak/base) && git -C "$TX" rev-list --first-parent "$now" > "$chain" ||
     gitfail "Could not read the history of $BASE."
+  pr=$(printf '%s' "$PR_URL" | sed -n 's#.*/pull/\([0-9][0-9]*\).*#\1#p')
   # Recorded at the approved SHA (integrate_approved_ancestor): the tip is not on the base, a part of the branch may be.
   case "${RM_PROOF:-}" in approved-ancestor:*)
     next=$sha
@@ -377,6 +381,11 @@ integrate_name_unreviewed() { # APPROVED_SHA TIP
   INT_CARRIED=yes
   while [ "$tip" != "$sha" ]; do
     before= next=$sha
+    # seen: the newest commit of the base's line in the tip's history. None when the tip is on that line itself.
+    git -C "$TX" rev-list --first-parent "$now" --not "$tip" > "$list" || gitfail "Could not read the history of $BASE."
+    c=$(tail -n 1 "$list"); seen=$now
+    [ -z "$c" ] || seen=$(git -C "$TX" rev-parse -q --verify "$c^1") || seen=
+    [ "$seen" != "$tip" ] || seen=
     if git -C "$TX" merge-base --is-ancestor "$tip" "$now"; then
       # The oldest commit of the base's own line that contains the tip (line 1 is the newest) is the merge that brought it.
       lo=1 hi=$(wc -l < "$chain" | tr -d ' ')
@@ -387,32 +396,50 @@ integrate_name_unreviewed() { # APPROVED_SHA TIP
       c=$(sed -n "${lo}p" "$chain")
       [ "$c" = "$tip" ] || before=$(git -C "$TX" rev-parse -q --verify "$c^1") || before=
     else
-      # A squash or a rebase: the commit that landed it, else the base as it is (the tip is not in its history).
-      find_merge_commit "$tip"; before=$now
-      [ "$MERGE_REC" = unknown ] || before=$(git -C "$TX" rev-parse -q --verify "$MERGE_REC^1") || before=$now
+      # A squash: the only commit of the base's line since then that names the task, with one parent.
+      git -C "$TX" log --first-parent --no-show-signature --format='%H %P%x09%s' "$now" --not "$tip" > "$list" || gitfail "Could not read the history of $BASE."
+      c=$(awk -v id="$ID" -v pr="$pr" "$MERGE_NAMES_AWK"'
+        { t = index($0, "\t"); if (names(substr($0, t + 1), id, pr)) { k++; m = split(substr($0, 1, t - 1), a, " "); one = a[1] } }
+        END { if (k == 1 && m == 2) print one }' "$list")
+      [ -z "$c" ] || before=$(git -C "$TX" rev-parse -q --verify "$c^1") || before=
     fi
-    if [ -n "$before" ]; then
-      for c in $(git -C "$TX" rev-list --first-parent "$sha..$tip"); do
-        git -C "$TX" merge-base --is-ancestor "$c" "$before" && git -C "$TX" merge-base --is-ancestor "$sha" "$c" && { next=$c; break; }
-      done
-      # Each round ends on an older commit: a Git that answers otherwise stops here, with nothing carried.
-      [ "$next" != "$tip" ] || { INT_CARRIED=; next=$sha; }
-      # rm_main_merges_only reads refs/uak/base, a ref of this transaction's own clone: put back below.
-      git -C "$TX" update-ref refs/uak/base "$before" || gitfail "Could not read $BASE as it was before the merge of $ID."
-      rm_main_merges_only "$next" "$tip" || INT_CARRIED=
-    else INT_CARRIED=; fi
-    while IFS=' ' read -r c line sub; do
-      [ -n "$c" ] || continue
-      p1=$(git -C "$TX" rev-parse -q --verify "$c^1") || p1=
-      if p2=$(git -C "$TX" rev-parse -q --verify "$c^2"); then
-        # A merge is named when it is more than a clean merge of the base: a change or a resolution by hand, another branch.
-        [ -n "$before" ] && ! rm_main_merges_only "$p1" "$c" && ! rm_main_merges_only "$p2" "$c" || continue
+    # What landed holds the tip and the base before it, and nothing else.
+    if [ -z "$before" ] || ! line=$(rm_clean_merge_tree "$before" "$tip") || [ -z "$line" ] ||
+      [ "$line" != "$(git -C "$TX" rev-parse -q --verify "$c^{tree}")" ]; then
+      INT_CARRIED=
+      # A squash that is not that is perhaps not the landing.
+      git -C "$TX" merge-base --is-ancestor "$tip" "$now" || before=
+    fi
+    known=${before:-$seen}
+    # The part of the branch that was on the base already: its newest commit there. It is read in the next round.
+    if [ -n "$known" ]; then
+      git -C "$TX" rev-list --first-parent "$tip" --not "$sha" "$known" > "$list" || gitfail "Could not read the history of $ID."
+      next=$(git -C "$TX" rev-parse -q --verify "$(tail -n 1 "$list")^1") && [ "$next" != "$tip" ] && git -C "$TX" merge-base --is-ancestor "$sha" "$next" || next=$sha
+    fi
+    own=$(git -C "$TX" rev-list "$tip" --not "$next" ${seen:+"$seen"} ${before:+"$before"}) &&
+      git -C "$TX" log --no-show-signature --format='%H %h %P%x09%s' "$tip" --not "$next" ${seen:+"$seen"} > "$list" || gitfail "Could not read the history of $ID."
+    while IFS= read -r line; do
+      sub=${line#*"$tab"}; read -r c h p1 p2 more <<< "${line%%"$tab"*}"
+      if [ -n "$p2" ]; then
+        [ -n "$seen" ] || continue
+        { grep -qxF "$p2" "$chain" && rm_main_merges_only "$p1" "$c"; } || { grep -qxF "$p1" "$chain" && rm_main_merges_only "$p2" "$c"; } && continue
       fi
-      n=$((n + 1)); INT_UNREVIEWED="$INT_UNREVIEWED${INT_UNREVIEWED:+; }$line $sub"
-    done < <(git -C "$TX" log --no-show-signature --format='%H %h %s' "$tip" --not "$sha" ${before:+"$before"})
-    [ -z "$before" ] || git -C "$TX" update-ref refs/uak/base "$now" || gitfail "Could not put back $BASE after reading it as it was before the merge of $ID."
+      INT_CARRIED=
+      # Another branch's commits that were on the base before this landing are that branch's work: its merge is named.
+      case "$own" in *"$c"*) n=$((n + 1)); INT_UNREVIEWED="$INT_UNREVIEWED${INT_UNREVIEWED:+; }$h $sub";; esac
+    done < "$list"
+    # A commit of the task (its subject starts with the ID) that reached the base by a side way is still the task's.
+    if [ -n "$known" ]; then
+      git -C "$TX" log --no-merges --no-show-signature --format='%h %s' "$known" --not "$next" > "$list" || gitfail "Could not read the history of $BASE."
+      while IFS= read -r line; do
+        INT_CARRIED=
+        case "; $INT_UNREVIEWED" in *"; ${line%% *} "*) continue;; esac
+        n=$((n + 1)); INT_UNREVIEWED="$INT_UNREVIEWED${INT_UNREVIEWED:+; }$line"
+      done < <(awk -v id="$ID" '{ s = substr($0, index($0, " ") + 1); if (index(tolower(s), tolower(id)) == 1 && substr(s, length(id) + 1, 1) !~ /[0-9A-Za-z-]/) print }' "$list")
+    fi
     tip=$next
   done
+  [ -n "$INT_CARRIED" ] || [ "$n" -gt 0 ] || say "NOTE integrate $ID: nothing proves that what landed on $BASE is the approved work merged with $BASE as it was before, so it does not count as reviewed."
   if [ "$n" -gt 0 ]; then
     INT_UNREVIEWED="$n commit$([ "$n" -eq 1 ] || printf 's') after the approved SHA $([ "$n" -eq 1 ] && printf 'is' || printf 'are') on $BASE without a review: $INT_UNREVIEWED"
     say "NOTE integrate $ID: $INT_UNREVIEWED"
@@ -544,7 +571,7 @@ integrate_mutate() {
   elif [ "$st" = REVIEW ] && ! integrated_outside_check "$tip" && integrate_approved_ancestor "$tip"; then
     tip=$INT_SHA; merged=$(git -C "$TX" rev-parse refs/uak/base)
     # Later commits of the branch that are already ON the base are code in main nobody reviewed (UAK-092 names them).
-    [ -z "${INT_UNREVIEWED:-}" ] || unreviewed=yes
+    [ -z "${INT_UNREVIEWED:-}" ] && [ "${INT_CARRIED:-}" = yes ] || unreviewed=yes
   else
     # Not on the base: no human records it either, so the human's line is dropped (UAK-260: it ended in a stray ".").
     integrated_outside_check "$tip" || { [ "${INT_ASKS_HUMAN:-}" != yes ] || INT_WHY=${INT_WHY%". A human merged it? "*}
@@ -567,9 +594,9 @@ integrate_mutate() {
     fi
     # Valid = the full approval check of the approved SHA (another seen identity, claims mode). Without one the code is on
     # the base unreviewed: sprint records it and says so; marathon needs a human and a reason (UAK-114, audit #7).
-    # What landed is what was approved only when the approved SHA is the branch tip, or only merges of the base follow it
-    # (INT_CARRIED of integrate_name_unreviewed, UAK-358), and the content checked on the base is the tip's: a review of an
-    # older SHA covers none of the later commits.
+    # What landed is what was approved only when the approved SHA is the branch tip, or it is proven that only merges of the
+    # base follow it (INT_CARRIED of integrate_name_unreviewed, UAK-358), and the content checked on the base is the tip's:
+    # a review of an older SHA covers none of the later commits.
     unreviewed=yes
     rsha=$(field "$TX/reviews/$ID.md" SHA 2>/dev/null)
     if [ "$approval" != none ] && [ -n "$rsha" ] && [ "${INT_CARRIED:-}" = yes ] && approval_check "$rsha" "$PR_URL" && [ "$RM_REVIEW_MODE" = claims ]; then unreviewed=no; fi

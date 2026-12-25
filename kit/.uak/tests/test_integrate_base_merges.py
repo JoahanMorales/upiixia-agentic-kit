@@ -283,6 +283,7 @@ def a_squash_that_does_not_name_the_task_proves_nothing(r):
     take_main(r, f)
     push(r, f)
     squashed(r, f, "Squashed commit of the following:")
+    main_gets(r, f, "docs/b.txt", "b\n", "HACK-009: main moves on")  # else main is the tip's tree: the gated path
     unreviewed(f, [], agent=0, why="no name")
     return "three shapes"
 
@@ -334,7 +335,8 @@ def another_branch_that_reached_main_first_is_unreviewed(r):
 
 
 def a_landing_with_more_is_unreviewed(r):
-    for how in ("squash", "merge"):
+    # leftover: a last commit that is not on main, so the task is recorded at its approved SHA.
+    for how in ("squash", "merge", "leftover"):
         f = approved(r, "ibm-more-" + how)
         main_gets(r, f, "docs/a.txt", "a\n", "HACK-009: other work")
         take_main(r, f)
@@ -342,17 +344,33 @@ def a_landing_with_more_is_unreviewed(r):
         if how == "squash":
             squashed(r, f, "HACK-001: the work", extra="src/evil.txt")
         else:
-            back_to_claimed(r, f)
+            if how == "merge":
+                back_to_claimed(r, f)
             seed_pull(r, f)
             seed(r, f, "merge", "-q", "--no-ff", "--no-commit", "origin/" + f.branches[0])
             (Path(f.seed) / "src" / "evil.txt").write_text("extra\n", encoding="utf-8")
             seed(r, f, "add", "src/evil.txt")
             seed(r, f, "commit", "-q", "-m", "Merge pull request #1")
             seed(r, f, "push", "-q", "origin", "main")
+        if how == "leftover":
+            commit_file(r, f.worktrees[0], "src/extra.txt", "not on main\n", "HACK-001: a leftover")
+            push(r, f)
         out = integrate(f, agent=0)
         text, rec = out.stdout + out.stderr, record(f, "HACK-001")
         expect(out.returncode == 0 and "Unreviewed: yes" in rec and UNPROVEN in text and not NAMED.search(text), how + ": " + rec + text)
-    return "squash and merge commit"
+    return "squash, merge commit, leftover"
+
+
+def a_branch_pushed_as_main_is_unreviewed(r):
+    f = approved(r, "ibm-ff")
+    commit_file(r, f.worktrees[0], "src/one.txt", "polished\n", "polish the work")
+    push(r, f)
+    back_to_claimed(r, f)
+    seed_pull(r, f)
+    seed(r, f, "merge", "-q", "--ff-only", "origin/" + f.branches[0])
+    seed(r, f, "push", "-q", "origin", "main")
+    unreviewed(f, ["polish the work"], agent=0, why="no merge commit")
+    return "named"
 
 
 def clean_parts_between_other_tasks_are_reviewed(r):
@@ -379,7 +397,8 @@ TESTS = [a_base_merge_after_the_approval_is_not_unreviewed, a_merge_commit_on_ma
          a_merge_of_another_branch_is_unreviewed, an_approved_ancestor_with_a_base_merge_is_reviewed,
          a_squash_that_does_not_name_the_task_proves_nothing, two_commits_that_name_the_task_prove_nothing,
          a_commit_of_the_task_that_landed_apart_is_unreviewed, another_branch_that_reached_main_first_is_unreviewed,
-         a_landing_with_more_is_unreviewed, clean_parts_between_other_tasks_are_reviewed]
+         a_landing_with_more_is_unreviewed, a_branch_pushed_as_main_is_unreviewed,
+         clean_parts_between_other_tasks_are_reviewed]
 
 
 # Windows runs the three cases of the acceptance: the others ask Git the same questions there, and a file of all these
