@@ -58,9 +58,31 @@ ssh_mux() {
 # characters.
 net_unreachable_hint() {
   local err=$1 url=${2:-} shown= class= p22= NET_HOST= NET_OWNER= NET_REPO= rest= auth= path= hostpart= owner= repo=
+  local full= dir= main= where=
   local az=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789
   [ -r "$err" ] || return 0
+  # A full disk (UAK-466), before the network: it cuts the connection too. Lines the server wrote are about its own disk.
+  # An empty file is what a disk with no byte free leaves of git's words: one byte written next to it tells.
+  if [ -s "$err" ]; then full=$(LC_ALL=C grep -Eiv '^(remote:|fatal: remote error:)' "$err" | LC_ALL=C grep -i 'no space left on device') || full=
+  else
+    full=$({ LC_ALL=C; printf x > "$err.probe"; } 2>&1) || :
+    rm -f "$err.probe" 2>/dev/null || :
+    case "$full" in *'No space left on device'*) ;; *) full=;; esac
+  fi
+  if [ -n "$full" ]; then
+    # The transaction's folder (hack.XXXXXX) is removed when uak ends: name the one it was made in. A folder whose name has
+    # a control character is not printed.
+    dir=$(CDPATH= cd -- "$(dirname -- "$err")" 2>/dev/null && pwd -P) || dir=
+    case "$dir" in */hack.??????) dir=${dir%/*}; dir=${dir:-/};; esac
+    main=$(CDPATH= cd -- "${ROOT:-.}" 2>/dev/null && main=$(git rev-parse --git-common-dir 2>/dev/null) && CDPATH= cd -- "$main" 2>/dev/null && pwd -P) || main=
+    case "$main" in */.git) main=${main%/.git}; main=${main:-/};; *) main=${ROOT:-};; esac
+    case "$dir" in *[[:cntrl:]]*) ;; *) where=$dir;; esac
+    case "$main" in ""|"$where"|*[[:cntrl:]]*) ;; *) where="${where:+$where and }$main";; esac
+    printf '%s\n' "the disk is full, not the network: free space${where:+ in $where} (worktrees of integrated tasks: the read digest lists them)"
+    return 0
+  fi
   if grep -Eqi 'connection refused|timed out|could not resolve host|network is unreachable|no route to host|name or service not known|temporary failure in name resolution|unable to access .*(failed to connect|could(n.t| not) connect|could(n.t| not) resolve|timeout|connection reset|network is unreachable)' "$err"; then class=net
+  elif grep -Eqi 'SSL certificate problem|server certificate verification failed|kex_exchange_identification|connection closed by .+ port 22([[:space:]]|$)' "$err"; then class=intercept
   elif grep -Eqi 'permission denied \((publickey|password|keyboard|gssapi)|repository not found|does not appear to be a git repository|authentication failed|could not read username|invalid username or password' "$err"; then class=addr
   else return 0; fi
   # One pass; "break" means: not certain, print no address. A control character (a newline too) or a space: nothing parsed.
@@ -91,6 +113,9 @@ net_unreachable_hint() {
     return 0
   fi
   printf '%s\n' "This is the network, not the kit: this machine cannot reach the remote$shown, and this command changed nothing. Editing, committing and testing in your worktree still work; commands that read or write the team's claims (claim, tick, inbox, checkpoint, done, ...) need the network: run them again when it is back."
+  if [ "$class" = intercept ]; then
+    printf '%s\n' "A captive portal or proxy may intercept connections on this network. Open a web page to sign in to the portal, or try another network."
+  fi
   grep -Eqi 'port 22: (connection refused|connection timed out|operation timed out)' "$err" && p22=yes
   [ -n "$p22" ] || return 0
   if [ "$NET_HOST" != github.com ]; then

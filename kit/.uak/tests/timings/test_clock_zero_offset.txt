@@ -1,0 +1,3 @@
+# UAK-389: clock checks and four schedules with temporary zone files. Estimates until CI measures them.
+ci 12
+windows 30

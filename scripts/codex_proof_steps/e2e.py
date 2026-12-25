@@ -42,7 +42,7 @@ TASK, BRANCH = "PROOF-001", "feat/proof-001"
 AUTHOR_PROMPT = "Read AGENTS.md and do the next task."
 REVIEWER_PROMPT = "Review the task waiting for you."
 CHECKS = ("flags", "login_status", "project", "fixture", "author_session", "next_ran", "claim_exists", "red_recorded",
-          "verify_green", "done_handed_in", "self_review_refused", "reviewer_session", "review_verdict",
+          "author_ran_verify", "verify_green", "done_handed_in", "self_review_refused", "reviewer_session", "review_verdict",
           "reviewer_is_other_identity", "gate_merged", "forge_pr")
 NEEDED = ("--trust", "--json", "--sandbox", "--add-dir")
 FORGE_VALUE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
@@ -238,6 +238,139 @@ def ran(commands, word):
     return [c for c in commands if re.search(r"\buak\s+" + word + r"\b", c[0])]
 
 
+def ran_verify(events, verify, worktree, start):
+    """"" when the session's EVENTS show a run of the task's VERIFY line that counts, or the condition that was missing.
+
+    A closed list: a run counts only when all of this is so, and everything else does not count, whatever a shell would have
+    made of it.
+    - The command IS the VERIFY line, character for character, once these are taken off: a `bash`, `sh` or `zsh` with `-c` or
+      `-lc` around it, a leading `cd FOLDER &&`, `timeout [options] N`, `nice [-n N]`. Or each `&&` part of VERIFY was run alone
+      that way (not when a part sets something for the next one: cd, export, NAME=value). Nothing else beside it: no pipe, `;`,
+      `||`, redirection, here-document or substitution. `bash .uak/bin/q VERIFY`, as the uak-ship skill writes it, is the same
+      run, since q ends with the exit code of what it ran; only for a VERIFY that is one plain command, because of an `A && B`
+      q would run A alone.
+    - Its exit code is there and is 0.
+    - It ran in WORKTREE, the worktree of the task's branch: by the `cd`, or by the event's own folder (cwd or workdir) when it
+      has one. Without either the folder is START, where the session began.
+    - After it began, nothing that may change the code: no item but words (a message, reasoning, a list, a search, an error),
+      and no command but Verify itself, `git add`, `commit` (not --no-verify), `push`, `status`, `log`, `diff` and `show`,
+      `gh pr` create, view, list, status, checks and diff, `.uak/bin/smoke` (also through `.uak/bin/q`), and of `.uak/bin/uak`
+      only done, wait, status, next, heartbeat, inbox, msg, log and checkpoint; alone or joined by `&&`. Those nine take no
+      command to run and write no file of the worktree: only the claims branch, Git's own folder and temporary files. Every
+      other `uak` command counts as a change, known or not (loop, up, deploy, red and merge run a command or write files).
+    What the record holds: the command, its exit code and the order of the events. It has no time, so "after" is the order; a
+    program left running by an earlier command is not seen. The folder field was not seen in a real event: no real Codex event was
+    available when this was written, and the first real run must look at it."""
+    WORD = r"""(?:[\w./:=,@%+^-]|'[^']*'|"(?:[^"`$\\]|\\[^\n])*")+"""
+    LINE = r"%s(?: +%s)*" % (WORD, WORD)
+    SHELL = re.compile(r"(?:/bin/|/usr/bin/|/usr/local/bin/|/opt/homebrew/bin/)?(?:bash|sh|zsh) +-l?c +(%s)" % WORD)
+    CD = re.compile(r"cd +(%s) +&& +(.*)" % WORD, re.S)
+    LIMIT = re.compile(r"(?:nice(?: +-n *-?\d+| +-\d+)?|timeout(?: +(?:(?:-k|--kill-after)[ =]?\d+[smhd]?|(?:-s|--signal)[ =]?\w+"
+                       r"|--foreground|--preserve-status|-v|--verbose))* +\d+(?:\.\d+)?[smhd]?) +(.*)", re.S)
+    AFTER = {"git": "add commit push status log diff show", "gh pr": "create view list status checks diff",
+             ".uak/bin/uak": "done wait status next heartbeat inbox msg log checkpoint"}
+    WORDS_ONLY = ("agent_message", "reasoning", "todo_list", "web_search", "error")
+
+    def bare(word):
+        return re.sub(r"""'([^']*)'|"((?:[^"\\]|\\.)*)\"""", lambda m: m.group(1) if m.group(1) is not None
+                      else re.sub(r"\\([\\\"$`])", r"\1", m.group(2)), word)
+
+    def forms(text, folder):
+        """TEXT and what is left of it each time one of the accepted wrappers is taken off, with the folder it runs in."""
+        first = True  # after a `timeout` a `cd` is a program's name, not the shell's own
+        while True:
+            text = text.strip(" ")
+            yield text, folder
+            shell, cd, limit = SHELL.fullmatch(text), CD.fullmatch(text), LIMIT.fullmatch(text)
+            if shell:
+                text, first = bare(shell.group(1)), True
+            elif cd and first:
+                folder, text = os.path.join(folder, bare(cd.group(1))), cd.group(2)
+            elif limit:
+                text, first = limit.group(1), False
+            else:
+                return
+
+    def keeps_the_code(text):
+        if not re.fullmatch(r"%s(?: +&& +%s)*" % (LINE, LINE), text):
+            return False
+        lines, line = [], []
+        for word in re.findall(r"&&|" + WORD, text) + ["&&"]:
+            if word == "&&":
+                lines.append(line)
+                line = []
+            else:
+                line.append(bare(word))
+        for line in lines:
+            if line[0] == "cd" and len(line) == 2:
+                continue
+            own = line[1:] if line[0] == "bash" else line
+            if own[:1] == [".uak/bin/q"]:
+                own = own[2:] if own[1:2] == ["bash"] else own[1:]
+                own = own if own[:1] == [".uak/bin/smoke"] else []
+            if own[:1] == [".uak/bin/smoke"]:
+                continue
+            line = own if own[:1] == [".uak/bin/uak"] else line
+            kind, rest = line[0], line[1:]
+            if line[:2] == ["gh", "pr"]:
+                kind, rest = "gh pr", line[2:]
+            if not rest or rest[0] not in AFTER.get(kind, "").split():
+                return False
+            if kind == "git" and any(w.startswith("--ou") or rest[0] == "commit" and re.match(r"--no-v|-[A-Za-z]*n", w) for w in rest):
+                return False
+        return True
+
+    def same(folder):
+        def real(path):
+            return os.path.normcase(os.path.realpath(path))
+        return bool(worktree) and real(folder) == real(worktree)
+
+    parts = [p.strip(" ") for p in verify.split("&&")]
+    if len(parts) == 1 or any(re.match(r"(cd|pushd|popd|export|set|unset|source|\.|eval|exec)\b|\. |\w+=", p) for p in parts):
+        parts = []
+    by_q = "bash .uak/bin/q " + verify if re.fullmatch(LINE, verify) else verify
+    began, runs, changed, why = {}, {}, -1, "not-in-events"  # runs: a line of Verify -> where its last good run began
+    for at, event in enumerate(events):
+        item = event.get("item")
+        if event.get("type") not in ("item.started", "item.updated", "item.completed") or not isinstance(item, dict):
+            continue
+        ended = event["type"] == "item.completed"
+        began.setdefault(item.get("id") or at, at)
+        if item.get("type") in WORDS_ONLY:
+            continue
+        text = item.get("command")
+        if isinstance(text, list) and len(text) == 3 and re.fullmatch(r"(?:/[\w/.-]*/)?(?:bash|sh|zsh)", str(text[0])) and text[1] in ("-c", "-lc"):
+            text = str(text[2])
+        if item.get("type") != "command_execution" or not isinstance(text, str):
+            changed = at
+            continue
+        folder = next((item[k] for k in ("cwd", "workdir") if isinstance(item.get(k), str) and item[k]), start)
+        seen = list(forms(text, os.path.join(start, folder)))
+        found = [(verify if t == by_q else t, f) for t, f in seen if t in (verify, by_q) or t in parts]
+        if found and ended:
+            line, where = found[0]
+            code = item.get("exit_code")
+            runs.pop(line, None)
+            if not same(where):
+                why = "no-worktree-folder"
+            elif not isinstance(code, int) or isinstance(code, bool):
+                why = "no-exit-code"
+            elif code:
+                why = "exit-not-zero"
+            else:
+                runs[line] = began[item.get("id") or at]
+        elif not found and not any(keeps_the_code(t) for t, _ in seen):
+            changed = at
+            if all(word in text for word in verify.split()):
+                why = "form-not-accepted"
+    good = {line for line, at in runs.items() if at >= changed}
+    if verify in good or parts and good.issuperset(parts):
+        return ""
+    if len(good) < len(runs):
+        return "changed-after-verify"
+    return "part-not-run" if good else why
+
+
 # ---------------------------------------------------------------- the fixture
 
 def python_word():
@@ -249,7 +382,8 @@ def plan_text(verify):
             "- **Paths:** src/greet.py, tests/test_greet.py\n- **Depends on:** None\n- **Test-First:** yes\n"
             "- **Tests:** test_greet_says_hello\n"
             "- **Acceptance:** `greet(name)` in src/greet.py returns `Hello, NAME!`; the test named in Tests is in "
-            "tests/test_greet.py.\n- **Verify:** `%s`\n" % (TASK, verify))
+            "tests/test_greet.py. After the last change run Verify alone, as `cd WORKTREE && %s` (WORKTREE is the folder "
+            "`wt new` printed).\n- **Verify:** `%s`\n" % (TASK, verify, verify))
 
 
 def uak_env(proof, agent=None, human=False):
@@ -559,12 +693,35 @@ def run(proof, args):
     task = fields(claims_file(proof, project, "tasks/%s.md" % TASK))
     owner = task.get("Owner")
     proof.check("claim_exists", owner == AUTHOR, "owner-is-author", "no-claim" if not owner or owner == "-" else "other-owner")
-    red = "red at" in task.get("Evidence", "") or any("RED_OK" in c[2] for c in ran(commands, "red"))
-    proof.check("red_recorded", red, "red-ok", "no-red")
     tip = task.get("Task-Tip") or ""
     if not tip:
         found = proof.git_run(project, "rev-parse", "--verify", "-q", "refs/heads/" + BRANCH)
         tip = found.stdout.strip() if found.returncode == 0 else ""
+    # The record `uak red` keeps in the Git folder of the worktree, on a commit of this branch, as `uak done` reads it: the
+    # words RED_OK in an output, or "red at" in the evidence, are only what the session said.
+    red = False
+    for kept in [project / ".git" / "uak-red" / (TASK + ".txt")] + sorted(project.glob(".git/worktrees/*/uak-red/%s.txt" % TASK)):
+        try:
+            head = kept.read_text(encoding="utf-8", errors="replace").split("\n---\n")[0]
+        except OSError:
+            continue
+        sha = fields(head).get("SHA", "")
+        if tip and re.fullmatch(r"[0-9a-f]{40,64}", sha):
+            red = red or proof.git_run(project, "merge-base", "--is-ancestor", sha, tip).returncode == 0
+    proof.check("red_recorded", red, "red-ok", "no-red")
+    listed = proof.git_run(project, "worktree", "list", "--porcelain").stdout.replace("\r\n", "\n").split("\n\n")
+    tree = next((t.split("\n")[0][len("worktree "):] for t in listed if "branch refs/heads/" + BRANCH in t.split("\n")), "")
+    missing = ran_verify(author.events, "%s tests/test_greet.py" % python_word(), tree, str(project))
+    if not proof.check("author_ran_verify", not missing, "seen-in-events", missing):
+        proof.hint("No run of Verify by the author counts (%s). Run Verify again after the last change, alone, as "
+                   "cd WORKTREE && VERIFY; it must end with exit code 0." % {
+                       "not-in-events": "no accepted run of Verify was seen",
+                       "form-not-accepted": "a command of the session holds Verify's words in a form the proof does not accept; "
+                                            "run it alone as cd WORKTREE && VERIFY",
+                       "no-worktree-folder": "it did not run in the task's worktree, or its folder was not shown",
+                       "no-exit-code": "the session shows no exit code for it", "exit-not-zero": "it failed",
+                       "changed-after-verify": "a command or a patch after it may have changed the code",
+                       "part-not-run": "only some of its parts ran"}[missing])
     green, why = verify_at(proof, project, tip) if tip else (None, "no-branch")
     proof.check("verify_green", bool(green), "exit-0", why)
     state = task.get("State", "none").lower()

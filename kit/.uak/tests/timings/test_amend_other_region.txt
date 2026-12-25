@@ -1,0 +1,3 @@
+# UAK-401: two local boards, each with two hand-ins, a rejection and an amend, provisional
+ci 55
+windows 140
