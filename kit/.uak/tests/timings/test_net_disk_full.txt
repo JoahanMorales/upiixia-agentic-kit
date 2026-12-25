@@ -1,0 +1,3 @@
+# UAK-466 provisional: direct Bash hints over local folders plus the transaction retry loop with a stand-in git.
+ci 3
+windows 12
