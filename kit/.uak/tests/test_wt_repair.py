@@ -203,7 +203,9 @@ def repair_rejects_a_mismatched_backlink(r):
     other = f.base / "other" / "hack-001"
     r.g(wrong, "worktree", "add", "--detach", other, "HEAD")
     marker = wts / "hack-001/.git"
-    marker.write_bytes((other / ".git").read_bytes())
+    foreign = (other / ".git").read_bytes()
+    marker.unlink()  # Git for Windows hides .git files, and Windows refuses to open a hidden file for writing
+    marker.write_bytes(foreign)
     files = [marker, root / ".git/worktrees/hack-001/gitdir", other / ".git"]
     before = [p.read_bytes() for p in files]
     claim = f.show("claims/HACK-001.md")

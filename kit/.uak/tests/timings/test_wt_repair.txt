@@ -1,3 +1,5 @@
-# Includes copied, detached and mismatched checkouts. Initial estimates pending CI.
+# measured 2026-12-25 51775511628
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 32.3 s (51775511628); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (63)
+# Includes copied, detached and mismatched checkouts. Windows: 177 s in run 51775511628, where the last case failed; x 1.25.
 ci 63
-windows 155
+windows 222
