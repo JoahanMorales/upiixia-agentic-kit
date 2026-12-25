@@ -1,0 +1,3 @@
+# UAK-457: an estimate from a local run (about 45 s on a loaded 6-core ARM machine), to be measured on CI.
+ci 35
+windows 110
