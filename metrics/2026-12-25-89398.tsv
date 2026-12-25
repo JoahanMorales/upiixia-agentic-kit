@@ -2,6 +2,7 @@
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
+# ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 1798155134	status	UAK-399	0	-	7653	kit-a165	claude-code
 1798155137	status	UAK-424	0	-	2115	kit-a165	claude-code
 1798155139	status	UAK-362	0	-	2035	kit-a165	claude-code
@@ -67,3 +68,54 @@
 1798159354	review	UAK-388	0	-	8613	kit-r1	claude-code
 1798159356	status	UAK-388	0	-	1685	kit-r1	claude-code
 1798159539	red	UAK-450	0	-	49333	kit-a178	claude-code
+1798159952	status	UAK-485	0	-	6873	kit-r2	claude-code
+1798159973	review	UAK-485	0	-	14971	kit-r2	claude-code
+1798159976	status	UAK-485	0	-	3015	kit-r2	claude-code
+1798160001	status	UAK-467	0	-	6686	kit-a178	claude-code
+1798160011	status	UAK-443	0	-	4728	kit-a171	claude-code
+1798160024	status	UAK-485	0	-	10662	kit-a137	claude-code
+1798160027	claim	UAK-443	0	-	14232	kit-a171	claude-code
+1798160031	inbox	-	0	-	3234	kit-a171	claude-code
+1798160032	log	UAK-485	2	error	152	kit-a137	claude-code
+1798160054	lint	-	0	-	886	kit-lint	claude-code
+1798160169	extend	-	3	human-only	188	kit-a171	claude-code
+1798160169	extend	-	3	human-only	207	kit-a171	claude-code
+1798160176	done	UAK-354	0	-	29228	kit-a144	claude-code
+1798160205	status	UAK-354	0	-	8521	kit-r2	claude-code
+1798160275	red	UAK-443	0	-	32546	kit-a171	claude-code
+1798160354	extend	-	2	invalid-option	169	kit-a137	claude-code
+1798160360	extend	-	3	human-only	192	kit-a137	claude-code
+1798160370	status	UAK-485	0	-	9892	kit-a137	claude-code
+1798160403	plan	-	2	error	174	-	claude-code
+1798160414	status	UAK-388	0	-	8270	kit-a175	claude-code
+1798160416	status	UAK-485	0	-	9912	kit-a137	claude-code
+1798160436	plan	-	3	-	7991	JoahanMorales	claude-code
+1798160466	plan	-	0	-	7753	JoahanMorales	claude-code
+1798160481	plan	-	0	-	14645	JoahanMorales	claude-code
+1798160500	status	UAK-412	0	-	6426	kit-a146	claude-code
+1798160653	lint	-	0	-	593	kit-a178	claude-code
+1798160667	lint	-	0	-	542	kit-a178	claude-code
+1798160739	status	UAK-467	0	-	5742	-	claude-code
+1798160740	inbox	-	2	no-identity	138	-	claude-code
+1798160777	done	UAK-450	0	-	23609	kit-a178	claude-code
+1798160796	status	UAK-450	0	-	8224	kit-r1	claude-code
+1798160835	status	UAK-388	0	-	5727	-	claude-code
+1798160848	red	UAK-467	0	-	10741	kit-a177	claude-code
+1798161037	review	UAK-354	0	-	7985	kit-r2	claude-code
+1798161039	status	UAK-354	0	-	2099	kit-r2	claude-code
+1798161075	status	UAK-433	0	-	5499	kit-a182	claude-code
+1798161077	lint	-	0	-	745	kit-a177	claude-code
+1798161078	status	UAK-354	0	-	2299	kit-a144	claude-code
+1798161082	inbox	-	0	-	3186	kit-a144	claude-code
+1798161091	status	UAK-433	0	-	4565	kit-a182	claude-code
+1798161105	claim	UAK-433	0	-	12417	kit-a182	claude-code
+1798161108	status	UAK-419	0	-	6061	-	claude-code
+1798161109	inbox	-	0	-	3522	kit-a182	claude-code
+1798161109	status	UAK-358	0	-	921	-	claude-code
+1798161131	status	UAK-419	0	-	5537	kit-a179	claude-code
+1798161151	claim	UAK-419	0	-	17908	kit-a179	claude-code
+1798161155	inbox	-	0	-	3609	kit-a179	claude-code
+1798161182	done	UAK-467	0	-	51395	kit-a177	claude-code
+1798161193	extend	UAK-433	0	-	22085	kit-a182	claude-code
+1798161195	status	UAK-467	0	-	1604	kit-r1	claude-code
+1798161264	red	UAK-354	0	-	109729	kit-a144	claude-code
