@@ -3626,3 +3626,18 @@ No test is new. The cases this task keeps true already exist on main and the han
 - **Tests:** every_known_slow_shape_is_answered_in_time_at_the_limit, one_over_the_limit_is_refused_before_any_pattern, ordinary_here_documents_are_read_as_before, a_refused_command_after_a_long_text_is_still_refused, a_short_command_costs_no_process_more, a_failing_count_refuses
 - **Verify:** `python3 kit/.uak/tests/test_guard_read_length.py && python3 kit/.uak/tests/test_v592.py && python3 kit/.uak/tests/test_guard_ai_trailer_words.py && python3 kit/.uak/tests/test_guard_environment_dump.py && python3 kit/.uak/tests/test_guard_credential_paths.py`
 - **Next step:** the first line of `check_bash` in kit/.uak/bin/guard (1952), then line 2160
+
+## UAK-433 · The Codex proof fails a run where the author never ran Verify, and its stand-in catches each forced check
+
+- **Type:** test
+- **Priority:** P2
+- **Estimate:** 4 h
+- **Depends on:** None
+- **Paths:** scripts/codex_proof_steps/e2e.py#run,#report, kit/.uak/tests/test_codex_end_to_end.py, kit/.uak/tests/timings/test_codex_end_to_end.txt, scripts/codex_proof_steps/e2e.py#CHECKS
+- **Reads:** scripts/codex_proof.py
+- **Test-First:** yes
+- **Acceptance:** what was seen (follow-up 121a and b; read on main 0349420e1 on 2026-12-15): `red_recorded` passes on "red at" in the Evidence or on `RED_OK` in any output of the author's `red` commands (e2e.py line 372); `verify_green` is the step's own run of Verify (line 379), so a session that never ran Verify passes; UAK-331's reviewer found that forcing `next_ran`, `claim_exists`, `self_review_refused`, the same-sha check, `reviewer_is_other_identity`, `gate_merged` or half of `author_session` to true is not caught (the stand-in has no mode for them), after: a new check `author_ran_verify` (from the session's commands); `red_recorded` reads the record only; the stand-in has one mode per check above in which that step goes wrong, and each mode turns exactly its check to FAIL, what must not change: the cases of the file that pass today, and the names of the existing checks
+- **Tests:** a_session_without_verify_fails, red_is_read_from_the_record_only, each_stand_in_mode_fails_its_check
+- **Verify:** `python3 kit/.uak/tests/test_codex_end_to_end.py`
+- **Next step:** line 372 of scripts/codex_proof_steps/e2e.py (`red = … or any("RED_OK" …)`)
+
