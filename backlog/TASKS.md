@@ -6091,3 +6091,15 @@ UAK_HUMAN=NAME bash .uak/bin/uak plan docs/plans/v71-urgent.md
 - **Acceptance:**
   - The guard reads what follows a quoted here-document whose last line ends in a backslash
 - **Verify:** `python3 kit/.uak/tests/test_guard_hooks_path.py && python3 kit/.uak/tests/test_guard_command_words.py`
+
+## UAK-495 · The transaction clone follows no link that claims holds, and fetches no tags (follow-up of UAK-491)
+
+- **Type:** follow-up
+- **Priority:** P1
+- **Depends on:** UAK-491
+- **Follow-up of:** UAK-491
+- **Paths:** kit/.uak/bin/lib/review-merge.sh#integrated_outside_check, kit/.uak/docs/WHY.md#new:row:UAK-491, kit/.uak/tests/test_outside_git_config.py, kit/.uak/tests/timings/test_outside_git_config.txt
+- **Freeze-Allowed:** no
+- **Acceptance:**
+  - The transaction clone follows no link that claims holds, and fetches no tags
+- **Verify:** `python3 kit/.uak/tests/test_outside_git_config.py && python3 kit/.uak/tests/test_integrate_outside_cost.py && python3 kit/.uak/tests/test_integrate_truthful.py && python3 kit/.uak/tests/test_integrate_outside_rows.py`

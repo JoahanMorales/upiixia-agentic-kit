@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798179352
+Updated: 1798179516
 AVAILABLE: (22; last 12) ... UAK-417 UAK-434 UAK-457 UAK-458 UAK-460 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-488 UAK-330 
 CLAIMED: -
 BLOCKED: -
@@ -34,11 +34,11 @@ UAK-494 | REVIEW | kit-a148 | until 1798220154
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798171583 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-457 Paths: kit/.uak/bin/tokens#publish_rows, kit/.uak/bin/lib/review-merge.sh#rm_gate_log, kit/.uak/tests/t
 - 1798171594 | allow | JoahanMorales | test change: UAK-457 | Why: one line of test_v43.py (merge_gate_finds_venv_and_explains_scope) and one of test_gate_reasons_way_out.py (MAIN_
 - 1798172791 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-460 Paths: kit/.uak/bin/lib/review-merge.sh#rm_gate_env,#rm_gate_log, kit/.uak/templates/PROJECT.marathon.m
 - 1798177187 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-434 Paths: install.sh, kit/.uak/tests/test_install_removed_kit_skill.py, kit/.uak/tests/timings/test_instal
 - 1798177197 | deadline abandoned/UAK-485.rejected/1798175716 | ABANDONED | UAK-485 abandoned: owner kit-a137 not seen for 92 min; Claim kept, nothing released.
+- 1798179516 | UAK-495 | follow-up of UAK-491 by joahanmorales-11: The transaction clone follows no link that claims holds, and fetches no tags | Why: same Paths, no scope change
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
