@@ -556,15 +556,15 @@ def a_reading_in_a_subshell_shares_the_clock(r):
 
 
 def a_step_no_clock_can_stop_is_weighed_before_it(r):
-    """One awk or one expansion that alone outlasts the hook is refused by a count taken before it: a word
-    of over 16,384 characters where the five names are read, and quotes times characters before the prose is dropped.
-    Just under, the command is read; the same text where neither step reads it passes."""
+    """One awk that alone outlasts the hook is refused by a count taken before it: quotes times characters before the
+    prose is dropped. Just under, the command is read; the same text where the step does not read it passes. A long word
+    where the five names are read is not refused for its length: it is asked, or the clock stops it."""
     n, slow = 0, (0.0, "")
     for shell, (size, many), name in shells(r):
         word = lambda k: "bash <<'H'" + NL + "{a,b}" * (k // 5) + NL + "H" + NL + ":"
         quotes = "''" * ((size - 100) // 2)
-        rows = [(word(16390) + HUMAN, "16390 characters in one word; the limit here is 16384"), (word(16390), None),
-                ("export A=$b; bash /" + "a" * (size - 200) + HUMAN, "characters in one word; the limit here is 16384"),
+        rows = [(word(16390) + HUMAN, "UAK_" + "HUMAN is human authority"), (word(16390), None),
+                ("export A=$b; bash /" + "a" * (size - 200) + HUMAN, "characters in one word"),
                 ("/" + "a" * 16383 + HUMAN, "UAK_" + "HUMAN is human authority"),
                 ("cat > p <<'H'" + NL + "{a,b}" * 5000 + NL + "H" + NL + "echo x" + HUMAN, "UAK_" + "HUMAN is human authority"),
                 ("echo " + quotes, "%d quotes in %d characters" % (len(quotes), len(quotes) + 5)),
@@ -953,64 +953,97 @@ def rows_json(n):
     return "[" + ",".join(row % (i, i * 7) for i in range(n // 90)) + "]"
 
 
-_SHORT_ASK = r"""
-IFS= read -r -d '' all; short_words "$all"
-n=0 yes=0 cut=0 bad=0
-while IFS= read -r a && IFS= read -r b <&3; do
-  n=$((n + 1)); [ "$a" = "$b" ] || cut=$((cut + 1))
-  ASW= ASDYN= ASGEN=; assigns X "$a"; x=$ASDYN; ASW= ASDYN= ASGEN=; assigns X "$b"
-  [ -z "$x" ] || yes=$((yes + 1))
-  [ -z "$x" ] || [ -n "$ASDYN" ] || { bad=$((bad + 1)); [ "$bad" -gt 3 ] || printf '%s\n  made %s\n' "$a" "$b"; }
-  [ -n "$x" ] || [ -z "$ASDYN" ] || more=$((more + 1))
-done <<< "$all" 3<<< "$SHT"
-echo "$n $cut $yes $more $bad"
-"""
+# The steps of assigns that took the square of a long word (60 KB: 3.3 s, 6.2 s under bash 3.2; no clock stops a step), as
+# (now, as on main, a line of bash that asks either for its value V of the word x).
+LAST_PART = ("%s=${x%%/*}; %s=${x:$((${#%s} + 1))}", "%s=${x##*/}")
+AFTER_EQ = ("v=${x%%=*}; v=${x:$((${#v} + 1))}", "v=${x#*=}")
+STEPS = [(LAST_PART[0] % ("y", "y", "y"), LAST_PART[1] % "y", 'V=$x; case "$x" in */*) @; V=$y;; esac'),
+         (LAST_PART[0] % ("ac", "ac", "ac"), LAST_PART[1] % "ac", 'V=$x; case "$x" in */*) @; V=$ac;; esac'),
+         (AFTER_EQ[0], AFTER_EQ[1], 'V=; case "$x" in *=*) @; V=$v;; esac'),
+         ("v=${x:$((${#v} + 1))};;", 'v=${x#"$v"c};;', 'V=; case "$x" in *c*) v=${x%%c*}; case 1 in 1) @ esac; V=$v;; esac'),
+         ("bo=$bo${y:0:1}; y=${y:1}", 'bo=$bo${y%"${y#?}"}; y=${y#?}', 'V=; if [ -n "$x" ]; then y=$x bo=; @; V=$bo:$y; fi'),
+         ("""      y=; case "$st$x" in [cxprfmd]*"$lb"*) y=${x%%"$lb"*}; y=${x:${#y}}; v=${y%%[,.]*}; y=${y:${#v}};; esac
+      case "$y" in *"$rb"*)
+""", """      case "$st$x" in [cxprfmd]*"$lb"*[,.]*"$rb"*)
+""", "V=0; st=c\n@V=1;; esac"),
+         ("""          while y=${v%%"$lb"*}; y=${v:${#y}}; case "$y" in *"$rb"*) true;; *) false;; esac; do
+            y=${y:1} bd""", """          while case "$v" in *"$lb"*"$rb"*) true;; *) false;; esac; do
+            y=${v#*"$lb"} bd""", "V=; v=$x; @=1; V=$y; v=; done")]
 
 
-def a_long_word_made_short_sets_what_it_set(r):
-    """short_words, taken from check_bash with its length lowered to 64: on segments at random, assigns finds a name it
-    cannot read in the words made short where it finds one in the words as they were, and nowhere else."""
+def the_linear_steps_of_assigns_give_what_the_old_ones_gave(r):
+    """Each step of assigns written in a linear way against the way main has it: the same value on words with none, one
+    and several of the signs, at each end, with glob characters, newlines, UTF-8 and bytes that are no UTF-8; then the
+    whole of assigns, with the old steps put back, finds the same names on segments at random."""
     text = (r.package / ".uak" / "bin" / "guard").read_text(encoding="utf-8")
-    parts = [re.search(r"(?ms)^%s\(\) \{.*?^%s\}\n" % (f, " " * (len(f) - len(f.lstrip()))), text) for f in ("assigns", "  short_words")]
-    expect(all(parts), "the guard has no assigns and short_words")
-    parts = [p.group(0) for p in parts]
-    expect(parts[1].count("16384") == 2, "short_words does not say its length twice")
-    rnd, rows = random.Random(485), []
-    bits = ("a B_1 9 : / . , - + ! [ ] { } {a,b} U{AK_HU,x}MAN UAK_{HUM,z}AN UAK_HUMA{N,} {UAK_NO,b}W $ $N ${N} = = = ; & ( ) | < env export eval bash git -c c % @ A=1 "
-            "$X=1 /git /bash printf -v ;export ;env ;eval;").split()
-    longs = ["a" * 70, "a:" * 40, "/" + "b" * 70, "a/" * 40, "x." * 40, "$a" * 30, "a=" * 30, ";a" * 40, "9" * 70, "a+b/" * 20, "[1,2]," * 20, "{a:1," * 20,
-             "{" * 70, ";$a" * 30, "=$a" * 30, "&k=v" * 30, ";$Q=1" * 3]
-    words = ("export env bash sh -c eval printf -v git alias declare -n read for make nice timeout ssh foo grep watch -- $X $N=1 A=1 export -S trap "
-             "uak red xargs find -exec su @UAK-HS@ ; let --command").split()
-    some = lambda: [rnd.choice(bits) for _ in range(rnd.randrange(1, 9))]
-    for _ in range(300 if WINDOWS else 3000):
-        word, line = some(), [rnd.choice(words) if rnd.random() < 0.62 else "".join(some()) for _ in range(rnd.randrange(1, 7))]
-        for _ in range(rnd.randrange(1, 4)):
-            word.insert(rnd.randrange(len(word) + 1), rnd.choice(longs))
-        line.insert(rnd.randrange(len(line) + 1), "".join(word))
-        rows.append(" ".join(line))
-    # (no name, so what follows is its argument: a sign far from the start)
-    rows += ["a" * 70 + sign + "=1 export $N=1" for sign in (":", "/b", ".", "{", "}", "-", "@", ".[1]", ":+")]
-    script, said = r.scratch / "t485-short.sh", []
-    script.write_text("set -u; LC_ALL=C NL=$'\\n' SHORT=0 ASCG=1 more=0 swfail=x\nblock() { echo refused; exit 9; }\nlong_word() { :; }\n" + parts[0] +
-                      parts[1].replace("16384", "64") + _SHORT_ASK, encoding="utf-8", newline=NL)
+    found = re.search(r"(?ms)^assigns\(\) \{.*?^\}\n", text)
+    expect(found, "the guard has no assigns")
+    now = old = found.group(0)
+    for new, was, _ in STEPS:
+        expect(new in old and was not in now, "assigns does not take this step in a linear way: %s" % was.strip())
+        old = old.replace(new, was)
+    rnd = random.Random(485)
+    signs = [b"/", b"=", b"c", b"{", b"}", b",", b"..", b"a", b"B_1", b"*", b"?", b"[", b"]", b"[a-z]", b"\\", b"\n", b" ", b"$", b"'", b'"', b"!", b"-", b"+",
+             "\u00e9".encode(), "\u4e2d".encode(), b"\xe9", b"\xff", b"\xe4\xb8", b"\x80"]
+    words = [b"", b"x", b"/", b"=", b"//", b"==", b"a/", b"/a", b"a=", b"=a", b"a/b/c", b"a=b=c", b"\xff/", b"\xe4\xb8/a", b"\xc3=\xa9", b"*/*", b"[=]", b"a\n/b\n", b"-c", b"-ec*"]
+    words += [b"".join(rnd.choice(signs) for _ in range(rnd.randrange(1, 9))) for _ in range(200 if WINDOWS else 3000)]
+    bits = ("a B_1 9 : / . , - + ! [ ] { } {a,b} {a,{b,c}} {a..z} {0..9} U{AK_HU,x}MAN UAK_{HUM,z}AN UAK_HUMA{N,} {UAK_NO,b}W UAK_HUMAN= $ $N = = = ; & ( ) | < env eval "
+            "bash git c % @ A=1 $X=1 /git /bash printf ;export ;env ;eval;").split() + ["\u00e9", "\\"]
+    verbs = ("export env bash sh -c eval printf -v git alias declare -n read for make nice timeout ssh foo grep watch -- $X $N=1 A=1 UAK_NOW=1 UAK_HUMAN -S trap "
+             "uak red xargs find -exec su @UAK-HS@ ; let --command -ec -cexport /dev/stdin").split()
+    some = lambda: "".join(rnd.choice(bits) for _ in range(rnd.randrange(1, 9)))
+    lines = [" ".join(rnd.choice(verbs) if rnd.random() < 0.6 else some() for _ in range(rnd.randrange(1, 8))) for _ in range(300 if WINDOWS else 4000)]
+    script = "set -u; LC_ALL=C; export LC_ALL; SHORT=0 ASCG=1 lb='{' rb='}' bo= y= v=\n" + now + old.replace("assigns()", "was()", 1)
+    asks = "".join("%s\nn%d=$V\n%s\n[ \"$V\" = \"$n%d\" ] || { bad=$((bad + 1)); printf 'STEP %d %%q: %%q, on main %%q\\n' \"$x\" \"$n%d\" \"$V\"; }\n" % (
+        ask_.replace("@", new), k, ask_.replace("@", was), k, k, k) for k, (new, was, ask_) in enumerate(STEPS))
+    script += "bad=0 n=0 set=0\nwhile IFS= read -r -d '' x; do n=$((n + 1))\n" + asks + "done < \"$1\"\n" + r"""
+state() { ASW= ASN= ASNE= ASDYN= ASGEN=; "$1" X "$2"; S="$ASN/$ASNE/$ASDYN/$ASGEN"; }
+while IFS= read -r x; do
+  state assigns "$x"; a=$S; state was "$x"; [ "$a" = " / //" ] || set=$((set + 1))
+  [ "$a" = "$S" ] || { bad=$((bad + 1)); printf 'SEGMENT %s: %s, on main %s\n' "$x" "$a" "$S"; }
+done < "$2"
+echo "$n $set $bad"
+"""
+    paths = [r.scratch / ("t485-steps" + x) for x in (".sh", ".words", ".lines")]
+    for path, data in zip(paths, (script.encode(), b"\0".join(words) + b"\0", (NL.join(lines) + NL).encode())):
+        path.write_bytes(data)
+    said = []
     for shell, limits, name in shells(r):
-        got = subprocess.run([shell, script.as_posix()], input=(NL.join(rows) + NL).encode(), capture_output=True, timeout=200, cwd=r.scratch)
+        got = subprocess.run([shell] + [x.as_posix() for x in paths], capture_output=True, timeout=200, cwd=r.scratch)
         out = got.stdout.decode("utf-8", "replace")
-        n, cut, yes, more, bad = (["0"] * 4 + ["1"] + out.split())[-5:]
-        expect(got.returncode == 0 and bad == "0" and int(yes) > len(rows) // 30 and int(cut) > len(rows) // 3 and more == "0",
-               "%s: %s %r" % (name, out[-1500:], got.stderr[-300:]))
-        said.append("%s segments, %s made shorter, %s set a name nobody reads, %s more (%s)" % (n, cut, yes, more, name))
+        n, named, bad = (["0", "0", "1"] + out.split())[-3:]
+        expect(got.returncode == 0 and not got.stderr and bad == "0" and int(n) == len(words) and int(named) > len(lines) // 10,
+               "%s: rc %s %s %r" % (name, got.returncode, out[:1500], got.stderr[-300:]))
+        said.append("%s words through %d steps, %d segments, %s set something (%s)" % (n, len(STEPS), len(lines), named, name))
     return ", ".join(said) + skipped(r)
 
 
+def a_long_word_hides_no_name(r):
+    """No word is made shorter before the five names are read: what follows a long word, and what stands in the middle of
+    one (the c of bash -eec, a group of braces), is read as in a short one (review of 9d8dde094: a backslash or a group
+    of braces in a long word before $N=1 hid it)."""
+    NAME, n, slow = "UAK_" + "HUMAN", 0, (0.0, "")
+    e, b, d = "e" * 400, "b" * 70, "d" * 17000
+    rows = ["env 'A" + b + "\\c=" + d + "' $N=1 ls", "env A_" + b + "_c=" + d + " $N=1 ls", "env A=" + "QUJDRGVm" * 2100 + " $N=1 ls", "export " + "_" * 30000 + "=1 $N=1",
+            "bash -" + e + "c" + e + " '" + NAME + "=1 x'", "bash '-" + e + "\\c" + e + "' '" + NAME + "=1 x'", "bash -" + e + "_c_" + e + " '" + NAME + "=1 x'",
+            "bash -" + "e" * 9000 + "c" + "e" * 9000 + " '" + NAME + "=1 x'", "env -" + "i" * 400 + "S '" + NAME + "=1 ls'",
+            "env " + "{,x}" * 150 + NAME + "{,x}" * 150 + "=1 ls"]
+    for shell, limits, name in shells(r):
+        for cmd in rows[:1] + rows[4:6] if WINDOWS else rows:
+            rc, out, err, s = timed(r, shell, cmd, AT_LIMIT)
+            n, slow = n + 1, max(slow, (s, "%r, %s" % (cmd[:20], name)))
+            expect(rc == ALLOW and '"ask"' in out and s <= AT_LIMIT, "%r…%r of %d characters (%s) is not asked: rc %s in %.2f s %r" % (
+                cmd[:30], cmd[-20:], len(cmd), name, rc, s, (out + err)[-300:]))
+    return "%d answers, the slowest %.2f s: %s%s" % (n, slow[0], slow[1], skipped(r))
+
+
 def a_long_word_with_none_of_the_five_names_is_read(r):
-    """A word of over 16,384 characters is refused as too long only where one of the five names is read: a file sent as
+    """No word is refused for its length where the five names are looked for: a file sent as
     base64 passes, beside config, -c or git config too (review of e8838eb51, bash 3.2), and so does JSON with a _ and
     braces, or either beside a variable, which is read for a name it may set; the refusal of hooks turned off beside such
     a word keeps its own sentence, and a long name the guard cannot read is asked as a short one is."""
     before = (r.package / ".uak" / "bin" / "guard").read_text(encoding="utf-8").partition("  # The five names (UAK-326), read by assigns")
-    expect(before[2] and not re.search(r'long_word "\$(asb|hp)', before[0]), "a word is refused for its length before the five names are looked for")
+    expect(before[2] and not re.search(r'(long_word|short_words) "\$', before[0] + before[2]), "a word is refused for its length, or made short")
     n, slow = 0, (0.0, "")
     for shell, (size, many), name in shells(r):
         for k in (17000, size - 300):
@@ -1043,7 +1076,7 @@ TESTS = [a_long_text_that_names_the_wizard_is_answered_in_time, every_known_slow
          a_slow_command_under_the_limits_is_answered_before_the_hook_ends, the_guards_own_clock_refuses_what_it_has_not_read,
          continued_lines_are_joined_in_one_pass_as_the_loop_joined_them, one_long_word_is_answered_in_time,
          a_long_word_with_a_glob_gets_mains_answer, a_long_word_with_none_of_the_five_names_is_read,
-         a_long_word_made_short_sets_what_it_set, a_reading_in_a_subshell_shares_the_clock,
+         the_linear_steps_of_assigns_give_what_the_old_ones_gave, a_long_word_hides_no_name, a_reading_in_a_subshell_shares_the_clock,
          a_step_no_clock_can_stop_is_weighed_before_it, forty_ordinary_commands_answer_as_on_main, a_short_command_costs_no_process_more, a_failing_count_refuses,
          the_words_in_turn_are_read_as_the_globs_read_them]
 
