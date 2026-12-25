@@ -101,10 +101,9 @@ LATE = "it did not come to its end within the guard's own limit of "
 
 
 def late(rc, out, err, s):
-    """The guard's own clock ran out, so only where the reading is slow: it has 3 s for a text of over 32,768 characters
-    and 4 s for a shorter one; where bash counts whole seconds (before bash 5) it may stop up to 1 s earlier, and up to
-    2 s earlier when a second reading of a long text is still to come (bash 3.2)."""
-    return rc == BLOCK and not out and s >= 1.0 and LATE in err and len([x for x in err.splitlines() if "UAK_GUARD" in x]) == 1
+    """The guard's own clock ran out, so only where the reading is slow: it has 4 s for a text of over
+    1,000 characters; where bash counts whole seconds (before bash 5) it may stop up to 1 s earlier."""
+    return rc == BLOCK and not out and s >= 2.8 and LATE in err and len([x for x in err.splitlines() if "UAK_GUARD" in x]) == 1
 
 
 def fill(piece, n):
@@ -388,7 +387,7 @@ SLOW_WORDS = [
     ("empty quotes", lambda n, k: "echo " + "''" * ((n - 100) // 2)),
     ("a backslash in quotes", lambda n, k: GIT + " status '" + "\\" * ((n - 100) // 2) + "'"),
 ]
-IN_TIME = 10.0 if WINDOWS else 5.0   # (the hook's own limit; the guard's clock stops at 3 s or 4 s, then one step)
+IN_TIME = 10.0 if WINDOWS else 5.0   # (the hook's own limit; the guard's clock stops at 4 s, then one step)
 
 
 def a_slow_command_under_the_limits_is_answered_before_the_hook_ends(r):
@@ -412,7 +411,7 @@ def a_slow_command_under_the_limits_is_answered_before_the_hook_ends(r):
 
 
 # The line of check_bash that gives a text its time: the one place the tests edit in a copy (the guard has no switch).
-ARMED = '''  if [ "${#1}" -gt 1000 ] && [ "$gb_end" -gt 4 ]; then gb_end=4; [ "${#1}" -le 32768 ] || gb_end=3; fi''' + NL
+ARMED = '''  if [ "${#1}" -gt 1000 ] && [ "$gb_end" -gt 4 ]; then gb_end=4; fi''' + NL
 LOOK = "((SECONDS<gb_end)) || too_late"
 # n seconds have gone by, for the clock of whole seconds and for the one of bash 5.
 gone = lambda n: "  SECONDS=%d; gb_us=${gb_us:+$((gb_us - %d050000))}" % (n, n) + NL
@@ -432,9 +431,8 @@ def guard_copy(r, name, *edits):
 
 def the_guards_own_clock_refuses_what_it_has_not_read(r):
     """Copies of the guard whose clock is moved. Run out at the start: every command over 1,000 characters is refused with
-    one line, and what a shorter one gets is unchanged; a refusal already decided keeps its own sentence. After 3 s a text
-    of 32,768 characters is still read and one more character is refused; after 4 s both are; where SECONDS says 4 and 3 s
-    are gone, bash 5 reads on and an older bash stops. Read in one place only (the
+    one line, and what a shorter one gets is unchanged; a refusal already decided keeps its own sentence. After 3 s a long text
+    is still read, after 4 s it is refused; where SECONDS says 4 and 3 s are gone, bash 5 reads on and an older bash stops. Read in one place only (the
     loop over the words of assigns, or the one over the signs of a group of braces), it stops a long segment there; and
     nothing looks at it but the loops: no trap before each command, which took as long as the reading."""
     n, own = 0, r.package
@@ -443,9 +441,10 @@ def the_guards_own_clock_refuses_what_it_has_not_read(r):
     pad = lambda cmd, size: cmd + " " + "a" * (size - len(cmd) - 1)
     rows = [(pad("ls", 1000), None), (pad("ls", 1001), LATE), (pad(GIT + " " + PUSH + " --force", 1000), FORCED), (pad("ls", 60000), LATE),
             (GIT + " " + PUSH + " --force", FORCED), ("cat <<'H'" + NL + "a" * 2000 + NL + "H", LATE), ("a" * 140000, "bytes; the limit here is")]
-    copies = [(guard_copy(r, "t485-late", (ARMED, ARMED.replace("gb_end=4", "gb_end=0").replace("gb_end=3", "gb_end=0"))), "no time at all", rows),
-              (guard_copy(r, "t485-late3", (ARMED, ARMED + gone(3))), "3 s gone", [(pad("ls", 32768), None), (pad("ls", 32769), LATE + "3 s")]),
-              (guard_copy(r, "t485-late4", (ARMED, ARMED + gone(4))), "4 s gone", [(pad("ls", 32768), LATE + "4 s"), (pad("ls", 1000), None)])]
+    copies = [(guard_copy(r, "t485-late", (ARMED, ARMED.replace("gb_end=4", "gb_end=0"))), "no time at all", rows),
+              # (an older bash is given 2 s here: its SECONDS may go from 3 to 4 at any moment)
+              (guard_copy(r, "t485-near", (ARMED, ARMED + gone(3) + '  [ -n "$gb_us" ] || SECONDS=2' + NL)), "3 s gone", [(pad("ls", 2000), None), (pad("ls", 60000), None)]),
+              (guard_copy(r, "t485-late4", (ARMED, ARMED + gone(4))), "4 s gone", [(pad("ls", 60000), LATE + "4 s"), (pad("ls", 1001), LATE + "4 s"), (pad("ls", 1000), None)])]
     major = lambda shell: int(r.run([shell, "-c", "echo ${BASH_VERSINFO[0]}"], cwd=r.scratch).stdout)
     copies.append((guard_copy(r, "t485-tick", (ARMED, ARMED + gone(3) + "  SECONDS=4" + NL)), "SECONDS at 4 with 3 s gone", [(pad("ls", 2000), "tick")]))
     loops = [("words", '    while [ "$#" -gt 0 ]; do' + NL + "      " + LOOK, "env A=1 " + "a " * 600 + HUMAN[2:]),

@@ -2087,9 +2087,11 @@ check_bash() {
   guard_read_bound "$1" || block "$swfail"
   # UAK-485: the guard's own clock. The bound above does not bound the time: 34 KB of the line echo hi took 5.2 s and
   # 7 KB of the word q 5.7 s, both under it, and the question of a UAK_HUMAN after them came too late. So a command of
-  # over 1,000 characters has 4 s of the hook's 5 (one of over 32,768, whose single steps are longer, 3 s) and is refused
-  # when they are gone, with room for the step under way. Up to 1,000 characters nothing changes (a slow machine is not
+  # over 1,000 characters has 4 s of the hook's 5 and is refused when they are gone, with room for the step under way:
+  # a command that main itself would answer inside the hook's time is not to be refused for time. Up to 1,000 characters nothing changes (a slow machine is not
   # the command's doing): the slowest found there took 1.7 s under bash 3.2 on a busy ARM board, one of 1,900 4.3 s.
+  # The one clock of the guard: a rule or a helper that check_bash calls, and that has a loop, asks it with the same line,
+  # ((SECONDS<gb_end)) || too_late.
   # Read only at each turn of the loops that grow with the text: those over the segments, and in assigns those over the
   # words and over the signs of a group of braces. One look is ((SECONDS<gb_end)), 1 to 3 % of a turn. (A DEBUG trap
   # before each command, as it was, doubled the time of assigns: a commit message of 31 KB that main allowed was refused.)
@@ -2124,18 +2126,15 @@ check_bash() {
     [ "${#NOC}" -eq "$((${#1} + 1))" ] || block "$swfail"
     NOC=${NOC%.}
   }
-  # Before shell_words reads a text of over 32,768 characters a second time: up to 1.2 s in one awk under bash 3.2 (with
-  # that of busybox), so there it starts only while a second is left.
-  heavy() { [ "${#1}" -le 32768 ] || [ "${BASH_VERSINFO[0]}" -ge 4 ] || ((SECONDS<gb_end-1)) || too_late; }
   # strip_prose copies the rest of the text at each quoted span, one awk no clock can stop (65 KB of '' took 3.9 s under
   # bash 3.2 with the awk of busybox, 130 KB 1.7 s under bash 5 with mawk), so its text is weighed first, characters x
-  # spans: about 1.5 s at the limit, and a quarter of that once 1 s to 2 s have gone by.
+  # spans: about 1.5 s at the limit, and a quarter of that once 2 s to 3 s have gone by.
   quotes() {
     local qu_n= qu_t=8000
     [ "${#1}" -gt 16384 ] || return 0
     case "$1" in *[\"\']*) ;; *) return 0;; esac
     [ "${BASH_VERSINFO[0]}" -lt 4 ] || qu_t=40000
-    ((SECONDS<2)) || qu_t=$((qu_t / 4))
+    ((SECONDS<3)) || qu_t=$((qu_t / 4))
     [ "$((${#1} / 2 * (${#1} / 1000) / 100))" -gt "$qu_t" ] || return 0   # (all of it quotes would pass: not counted)
     qu_n=$(printf '%s\n' "$1" | awk '{ n += gsub(/["\047]/, "x") } END { print n + 0 }')
     case "$qu_n" in ''|*[!0-9]*) block "$swfail";; esac
@@ -2154,7 +2153,7 @@ check_bash() {
       for (i = 1; i <= n; i++) printf "%s%s", (i == 1 || G[i]) ? "" : "\\\\n", P[i]
       print "" }'
   }
-  if [ "${#1}" -gt 1000 ] && [ "$gb_end" -gt 4 ]; then gb_end=4; [ "${#1}" -le 32768 ] || gb_end=3; fi
+  if [ "${#1}" -gt 1000 ] && [ "$gb_end" -gt 4 ]; then gb_end=4; fi
   # UAK-485: 0 when the patterns $2… stand in $1 in that order, as the glob *A*B* says. Each is looked for after the
   # first character of the one before, so no end of A may be a start of B, and none is longer than 16 characters. Why:
   # under bash 3.2 a glob with two stars or more between literals takes a time that grows with the square of the text
@@ -2715,7 +2714,7 @@ UAK_SEGMENTS
       fi
       cmd=$hpc
     fi
-    heavy "$hpt"; bt_marks "$hpt"; rule_segments "$rs"
+    ((SECONDS<gb_end)) || too_late; bt_marks "$hpt"; rule_segments "$rs"
     shell_words "$SEGS" "$hpl" || block "$swfail"
     hpw=
     while IFS= read -r hpx; do
@@ -2760,7 +2759,7 @@ UAK_SEGMENTS
       *) [ "$asr1" = "$rcmd" ] || asl=$asr1;;
     esac
     if [ -n "$asl" ]; then
-      heavy "$asl"; bt_marks "$asl"; rule_segments "$rs"
+      ((SECONDS<gb_end)) || too_late; bt_marks "$asl"; rule_segments "$rs"
       shell_words "$SEGS" "$asl1" || block "$swfail"
       asb=
       while IFS= read -r asw; do
@@ -2805,7 +2804,7 @@ UAK_SEGMENTS
         ASCG=; set -f
         for asy in $swq; do case "$asy" in -c*|-[A-Za-z]*c*|--command|--command=*) ASCG=1; break;; esac; done
         set +f
-        heavy "$asp2"; bt_marks "$asp2"; rule_segments "$rs"
+        ((SECONDS<gb_end)) || too_late; bt_marks "$asp2"; rule_segments "$rs"
         shell_words "$SEGS" 1 || block "$swfail"
         asb= asj=
         while IFS= read -r asw; do
