@@ -214,7 +214,8 @@ def a_missing_module_is_named(w):
     for command in (py + " -m unittest -h", py + " -m local_mod", "PYTHONPATH=src " + py + " -m inner_mod", py + " local_mod.py -m uak_no_such_module",
                     "npx local-tool", "npx -c uak-no-such", "npm run local", "npm run echo", "npm run loop", "npm run not-a-script", "npm --unknown server test",
                     "uak-no-such-tool || true", "make deps && uak-no-such-tool", "npm ci && npm test", "./uak-no-such.sh", "$RUNNER -q", "cd pnp && yarn test",
-                    "if true; then uak-no-such-tool; fi", "cd nowhere && uak-no-such-tool"):
+                    "if true; then uak-no-such-tool; fi", "cd nowhere && uak-no-such-tool",
+                    "pushd server && uak-no-such-tool", "trap true EXIT; uak-no-such-tool", "read x; uak-no-such-tool", "*.sh"):   # words of the shell
         answer, ran, said = ask(command)
         if answer.get("result") != "pass" or not ran:
             bad.append("%s: it is started, it says %s (started: %s)" % (command, answer, ran))
