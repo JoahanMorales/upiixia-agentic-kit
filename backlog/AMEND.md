@@ -3585,3 +3585,18 @@ No test is new. The cases this task keeps true already exist on main and the han
 - **Tests:** own_hooks_run_before_the_kits, a_failing_own_hook_stops_the_commit, doctor_fix_keeps_own_hooks_running, outside_the_pilot_a_commit_on_main_passes, inside_the_pilot_the_main_checkout_rule_holds, the_kits_checks_are_unchanged
 - **Verify:** `python3 kit/.uak/tests/test_hooks_chain_own.py && python3 kit/.uak/tests/test_v41.py`
 - **Next step:** the first lines of kit/.githooks/pre-commit (after `set -u`): one call of lib/own-hooks.sh; then the `[ -f "$root/.uak/TASKS.md" ] &&` condition of the same file
+
+## UAK-450 · `done` says before the review what the gate will refuse: no product pass for the tip, or a tip that conflicts with the base
+
+- **Type:** feature
+- **Priority:** P1
+- **Estimate:** 4 h
+- **Depends on:** UAK-449 (it writes the stamp this reads)
+- **Paths:** kit/.uak/bin/lib/done.sh#done_mutate,#new:done_gate_preview, kit/.uak/tests/test_done_gate_preview.py, kit/.uak/tests/timings/test_done_gate_preview.txt, kit/.uak/bin/lib/status.sh#print_task
+- **Reads:** kit/.uak/bin/lib/done.sh#done_ahead_gate, kit/.uak/bin/lib/review-merge.sh#rm_cand_merge
+- **Test-First:** yes
+- **Acceptance:** what was seen (2026-12-16, main 2f26f717b): `grep -n smoke kit/.uak/bin/lib/done.sh` finds only the Next text "run .uak/bin/smoke" (lines 1017-1020); `done` runs no smoke and no merge of the tip with the base. In the largest project 12 merges went to the human queue after an approval, 8 of them for a red product smoke; one task was approved, then red on the new base, and never landed, after: `done` reads the stamp of UAK-449: when an adapter exists and the stamp is not the handed-in SHA, the hand-in is recorded and `done` prints one line "The gate runs the product smoke (lint, types, tests) on this commit and it has not passed here: bash .uak/bin/smoke --affected" and writes `Product-Check: none` on the record (`pass` when the stamp matches), which the read `uak status --task` and the review request show, with git 2.38 or later, `done` runs `git merge-tree --write-tree` of the tip and `origin/BASE`; a conflict prints the conflicting paths and "merge origin/BASE into the branch first: the gate will refuse it", and records `Base-Conflict: PATHS`; older git says once that the check needs git 2.38, nothing is refused by this task (whether `done` should refuse is under "For the human"), the test: no stamp gives the line and `Product-Check: none`; a matching stamp gives `pass`; a tip that conflicts with a change on the base gives the paths; a clean tip gives no line
+- **Tests:** no_product_pass_is_said, a_matching_stamp_is_a_pass, a_base_conflict_is_named, a_clean_tip_says_nothing
+- **Verify:** `python3 kit/.uak/tests/test_done_gate_preview.py`
+- **Next step:** `done_mutate` in kit/.uak/bin/lib/done.sh, after the region and narrowing checks
+

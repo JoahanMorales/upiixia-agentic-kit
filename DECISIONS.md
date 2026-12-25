@@ -748,3 +748,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798154057 | deadline abandoned/UAK-413.rejected/1798152313 | ABANDONED | UAK-413 abandoned: owner kit-a151 not seen for 114 min; Claim kept, nothing released.
 - 1798158130 | extend UAK-467 | kit-a177 | +kit/.uak/bin/lib/trailers.sh#trailers_pre_push | Why: its way out says reword and delete the line, which does not correct an author or committer: the refusal must give the command that does
 - 1798158715 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-339 | Why: scope or criteria fixed before review
+- 1798159000 | extend UAK-450 | kit-a178 | +kit/.uak/bin/lib/status.sh#print_task | Why: the acceptance says uak status --task shows Product-Check and Base-Conflict; print_task prints named fields only

@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798158895
+Updated: 1798159000
 AVAILABLE: (29; last 12) ... UAK-457 UAK-458 UAK-460 UAK-466 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-488 UAK-330 UAK-403 
 CLAIMED: UAK-354 UAK-450 
 BLOCKED: -
@@ -29,11 +29,11 @@ UAK-494 | REVIEW | kit-a148 | until 1798220154
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798151187 | deadline abandoned/UAK-485.rejected/1798147341 | ABANDONED | UAK-485 abandoned: owner kit-a137 not seen for 99 min; Claim kept, nothing released.
 - 1798154057 | deadline abandoned/UAK-412.rejected/1798152298 | ABANDONED | UAK-412 abandoned: owner kit-a146 not seen for 115 min; Claim kept, nothing released.
 - 1798154057 | deadline abandoned/UAK-413.rejected/1798152313 | ABANDONED | UAK-413 abandoned: owner kit-a151 not seen for 114 min; Claim kept, nothing released.
 - 1798158130 | extend UAK-467 | kit-a177 | +kit/.uak/bin/lib/trailers.sh#trailers_pre_push | Why: its way out says reword and delete the line, which does not correct an author or c
 - 1798158715 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-339 | Why: scope or criteria fixed before review
+- 1798159000 | extend UAK-450 | kit-a178 | +kit/.uak/bin/lib/status.sh#print_task | Why: the acceptance says uak status --task shows Product-Check and Base-Conflict; print_task pri
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
