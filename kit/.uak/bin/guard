@@ -203,7 +203,17 @@ runs_code() {
       # the code) is read as a line end and as the letter. One with an ANSI-C quote that may spell a printed character is
       # given as eval of itself too: shell_words, the reading of the rules, knows those escapes. (Not every one: a script
       # with $\047\n\047 in it was read twice, and 8 KB of one took over 4 s under bash 3.2.)
-      function give(t) { if (!(t in CS)) { CS[t] = 1; CX[++CN] = t } }
+      function give(t) { if (index(t, "${$")) t = held(t); if (!(t in CS)) { CS[t] = 1; CX[++CN] = t } }
+      # eval "echo \${$my_key}" prints the variable whose name my_key holds, as ${!my_key}, and is given so: ${$my_key would be
+      # read as a secret called my_key. Only small letters that end in key or keys: a name that says secret by itself stays.
+      function held(t,   n, i, H, w) {
+        n = split(t, H, /[$][{][$]/); adds(H[1])
+        for (i = 2; i <= n; i++) {
+          match(H[i], /^[A-Za-z0-9_]*/); w = substr(H[i], 1, RLENGTH)
+          adds((w ~ /^([a-z0-9]+_)*keys?$/ && w !~ /secret|passw|token|(api|auth|access|private|session|refresh|bearer|id|client|master|signing|encryption|deploy|app|bot|webhook|ssh|gpg|pgp|jwt|oauth|csrf|xsrf|license)_?keys?$/ ? "${!" : "${$") H[i])
+        }
+        return word()
+      }
       # The lines of t that hold B n (nl), or all but the comments: a line that starts with # and has no quote, backslash,
       # $ or backtick (one that has may end a quoted text, or run a substitution inside one).
       function some(t, nl,   n, i, o, p, c, L) {

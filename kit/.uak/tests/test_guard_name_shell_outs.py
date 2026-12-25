@@ -528,7 +528,7 @@ def a_variable_that_holds_a_name_is_no_secret(r):
     run = lambda t: "bash -c '" + t.replace("'", "'\\''") + "'"
     script = (r.package / ".uak" / "bin" / "uak").read_text(encoding="utf-8")[:5000]
     says, n, wrong = "whose name says it holds a secret", 0, []
-    rows = [("the kit's own script", run(script), None)]
+    rows = []
     rows += [(ref, cmd, None) for ref in ("\\${$hack_key:-}", "\\${$key}", "\\${$env_keys-}") for cmd in (line(ref), run(line(ref)))]
     rows += [(ref, cmd, says) for ref in ["\\${$%s}" % v for v in (tok, key, "DB_" + "PASSWORD", "api_" + "key", "hack_" + "token", "KEY", "hack_key_" + "secret", "x_" + key.lower())]
              + ["\\${%s}" % tok, "\\$" + key, "\\${hack_key}", "\\${$hack_key:-$%s}" % key, "\\${$hack_key} \\${%s}" % tok]
@@ -539,8 +539,12 @@ def a_variable_that_holds_a_name_is_no_secret(r):
         rc, out = told(r, d, "cd app" + NL + cmd)
         if rc != (2 if want else 0) or (want or "") not in out or (not want and out.strip()):
             wrong.append("%s: wanted %s, got %d %s" % (what, want or "allow", rc, out[:120]))
-    expect(not wrong, "%d of %d answers wrong: %s" % (len(wrong), n, " | ".join(wrong[:20])))
-    return "%d answers" % n
+    # the script itself: asked on a later line for the human's variable it exports, as main asks on the first line
+    first, later = told(r, d, run(script)), told(r, d, "cd app" + NL + run(script))
+    if later[0] != 0 or says in later[1] or "human authority" not in first[1] or "human authority" not in later[1]:
+        wrong.append("the kit's own script: %d %s, on the first line %d %s" % (later[0], later[1][:200], first[0], first[1][:200]))
+    expect(not wrong, "%d of %d answers wrong: %s" % (len(wrong), n + 2, " | ".join(wrong[:20])))
+    return "%d answers" % (n + 2)
 
 
 def a_step_that_does_not_end_is_refused(r):
