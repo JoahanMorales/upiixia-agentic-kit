@@ -7,6 +7,8 @@ that TODO pointed at a proposal that was not there; and every proposal had one c
   tools   (a folder with blanks in its name) shell scripts, AGENTS.md, .gitignore, a pull request template, no test at all
   mono    server/ has a test, web/ (the pilot) has none
   whole   adopted with `--pilot -`; its CI holds a command too long to read
+  runner  its CI runs `bash tests/run.sh`, a test adoption does not know how to run
+  long    --pilot web/, whose CI test is too long to read; server/ has one that is read
 
 Real install.sh and Git, local bare remotes, throwaway folders, no network.
 Run: python3 kit/.uak/tests/test_adopt_says_true.py [--case NAME] [--package KIT]."""
@@ -43,6 +45,12 @@ PROJECTS = {
         "web/package.json": json.dumps({"name": "web"}) + "\n", "web/app.js": "export const a = 1;\n", "scripts/deploy.sh": "#!/bin/sh\nls\n"}),
     "whole": ("whole", ["--pilot", "-"], {
         "README.md": "# Whole\n", "tool.sh": "#!/bin/sh\nls\n", ".github/workflows/ci.yml": CI % ("pytest " + "x" * 2500)}),
+    "runner": ("runner", [], {
+        "README.md": "# Runner\n", "tool.sh": "#!/bin/sh\nls\n", "tests/run.sh": "#!/bin/sh\nexit 0\n", ".github/workflows/ci.yml": CI % "bash tests/run.sh"}),
+    "long": ("long", ["--pilot", "web/"], {
+        "README.md": "# Long\n", "server/index.js": "exports.a = 1;\n", "web/app.js": "export const a = 1;\n",
+        "server/package.json": json.dumps({"name": "server", "scripts": {"test": "node --test"}}) + "\n", "web/package.json": json.dumps({"name": "web"}) + "\n",
+        ".github/workflows/ci.yml": CI % ("cd web && npm test -- " + "x" * 2500)}),
 }
 
 
@@ -149,15 +157,88 @@ def no_test_command_is_said(w):
     line = own_check(d)
     expect("the project has no test command: the gate checks secrets and syntax only until a person runs init-smoke" in line, "it is said: " + line)
     expect(not (d / ".uak/bin/smoke-project").exists(), "and no adapter is there")
-    # A part of the project was not read: that there is no test command is not known, so it is not said.
+    # A command too long to read is one that was found.
     line = own_check(w.adopted("whole"))
-    expect("the project has no test command" not in line and "UNVERIFIED: no test command was found" in line and "text" in line,
+    expect("no test command" not in line and "found and not run" in line and "2000 characters" in line and "ci.yml" in line,
            "a CI command too long to read is not no command: " + line)
+    # A part of the project was not read and nothing was found in the rest: that there is none is not known, so it is not said.
+    for told in ({"cut": {"lists": 3}}, {"incomplete": ["ci"]}):
+        line = judged(w, "unread-" + list(told)[0], {"tool.sh": "ls\n"}, reader=told)[0]
+        expect("has no test command" not in line and "UNVERIFIED: no test command was found" in line and list(list(told.values())[0])[0] in line,
+               "not everything was read: " + line)
     # The pilot has none and the project has one: the sentence is about the pilot.
     line = own_check(w.adopted("mono"))
     expect("the project has no test command" not in line and "the pilot `web/` has no test command: the gate checks secrets and syntax only" in line,
            "the pilot without a test: " + line)
-    return "three states"
+    return "four states"
+
+
+def judged(w, name, files, pilot=None, reader=None):
+    """(the report's line on the own check, MAP.md) of a folder that holds FILES, when no command was chosen for the check:
+    the reader, its list of what it does not judge, and the writer, with no Git and no adoption."""
+    r, d = w.r, w.r.scratch / ("judged-" + re.sub(r"\W+", "-", name))
+    for rel, body in files.items():
+        write(d / "project" / rel, body)
+    lib = r.package / ".uak/bin/lib"
+    facts = json.loads(r.run([sys.executable, "-I", "-B", str(lib / "adopt_read.py"), str(d / "project")]).stdout)
+    facts.update(reader or {})
+    write(d / "reader.json", json.dumps(facts))
+    seen = r.run([sys.executable, "-I", "-B", str(lib / "adopt_read.py"), "--unjudged", str(d / "project")], allowed=None)
+    check = {"command": None, "result": "none", "note": "none chosen"}
+    write(d / "facts.json", json.dumps({"pilot": pilot, "check": check, "unjudged": json.loads(seen.stdout) if seen.returncode == 0 else None}))
+    (d / "out").mkdir()
+    r.run([sys.executable, "-I", "-B", str(lib / "adopt_write.py"), str(d / "out"), str(d / "reader.json"), str(d / "facts.json")])
+    return own_check(d / "out"), read(d / "out", ".uak/MAP.md")
+
+
+def a_test_that_is_not_run_is_named(w):
+    """There is a test and adoption does not run it: the report names it and says why, never that there is none."""
+    line = own_check(w.adopted("runner"))
+    expect("no test command" not in line and "found and not run: `bash tests/run.sh` in .github/workflows/ci.yml" in line, "adopted: " + line)
+    if WINDOWS:   # the rest starts some 200 processes and reads text alone, the same on every system
+        return "one adoption; the other shapes run on Linux and macOS"
+    line = own_check(w.adopted("long"))
+    expect("no test command" not in line and "found and not run" in line and "2000 characters" in line, "the pilot's test is too long to read: " + line)
+    bad, sh = [], {"tool.sh": "ls\n"}
+    ci = lambda run: dict(sh, **{".github/workflows/ci.yml": CI % run})
+    make = lambda body: dict(sh, Makefile=body)
+    rows = [(run, ci(run), None, "`%s` in .github/workflows/ci.yml" % run) for run in (
+        "bash tests/run.sh", "bats tests", "python3 -m unittest", "nox", "dotnet test", "tox -e py311", "yarn test", "./run_tests.sh", "make check",
+        "mvn verify", "bundle exec rspec", "npx vitest run", "sudo ./runtests.sh", "npm run test:unit", "python3 manage.py test")]
+    rows += [
+        ("block", ci("|\n          pip install -r dev.txt\n          bash tests/run.sh"), None, "`bash tests/run.sh`"),
+        ("gitlab", dict(sh, **{".gitlab-ci.yml": "unit:\n  script:\n    - bats tests\n"}), None, "`bats tests` in .gitlab-ci.yml"),
+        ("circle", dict(sh, **{".circleci/config.yml": "jobs:\n  a:\n    steps:\n      - run: bats tests\n"}), None, "`bats tests` in .circleci/config.yml"),
+        ("travis", dict(sh, **{".travis.yml": "language: c\nscript: bash tests/run.sh\n"}), None, "`bash tests/run.sh` in .travis.yml"),
+        ("jenkins", dict(sh, Jenkinsfile="stage('Unit tests') {\n  steps { script { build() } }\n}\n"), None, "Jenkinsfile names a test"),
+        ("a job", dict(sh, **{".github/workflows/ci.yml": "jobs:\n  unit-tests:\n    steps:\n      - run: ./ci.sh\n"}), None, "ci.yml names a test"),
+        ("a secret", ci("bash tests/run.sh --token $" + "{{ secrets.T }}"), None, "holds a value"),
+        ("a script", dict(sh, **{"package.json": json.dumps({"scripts": {"test:unit": "node a.js", "test": "echo no test specified"}})}), None, "`test:unit` in package.json"),
+        ("a target", make("check: all\n\tsh a.sh\n"), None, "`check` in Makefile"),
+        ("a file", dict(sh, **{"tests/run.sh": "ls\n"}), None, "`tests/run.sh` is a file that looks like a test"),
+        ("a bats file", dict(sh, **{"a.bats": "@test\n"}), None, "`a.bats` is a file that looks like a test"),
+        ("the pilot's file", {"web/app.js": "1\n", "web/app.test.js": "1\n"}, "web/", "`web/app.test.js` is a file"),
+        ("the pilot, from the top", dict(ci("bash tests/run.sh"), **{"web/app.js": "1\n"}), "web/", "`bash tests/run.sh`"),
+        ("the pilot, a known one from the top", dict({"web/app.js": "1\n", "web/package.json": "{}"}, **{".github/workflows/ci.yml": CI % "npm test"}), "web/", "`npm test`"),
+        ("two pilots", {"web/app.js": "1\n", "web/package.json": json.dumps({"scripts": {"test": "node --test"}}), "lib/a.js": "1\n"}, "web/, lib/", "`npm --prefix web test`"),
+    ]
+    for name, files, pilot, words in rows:
+        line, page = judged(w, name, files, pilot)
+        if "no test command" in line or "UNVERIFIED: found and not run: " not in line or words not in line:
+            bad.append("%s: it says %s" % (name, line))
+        if "No module has a test command" in page:
+            bad.append("%s: MAP.md says that no module has one" % name)
+    # Nothing here looks like a test: that is said, as before.
+    for name, files, pilot in (
+            ("none", sh, None), ("a syntax check", ci("bash -n tool.sh"), None), ("installs", ci("pip install pytest && npm install jest"), None),
+            ("lint", ci("shellcheck tool.sh"), None), ("latest", ci("npm publish --tag latest"), None), ("words", dict(sh, **{"docs/testing.md": "x\n", "contest/a.sh": "ls\n"}), None),
+            ("another part", {"server/a.js": "1\n", "server/a.test.js": "1\n", "web/app.js": "1\n", "web/package.json": "{}"}, "web/")):
+        files = dict((k, v.replace("  test:", "  lint:")) for k, v in files.items())   # a job named test is one that looks like it
+        line = judged(w, "no-" + name, files, pilot)[0]
+        if "has no test command: the gate checks secrets and syntax only" not in line:
+            bad.append("%s: there is none, it says %s" % (name, line))
+    expect(not bad, "%d of them: %s" % (len(bad), " || ".join(bad)))
+    return "%d shapes" % (len(rows) + 2)
 
 
 UAK = """#!/usr/bin/env bash
@@ -188,6 +269,9 @@ def a_missing_module_is_named(w):
     for name in ("npm", "npx", "yarn", "make"):   # only looked up on PATH: no row runs one
         write(r.scratch / "tools" / name, "#!/bin/sh\nexit 9\n", 0o755)
         write(r.scratch / "tools" / (name + ".cmd"), "@exit /b 9\n")
+    # `make -n` prints what it would run; this one has one line for each target.
+    write(r.scratch / "tools/gmake", "#!/bin/sh\ncase \"$*\" in *here*) echo 'echo ok';; *) echo 'uak-no-such-runner -q';; esac\n", 0o755)
+    write(r.scratch / "tools/gmake.cmd", "@echo %* | findstr here >nul && (echo echo ok) || (echo uak-no-such-runner -q)\n")
     env = {"PATH": str(r.scratch / "tools") + os.pathsep + r.env["PATH"], "PYTHONPATH": ""}
 
     def ask(command, missing=()):
@@ -205,7 +289,8 @@ def a_missing_module_is_named(w):
             ("npx uak-no-such", "uak-no-such"), ("npx --yes uak-no-such@2 run", "uak-no-such"), ("npx -y @uak/no-such@2", "@uak/no-such"),
             ("npm test", "uak-no-such-runner"), ("npm run unit", "uak-no-such-runner"), ("npm run all -- --ci", "uak-no-such-runner"),
             ("npm run pre", "uak-no-such-first"), ("npm --prefix server test", "uak-no-such-server"), ("cd server && npm test", "uak-no-such-server"),
-            ("npm test --workspace packages/one", "uak-no-such-one"), ("uak-no-such-tool -q", "uak-no-such-tool"), ("CI=1 uak-no-such-tool", "uak-no-such-tool")]
+            ("npm test --workspace packages/one", "uak-no-such-one"), ("uak-no-such-tool -q", "uak-no-such-tool"), ("CI=1 uak-no-such-tool", "uak-no-such-tool"), ("gmake test", "uak-no-such-runner"),
+            ("cd server && gmake test", "uak-no-such-runner")]
     for command, tool in rows:
         answer, ran, said = ask(command)
         if (answer.get("result"), answer.get("tool"), ran) != ("missing-tool", tool, False) or tool not in said or (d / ".uak/bin/smoke-project").exists():
@@ -215,7 +300,7 @@ def a_missing_module_is_named(w):
                     "npx local-tool", "npx -c uak-no-such", "npm run local", "npm run echo", "npm run loop", "npm run not-a-script", "npm --unknown server test",
                     "uak-no-such-tool || true", "make deps && uak-no-such-tool", "npm ci && npm test", "./uak-no-such.sh", "$RUNNER -q", "cd pnp && yarn test",
                     "if true; then uak-no-such-tool; fi", "cd nowhere && uak-no-such-tool",
-                    "pushd server && uak-no-such-tool", "trap true EXIT; uak-no-such-tool", "read x; uak-no-such-tool", "*.sh"):   # words of the shell
+                    "pushd server && uak-no-such-tool", "trap true EXIT; uak-no-such-tool", "read x; uak-no-such-tool", "*.sh", "gmake here", "make test"):   # words of the shell
         answer, ran, said = ask(command)
         if answer.get("result") != "pass" or not ran:
             bad.append("%s: it is started, it says %s (started: %s)" % (command, answer, ran))
@@ -347,7 +432,7 @@ def each_proposal_applies_alone(w):
     return "%d and %d odd names" % (len(given), len(names))
 
 
-TESTS = [a_shell_project_has_modules, no_test_command_is_said, a_missing_module_is_named, each_proposal_applies_alone,
+TESTS = [a_shell_project_has_modules, no_test_command_is_said, a_test_that_is_not_run_is_named, a_missing_module_is_named, each_proposal_applies_alone,
          the_whole_repository_can_be_chosen, a_pilot_is_pointed_at_only_when_proposed]
 
 # `uak start` asks many programs of Git, which costs several times as much on Windows (test_start_adopted.py runs it there).
