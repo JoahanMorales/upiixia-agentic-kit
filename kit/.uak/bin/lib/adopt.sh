@@ -270,6 +270,25 @@ def secret_name(path):
             or name.startswith(b".env.") or name.endswith(b".pem")
             or (name.startswith(b"oauth") and name.endswith(b".json")))
 
+def repo_inside(root, index, rel):
+    """The first folder on the way to REL that is another Git repository: a submodule of the project (INDEX: `git ls-files -s
+    -z`; it may have nothing checked out) or a folder with a .git of its own. Git takes no file in it for the project's."""
+    parts = rel.split("/")[:-1]
+    for i in range(len(parts)):
+        d = "/".join(parts[:i + 1])
+        dot = os.path.join(root, d, ".git")
+        if d in index or os.path.isfile(dot) or os.path.isfile(os.path.join(dot, "HEAD")):
+            return d
+    return None
+
+def submodules(path):
+    with open(path, "rb") as f:
+        rows = [row.partition(b"\t") for row in f.read().split(b"\0")]
+    return {os.fsdecode(name) for meta, _, name in rows if meta.startswith(b"160000 ")}
+
+def plain_name(rel):   # what the report may print
+    return len(os.fsencode(rel)) <= 200 and ".." not in rel and re.fullmatch(r"[A-Za-z0-9_.][A-Za-z0-9_./ -]*", rel)
+
 def listed(path):
     out = []
     try:
@@ -662,11 +681,13 @@ elif cmd == "warnings":   # UNTRACKED MINE HOOKS: names from Git before installa
         print("  - and %d more untracked names" % (count - 20))
     if sys.argv[4] == "own":
         print("- Your Git hooks were kept. The kit's secret scan does not run on your commits until your hooks call it.")
-elif cmd == "candidates":   # RECORD: ask Git about raw file names, before pathspec quoting
+elif cmd == "candidates":   # RECORD ROOT INDEX: ask Git about raw file names, before pathspec quoting
+    # check-ignore fails for all of them when one lies in a submodule.
+    index = submodules(sys.argv[4])
     for rel in set(records(sys.argv[2])) | RECEIPTS:
-        if safe_rel(rel.replace("\t", "_")):
+        if safe_rel(rel.replace("\t", "_")) and not repo_inside(sys.argv[3], index, rel):
             sys.stdout.buffer.write(os.fsencode(rel) + b"\0")
-elif cmd == "final":   # ROOT RECORD LIST SHAS KIT EDITS GENERATED PLACED IGNORED WARNINGS REPORT
+elif cmd == "final":   # ROOT RECORD LIST SHAS KIT EDITS GENERATED PLACED IGNORED WARNINGS REPORT INDEX
     root = sys.argv[2]
     setkit(*sys.argv[6:9])
     keep, publish_only = {}, []
@@ -684,6 +705,15 @@ elif cmd == "final":   # ROOT RECORD LIST SHAS KIT EDITS GENERATED PLACED IGNORE
             placed.add(rel)
             if rel in EDIT | DRIFT:
                 publish_only.append((rel, h))
+    # So does a path in a submodule: those files are that repository's to publish.
+    index = submodules(sys.argv[13])
+    inner = {rel: repo_inside(root, index, rel) for rel in placed}
+    placed = {rel for rel in placed if not inner[rel]}
+    folders = sorted(set(filter(None, inner.values())))
+    if folders:
+        with open(sys.argv[11], "a", encoding="utf-8", newline="\n") as f:
+            f.write("- The files installed in %s will not be published by the setup commit: they lie in another Git repository (a submodule).\n"
+                    % ", ".join(chr(96) + d + chr(96) if plain_name(d) else "[unusual file name withheld]" for d in folders))
     # A single ignored path makes git add reject the whole command after staging other paths.
     # Leave its installation receipt intact so future updates can still account for it.
     with open(sys.argv[10], "rb") as f:
@@ -693,7 +723,7 @@ elif cmd == "final":   # ROOT RECORD LIST SHAS KIT EDITS GENERATED PLACED IGNORE
         with open(sys.argv[11], "a", encoding="utf-8", newline="\n") as f:
             f.write("- Git ignores these installed files. They will not be published by the setup commit.\n")
             for rel in sorted(ignored):
-                if len(os.fsencode(rel)) > 200 or ".." in rel or not re.fullmatch(r"[A-Za-z0-9_.][A-Za-z0-9_./ -]*", rel):
+                if not plain_name(rel):
                     f.write("  - [unusual file name withheld]\n")
                 else:
                     f.write("  - " + chr(96) + rel + chr(96) + "\n")
@@ -896,6 +926,35 @@ elif cmd == "sametext":   # BLOB FILE: when they differ only in CRLF for LF, BLO
         sys.exit(3)
     with open(sys.argv[2], "wb") as f:
         f.write(checkout)
+elif cmd == "lacks":   # FILE KIT: exit 0 when FILE has all of the kit's KIT, 3 when something is missing, 4 when a guard hook is
+    # The file on disk is read for this question only: nothing of it is printed or written.
+    def entries(data):
+        for event, groups in (data.get("hooks") or {}).items():
+            for g in groups:
+                for h in g.get("hooks", [g]):
+                    yield event, g.get("matcher") or "*", h.get("command") or ""
+    def covers(mine, kits):
+        return mine in ("*", ".*") or set(kits.split("|")) <= set(mine.split("|"))
+    def has(mine, kits):
+        if isinstance(kits, dict):
+            return isinstance(mine, dict) and all(k in mine and has(mine[k], v) for k, v in kits.items())
+        return all(x in mine for x in kits) if isinstance(kits, list) and isinstance(mine, list) else mine == kits
+    try:
+        with open(sys.argv[2], encoding="utf-8-sig") as f:
+            mine = json.loads(f.read(1048577))
+        with open(sys.argv[3], encoding="utf-8") as f:
+            kits = json.load(f)
+        there = list(entries(mine))
+        guards = [e for e in entries(kits) if "/.uak/bin/guard" in e[2] or " .uak/bin/guard" in e[2]]
+        if not all(any(e == g[0] and c == g[2] and covers(m, g[1]) for e, m, c in there) for g in guards):
+            sys.exit(4)
+        if "permissions" in kits:   # Claude Code's settings: only what the merge above adds
+            kits = {"hooks": kits["hooks"], "permissions": {k: kits["permissions"].get(k, []) for k in ("deny", "ask")}}
+            if "attribution" not in mine:
+                sys.exit(3)
+        sys.exit(0 if has(mine, kits) else 3)
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError):
+        sys.exit(4)   # not a file the harness reads hooks from
 elif cmd == "listed":   # ROOT LIST: the listed paths that are regular files now
     for rel in listed(sys.argv[3]):
         if not secret_name(os.fsencode(rel)) and regular(sys.argv[2], rel):
@@ -1229,26 +1288,34 @@ fi
 # 6. Only published bytes may supply diff context or removed lines. Name a private conflict in the report and on
 # the terminal, never in props.facts: every entry there promises that git apply can merge the proposed change.
 ad_manual() {
-  local name="$1" version= guard= rule=
+  local name="$1" version= guard= rule= missing= lacks=0 kitfile="$ad_kit/$1"
   case "$name" in -*|*..*|*[!a-zA-Z0-9._/\ -]*) name='[unusual file name withheld]';; esac
   [ "${#name}" -le 200 ] || name='[unusual file name withheld]'
   case "$name" in
     .gitignore|.gitattributes)
-      printf -- '- %s is yours. Merge the missing rules from install.sh by hand.\n' "$name"
       if [ -f "$ad_work/gen/$name.empty" ]; then
         while IFS= read -r rule; do
-          grep -qxF -- "$rule" "$tp/$name" 2>/dev/null || printf '      %s\n' "$rule"
+          case "$rule" in ''|'#'*) continue;; esac
+          tr -d '\r' < "$tp/$name" 2>/dev/null | grep -xF -- "$rule" > /dev/null || missing="$missing      $rule$ad_nl"
         done < "$ad_c/$name"
+        [ -n "$missing" ] || return 0
       fi
+      printf -- '- %s is yours. Merge the missing rules from install.sh by hand.\n%s' "$name" "$missing"
       return;;
-    AGENTS.md) version=.uak/AGENTS.kit.md;;
-    .claude/CLAUDE.md) version='@../.uak/AGENTS.kit.md';;
-    .claude/settings.json) version=.uak/settings/settings.marathon.json;;
+    AGENTS.md) version=.uak/AGENTS.kit.md
+      if grep -qF "$version" "$tp/$name" 2>/dev/null; then return 0; fi;;
+    .claude/CLAUDE.md) version='@../.uak/AGENTS.kit.md'
+      if tr -d '\r' < "$tp/$name" 2>/dev/null | grep -xF "$version" > /dev/null; then return 0; fi;;
+    .claude/settings.json) version=.uak/settings/settings.marathon.json; kitfile=$ad_work/gen/settings.json;;
     .codex/config.toml) version=.uak/settings/codex.marathon.toml;;
     .claude/skills/*|.agents/skills/*) version="kit/.uak/skills/${name#*/skills/}";;
     *) version="kit/$name";;
   esac
   guard=$(ad_guard_of "$name")
+  if [ -n "$guard" ]; then
+    ad_pyrun lacks "$tp/$name" "$kitfile" 2>/dev/null || lacks=$?
+    case "$lacks" in 0) return 0;; 3) guard=;; esac
+  fi
   printf -- "- %s is yours. Merge the kit's version from %s by hand.%s\n" "$name" "$version" \
     "${guard:+ The guard is NOT active in $guard until you merge its hooks.}"
 }
@@ -1466,7 +1533,8 @@ if [ "$ad_update" = no ]; then
 fi
 
 # 9. Git decides which of the installed files it ignores. Use its real rules, including nested .gitignore files.
-ad_pyrun candidates "$ad_work/record" > "$ad_work/candidates" || ad_stop "the installation record could not be read"
+ad_git -C "$tp" ls-files -s -z > "$ad_work/index" 2>/dev/null || ad_stop "Git could not list the project's submodules"
+ad_pyrun candidates "$ad_work/record" "$tp" "$ad_work/index" > "$ad_work/candidates" || ad_stop "the installation record could not be read"
 # Consult only the effective excludes file setting. Keep filters, hooks and fsmonitor out of the
 # isolated Git commands. With the real index, tracked files stay publishable after a new ignore rule.
 ad_ignore_opts=()
@@ -1478,7 +1546,7 @@ ad_git -C "$tp" ${ad_ignore_opts[@]+"${ad_ignore_opts[@]}"} check-ignore -z --st
   < "$ad_work/candidates" > "$ad_work/ignored" 2>/dev/null || ad_rc=$?
 [ "$ad_rc" -le 1 ] || ad_stop "Git could not check which installed files it ignores"
 ad_pyrun final "$tp" "$ad_work/record" "$ad_work/installed-files.txt" "$ad_work/installed.sha" "$ad_kit" "$ad_editcsv" "$ad_gen" \
-  "$ad_work/placed.txt" "$ad_work/ignored" "$ad_work/warnings" "$ad_work/ADOPTION.md" ||
+  "$ad_work/placed.txt" "$ad_work/ignored" "$ad_work/warnings" "$ad_work/ADOPTION.md" "$ad_work/index" ||
   ad_stop "the list of the kit's files could not be made"
 if [ -f "$ad_work/ADOPTION.md" ]; then
   ad_replace "$ad_work/ADOPTION.md" .uak/ADOPTION.md || ad_stop ".uak/ADOPTION.md could not be updated"

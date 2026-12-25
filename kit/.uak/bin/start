@@ -130,10 +130,12 @@ if not stat.S_ISREG(os.lstat(receipt).st_mode):
     sys.exit(1)
 with open(receipt, "rb") as f:
     rows = f.read().splitlines()
+sums_rows, listed = list(rows), []
 expected = [row.split(b"  ", 1)[0] for row in rows if row.endswith(b"  .uak/adopt/placed.txt")]
 try:
     with open(".uak/installed-files.txt", "rb") as f:
-        rows += [row[len(b"# publish-only "):] for row in f.read().splitlines() if row.startswith(b"# publish-only ")]
+        listed = f.read().splitlines()
+    rows += [row[len(b"# publish-only "):] for row in listed if row.startswith(b"# publish-only ")]
 except OSError:
     pass
 sums = {name: digest for digest, _, name in (row.partition(b"  ") for row in rows)}
@@ -147,16 +149,36 @@ def shown(raw):
     name = quote_from_bytes(raw, safe="/ ").replace("..", "%2E%2E")
     return name[:197] + "..." if len(name) > 200 else name
 
+def git(*args):
+    r = subprocess.run(("git",) + args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return r.stdout if r.returncode == 0 else None
+
+def recorded(raw, data):
+    return sums[raw].decode("ascii", "replace") in (hashlib.sha256(data).hexdigest(), hashlib.sha256(lf(data)).hexdigest())
+
+def receipt_kept(data):
+    """The sums have no sum of their own: they are one line for each file of the list, in its order, and nothing else."""
+    if not all(re.fullmatch(rb"[0-9a-f]{64}  .+", row) for row in sums_rows):
+        return False
+    with open(".uak/installed-files.txt", "rb") as f:
+        if not recorded(b".uak/installed-files.txt", f.read()):
+            return True  # the list was edited, and is named itself
+    return [row[66:] for row in sums_rows] == [row for row in listed if row and row[:1] != b"#" and row != os.fsencode(receipt)]
+
 def changed(raw):
-    """Its bytes are neither the ones adoption wrote nor HEAD's (CRLF read as LF; no filter of the project runs)."""
-    if raw in steps or raw not in sums:
+    """Its bytes are neither the ones adoption wrote nor HEAD's (CRLF read as LF)."""
+    if raw in steps or (raw not in sums and raw != os.fsencode(receipt)):
         return False
     with open(raw, "rb") as f:
         data = f.read()
-    if sums[raw].decode("ascii", "replace") in (hashlib.sha256(data).hexdigest(), hashlib.sha256(lf(data)).hexdigest()):
+    if receipt_kept(data) if raw == os.fsencode(receipt) else recorded(raw, data):
         return False
-    blob = subprocess.run(["git", "cat-file", "blob", "HEAD:" + os.fsdecode(raw)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    return blob.returncode != 0 or lf(blob.stdout) != lf(data)
+    name = os.fsdecode(raw)
+    blob = git("cat-file", "blob", "HEAD:" + name)
+    if blob is None:
+        return True
+    # A clean filter: what git add would store. git diff is not asked, it trusts a file marked assume-unchanged.
+    return lf(blob) != lf(data) and git("hash-object", "--", name) != git("rev-parse", "--verify", "HEAD:" + name)
 
 found, removed, edited, head = False, "", [], None
 with open(sys.argv[1], "rb") as record:
