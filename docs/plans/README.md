@@ -272,3 +272,7 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-amend-443-readers.md`](v71-amend-443-readers.md) | v7.1 amend: UAK-443, its own readers and its sentences | written 2026-12-24 |
 | [`v71-amend-443-session-start-locks.md`](v71-amend-443-session-start-locks.md) | v7.1 amend: UAK-443 declares two moved cases as changed | written 2026-12-24 |
 | [`v71-amend-457-readers-and-installer.md`](v71-amend-457-readers-and-installer.md) | v7.1 amend: UAK-457 covers the reader, the installer's phrase and two test lines | written 2026-12-24 |
+| [`v71-amend-434-skill-sentence.md`](v71-amend-434-skill-sentence.md) | v7.1 amend: UAK-434 corrects the sentence of uak skill remove | written 2026-12-25 |
+| [`v71-amend-458-readers-first.md`](v71-amend-458-readers-first.md) | v7.1 amend: UAK-458, the readers first | written 2026-12-25 |
+| [`v71-amend-460-gate-regions.md`](v71-amend-460-gate-regions.md) | v7.1 amend: UAK-460 names the gate's functions it changes | written 2026-12-25 |
+| [`v71-amend-497-way-out.md`](v71-amend-497-way-out.md) | v7.1 amend: UAK-497, the way out for an AI trailer line | written 2026-12-25 |
