@@ -280,7 +280,7 @@ function ai_who(s,   a) {
   a = substr(s, index(s, "<") + 1); sub(/>$/, "", a)
   return ai_addr(unmask(tolower(nz(a))))
 }
-function who(role, s) { hits++; if (hits <= MAXHITS) printf "  %sheader line %s: %s: %s is an AI tool\047s identity: set git config user.name and user.email to the person\047s\n", sha, role, clean(s), role }
+function who(roles, role, s) { hits++; if (hits <= MAXHITS) printf "  %sheader line %s: %s: %s is an AI tool\047s identity: set git config user.name and user.email to the person\047s\n", sha, roles, clean(s), role }
 function hit(pre, n, line) { hits++; if (hits <= MAXHITS) printf "  %sline %d: %s\n", pre, n, clean(line) }
 # The allow-list of what is printed: see the head of this file.
 function clean(s,   out, i, n, c, b, b2, k, need, j, ok, chars) {
@@ -345,9 +345,14 @@ BEGIN {
   if (mode == "tag") { sha = "tag " clean(tag) " "; while ((getline line) > 0 && line !~ /^\r?$/) continue }
 }
 mode == "clean" { print clean($0); next }
-mode == "log" && index($0, HDR) == 1 { if (T_ON && ai_fold(T_PV, T_PN)) hit(sha, pln, pline); T_ON = 0; sha = clean(substr($0, length(HDR) + 1)) " "; ln = 0; stop = 0; T_WHO = 2; T_SAID = 0; next }
-# After the header of a commit, its author and then its committer; one line for a commit, whoever is the tool in it.
-mode == "log" && T_WHO { if (!T_SAID && ai_who($0)) { T_SAID = 1; who((T_WHO == 2) ? "author" : "committer", $0) } T_WHO--; next }
+mode == "log" && index($0, HDR) == 1 { if (T_ON && ai_fold(T_PV, T_PN)) hit(sha, pln, pline); T_ON = 0; sha = clean(substr($0, length(HDR) + 1)) " "; ln = 0; stop = 0; T_WHO = 2; next }
+# After the header of a commit, its author and then its committer; one line for a commit, which says who is the tool in it.
+mode == "log" && T_WHO == 2 { T_WHO = 1; T_A = $0; T_AI = ai_who($0); next }
+mode == "log" && T_WHO {
+  T_WHO = 0; x = ai_who($0)
+  if (T_AI) who(x ? "author and committer" : "author", "author", T_A); else if (x) who("committer", "committer", $0)
+  next
+}
 {
   ln++
   if (stop) next
@@ -445,7 +450,7 @@ trailers_left() {
 # every tag it names (5 deep), also when the remote already has its commit. The tagger of a tag is not read.
 trailers_pre_push() {
   local refs= lref= lsha= rref= rsha= revs= nots= hits= base= bounds= out= rname= where= how=
-  local lines= author= committer= what= drop=
+  local lines= author= committer= sha= what= drop=
   local obj= gitrc= rs=$'\036' th= thits= tout= tname= tl= depth= bad= nl= rc= left=65536 all= unread= rest= l=
   # The budget of the new readings (T_LEFT) is one for the push: each awk that reads a tag or the commits ends its output
   # with RS and what is left, and the next one starts from there (this TRAILERS_AWK is what the functions called here see).
@@ -535,23 +540,31 @@ EOF
     rname=$(printf '%s\n%s' "$rref" "${lref#refs/heads/}" | trailers_clean)
     tname=${rref#refs/tags/}; case "$lref" in refs/tags/*) tname=${lref#refs/tags/};; esac
     how="git rebase -i $base    then mark each commit above 'reword' and delete the line (each commit keeps its author and date)"
-    # UAK-467: an author or a committer is not a line to delete, it needs a command of its own.
+    # UAK-467: an author or a committer is not a line to delete, and a rebase makes the commits again: a merge that holds an
+    # edit made by hand loses it in silence (review of a92868307). So the names are rewritten and nothing else: filter-branch
+    # copies the tree of each commit. The commits are named by their ids, never by the text of an address.
     lines=; author=; committer=; drop=', without the line'
     while IFS= read -r l; do
-      l=${l#  }
-      case "${l#* }" in "header line author: "*) author=1;; "header line committer: "*) committer=1;; "line "*) lines=1;; esac
+      l=${l#  }; sha=${l%% *}
+      case "$sha" in ''|*[!0-9a-f]*) continue;; esac
+      case "${l#* }" in
+        "header line author and committer: "*) author="$author${author:+|}$sha*"; committer="$committer${committer:+|}$sha*";;
+        "header line author: "*) author="$author${author:+|}$sha*";;
+        "header line committer: "*) committer="$committer${committer:+|}$sha*";;
+        "line "*) lines=1;;
+      esac
     done <<EOF
 $hits
 EOF
     if [ -n "$author$committer" ]; then
-      l="git rebase -r -i $base    then mark 'edit' each commit above whose author or committer is named (for a merge, put a line 'break' after it), and at each stop:"
-      if [ -n "$author" ]; then
-        l="$l$nl    git commit --amend --no-edit --author=\"\$(git config user.name) <\$(git config user.email)>\" && git rebase --continue"
-        [ -z "$committer" ] || l="$l$nl    (where only the committer is named, leave --author=\"...\" out: its author is a person)"
-      else l="$l$nl    git commit --amend --no-edit && git rebase --continue"; fi
-      l="$l$nl    (this changes who made the commit and nothing else: its message, its changes and its author's date stay; if the tool set GIT_COMMITTER_NAME or GIT_COMMITTER_EMAIL, unset them first)"
-      if [ -n "$lines" ]; then how="$how;$nl    and, with git config user.name and user.email set to the person's,$nl    $l"
-      else how="set git config user.name and user.email to the person's, then$nl    $l"; drop=; fi
+      sha=$(git rev-parse --short "$lsha")
+      l="FILTER_BRANCH_SQUELCH_WARNING=1 git filter-branch --original refs/before-$sha --env-filter 'n=\$(git config user.name); e=\$(git config user.email);"
+      [ -z "$author" ] || l="$l case \$GIT_COMMIT in $author) GIT_AUTHOR_NAME=\$n; GIT_AUTHOR_EMAIL=\$e;; esac;"
+      [ -z "$committer" ] || l="$l case \$GIT_COMMIT in $committer) GIT_COMMITTER_NAME=\$n; GIT_COMMITTER_EMAIL=\$e;; esac;"
+      l="set git config user.name and user.email to the person's, then, in the top folder of that checkout with nothing left to commit, run this one command. It rewrites only those names and addresses: every file, merge, empty commit, message and date stays as it is:$nl    $l' -- HEAD --not --remotes${nots:+ $(git rev-parse --short "$nots")}"
+      l="$l$nl    Check it: git diff $sha HEAD    prints nothing, as no file changed (the commits as they were stay at refs/before-$sha).$nl    What is lost: the signature of a signed commit that is rewritten. A commit a remote already has is not touched: to correct that one the owner of its branch rewrites it and pushes with --force-with-lease."
+      if [ -n "$lines" ]; then how="$l$nl    Then, for the lines (the commits have new ids now): $how"
+      else how="$l$nl    Or"; drop=; fi
     fi
     case "$rref" in
       refs/tags/*)
@@ -573,7 +586,7 @@ ${rname%%
 }):
 $hits
   These commits are not on the remote yet, so rewriting them needs no force-push. $where
-    $how; or, as one commit (a squash: the commits' own authors and dates are lost, the new one is yours, dated now):
+    $how${drop:+; or}, as one commit (a squash: the commits' own authors and dates are lost, the new one is yours, dated now):
     git reset --soft $base && git commit -m \"<the message$drop>\"
   then push again.";;
     esac
