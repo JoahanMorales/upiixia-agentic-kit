@@ -11,6 +11,8 @@ FACTS is one object:
               it, else `git apply .uak/adopt/proposed.patch`
   all         the one line that applies every proposal at once (a string) or null
   check       {command, result, exit?, tool?, for?, note?}: UAK-337; result is pass, red, missing-tool or none
+  unjudged    the answer of `adopt_read.py --unjudged`, when check is none: with it (and what READER could not read) the
+              report says "found and not run" or "not everything was read" in place of "no test command"
   ci          UAK-338's answer (an object; `exception` may hold the command for a false positive)
   secrets     [{path, line, rule}]: findings of the scan, never a value
 It writes ROOT/.uak/PROJECT.md (from templates/PROJECT.adopt.md), MAP.md, OWNERS.md (the template's header, no row) and
@@ -282,8 +284,8 @@ def map_md(reader, facts, rows, every_proposal):
                   code(p["path"], "the pilot"), p["files"], code(p["test"], "a test command")),
               "To adopt it, set %s in .uak/PROJECT.md." % code("Pilot-Paths: " + p["path"], "the pilot line")]
     else:
-        L += ["No module has a test command and a path Pilot-Paths can hold, so no pilot is proposed. Add one test command, "
-              "then choose a module."]
+        L += ["Adoption found no module with both a test command it knows how to run and a path Pilot-Paths can hold, so no pilot "
+              "is proposed. Add one test command, then choose a module."]
     if passed:
         L += ["%d module(s) with a test command were passed over: a Pilot-Paths value cannot hold their path (a comma, a "
               "backtick, a space or an asterisk at the start, a space at the end)." % passed]
@@ -306,7 +308,61 @@ def is_red(check):
     return isinstance(check, dict) and check.get("result") == "red" and check.get("exit") != 127
 
 
-def check_line(facts):
+def in_pilot(pilot, where):
+    """Whether what is run in the folder WHERE may be the pilot's: in it, or at the top, which may be for any part."""
+    parts = [p.strip() for p in pilot.split(",")]
+    return pilot == "-" or where in (".", "./", "", None) or any(where.startswith(p.rstrip("/") + "/") for p in parts if p)
+
+
+def not_judged(reader, facts):
+    """Why "no test command" would not be true: each test that was found and not run, as words, best first (UAK-496)."""
+    pilot, out = the_pilot(facts), []
+
+    def plain(v):
+        return isinstance(v, str) and v.strip(" ") != "" and not CTRL.search(v)
+
+    def show(v):
+        return code(v, "what looks like a test")
+    for t in objects(reader, "tests", "READER"):   # adoption knows the command and did not choose it
+        if not in_pilot(pilot, t.get("where")):
+            continue
+        if t.get("hidden") is True or not plain(t.get("command")):
+            out.append("a test command that holds a value adoption does not show or cannot write")
+        else:
+            out.append("%s, which adoption cannot tell to be the test of the pilot alone" % show(t["command"]))
+    seen = facts.get("unjudged") if isinstance(facts.get("unjudged"), dict) else {}
+    for f in seen.get("found") or []:
+        if not in_pilot(pilot, f.get("where")):
+            continue
+        name = show(f["name"]) if plain(f.get("name")) else None
+        at = f["from"] if plain(f.get("from")) else "a file of the project"
+        kind = f.get("kind")
+        if kind == "long":
+            out.append("a test command in %s, longer than the 2000 characters adoption reads" % at)
+        elif kind == "command":
+            out.append("%s in %s, which looks like a test and is not a command adoption knows how to run" % (name, at) if name else
+                       "a command in %s, which looks like a test and holds a value adoption does not show" % at)
+        elif kind == "script":
+            out.append("%s in %s, which has the name of a test and is not a command adoption knows how to run" % (name or "a script", at))
+        elif kind == "mention":
+            out.append("%s names a test, and adoption could not tell what runs it" % at)
+        elif kind == "file":
+            out.append("%s is a file that looks like a test, and adoption found no command that runs it" % (name or "one"))
+    return out
+
+
+def not_read(reader, facts):
+    """What was not read of what could hold a test command, or ""."""
+    lost = [p for p in strings(reader, "incomplete", "READER") if p in ("files", "ci", "modules", "reader")]
+    if isinstance(facts.get("unjudged"), dict) and facts["unjudged"].get("found") is None:
+        lost.append("what looks like a test")
+    cut = reader.get("cut") if isinstance(reader.get("cut"), dict) else {}
+    left = ["%s %d" % (k, v) for k, v in cut.items() if isinstance(v, int) and not isinstance(v, bool)]
+    return "; ".join((["could not be read: " + ", ".join(lost)] if lost else []) +
+                     (["left out by a bound of the reader: " + ", ".join(left)] if left else []))
+
+
+def check_line(facts, reader):
     check = facts.get("check")
     if check is None or (isinstance(check, dict) and check.get("result") in (None, "")):
         return "- The project's own check: not run."
@@ -316,6 +372,14 @@ def check_line(facts):
     if c not in (None, "") and (not isinstance(c, str) or c.strip(" ") == ""):
         raise Refused("FACTS.check.command is not a command: %s" % shown(c))
     say = RESULTS[check["result"]]
+    if check["result"] == "none":
+        found, part = not_judged(reader, facts), not_read(reader, facts)
+        if found or part:
+            what = "no test command was found, and not everything was read (%s)" % part
+            if found:
+                what = "found and not run: " + found[0] + (" (and %d more)" % (len(found) - 1) if len(found) > 1 else "")
+            return ("- The project's own check: UNVERIFIED: %s; the gate has no product check until a person runs "
+                    "`bash .uak/bin/uak init-smoke --command 'THE COMMAND'`." % what)
     if check["result"] == "missing-tool" and check.get("tool"):
         name = code(check["tool"], "FACTS.check.tool")
         where = " for " + code(check["for"], "FACTS.check.for") if check.get("for") else ""
@@ -360,7 +424,7 @@ def adoption_md(reader, facts, rows, props, shown_props, left_out):
          "- %d commits, %d modules, %d CI file(s), %d shared file(s); details in .uak/MAP.md." % (
              count(reader.get("commits"), "READER.commits"), len(rows), len(objects(reader, "ci", "READER")),
              len(strings(reader, "shared", "READER"))),
-         check_line(facts)]
+         check_line(facts, reader)]
     if left_out:
         L.append("- CI job names left out of the `# Merge-Engine-Checks:` line of .uak/PROJECT.md, which cannot hold them (a "
                  "comma, a backtick, a space or an asterisk at an end): " + ", ".join(code(n, "a job name") for n in left_out))

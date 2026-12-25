@@ -231,6 +231,7 @@ def a_test_that_is_not_run_is_named(w):
             ("none", sh, None), ("a syntax check", ci("bash -n tool.sh"), None), ("installs", ci("pip install pytest && npm install jest"), None),
             ("lint", ci("shellcheck tool.sh"), None), ("latest", ci("npm publish --tag latest"), None), ("words", dict(sh, **{"docs/testing.md": "x\n", "contest/a.sh": "ls\n"}), None),
             ("another part", {"server/a.js": "1\n", "server/a.test.js": "1\n", "web/app.js": "1\n", "web/package.json": "{}"}, "web/")):
+        files = dict((k, v.replace("  test:", "  lint:")) for k, v in files.items())   # a job named test is one that looks like it
         line = judged(w, "no-" + name, files, pilot)[0]
         if "has no test command: the gate checks secrets and syntax only" not in line:
             bad.append("%s: there is none, it says %s" % (name, line))

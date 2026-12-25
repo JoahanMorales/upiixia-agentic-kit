@@ -19,7 +19,7 @@
 #   {"command":"…","result":"missing-tool","tool":"pytest"}    the tool is not on this machine (the reader listed it, or ac_probe
 #                                                              below found it): not run, no adapter. A Python module has
 #                                                              "for":"python3" too, the interpreter that does not have it
-#   {"command":null,"result":"none","note":"…"}                no test command: no adapter; the gate checks secrets and syntax only
+#   {"command":null,"result":"none","note":"…"}                no test command the kit runs: no adapter; the gate checks secrets and syntax only
 #   {"command":null,"result":"kept","note":"…"}                a manual .uak/bin/smoke-project exists: left as it is, not run
 # Exit 0 when the line is printed; 2 for a wrong call or a file that cannot be read. Nothing is written but the adapter and
 # its provenance file, and only through `uak init-smoke`.
@@ -296,6 +296,12 @@ def judge(command, cwd, env, bins, depth):
             gone = npx(words[1:], cwd, here)
         elif kind in ("npm", "pnpm", "yarn"):
             gone = scripts(kind, words[1:], cwd, here, depth)
+        elif kind in ("make", "gmake"):   # -n: it prints the lines of the target and does not run them
+            at = words[2] if words[1:2] == ["-C"] and len(words) > 2 else ""
+            p = subprocess.run([found, "-n"] + words[1:], cwd=cwd, env=here, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
+            for line in p.stdout.decode("utf-8", "replace").replace("\\\n", " ").splitlines() if p.returncode == 0 else []:
+                if not re.match(r"g?make(\[[0-9]+\])?:", line):
+                    gone = gone or judge(line, os.path.join(cwd, at), dict(here), bins, depth + 1)
         if gone:
             return gone
         if MAKES & set(words[:4]):
@@ -303,7 +309,7 @@ def judge(command, cwd, env, bins, depth):
     return None
 try:
     gone = judge(sys.argv[2], sys.argv[1], dict(os.environ), [], 0)
-except (Unknown, OSError, ValueError):
+except (Unknown, OSError, ValueError, subprocess.SubprocessError):
     gone = None
 if gone and not any(ord(c) < 32 or ord(c) == 127 for c in gone[0] + gone[1]):
     print(gone[0])
@@ -332,9 +338,9 @@ if [ -z "$ac_cmd" ]; then
   if [ -n "$ac_drop" ]; then
     ac_note="the reader listed a test command ($ac_drop) that cannot be used as it is written (a line break or a control character in it), so no product check was made: the gate checks secrets and syntax only until a person runs init-smoke with a real check"
   elif [ -n "$ac_pilot" ] && [ "$ac_pilot" != - ]; then
-    ac_note="the reader found no test command for the pilot $ac_pilot, so no product check was made: the gate checks secrets and syntax only until a person runs init-smoke with a real check"
+    ac_note="the reader lists no test command that the kit runs for the pilot $ac_pilot, so no product check was made: the gate checks secrets and syntax only until a person runs init-smoke with a real check"
   else
-    ac_note="the project has no test command, so no product check was made: the gate checks secrets and syntax only until a person runs init-smoke with a real check"
+    ac_note="the reader lists no test command of the project that the kit runs, so no product check was made: the gate checks secrets and syntax only until a person runs init-smoke with a real check"
   fi
   printf '%s\n' "$ac_note" >&2
   "$ac_py" -c "$ac_emit" none '' "$ac_note"
