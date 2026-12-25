@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798181680
+Updated: 1798181692
 AVAILABLE: (22; last 12) ... UAK-417 UAK-434 UAK-457 UAK-458 UAK-460 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-488 UAK-330 
 CLAIMED: UAK-495 
 BLOCKED: -
@@ -35,11 +35,11 @@ UAK-495 | CLAIMED | kit-a185 | until 1798194073
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798179556 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-495 Paths: kit/.uak/bin/lib/review-merge.sh#integrated_outside_check, kit/.uak/docs/WHY.md#new:row:UAK-491,
 - 1798181451 | deadline abandoned/UAK-412.rejected/1798180109 | ABANDONED | UAK-412 abandoned: owner kit-a146 not seen for 97 min; Claim kept, nothing released.
 - 1798181451 | deadline abandoned/UAK-413.rejected/1798180123 | ABANDONED | UAK-413 abandoned: owner kit-a151 not seen for 97 min; Claim kept, nothing released.
 - 1798181646 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-458 Paths: kit/.uak/bin/lib/core.sh#new:wt_path_field, kit/.uak/bin/lib/claim.sh#claim_mutate,#check_collis
 - 1798181680 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-495 Paths: kit/.uak/bin/lib/tx.sh#fresh_state,#new:tx_plain_tree, kit/.uak/bin/lib/cache.sh#rc_get, kit/.ua
+- 1798181692 | allow | JoahanMorales | test change: UAK-495 | Why: one line of a_branch_cut_short_is_no_false_yes expects another reason: the tags are not fetched any more, so the 
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
