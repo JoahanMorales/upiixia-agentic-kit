@@ -470,7 +470,8 @@ def the_reading_has_a_budget(r):
     for size in (5, 30, 70):
         text = page * (size * 1000 // len(page))
         row("page %d KB" % size, "cat > n.md <<'EOF'" + NL + text + "EOF" + NL + "git add n.md", None)
-        row("message %d KB" % size, "git commit -m \"$(cat <<'EOF'" + NL + text + "EOF" + NL + ")\"", None)
+        if size < 70 or modern(r):   # (bash 3.2 reads no command over 64 KB: UAK-485)
+            row("message %d KB" % size, "git commit -m \"$(cat <<'EOF'" + NL + text + "EOF" + NL + ")\"", None)
         row("message file %d KB" % size, "git commit -F - <<'EOF'" + NL + text + "EOF", None)
     for size in (5, 20) if WINDOWS else (5, 20, 30):
         row("script %d KB" % size, "bash <<'EOF'" + NL + "su -c ls me" + NL + (SCRIPT * (size * 1000 // len(SCRIPT))) + "EOF", None)
@@ -486,10 +487,10 @@ def a_script_on_a_later_line_is_read_as_on_the_first(r):
     """Review of 2026-12-25: `cd app`, a line end and bash -c of 5 KB of the kit's own bin/brief was refused at 3 s under
     bash 3.2 and on a slow machine (main allows it in 0.7 s): the second reading ran main's credential rule after all the
     others, on every word, and gave a text with a $'…' in it to the rules twice. No row here measures time: the shell is given
-    a grep that says 3 s have gone by once check_bash reads those texts, and a count of pieces that only one reading fits."""
+    a grep that says 3 s have gone by once check_bash reads those texts (gb_end: the 4 s of UAK-485 are not asked here), and a count of pieces that only one reading fits."""
     d = repo(r, "t412-later-script")
     late = r.scratch / "t412-late.sh"
-    late.write_text("grep() { [ -z \"${RCB-}\" ] || SECONDS=3; command grep \"$@\"; }" + NL, encoding="utf-8")
+    late.write_text("grep() { [ -z \"${RCB-}\" ] || SECONDS=3 gb_end=60; command grep \"$@\"; }" + NL, encoding="utf-8")
     brief = (r.package / ".uak" / "bin" / "brief").read_text(encoding="utf-8")[:5000]
     env, q, run = "." + "env", "\\$'", "bash -c "
     plain = lambda t: run + "'" + t.replace("'", "'\\''") + "'"

@@ -700,7 +700,7 @@ runs_code() {
       case "$rct" in $'\001long'*) block "$rcl";; *"$rce") rct=${rct%"$rce"};; *) block "$swfail";; esac
       rcn=${rct%%"$NL"*} rct=${rct#*"$NL"}
       case "$rcn" in *UAK_NOW*|*UAK_TEST_CLOCK*) block "UAK_NOW/UAK_TEST_CLOCK set the uak clock; only the test suite sets them. Run the command without it.";; esac
-      if [ -n "$rct" ]; then
+      if [[ $rct == *[![:space:]]* ]]; then   # (ls; bash -c gives an empty line, refused under bash 3.2 as a reader without an answer)
         # check_bash on those texts alone, in a subshell whose block and ask_human only say their words. The bounds above
         # are sizes and counts. The last resort for one step that does not end (a glob of bash
         # 3.2) is the processor time left of the 4 s from the start of the hook, soft and hard: bash puts off the signal
