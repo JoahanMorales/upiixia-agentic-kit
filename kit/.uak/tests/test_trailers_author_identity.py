@@ -7,6 +7,7 @@ name: Claude Monet with his own address passes.
 
 Real Git and the project's own hooks, a local bare remote, and the CI step cut out of the workflow the kit installs."""
 import argparse
+import os
 import tempfile
 import time
 from pathlib import Path
@@ -273,7 +274,11 @@ def the_commit_of_somebody_else_is_named(r):
     r.g(repo, "config", "user.email", CLAUDE[1])
     says("user.email is the tool's", False)
     r.g(repo, "config", "--unset", "user.email")
-    says("user.email is not set", False)
+    whole, r.env = r.env, dict(r.env, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")  # nor in this machine's own config
+    try:
+        says("user.email is not set", False)
+    finally:
+        r.env = whole
     r.g(repo, "config", "user.email", "ana@example.com")
     for _ in range(7):
         make(r, repo, "his\n", CLAUDE, BETO)
