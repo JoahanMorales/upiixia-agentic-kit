@@ -312,6 +312,7 @@ def project(r, shape):
 def check_repaired(r, root, wts):
     result = command(r, root, "wt", "repair", allowed=None)
     expect(result.returncode == 0, "Expected: repaired: " + result.stdout + result.stderr)
+    expect("Also linked" not in result.stdout, "one line per task is enough here: " + result.stdout)
     for task in TASKS:
         expect("repaired" in report(result, task), result.stdout)
         expect(owned_by(r, wts / task.lower(), root), "%s has the wrong Git record" % task)
