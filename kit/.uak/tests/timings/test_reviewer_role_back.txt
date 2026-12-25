@@ -1,0 +1,3 @@
+# UAK-354: estimates from a local run (about 130 s on a loaded 6-core ARM machine), to be measured on CI; Windows skips two cases.
+ci 65
+windows 175
