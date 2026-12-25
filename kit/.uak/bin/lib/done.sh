@@ -422,7 +422,7 @@ integrate_unreviewed_record() {
   say "NOTE integrate $ID: the code reached $BASE without a review (recorded Unreviewed: yes)"
 }
 integrate_mutate() {
-  local st= outside=no approval=none owner= unreviewed=no rsha= mrec= deps= d= open= seen= one= were='it was' hline= word=no INT_DEC=
+  local st= outside=no approval=none owner= unreviewed=no rsha= mrec= deps= d= open= seen= one= were='it was' hline= word=no why= INT_DEC=
   hline="UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID --reason \"…\""
   # Why (UpiixSol): a human merged on GitHub while the owner agent was offline; the task sat in REVIEW and
   # blocked its dependents for hours. The proof is verifiable: an agent records it when the merged tip has a valid
@@ -430,6 +430,25 @@ integrate_mutate() {
   [ ! -f "$RECORD" ] || st=$(field "$RECORD" State)
   if [ "$st" = INTEGRATED ]; then
     say "OK integrate $ID | already INTEGRATED ($(field "$RECORD" Merge-Commit | cut -c 1-7)); nothing to do"; MUTATE_NOOP=yes; return 0
+  fi
+  # The reason, once (UAK-419): line breaks and blanks around it go, the kit's cleaner takes the control and hidden
+  # characters, and 300 characters are kept (it says how many it cut). One with nothing a person can see is no reason.
+  # Before: spaces passed as one, and any byte and any length went to the claims branch. A retry of the transaction finds it done.
+  if [ "${INT_REASON_READ:-}" != yes ]; then
+    if [ -n "$WHY_TEXT" ]; then
+      why=$( . "$UAK_BIN/lib/untrusted.sh" && one_line "$WHY_TEXT" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr -d '\n' | uak_clean 300 ) ||
+        conflict "the reason of integrate $ID could not be cleaned on this machine (its awk), so nothing was recorded."
+      # What is left without the blanks (ASCII and U+00A0, U+1680, U+2000-200A, U+202F, U+205F, U+3000) and, when the person
+      # wrote no question mark, without the ? the cleaner put for what nobody sees.
+      seen=${why// /}
+      for one in 302\\240 341\\232\\200 342\\200\\20{0,1,2,3,4,5,6,7} 342\\200\\21{0,1,2} 342\\200\\257 342\\201\\237 343\\200\\200; do
+        one=$(printf "\\$one"); seen=${seen//"$one"/}
+      done; one=
+      case "$WHY_TEXT" in *'?'*) ;; *) seen=${seen//\?/};; esac
+      [ -n "$seen" ] || why=
+      WHY_TEXT=$why seen=
+    fi
+    INT_REASON_READ=yes
   fi
   case "$st" in
     REVIEW) ;;
