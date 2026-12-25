@@ -1,0 +1,13 @@
+# kit-a183
+Agent: kit-a183
+Started: 1798164293
+Events: 1
+Events-Since-Checkpoint: 1
+Checkpoints: 0
+Sessions: 1
+Last-Checkpoint: 0
+Human: JoahanMorales
+Last-Session: kit-a183-1798164291
+Updated: 1798164293
+Machine: 89398
+Machine-Seen: 1798164293
