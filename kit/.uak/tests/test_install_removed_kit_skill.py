@@ -3,12 +3,14 @@
 skills read .uak/skills-removed; the installer placed every skill of the mode again on the next --update. Real installs
 from this kit into disposable Git repositories, one per state; no network."""
 import argparse
+import os
 import shutil
 import subprocess
 import tempfile
 import time
 from pathlib import Path
 
+from test_external_skills import NAME as EXTERNAL, remote, row
 from test_hack import Runner, expect, resolve_binary
 from test_skills_windows_clone import repo
 
@@ -16,8 +18,7 @@ REC = ".uak/skills-removed"
 BASES = (".claude/skills", ".agents/skills")
 SAID = "  = kept out: %s (your team removed it; uak skill add %s brings it back)"
 BY_HAND = "  = kept out: %s (your team removed it; without its line in .uak/skills-removed, an update brings it back)"
-WORDS = ("skill: %s is in %s: install.sh does not place it again. To bring it back: take its line out of that file, then "
-         "uak start --update; for a skill you had added, uak skill add %s.")
+OUT = "skill: %s is in %s: install.sh does not place it again. To bring it back, "
 STATE = {}
 
 
@@ -79,14 +80,16 @@ def a_removed_kit_skill_stays_out_on_update(r):
     (d / REC).write_bytes(b"")
     text = update(r, d)
     expect(skills(d) == before and "kept out" not in text, "all are back: %s" % skills(d))
-    # A record from a Windows checkout (CRLF); a name in it is a whole name: test-first-ours is not test-first.
-    (d / REC).write_bytes(b"product-ui\r\ntest-first-ours\r\n")
+    # A record from a Windows checkout (CRLF), with blanks around a name; a name in it is a whole name: test-first-ours is not test-first.
+    (d / REC).write_bytes(b"product-ui\r\n  frontend-design \t\r\ntest-first-ours\r\n")
     shutil.rmtree(str(d / BASES[0] / "product-ui"))
     shutil.rmtree(str(d / BASES[1] / "product-ui"))
+    for base in BASES:
+        shutil.rmtree(str(d / base / "frontend-design"))
     shutil.rmtree(str(d / BASES[0] / "test-first"))
     text = update(r, d)
-    expect([ln for ln in text.splitlines() if "kept out" in ln] == [SAID % ("product-ui", "product-ui")], "CRLF: " + text[:1500])
-    expect("product-ui" not in skills(d)[BASES[0]] and "test-first" in skills(d)[BASES[0]], "product-ui alone is out: %s" % skills(d))
+    expect([ln for ln in text.splitlines() if "kept out" in ln] == [SAID % (n, n) for n in ("frontend-design", "product-ui")], "CRLF and blanks: " + text[:1500])
+    expect(not has(d, "product-ui") and not has(d, "frontend-design") and "test-first" in skills(d)[BASES[0]], "the two alone are out: %s" % skills(d))
     # An install into a project that has the record but no engine reads it too.
     fresh = repo(r, "fresh ñ")
     (fresh / ".uak").mkdir()
@@ -96,23 +99,121 @@ def a_removed_kit_skill_stays_out_on_update(r):
     return "out in both folders after two updates, and back when asked"
 
 
+def way_back(r, text, name, start):
+    """The command a line of `uak skill` ends with, as it is printed (<kit folder> filled in, as its reader does)."""
+    lines = [ln for ln in text.splitlines() if ln.startswith(start)]
+    expect(len(lines) == 1 and "run: " in lines[0], "one line of %s names a command: %s" % (name, text))
+    return lines[0].split("run: ", 1)[1].replace("<kit folder>", '"%s"' % r.package.parent.as_posix())
+
+
+def pasted(r, d, command, **env):
+    """Runs a printed command at the project's root, as a person who pastes it does."""
+    out = subprocess.run([r.bash, "-c", command], cwd=str(d), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                         env=dict(r.env, UAK_KIT_HOME=r.package.parent.as_posix(), **env), timeout=240)
+    text = out.stdout.decode("utf-8", "replace")
+    expect(out.returncode == 0, "the printed command runs: %s: %s" % (command, text[-800:]))
+    return text
+
+
+def unlist(r, d, *names):
+    left = [ln for ln in (d / REC).read_text(encoding="utf-8").splitlines() if ln not in names]
+    (d / REC).write_bytes("".join(ln + "\n" for ln in left).encode())
+    r.g(d, "add", "-A")
+    r.g(d, "commit", "-q", "--no-verify", "-m", "the record")
+
+
+def has(d, name):
+    return [base for base in BASES if (d / base / name / "SKILL.md").is_file()]
+
+
 def remove_says_what_an_update_does(r):
-    """What `uak skill remove` prints of a kit skill is true: one the mode installs, and one the team had added."""
+    """The commands `uak skill` prints are run as printed, and each brings its skill back."""
     d = project(r, "words")
-    mode, added = "webapp-testing", "mcp-builder"
-    before = skills(d)
-    expect(mode in before[BASES[0]] and added not in before[BASES[0]], "the mode has one of the two: %s" % before)
-    uak(r, d, "skill", "add", added)
-    for name in (mode, added):
+    # A skill of the mode, and one the team had added: `skill add` knows both.
+    uak(r, d, "skill", "add", "mcp-builder")
+    for name in ("webapp-testing", "mcp-builder"):
         text = uak(r, d, "skill", "remove", name)
-        expect(WORDS % (name, REC, name) in text.splitlines() and "still places" not in text, "what is said of %s: %s" % (name, text))
-    # The way back it names for the mode's skill: its line out of the record, then an update. The added one stays out.
-    (d / REC).write_bytes(b"".join(ln for ln in (d / REC).read_bytes().splitlines(True) if ln.strip() != mode.encode()))
-    update(r, d)
-    expect(skills(d) == before, "%s is back and %s is not: %s" % (mode, added, skills(d)))
-    uak(r, d, "skill", "add", added)
-    expect(all(added in names for names in skills(d).values()), "%s is back: %s" % (added, skills(d)))
-    return "both ways back work"
+        command = way_back(r, text, name, OUT % (name, REC))
+        expect(not has(d, name) and "still places" not in text, "%s is out: %s" % (name, text))
+        pasted(r, d, command)
+        expect(has(d, name) == list(BASES), "%s is back: %s" % (command, skills(d)))
+    # A phase skill, one of the stack, and an external one: only the installer places them.
+    url, commit, tree = remote(r, "words")
+    tsv = r.scratch / "words.tsv"
+    for path in (tsv, d / ".uak/settings/external-skills.tsv"):
+        path.write_text(row(url, commit, tree) + "\n", encoding="utf-8", newline="\n")
+    said = {}
+    for name in ("uak-demo", "stack-django"):
+        said[name] = way_back(r, uak(r, d, "skill", "remove", name), name, OUT % (name, REC) + "take its line out of that file, commit that, then run: ")
+    with (d / REC).open("ab") as f:
+        f.write((EXTERNAL + "\n").encode())
+    fetch = way_back(r, uak(r, d, "skill", "add", EXTERNAL), EXTERNAL, "skill: %s is an external skill: it is no longer in %s." % (EXTERNAL, REC))
+    unlist(r, d, "uak-demo", "stack-django")
+    expect(fetch == said["uak-demo"], "one command for both: %s | %s" % (fetch, said["uak-demo"]))
+    pasted(r, d, fetch, UAK_EXTERNAL_SKILLS_TSV=str(tsv))
+    expect(has(d, "uak-demo") == [BASES[1]] and has(d, EXTERNAL) == list(BASES), "%s: both are back: %s" % (fetch, skills(d)))
+    pasted(r, d, said["stack-django"], UAK_EXTERNAL_SKILLS="off")
+    expect(has(d, "stack-django") == list(BASES), "%s: back: %s" % (said["stack-django"], skills(d)))
+    return "five skills back by the printed commands"
+
+
+def the_kit_folder_is_printed_so_that_it_pastes(r):
+    """The installer's command with other kit folders and modes; a stand-in installer says what it was given."""
+    d = project(r, "folder")
+    (d / ".uak/settings/external-skills.tsv").write_text(row("file:///none", "c" * 40, "t" * 40) + "\n", encoding="utf-8", newline="\n")
+    start = "skill: %s is an external skill" % EXTERNAL
+    env = dict(r.env, UAK_KIT_HOME="")
+    wrong = []
+
+    def printed():
+        out = subprocess.run([r.bash, ".uak/bin/uak", "skill", "add", EXTERNAL], cwd=str(d), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
+                             timeout=120, stdin=subprocess.DEVNULL)
+        lines = [ln for ln in out.stdout.decode("utf-8", "replace").splitlines() if ln.startswith(start) and "run: " in ln]
+        expect(len(lines) == 1, "a command is named: %r" % out.stdout)
+        return lines[0].split("run: ", 1)[1]
+
+    for home, word in (("kit", "./kit"), ("-x", "./-x"), ("a kit", '"./a kit"'), ("a$b", "<kit folder>"), ("no-installer", "<kit folder>")):
+        (d / home).mkdir()
+        if home != "no-installer":
+            (d / home / "install.sh").write_text('printf "%s\\n" "$@" > ran.txt\n', encoding="utf-8", newline="\n")
+        r.g(d, "config", "uak.kitHome", home)
+        command = printed()
+        if command != "bash " + word + "/install.sh --mode sprint --update .":
+            wrong.append("%r: %s" % (home, command))
+        elif not word.startswith("<"):
+            pasted(r, d, command)
+            if (d / "ran.txt").read_text(encoding="utf-8").split() != ["--mode", "sprint", "--update", "."]:
+                wrong.append("%r ran otherwise: %s" % (home, command))
+            (d / "ran.txt").unlink()
+    expect(not wrong, "\n".join(wrong))
+    env["UAK_KIT_HOME"] = "kit"   # it wins over uak.kitHome
+    (d / ".uak/PROJECT.md").write_text("no mode\n", encoding="utf-8")
+    command = printed()
+    expect(command == "bash ./kit/install.sh --mode <sprint or marathon> --update .", "no mode to read: " + command)
+    return "5 folders"
+
+
+def the_way_back_of_an_adopted_project_works(r):
+    """Its --update takes no mode from us, and refuses while the record has a change that is not committed."""
+    if os.name == "nt":
+        return "SKIPPED on Windows, for time: an adoption and two updates; the command's words are held there by the case above"
+    d = r.scratch / "adoptado ñ"
+    d.mkdir()
+    r.g(d, "init", "-q", "-b", "main")
+    (d / "README.md").write_text("ours\n", encoding="utf-8")
+    kit = '"%s"/install.sh' % r.package.parent.as_posix()
+    for args in ("--adopt --no-check --stack django .", "--update --no-check --stack django ."):
+        r.g(d, "add", "-A")
+        r.g(d, "commit", "-q", "--no-verify", "-m", "before " + args)
+        pasted(r, d, "bash " + kit + " " + args, UAK_EXTERNAL_SKILLS="off")
+        if "--adopt" in args:
+            expect(has(d, "stack-django") == list(BASES), "the adoption placed it: %s" % skills(d))
+            command = way_back(r, uak(r, d, "skill", "remove", "stack-django"), "stack-django", OUT % ("stack-django", REC) + "take its line out of that file, commit that, then run: ")
+    expect(not has(d, "stack-django"), "an update of an adopted project keeps it out: %s" % skills(d))
+    unlist(r, d, "stack-django")
+    pasted(r, d, command, UAK_EXTERNAL_SKILLS="off")
+    expect(has(d, "stack-django") == list(BASES), "%s: back: %s" % (command, skills(d)))
+    return "out after an update, back by the printed command"
 
 
 def an_unreadable_record_places_no_kit_skill(r):
@@ -157,7 +258,8 @@ def no_record_places_every_skill(r):
     return "%d and %d folders" % (len(have[BASES[0]]), len(have[BASES[1]]))
 
 
-TESTS = [a_removed_kit_skill_stays_out_on_update, remove_says_what_an_update_does, an_unreadable_record_places_no_kit_skill, no_record_places_every_skill]
+TESTS = [a_removed_kit_skill_stays_out_on_update, remove_says_what_an_update_does, the_kit_folder_is_printed_so_that_it_pastes,
+         the_way_back_of_an_adopted_project_works, an_unreadable_record_places_no_kit_skill, no_record_places_every_skill]
 
 
 def main():
