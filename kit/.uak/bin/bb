@@ -105,7 +105,7 @@ manual_line() { # kind [task]
   line manual auto - "$w" "$f"
 }
 # metrics/<day>-<machine>.tsv: the ledger's lines (UAK-116), capped at UAK_LEDGER_CAP data lines per file (default 5000);
-# the oldest beyond it become "#sum<TAB>command<TAB>ok|fail<TAB>count" rows (merged on every flush), so claims stays small.
+# the oldest beyond it become "#sum<TAB>command<TAB>ok|fail<TAB>count" rows (merged on every flush), so the branch stays small.
 ledger_merge() { # $1 existing file (may not exist) $2 new lines → stdout
   awk -F'\t' -v cap="${UAK_LEDGER_CAP:-5000}" '
     $1 == "#sum" { k = $2 "\t" $3; if (!(k in s)) { so[++sn] = k }; s[k] += $4; next }
@@ -126,7 +126,7 @@ publish() { # $1 file with black box lines (may be empty) · $2 ledger lines (op
   host=$( (hostname 2>/dev/null || uname -n) | cksum | awk '{print $1 % 100000}')
   day=$(date -u +%Y-%m-%d); rel="blackbox/$day-$host.md"; mrel="metrics/$day-$host.tsv"
   ok=1
-  # The commit on claims is signed as the claims transactions sign theirs (lib/tx.sh remote_setup): the checkout's
+  # The commit on claims-box is signed as the claims transactions sign theirs (lib/tx.sh remote_setup): the checkout's
   # user.name and user.email, else the agent and uak@localhost; GIT_AUTHOR_* and GIT_COMMITTER_* still win (UAK-352).
   who=$(git config user.name 2>/dev/null || true); [ -n "$who" ] || who=${UAK_AGENT:-uak}
   mail=$(git config user.email 2>/dev/null || true); [ -n "$mail" ] || mail=uak@localhost
