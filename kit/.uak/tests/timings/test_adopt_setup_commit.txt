@@ -1,3 +1,3 @@
 # Estimate: the per-case times of run 51778363327 for the cases that stay, until CI measures it.
-ci 130
+ci 125
 windows 440
