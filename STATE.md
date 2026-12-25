@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798162978
+Updated: 1798162998
 AVAILABLE: (26; last 12) ... UAK-457 UAK-458 UAK-460 UAK-466 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-488 UAK-330 UAK-403 
 CLAIMED: UAK-412 UAK-419 UAK-443 UAK-485 
 BLOCKED: -
@@ -32,11 +32,11 @@ UAK-494 | REVIEW | kit-a148 | until 1798220154
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798160466 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-485 Paths: kit/.uak/bin/guard#wizard_mentioned,#check_bash,#new:guard_read_bound, kit/.uak/docs/WHY.md#new:
 - 1798161183 | extend UAK-433 | kit-a182 | +scripts/codex_proof_steps/e2e.py#CHECKS | Why: the new check author_ran_verify is listed with the others, so a run that stops early reco
 - 1798161347 | extend UAK-433 | kit-a182 | +scripts/codex_proof_steps/e2e.py#new:ran_verify | Why: whether a session's command runs Verify or only names it is a rule of its own, so
 - 1798162464 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-419 Paths: kit/.uak/bin/lib/done.sh#integrate_normal,#integrate_new_record,#integrate_unreviewed_record,#in
 - 1798162476 | allow | JoahanMorales | test change: UAK-419 | Why: test_integrate_truthful.py, one expected value: the older-approval row of a_human_record_without_approval_names_n
+- 1798162998 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-403 Paths: AGENTS.md#new:block:windows-traps → AGENTS.md, docs/perf-windows.md; | Why: scope or criteria 
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
