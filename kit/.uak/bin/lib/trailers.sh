@@ -450,7 +450,7 @@ trailers_left() {
 # every tag it names (5 deep), also when the remote already has its commit. The tagger of a tag is not read.
 trailers_pre_push() {
   local refs= lref= lsha= rref= rsha= revs= nots= hits= base= bounds= out= rname= where= how=
-  local lines= author= committer= sha= what= drop=
+  local lines= author= committer= sha= what= drop= yet= theirs=
   local obj= gitrc= rs=$'\036' th= thits= tout= tname= tl= depth= bad= nl= rc= left=65536 all= unread= rest= l=
   # The budget of the new readings (T_LEFT) is one for the push: each awk that reads a tag or the commits ends its output
   # with RS and what is left, and the next one starts from there (this TRAILERS_AWK is what the functions called here see).
@@ -543,26 +543,31 @@ EOF
     # UAK-467: an author or a committer is not a line to delete, and a rebase makes the commits again: a merge that holds an
     # edit made by hand loses it in silence (review of a92868307). So the names are rewritten and nothing else: filter-branch
     # copies the tree of each commit. The commits are named by their ids, never by the text of an address.
-    lines=; author=; committer=; drop=', without the line'
+    lines=; author=; committer=; theirs=; drop=', without the line'
+    yet='These commits are not on the remote yet, so rewriting them needs no force-push.'
     while IFS= read -r l; do
       l=${l#  }; sha=${l%% *}
       case "$sha" in ''|*[!0-9a-f]*) continue;; esac
       case "${l#* }" in
         "header line author and committer: "*) author="$author${author:+|}$sha*"; committer="$committer${committer:+|}$sha*";;
-        "header line author: "*) author="$author${author:+|}$sha*";;
-        "header line committer: "*) committer="$committer${committer:+|}$sha*";;
+        "header line author: "*) author="$author${author:+|}$sha*"; theirs="$theirs$(git -c log.showSignature=false log --no-walk --format='%ce%x09%h (committer %cn <%ce>)' "$sha" --)$nl";;
+        "header line committer: "*) committer="$committer${committer:+|}$sha*"; theirs="$theirs$(git -c log.showSignature=false log --no-walk --format='%ae%x09%h (author %an <%ae>)' "$sha" --)$nl";;
         "line "*) lines=1;;
       esac
     done <<EOF
 $hits
 EOF
     if [ -n "$author$committer" ]; then
+      # This clone only knows what its remote-tracking branches hold: a commit pulled from refs/pull/N/head is listed as new
+      # (review of 2cb61c446). So nothing here says a remote lacks it, and the other person of a listed commit is named.
+      yet='No remote-tracking branch of this clone holds these commits; if no remote has them, rewriting them needs no force-push.'
+      theirs=$(printf '%s' "$theirs" | UAK_ME=$(git config user.email) LC_ALL=C awk -F '\t' 'tolower($1) != tolower(ENVIRON["UAK_ME"]) { sub(/^[^\t]*\t/, ""); printf "%s%s", (n++ ? ", " : ""), $0 }' | trailers_clean)
       sha=$(git rev-parse --short "$lsha")
       l="FILTER_BRANCH_SQUELCH_WARNING=1 git filter-branch --original refs/before-$sha --env-filter 'n=\$(git config user.name); e=\$(git config user.email);"
       [ -z "$author" ] || l="$l case \$GIT_COMMIT in $author) GIT_AUTHOR_NAME=\$n; GIT_AUTHOR_EMAIL=\$e;; esac;"
       [ -z "$committer" ] || l="$l case \$GIT_COMMIT in $committer) GIT_COMMITTER_NAME=\$n; GIT_COMMITTER_EMAIL=\$e;; esac;"
-      l="set git config user.name and user.email to the person's, then, in the top folder of that checkout with nothing left to commit, run this one command. It rewrites only those names and addresses: every file, merge, empty commit, message and date stays as it is:$nl    $l' -- HEAD --not --remotes${nots:+ $(git rev-parse --short "$nots")}"
-      l="$l$nl    Check it: git diff $sha HEAD    prints nothing, as no file changed (the commits as they were stay at refs/before-$sha).$nl    What is lost: the signature of a signed commit that is rewritten. A commit a remote already has is not touched: to correct that one the owner of its branch rewrites it and pushes with --force-with-lease."
+      l="every commit above must be your own: one that came from somebody else is corrected by them.${theirs:+ Another person is in $theirs.}$nl    Then set git config user.name and user.email to the person's and, in the top folder of that checkout with nothing left to commit, run this one command (an agent that is refused it: a person runs it). It rewrites only those names and addresses: every file, merge, empty commit, message and date stays as it is:$nl    $l' -- HEAD --not --remotes${nots:+ $(git rev-parse --short "$nots")}"
+      l="$l$nl    Check it: git diff $sha HEAD    prints nothing, as no file changed (the commits as they were stay at refs/before-$sha).$nl    What is lost: the signature of a signed commit that is rewritten. A commit that a remote-tracking branch of this clone holds is not touched: to correct that one the owner of its branch rewrites it and pushes with --force-with-lease."
       if [ -n "$lines" ]; then how="$l$nl    Then, for the lines (the commits have new ids now): $how"
       else how="$l$nl    Or"; drop=; fi
     fi
@@ -585,7 +590,7 @@ ${rname%%
 *} (from ${rname#*
 }):
 $hits
-  These commits are not on the remote yet, so rewriting them needs no force-push. $where
+  $yet $where
     $how${drop:+; or}, as one commit (a squash: the commits' own authors and dates are lost, the new one is yours, dated now):
     git reset --soft $base && git commit -m \"<the message$drop>\"
   then push again.";;
