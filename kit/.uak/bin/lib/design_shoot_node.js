@@ -92,10 +92,15 @@
         const page = await browser.newPage({viewport: {width, height}, deviceScaleFactor: scale});
         const errors = [];
         page.on('pageerror', err => errors.push(err.message || String(err)));
-        const response = await page.goto(url, {waitUntil: 'networkidle', timeout: 60000});
+        // A page that polls never reaches networkidle. As the Python capture does, note it and go on.
+        let late = false;
+        const response = await page.goto(url, {waitUntil: 'networkidle', timeout: 60000}).catch(err => {
+          late = true;
+          errors.push('load: ' + String(err.message || err).slice(0, 120));
+        });
         // Navigation can resolve normally on a 404. Never save that page as a successful variant.
-        if (!response) throw new Error('No HTTP response for the variant');
-        if (!response.ok()) throw new Error('HTTP ' + response.status() + ' loading the variant');
+        if (!response && !late) throw new Error('No HTTP response for the variant');
+        if (response && !response.ok()) throw new Error('HTTP ' + response.status() + ' loading the variant');
         await page.waitForTimeout(3200);
         for (const fullPage of [false, true]) {
           await page.evaluate(MEDIA);
