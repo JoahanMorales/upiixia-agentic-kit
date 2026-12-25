@@ -1,0 +1,4 @@
+# UAK-445: an estimate from a local run (about 226 s for the whole file on a loaded 6-core ARM machine, x1.25), to be measured on CI;
+# Windows skips the SIGKILL cases and the two races (the cases that merge one after another remain).
+ci 283
+windows 235

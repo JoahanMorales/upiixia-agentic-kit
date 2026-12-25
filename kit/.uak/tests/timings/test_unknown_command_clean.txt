@@ -1,0 +1,3 @@
+# UAK-418: 4 s on the author's machine x 1.25, plus a margin; Windows estimated. Set again from CI by the rule.
+ci 7
+windows 25

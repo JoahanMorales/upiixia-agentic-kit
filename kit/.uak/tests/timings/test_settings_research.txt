@@ -1,5 +1,5 @@
-# measured 2026-12-04 47259654726
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 2.9 s (47259654726), macos 3.6 s (47259654726), windows 13.3 s (47259654726)
+# measured 2026-12-24 51486123684
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 4.0 s (51486123684), macos 9.0 s (50320836591), windows 28.1 s (51486123684)
 # UAK-254: two real installs (sprint, marathon) and the installed guard on the rows that name it or that the settings let through
-ci 6
-windows 17
+ci 12
+windows 36
