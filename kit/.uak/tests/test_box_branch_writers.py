@@ -178,38 +178,62 @@ def a_missing_box_branch_is_created(r):
     return "an orphan, tried again, both at once"
 
 
-def links_are_not_followed(w, work):
-    """A link on either branch: no row is read through it and nothing is written where it points."""
-    r, f = w.r, w.f
-    out = f.base / "outside"
-    out.mkdir()
-    (out / "9.md").write_bytes(b"# Tokens\n\n- HACK-001 | claude | m | main | 1 | 9000000 | 0 | 0 | 0 | -\n")
-    box = f.base / "box-edit"
-    r.g(f.base, "clone", "-q", "--branch", BOX, f.remote, box)
+def only_plain_files_are_taken(w):
+    """A link on either branch, to a folder or to a file, in the place of a folder or of one entry: `tokens --team` reads no
+    row through it, and the folder of the person it points at keeps every file. The review of 6f71761b saw that folder's
+    .md files moved into the program's temporary folder and deleted with it."""
+    r, remote = w.r, w.f.remote
+    own, temp, index = w.f.base / "a person's folder", w.f.base / "temp", w.f.base / "index"
+    own.mkdir()
+    temp.mkdir()
+    row = b"# Tokens\n\n- HACK-001 | claude | m | main | 1 | 900000000 | 0 | 0 | 0 | -\n"
+    for name in ("9.md", "2026-01-01-9.md", "notes.md", "keep.txt"):
+        (own / name).write_bytes(row)
+    env = {"GIT_INDEX_FILE": str(index), "GIT_AUTHOR_NAME": "x", "GIT_AUTHOR_EMAIL": "x@example.invalid",
+           "GIT_COMMITTER_NAME": "x", "GIT_COMMITTER_EMAIL": "x@example.invalid"}
 
-    def push(d, branch):
-        r.g(d, "add", "-A")
-        r.g(d, "-c", "user.name=x", "-c", "user.email=x@example.invalid", "commit", "-q", "-m", "a link")
-        r.g(d, "push", "-q", "origin", branch)
+    def git(*args):
+        return r.run([r.git, *map(str, args)], cwd=remote, env=env).stdout.strip()
+
+    def blob(data):
+        path = w.f.base / "blob"
+        path.write_bytes(data)
+        return git("hash-object", "-w", "--no-filters", path)
 
     def team():
-        return r.run([r.bash, ".uak/bin/tokens", "--team"], cwd=f.clones[1], env=w.env(1), allowed=None)
-    (box / "tokens/9.md").symlink_to(out / "9.md")
-    push(box, BOX)
-    got = team()
-    expect("TOKENS total 8.7M" in got.stdout, "a file of claims-box that is a link is not read: " + both(got))
-    keep = {p.name: p.read_bytes() for p in (work / "tokens").iterdir()}
-    r.g(work, "rm", "-rq", "tokens")
-    (work / "tokens").symlink_to(out)
-    push(work, "claims")
-    got = team()
-    expect(got.returncode != 0 and "claims holds something else" in got.stderr, "a linked folder is said: " + both(got))
-    expect([p.name for p in out.iterdir()] == ["9.md"], "nothing is written through it: %s" % sorted(out.iterdir()))
-    (work / "tokens").unlink()
-    (work / "tokens").mkdir()
-    for name, data in keep.items():
-        (work / "tokens" / name).write_bytes(data)
-    push(work, "claims")
+        return r.run([r.bash, ".uak/bin/tokens", "--team"], cwd=w.f.clones[1], env=w.env(1, TMPDIR=str(temp)), allowed=None)
+
+    def with_entry(branch, mode, oid, name):
+        """tokens --team with one more entry on the branch, in the place of what has its name; the branch goes back after."""
+        tip = git("rev-parse", branch)
+        git("read-tree", tip)
+        git("rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", name)
+        git("update-index", "--add", "--cacheinfo", "%s,%s,%s" % (mode, oid, name))
+        git("update-ref", "refs/heads/" + branch, git("commit-tree", git("write-tree"), "-p", tip, "-m", "an entry"))
+        got = team()
+        git("update-ref", "refs/heads/" + branch, tip)
+        what = "%s %s on %s: " % (mode, name, branch)
+        expect({p.name: p.read_bytes() for p in own.iterdir()} == kept, what + "the person's folder lost or changed a file: %s" % sorted(p.name for p in own.iterdir()))
+        expect(list(temp.iterdir()) == [], what + "something is left in the temporary folder: %s" % list(temp.iterdir()))
+        expect(got.returncode == 0, what + both(got))
+        return got, what
+    kept = {p.name: p.read_bytes() for p in own.iterdir()}
+    plain = team()
+    expect("TOKENS total 8.7M" in plain.stdout, both(plain))
+    to_folder, to_file = blob(os.fsencode(own)), blob(os.fsencode(own / "9.md"))
+    # Without the tokens of claims-box: what an older kit left (111M, 3M, 5M). Without those of claims: 0.7M twice.
+    rest = {BOX: "TOKENS total 119.0M", "claims": "TOKENS total 1.4M"}
+    for branch in (BOX, "claims"):
+        for oid in (to_folder, to_file):
+            got, what = with_entry(branch, "120000", oid, "tokens")
+            expect(rest[branch] in got.stdout, what + both(got))
+            for name in ("blackbox", "tokens/9.md", "blackbox/2026-01-01-9.md"):
+                got, what = with_entry(branch, "120000", oid, name)
+                expect(got.stdout == plain.stdout, what + "it counts for something: " + both(got))
+        # A plain file whose name no machine writes, and a folder with the name of a file.
+        for name in ("tokens/-9.md", "tokens/a b.md", "tokens/9.txt", "tokens/9.md/9.md", "blackbox/2026-01-01-9 9.md"):
+            got, what = with_entry(branch, "100644", blob(row), name)
+            expect(got.stdout == plain.stdout, what + "it counts for something: " + both(got))
 
 
 def show_and_team_read_both_branches(r):
@@ -236,7 +260,7 @@ def show_and_team_read_both_branches(r):
     team = r.run([r.bash, ".uak/bin/tokens", "--team"], cwd=w.f.clones[1], env=w.env(1), allowed=None)
     expect("TOKENS total 8.7M" in team.stdout, "machine 7 (5M), the newer copy of machine two (3M) and of machine one (0.7M): " + both(team))
     if os.name != "nt":
-        links_are_not_followed(w, work)
+        only_plain_files_are_taken(w)
     r.g(w.f.remote, "update-ref", "-d", "refs/heads/" + BOX)
     shown = w.bb(1, "show")
     expect(shown.returncode == 0 and "an old line" in shown.stdout, "no claims-box is no error: " + both(shown))
