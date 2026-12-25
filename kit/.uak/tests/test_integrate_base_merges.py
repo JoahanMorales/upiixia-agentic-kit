@@ -464,7 +464,7 @@ def shape_another_branch_after_an_unnamed_squash_named_later(s):
 
 def shape_octopus(s):
     s.main("docs/a.txt")
-    s.branch("feat/other", "src/other.txt", "OTHER: o")
+    s.branch("feat/other", "src/other.txt", "OTHER: o", at="main~1")
     s.git("merge", "-q", "--no-ff", "-m", "Octopus", "main", "feat/other")
     s.land()
 
