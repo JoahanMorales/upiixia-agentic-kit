@@ -299,6 +299,9 @@ print_task() {
     # Oct 2026): uak-reviewer is told to read PR, SHA, Verify and Paths here, and none of them was printed.
     fv "$RECORD" PR; [ -z "$FV" ] || say "PR: $FV"
     fv "$RECORD" Task-Tip; [ -z "$FV" ] || say "Task-Tip: $FV"
+    # What `done` saw of the merge gate on that commit (UAK-450).
+    fv "$RECORD" Product-Check; [ -z "$FV" ] || say "Product-Check: $FV"
+    fv "$RECORD" Base-Conflict; [ -z "$FV" ] || say "Base-Conflict: $FV"
     local EXT_AWK= EXT_LINE=
     status_extended "$RECORD" --prepare || return 1
     if [ -f "$BACKLOG" ] && EXT_LINE=$(LC_ALL=C awk -v id="$ID" "$EXT_AWK"'
@@ -1294,7 +1297,8 @@ kit_latest_ask() {
 # is not a reviewer runs coord_next untouched. Why (test round 2026-11-13, r3 P3-6): `UAK_AGENT=luis-r uak next`
 # offered HACK-001 to claim to the registered reviewer identity. Tasks it holds and reviews waiting stay offered.
 next_for_role() {
-  local saved_backlog=$BACKLOG line= out= rc=0 text=
+  local saved_backlog=$BACKLOG line= out= rc=0 text= f= way=
+  local -a recs=()
   if [ -z "$AGENT" ] || [ ! -f "$TX/roles/reviewers/$AGENT.md" ] || [ -f "$TX/meta/retired/$AGENT.md" ]; then
     coord_next || rc=$?
     next_ahead; return "$rc"
@@ -1302,9 +1306,20 @@ next_for_role() {
   BACKLOG=$TXROOT/no-backlog-for-reviewers
   text=$(coord_next) || rc=$?
   BACKLOG=$saved_backlog
+  # UAK-354: with a task of the backlog AVAILABLE (no record, or a record that says so) the way back is named.
+  if [ -f "$BACKLOG" ]; then case "$text" in *"No eligible candidate"*)
+    for f in "$TX"/tasks/*.md; do [ ! -f "$f" ] || recs[${#recs[@]}]=$f; done
+    way=$(awk -v bl="$BACKLOG" '
+      { sub(/\r$/, "") }
+      FILENAME == bl { if (/^## [A-Z][A-Z0-9]*-[0-9]/ && !($2 in st)) { print $2; exit }; next }
+      FNR == 1 { id = FILENAME; sub(/.*\//, "", id); sub(/\.md$/, "", id); done = 0 }
+      !done && index($0, "State: ") == 1 { done = 1; if (substr($0, 8) != "AVAILABLE") st[id] = 1 }
+    ' ${recs[@]+"${recs[@]}"} "$BACKLOG");; esac; fi
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
-      "No eligible candidate"*) line="Nothing to review right now. $AGENT is a registered reviewer: it is offered reviews, never implementation work. Wait for one: bash .uak/bin/uak wait --for message";;
+      "No eligible candidate"*) line="Nothing to review right now. $AGENT is a registered reviewer: it is offered reviews, never implementation work. Wait for one: bash .uak/bin/uak wait --for message"
+        case "$AGENT" in -*) way=;; esac   # unregister-reviewer takes no such name
+        [ -z "$way" ] || line="$line"$'\n'"Tasks are AVAILABLE. For $AGENT to be offered them, a human takes the role back from the main checkout: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak unregister-reviewer $AGENT";;
       "Why: the backlog has no tasks"*) continue;;
     esac
     out="$out$line"$'\n'
