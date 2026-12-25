@@ -1,6 +1,5 @@
-# measured 2026-12-25 51775511628
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 32.3 s (51775511628) with nine cases; macOS not measured in the runs read
-# Nine cases were added after that run. Estimates until CI measures them: Linux 76 s x 1.25; Windows 177 s + one copy with two
-# claims - one case that is skipped there now, about 200 s x 1.25 (nine cases print SKIP on Windows).
-ci 95
-windows 250
+# measured 2026-12-25 51790201031
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 51.3 s (51790201031, eighteen cases); macOS not measured in the runs read
+# Windows: 177 s in that run, where the copy case stopped before its two repairs (about 30 s more); x 1.25. Nine cases print SKIP there.
+ci 65
+windows 260

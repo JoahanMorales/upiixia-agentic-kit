@@ -269,8 +269,10 @@ def a_copy_whose_original_moved_is_refused(r):
     f = r.fixture("copy-moved", paths={"HACK-001": "one.txt", "HACK-002": "two.txt"}, count=0)
     for task, owner in TASKS.items():
         command(r, f.seed, "wt", "new", task, "--agent", owner, agent="", now=1000200)
-    old, copy, third = f.base / "seed-wt", f.base / "it's a copy", f.base / "third"
-    copy_wts, third_wts = f.base / "it's a copy-wt", f.base / "third-wt"
+    # Git Bash hands git.exe a /c/... path with an apostrophe as it is: there wt repair stops before it looks at anything.
+    name, shown = ("a copy", "/a copy-wt/hack-001' ") if os.name == "nt" else ("it's a copy", "/it'\\''s a copy-wt/hack-001' ")
+    old, copy, third = f.base / "seed-wt", f.base / name, f.base / "third"
+    copy_wts, third_wts = f.base / (name + "-wt"), f.base / "third-wt"
     shutil.copytree(f.seed, copy, symlinks=True)
     shutil.copytree(old, copy_wts, symlinks=True)
     f.seed.rename(third)
@@ -280,7 +282,7 @@ def a_copy_whose_original_moved_is_refused(r):
     result = command(r, copy, "wt", "repair", allowed=None)
     expect(links(old, copy, copy_wts, third) == before, "Expected: a refused repair rewrites no link: " + result.stdout)
     expect({task: f.show("claims/%s.md" % task) for task in TASKS} == claims, "a refused repair moved a claim")
-    refused(result, "/seed-wt/hack-001 ", "/it'\\''s a copy-wt/hack-001' ", "nothing was changed", "run wt repair again")
+    refused(result, "/seed-wt/hack-001", shown, "nothing was changed", "run wt repair again")
     # What the line says to do works, and neither project gets the other's worktrees.
     old.rename(third_wts)
     for root in (copy, third):
@@ -326,7 +328,7 @@ def one_copied_task_of_two_is_refused(r):
     before = links(old, root, wts, base / "p3")
     result = command(r, root, "wt", "repair", allowed=None)
     expect(links(old, root, wts, base / "p3") == before, "Expected: no link rewritten: " + result.stdout)
-    refused(result, "/p-wt/hack-002 ", "/p2-wt/hack-002 ")
+    refused(result, "/p-wt/hack-002", "/p2-wt/hack-002")
     return "the task that was not copied is not taken either"
 
 
@@ -339,7 +341,7 @@ def a_worktree_in_both_places_with_a_live_link_is_refused(r):
     before = links(old, root, wts)
     result = command(r, root, "wt", "repair", allowed=None)
     expect(links(old, root, wts) == before, "Expected: no link rewritten: " + result.stdout)
-    refused(result, "/p-wt/hack-001 ", "/p2-wt/hack-001 ")
+    refused(result, "/p-wt/hack-001", "/p2-wt/hack-001")
     return "a copy next to a worktree that still works does not replace it"
 
 
@@ -428,13 +430,13 @@ def a_worktree_of_a_missing_repository_is_not_taken_in_silence(r):
     before = links(root, wts, place.parent)
     result = command(r, root, "wt", "repair", allowed=None)
     expect(links(root, wts, place.parent) == before, "Expected: another repository's worktree is not taken: " + result.stdout)
-    refused(result, "/place/shared ", "another repository")
+    refused(result, "/place/shared", "another repository")
     # The same record name in both repositories: only the path tells them apart, so it is said.
     place, root, wts = shape("same-name", "shared")
     result = command(r, root, "wt", "repair", allowed=None)
     said = [line for line in result.stdout.splitlines() if line.startswith("Also linked to this project: ")]
-    expect(result.returncode == 0 and len(said) == 1 and "/place/shared " in said[0]
-           and "/q/.git/worktrees/shared," in said[0], "Expected: it is said: " + result.stdout + result.stderr)
+    expect(result.returncode == 0 and len(said) == 1 and "/place/shared" in said[0]
+           and "/q/.git/worktrees/shared" in said[0], "Expected: it is said: " + result.stdout + result.stderr)
     return "refused when its record has another name, said when only the path differs"
 
 
