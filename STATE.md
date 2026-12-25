@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798194427
+Updated: 1798194484
 AVAILABLE: (21; last 12) ... UAK-417 UAK-434 UAK-457 UAK-460 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-488 UAK-496 UAK-330 
 CLAIMED: UAK-463 
 BLOCKED: -
@@ -21,7 +21,7 @@ UAK-412 | REVIEW | kit-a146 | until 1798276649
 UAK-413 | REVIEW | kit-a151 | until 1798276715
 UAK-424 | REVIEW | kit-a169 | until 1798280669
 UAK-458 | REVIEW | kit-a184 | until 1798272266
-UAK-463 | CLAIMED | codex-mac | until 1798194481
+UAK-463 | CLAIMED | codex-mac | until 1798194481 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-470 | REVIEW | codex-mac | until 1798196096
 UAK-485 | REVIEW | kit-a137 | until 1798258063
 UAK-494 | REVIEW | kit-a148 | until 1798220154
@@ -30,11 +30,11 @@ UAK-497 | REVIEW | kit-a187 | until 1798279629
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798190816 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-460 Paths: kit/.uak/bin/lib/review-merge.sh#rm_gate_env,#rm_gate_log, kit/.uak/templates/PROJECT.marathon.m
 - 1798193154 | deadline abandoned/UAK-495.rejected/1798188922 | ABANDONED | UAK-495 abandoned: owner kit-a185 not seen for 95 min; Claim kept, nothing released.
 - 1798193172 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-497 | Why: scope or criteria fixed before review
 - 1798193222 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-497 | Why: scope or criteria fixed before review
 - 1798194136 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-463 Paths: kit/.uak/bin/uak-coordination#coord_mark_human, kit/.uak/tests/test_human_placeholder.py, kit/.u
+- 1798194484 | deadline lease/UAK-463/1798194481 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
