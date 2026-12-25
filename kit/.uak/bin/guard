@@ -2109,7 +2109,7 @@ check_bash() {
   esac
   too_late() {
     [ "$BASH_SUBSHELL" = "$gb_sub" ] || return 0
-    [ -z "$gb_us" ] || [ "$((${EPOCHREALTIME/[!0-9]/} - gb_us))" -ge "${gb_end}000000" ] || return 0
+    [ -z "$gb_us" ] || [ "$((${EPOCHREALTIME/[!0-9]/} - gb_us))" -ge "${gb_end}000000" ] || return 0   # (gb_us is set by BASH_VERSINFO, above)
     SUBQ=
     block "this command is too long for the guard to read in time (it did not come to its end within the guard's own limit of $gb_end s), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Split it into smaller commands, or put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE."
   }
