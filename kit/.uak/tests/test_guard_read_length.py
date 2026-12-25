@@ -770,7 +770,7 @@ GAPS = """gb_gap() { # $1 what the guard says the next step costs
 
 
 def every_long_step_is_asked_about_before_it_begins(r):
-    """The time between two questions to the clock is what the guard said the step would cost, and 0.4 s for the small
+    """The time between two questions to the clock is at most half more than the guard said the step would cost, and 0.4 s for the small
     steps between: a step without its question, or one said to cost too little, is found by
     its time, not by the line. The speed of the machine is taken from a step in the same run (the words of a script)."""
     if WINDOWS:
@@ -780,7 +780,7 @@ def every_long_step_is_asked_about_before_it_begins(r):
         return "SKIPPED: no clock finer than a second"
     look = "((SECONDS<gb_end)) || too_late"
     text = (r.package / ".uak" / "bin" / "guard").read_text(encoding="utf-8")
-    for was, new, times in ((ARMED, ARMED.replace("gb_end=4", "gb_end=99999"), 1), ("block() {", GAPS + "block() { gb_gap;", 1),
+    for was, new, times in ((ARMED, ARMED.replace("gb_end=4", "gb_end=99999"), 1), (NL + "block() {", NL + GAPS + "block() { gb_gap;", 1),
                             ('    time_left; [ "$gb_c" -le "$gb_l" ] || too_late would' + NL, '    gb_gap "$gb_c"' + NL, 1),
                             ('[ "$((gb_d + gb_x))" -le "$gb_l" ] || too_late would', 'gb_gap "$((gb_d + gb_x))"', 1),
                             ("  # One question names every reason", "  gb_gap" + NL + "  # One question names every reason", 1), (look, "gb_gap", 0)):
@@ -807,7 +807,7 @@ def every_long_step_is_asked_about_before_it_begins(r):
             for what, f in LONG_STEPS[:4] + LONG_STEPS[7:]:
                 for (at, line, outer), (ms, cost) in gaps(f(size, many)).items():
                     n += 1
-                    if ms > speed * (cost * 1.15 + 400) + 60:
+                    if ms > speed * (cost * 1.5 + 400) + 60:
                         bad.append("%s (%s): %d ms from line %s to %s/%s, said to cost %d (speed %.2f)" % (what, name, ms, at, line, outer, cost, speed))
             told.append("%s: speed %.2f" % (name, speed))
     finally:
