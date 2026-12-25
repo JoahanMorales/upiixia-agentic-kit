@@ -168,7 +168,7 @@ EOF2
     if [ -n "$_left" ]; then report_left "not every folder of it could be removed"; quit 1; fi
     printf 'skill: %s removed from%s%s. Commit the removal and %s.\n' "$name" "$(printf '%s' "$present" | sed 's/ /, /g; s/^,//')" "${edited:+ (edited files included: --force)}" "$rec"
     if [ -n "$pinned" ]; then printf 'skill: %s is in %s: install.sh --update will not fetch it again; uak skill add %s brings it back.\n' "$name" "$rec" "$name"
-    else printf 'skill: kept out of the external skills only: an update still places the skills your mode and stack install by themselves; one you added with uak skill add stays out.\n'; fi
+    else printf 'skill: %s is in %s: install.sh does not place it again. To bring it back: take its line out of that file, then uak start --update; for a skill you had added, uak skill add %s.\n' "$name" "$rec" "$name"; fi
   }
   skill_remove
   exit 0
