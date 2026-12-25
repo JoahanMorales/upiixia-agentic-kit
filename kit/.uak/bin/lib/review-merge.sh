@@ -66,7 +66,7 @@ review_identity_eligible() {
 }
 register_reviewer_mutate() {
   local who=
-  [ -n "$HUMAN" ] || UAK_CODE=human-only conflict "register-reviewer needs UAK_HUMAN (a human registers agents)."
+  [ -n "$HUMAN" ] || UAK_CODE=human-only conflict "register-reviewer needs UAK_HUMAN (a human registers agents). From the main checkout: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak register-reviewer ${REGISTER_REVIEWER:-$ID}"
   mkdir -p "$TX/roles/reviewers"
   for who in ${REGISTER_REVIEWER:-$ID}; do
     case "$who" in ''|*[!A-Za-z0-9_.-]*) die "Invalid reviewer identity.";; esac
@@ -77,6 +77,64 @@ register_reviewer_mutate() {
     [ ! -f "$RECORD" ] || [ "$(field "$RECORD" Reviewer)" != "$who" ] || continue
     printf '%s\n' "Reviewer: $who" 'State: REGISTERED' "Registered-By: $HUMAN" "Registered: $NOW" > "$RECORD"
   done
+  # UAK-354: with every identity seen on claims in the role, `next` offers the backlog to nobody. Why (v6.13): setup
+  # registered every agent and 14 AVAILABLE tasks had nobody to claim them. A human's own name and a retired one do not count.
+  local f= seen=0
+  REVIEW_HINT=   # a retry of the push reads the roles again
+  for f in "$TX"/meta/agents/*.md; do
+    [ -f "$f" ] || continue
+    who=${f##*/}; who=${who%.md}
+    case "$who" in scheduler|github) continue;; esac
+    [ ! -f "$TX/meta/retired/$who.md" ] && [ "$(field "$f" Role)" != human ] || continue
+    registered_reviewer "$who" || return 0
+    seen=$((seen + 1))
+  done
+  [ "$seen" -gt 0 ] || return 0
+  REVIEW_HINT="Nobody is offered implementation work now: every identity seen on claims is a registered reviewer. Take the role back from those who write code, from the main checkout: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak unregister-reviewer AGENT..."
+  # A call that changes nothing pushes nothing, and the hint is printed after a push: said here instead.
+  [ -n "$(git -C "$TX" status --porcelain)" ] || { say "$REVIEW_HINT"; REVIEW_HINT=; }
+}
+# unregister-reviewer NAME... (UAK-354): a human removes what register_reviewer_mutate writes; the same rules on who may.
+# --ways NAME prints how NAME may review, for the refusals about the role. A retired identity gets the claim alone: the
+# role of a retired name counts for nothing, and only a claim brings the name back.
+unregister_reviewer_mutate() {
+  local who= back= none= free= stand= l= h='a human'
+  if [ "${1:-}" = --ways ]; then
+    if [ -f "$TX/meta/retired/$2.md" ]; then printf ' %s is retired, and a claim brings it back: bash .uak/bin/wt new ID --agent %s' "$2" "$2"; return 0; fi
+    [ "$2" != "$HUMAN" ] || h='another human'
+    printf ' Two ways: claim a task with bash .uak/bin/wt new ID --agent %s, or %s registers this identity from the main checkout: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak register-reviewer %s' "$2" "$h" "$2"
+    return 0
+  fi
+  case "$REGISTER_REVIEWER" in *[!A-Za-z0-9_.\ -]*) die "Invalid reviewer identity.";; esac
+  [ -n "$HUMAN" ] || UAK_CODE=human-only conflict "unregister-reviewer needs UAK_HUMAN (a human takes the role back). From the main checkout: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak unregister-reviewer $REGISTER_REVIEWER"
+  for who in $REGISTER_REVIEWER; do
+    [ "$who" != "$HUMAN" ] || conflict "Nobody takes the role from themselves (you are $HUMAN): another human runs it."
+    [ "$who" != "$AGENT" ] || conflict "Nobody takes the role from themselves (you are $AGENT). The human runs it from the main checkout: cd \"\$(git rev-parse --git-common-dir)/..\" && UAK_HUMAN=$HUMAN UAK_AGENT= bash .uak/bin/uak unregister-reviewer NAME..."
+    case " $back$none" in *" $who "*) continue;; esac
+    # The exact name: on a disk that ignores case, Ana.md would open the role of ana.
+    h=
+    for l in "$TX"/roles/reviewers/*.md; do [ "${l##*/}" != "$who.md" ] || h=$l; done
+    if [ -n "$h" ]; then rm -f "$h"; back="$back$who "; else none="$none$who "; fi
+  done
+  # A review in progress of an identity that may not review any more is free at once, not when its 20 minutes are over.
+  for l in "$TX"/reviews/*.reviewing; do
+    [ -f "$l" ] || continue
+    who=$(field "$l" Reviewer)
+    case " $back" in *" $who "*) ;; *) continue;; esac
+    ! review_identity_eligible "$who" || continue
+    rm -f "$l"; l=${l##*/}; free="$free${l%.reviewing} "
+  done
+  REVIEW_HINT=
+  [ -z "$free" ] || REVIEW_HINT="Reviews given back, free for another reviewer: ${free% }"
+  if [ -n "$back" ]; then
+    stand="An approval already given stands; to void one, retire who gave it: UAK_HUMAN=$HUMAN UAK_AGENT= bash .uak/bin/uak retire NAME"
+    REVIEW_HINT="$REVIEW_HINT${REVIEW_HINT:+$'\n'}$stand"
+  fi
+  # The OK line of the transaction prints this State (lib/tx.sh); with nothing changed it prints none, so it is said here.
+  RECORD=$TXROOT/unregistered; l="${back:+role taken back: ${back% }}"
+  l="$l${none:+${l:+; }had no role: ${none% }}"
+  printf 'State: %s\n' "$l" > "$RECORD"
+  [ -n "$(git -C "$TX" status --porcelain)" ] || say "OK unregister-reviewer $ID | $l"
 }
 resolve_task_tip() {
   local branch= worktree=
@@ -229,7 +287,7 @@ review_mutate() {
     [ -z "${UAK_ENV_SHELL_AGENT:-}" ] || UAK_CODE=own-review conflict "The owner cannot approve their own task. This worktree's .uak-env names $AGENT (the shell had $UAK_ENV_SHELL_AGENT): review from the main checkout or your own clone, not the author's worktree."
     UAK_CODE=own-review conflict "The owner cannot approve their own task."
   fi
-  review_identity_eligible "$AGENT" || conflict "The reviewer needs an active own claim or a registered role."
+  review_identity_eligible "$AGENT" || conflict "The reviewer needs an active own claim or a registered role.$(unregister_reviewer_mutate --ways "$AGENT")"
   [ "$(field "$RECORD" State)" != INTEGRATED ] || { review_after_merge; return; }
   resolve_task_tip || conflict "$RM_REASON"
   # --start: "I am reviewing this SHA" for a short lease, so a second agent does not review it in parallel.
@@ -752,7 +810,10 @@ rm_coord_mutate() {
             *) RM_REASON="$RM_REASON. A lead that merges for others: the human adds it to Mergers: in the project file";;
           esac
           return 3; }
-        [ "$RM_MERGER" = yes ] || review_identity_eligible "$AGENT" || { RM_REASON='Merging another agent'"'"'s task needs an active claim or a registered role'; return 3; }
+        [ "$RM_MERGER" = yes ] || review_identity_eligible "$AGENT" || {
+          RM_REASON='Merging another agent'"'"'s task needs an active claim or a registered role'
+          case "$RM_ACTION" in check) ;; *) RM_REASON="$RM_REASON.$(unregister_reviewer_mutate --ways "$AGENT")";; esac
+          return 3; }
         RM_ADOPTED=yes
       fi;;
   esac
