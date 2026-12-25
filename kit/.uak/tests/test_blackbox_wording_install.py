@@ -144,6 +144,9 @@ class Project:
 
 def the_closing_text_says_who_the_commit_names(tmp, install):
     p = Project(tmp, "on", install)
+    # The base branch is on the remote: the kit publishes nothing to a remote with no branch (UAK-443).
+    p.run("git", "commit", "-q", "--allow-empty", "-m", "start")
+    p.run("git", "push", "-q", "origin", "main")
     text = p.install()
     low = text.lower()
     expect(text.startswith("Black box: on."), "it starts with its state: " + text)
