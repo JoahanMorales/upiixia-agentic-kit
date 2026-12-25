@@ -1,16 +1,16 @@
 # Session checkpoint · codex-mac
 
 Agent: codex-mac
-Session: codex-mac-proof-485-0e83380fd
-Checkpoint: 1798094391
+Session: codex-mac-verify-398-dec25
+Checkpoint: 1798236526
 
 ## Live summary
-- Done: #2314 complete. Compared main 10de9bece with PR #364 0e83380fd, 21/21 green in each. Verified PR comment 8023771865 and sent #2317 to Fable.
-- Decision: One run per named commit with system Bash 3.2.57 and awk 20200816, idle sleep inhibited, no other suites.
-- Why: Investigate the earlier guard deadline failures while the Mac stays awake.
-- Failing: No FAIL lines. 5302 calls in 155.63 s vs 5304 in 146.72 s. Test files differ.
-- Commands: Python 3.12.15 kit/.uak/tests/test_guard_credential_paths.py in isolated worktrees
-- Next: Keep external logs. No further runs unless requested. Prioritize UAK-470 without merging PRs.
+- Done: PR #398 at 90f6fd6d0e043f231bc9b1fd2b9337d7541a33fc verified on macOS. 21 PASS, 0 skips.
+- Decision: Kept the task owner and all branches unchanged.
+- Why: Targeted Mac verification only per #2813.
+- Failing: None.
+- Commands: python3 kit/.uak/tests/test_wt_repair.py && python3 kit/.uak/tests/test_wt_resume_claim.py
+- Next: Follow the remaining requests from Fable in order.
 
 ## History
 - 1796543962 | checkpoint | codex-mac | session stable; next: Run the next requested Mac proof on the matching PR commit.
@@ -48,3 +48,4 @@ Checkpoint: 1798094391
 - 1798091018 | checkpoint | codex-mac | session codex-mac-proof-462-60dcf5ef2; next: Leave review and integration to Fable. Keep logs.
 - 1798091036 | checkpoint | codex-mac | session codex-mac-proof-376-c5e0e0f7c; next: Keep logs and await further instructions.
 - 1798094391 | checkpoint | codex-mac | session codex-mac-proof-485-0e83380fd; next: Keep external logs. No further runs unless requested. Prioritize UAK-470 without merging PRs.
+- 1798236526 | checkpoint | codex-mac | session codex-mac-verify-398-dec25; next: Follow the remaining requests from Fable in order.
