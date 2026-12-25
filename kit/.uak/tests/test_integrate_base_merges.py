@@ -123,7 +123,7 @@ def the_bases_commits_are_not_named(r):
     push(r, f)
     back_to_claimed(r, f)
     land(r, f)
-    unreviewed(f, ["HACK-001: after the approval"], why="one of the task, one of main")
+    unreviewed(f, ["HACK-001: after the approval"], agent=0, why="one of the task, one of main")
     return "only the task's"
 
 
@@ -337,6 +337,14 @@ def shape_landing_with_less(s):
     taken(s)
     s.main("docs/b.txt")
     s.land("-s", "ours")
+
+
+def shape_missing_object(s):
+    """The files of the commit the branch merged are not here (a partial clone, a damaged one): the merge cannot be made again."""
+    taken(s)
+    s.land()
+    tree = s.git("rev-parse", "feat/hack-001^2^{tree}")
+    (s.dir / ".git" / "objects" / tree[:2] / tree[2:]).unlink()
 
 
 def shape_squash(s):
@@ -598,7 +606,7 @@ CLEAN = "clean"
 WANT = {"clean": CLEAN, "clean_with_another_task_merged_on_main": CLEAN, "small_commit": ["HACK-001: small"],
         "commit_and_revert": ['Revert "HACK-001: k"', "HACK-001: k"], "change_in_the_merge": [], "rename_in_the_merge": [],
         "submodule_in_the_merge": [], "conflict_by_hand": [], "conflict_by_option": [], "mains_side_dropped": [],
-        "landing_with_more": [], "landing_with_less": []}
+        "landing_with_more": [], "landing_with_less": [], "missing_object": []}
 SHAPES = {k[len("shape_"):]: v for k, v in list(globals().items()) if k.startswith("shape_")}
 ASK = r"""set -u; set -o pipefail
 UAK_BIN=$1 TX=$2 TXROOT=$3 ID=HACK-001 BASE=main PR_URL=https://example.invalid/pull/1
