@@ -8,13 +8,18 @@ token files and the "(log: PATH)" note of each red gate in the queue and the inb
                                     published, and takes C:/x and /c/x for one folder
   gate_log_note_is_relative         `(log: .git/…/uak-out/FILE)`: from the main checkout it opens the log, also when the gate ran
                                     in a worktree; a git folder with another name is not called .git
-  claims_hold_no_user_folder        a published token file and a red gate under /home/<a made-up user>/: neither branch has it
+  claims_hold_no_user_folder        a published token file and a red gate, whose smoke prints paths of this machine, under
+                                    /home/<a made-up user>/: neither branch has it
+  gate_quoted_line_names_no_folder_of_this_machine   the log line a reason quotes: the checkout is `.`, its -wt `../NAME-wt`, the
+                                    home folder `~`, the temporary folder `<tmp>`, in every form a program prints, before the
+                                    cut; another folder, and somebody else's, stay as they are; a failed cleaning shows no line
 
-Not here: the `Worktree:` field of a task and its worklog (UAK-458), and the one line of the project's own log that a reason
-quotes, which is the project's text byte for byte.
+Not here: the `Worktree:` field of a task and its worklog (UAK-458).
 Real Git, a local bare remote. Standard library only. Run: python3 kit/.uak/tests/test_claims_no_local_paths.py [--case NAME]."""
 import argparse
+import os
 import re
+import shlex
 import sys
 import tempfile
 import time
@@ -88,10 +93,18 @@ def token_root_has_no_absolute_path(r):
     return "name and number; two of one name; the older form; Windows"
 
 
+# The line the gate quotes is the last one: a command of a virtualenv in the main checkout, a file at home, the worktrees.
+SMOKE = r'''#!/usr/bin/env bash
+uakfixturetool
+printf '%s/.venv/bin/python3: not found, see %s/.npmrc %s-wt/x\n' "$UAK_MAIN_CHECKOUT" "$HOME" "$UAK_MAIN_CHECKOUT"
+exit 1
+'''
+
+
 def red_gate(r, name):
     """HACK-001 approved, and its merge red in the project's smoke. (fixture, the merge's output)."""
     f = rm.fixture(r, name, count=2)
-    push_main(f, {".uak/bin/smoke-project": "#!/usr/bin/env bash\nset -eu\nuakfixturetool\n"}, "A smoke that needs a tool")
+    push_main(f, {".uak/bin/smoke-project": SMOKE}, "A smoke that needs a tool")
     for w in f.worktrees:
         r.g(w, "merge", "--no-edit", "origin/main")
     tip = rm.ready(f, 0, "HACK-001")
@@ -137,7 +150,8 @@ def gate_log_note_is_relative(r):
 
 
 def claims_hold_no_user_folder(r):
-    f, _ = red_gate(r, "np-all")
+    f, out = red_gate(r, "np-all")
+    expect(": ./.venv/bin/python3: not found, see " in out, "the reason still quotes the line: " + out[-900:])
     cfg = spend(r, f, "np-all", 800000, 100000)
     expect(tokens(r, f, cfg, "--publish").returncode == 0, "publish")
     expect(USER in str(Path(f.clones[0]).resolve()), "the project is under the made-up user's folder")
@@ -157,7 +171,93 @@ def claims_hold_no_user_folder(r):
     return "%d files" % len(seen)
 
 
-TESTS = [token_root_has_no_absolute_path, gate_log_note_is_relative, claims_hold_no_user_folder]
+# $1 the engine's .uak/bin, $2 the main checkout, $3 the cases: NN.env (assignments), NN.log; the answer goes to NN.out.
+QUOTE = r'''UAK_BIN=$1
+for l in lib/core.sh uak-coordination lib/config.sh lib/backlog.sh lib/review-merge.sh; do . "$UAK_BIN/$l" || exit 9; done
+TXROOT=$(mktemp -d) ID=HACK-001 NOW=2000001 ROOT=$2
+unset TMPDIR TMP TEMP USERPROFILE
+for c in "$3"/*.log; do
+  cp "$c" "$TXROOT/gate-unit.log" || exit 8
+  (. "${c%.log}.env"; rm_gate_log unit) > "${c%.log}.out"
+done
+rm -rf "$TXROOT"'''
+
+
+def quoted(r, where, main, cases, path=None):
+    '''The line rm_gate_log quotes for each (assignments, log line).'''
+    where.mkdir()
+    for n, (env, line) in enumerate(cases):
+        (where / ("%02d.env" % n)).write_text(env + "\n", encoding="utf-8", newline="\n")
+        (where / ("%02d.log" % n)).write_bytes(line.encode("utf-8") + b"\n")
+    out = r.run([r.bash, "-c", (path or "") + QUOTE, "_", (r.package / ".uak/bin").as_posix(), main.as_posix(), where.as_posix()],
+                cwd=where, allowed=None)
+    expect(out.returncode == 0, "the harness ran: " + both(out))
+    said = [(where / ("%02d.out" % n)).read_bytes().decode("utf-8") for n in range(len(cases))]
+    ends = [re.fullmatch(r": (.*) \(log: \.git/uak-out/gate-HACK-001-unit-2000001\.log\)", s, re.S) for s in said]
+    expect(all(ends), "the line and the note: %r" % said)
+    return [m.group(1) for m in ends]
+
+
+def gate_quoted_line_names_no_folder_of_this_machine(r):
+    base = r.scratch / "np-line"
+    main = base / "my app"
+    main.mkdir(parents=True)
+    r.g(main, "init", "-q")
+    here = r.run([r.bash, "-c", "pwd -P"], cwd=main).stdout.strip()
+    person = r.run([r.bash, "-c", "unset HOME; printf %s ~"], cwd=main).stdout
+    home = "HOME=/home/" + USER
+    odd = "/home/%s.x [1]&b*\u00e9" % USER
+    win = "HOME= USERPROFILE='C:\\Users\\%s'" % USER
+    U = USER
+    rows = [
+        # The checkout lies in the home folder: the longest first. The -wt beside it, and a folder that only begins like it.
+        ("HOME=" + shlex.quote(here.rsplit("/", 1)[0]), "error %s/a.js %s: %s-wt/t/b %s2/c" % (here, here, here, here),
+         "error ./a.js .: ../my app-wt/t/b ~/my app2/c"),
+        (home, "/home/%s/.venv/bin/python3: No module named x" % U, "~/.venv/bin/python3: No module named x"),
+        (home + "/", "error '/home/{0}' \u2018/home/{0}\u2019 \x1b[36m/home/{0}\x1b[0m /home/{0}. -I/home/{0}/i /home/{0}->x".format(U),
+         "error '~' \u2018~\u2019 ?[36m~?[0m ~. -I~/i ~->x"),
+        # Other folders, whose names begin like it, and somebody else's.
+        (home, "error /home/{0}bel/a /home/{0}-old/b /home/{0}.bak /home/{0}_c /home/{0}\u00e9/d /home/joe/e".format(U), None),
+        # The path is text, not a pattern: what a pattern would match is another folder.
+        ("HOME=" + shlex.quote(odd), "error %s/a /home/%sqx 1&bb\u00e9/a" % (odd, U), "error ~/a /home/%sqx 1&bb\u00e9/a" % U),
+        ("HOME=" + shlex.quote("/home/%s \u00e9" % U), "error file:///home/%s%%20%%C3%%A9/a.mjs \\/home\\/%s \u00e9\\/b" % (U, U),
+         "error file://~/a.mjs \\~\\/b"),
+        # Windows: the drive in its three forms, escaped, in another case.
+        (win, "error C:\\Users\\{0}\\a C:/Users/{0}/b /c/Users/{0}/c 'C:\\\\Users\\\\{0}\\\\d' c:\\users\\{1}\\e C:\\Users\\joe".format(U, U.upper()),
+         "error ~\\a ~/b ~/c '~\\\\d' ~\\e C:\\Users\\joe"),
+        # The temporary folder, as the shell has it and where it leads; a folder of the project named tmp is not it.
+        (home + " TMPDIR=/private/tmp", "error /private/tmp/a /tmp/b \u2018/tmp/c\u2019 src/tmp/d ./tmp/e /tmpx https://tmp/f file:///tmp/g",
+         "error <tmp>/a <tmp>/b \u2018<tmp>/c\u2019 src/tmp/d ./tmp/e /tmpx https://tmp/f file://<tmp>/g"),
+        (home + " TMPDIR=/var/folders/zz/T/", "error /var/folders/zz/T/a", "error <tmp>/a"),
+        # Before the cut: no half path at the end, and what the names leave free is used.
+        (home, "error " + "x" * 120 + " /home/%s/a" % U, "error " + "x" * 120 + " ~/a"),
+        (home, "error " + ("/home/%s/a " % U) * 60, ("error " + "~/a " * 60)[:140]),
+        ("HOME=", "error /usr/lib//x \\ & % 100%2 a//b C:/ C:\\ ~ /", None),
+        ("HOME=/", "error /usr/lib/x /", None),
+        ("HOME=C:/ USERPROFILE='C:\\'", "error C:/x C:\\y /c/z", None),
+    ]
+    if person.count("/") > 1:  # the account's own home folder, when HOME is not set or says another
+        rows += [("unset HOME", "error %s/a" % person, "error ~/a"), (home, "error %s/a" % person, "error ~/a")]
+    wrong = []
+    for (env, line, want), got in zip(rows, quoted(r, base / "rows", main, [row[:2] for row in rows])):
+        if got != (line if want is None else want):
+            wrong.append("%s\n  line %r\n  got  %r\n  want %r" % (env, line, got, line if want is None else want))
+    # The names come from the test's own folder and its made-up user. `not found` is not said: `uak red` reads it as a broken test.
+    expect(not wrong, "%d of %d lines:\n%s" % (len(wrong), len(rows), "\n".join(wrong)))
+    # The first cleaning fails and the next would not: no line, never the raw one.
+    fake = base / "fake"
+    fake.mkdir()
+    (fake / "awk").write_text("#!/bin/sh\nif [ ! -e \"$UAK_T_ONCE\" ]; then : > \"$UAK_T_ONCE\"; cat; exit 2; fi\nexec \"$UAK_T_AWK\" \"$@\"\n",
+                              encoding="utf-8", newline="\n")
+    os.chmod(str(fake / "awk"), 0o755)
+    path = 'UAK_T_AWK=$(command -v awk) UAK_T_ONCE=$3/once; export UAK_T_AWK UAK_T_ONCE; PATH="$(cd ../fake && pwd):$PATH"\n'
+    got = quoted(r, base / "fails", main, [(home + '; rm -f "$UAK_T_ONCE"', "error /home/%s/a" % U)], path)
+    expect(got == ["the last error line is not shown: the kit's cleaner of untrusted text failed (exit 2)"], "a failed cleaning: %r" % got)
+    return "%d lines, a failed cleaning" % len(rows)
+
+
+TESTS = [token_root_has_no_absolute_path, gate_log_note_is_relative, claims_hold_no_user_folder,
+         gate_quoted_line_names_no_folder_of_this_machine]
 
 
 def main():
