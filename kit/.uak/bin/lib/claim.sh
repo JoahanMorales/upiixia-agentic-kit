@@ -213,7 +213,10 @@ task_progress() {
   wt=$(field "$RECORD" Worktree); [ -d "$wt" ] && same_repo_worktree "$wt" || wt=$ROOT
   [ "$(git -C "$wt" symbolic-ref --short HEAD 2>/dev/null)" = "$(field "$RECORD" Branch)" ] || return 0
   base=$(field "$RECORD" Task-Base)
-  n=$(git -C "$wt" rev-list --count "${base:-HEAD}..HEAD" 2>/dev/null || echo 0)
+  # Exclude the base's history brought in by a merge, but count the merge itself.
+  # A checkout without that remote-tracking ref still reports progress since the claim.
+  n=$(git -C "$wt" rev-list --count "${base:-HEAD}..HEAD" --not "refs/remotes/$REMOTE/$BASE" -- 2>/dev/null ||
+      git -C "$wt" rev-list --count "${base:-HEAD}..HEAD" -- 2>/dev/null || echo 0)
   last=$(git -C "$wt" log -1 --format='%h %s (%cr)' 2>/dev/null | cut -c 1-120 | tr '|' '/')
   dirty=$(git -C "$wt" status --porcelain 2>/dev/null | grep -vc '^??' || true)
   put "$RECORD" Progress "$n commit(s) since the claim · last: ${last:--} · $dirty uncommitted tracked file(s) · at $NOW"

@@ -250,26 +250,39 @@ def python_regions(text, lines):
 
 def scan_end(lines, i, col, skip):
     """The last line of a definition that starts at line i (1-based): the first later line back at its indentation or
-    less ends it, inclusive when it closes (`}`, `)`, `]`), else the definition ended at the non-blank line before."""
+    less ends it, inclusive when it closes (`}`, `)`, `]`), else the definition ended at the non-blank line before. In a
+    shell file (skip from heredoc_lines) a line that starts inside a quote, a `$( )`, a list or a continued command opened
+    after line i is text of the definition, at any column, and `done; }`, `fi; }` or `esac; }` closes it too (UAK-423)."""
+    deep = getattr(skip, "deep", {})
     last = i
     j = i + 1
     while j <= len(lines):
-        if j in skip:
+        if j in skip or deep.get(j, 0) > deep.get(i, 0):
             last = j
             j += 1
             continue
         line = lines[j - 1]
         if line.strip():
             if indent(line) <= col:
-                return j if line.lstrip(" \t").startswith(CLOSERS) else last
+                shut = re.match(r"[ \t]*(?:done|fi|esac)[ \t]*(?:;[ \t]*\}|;?[ \t]*\))", line)
+                return j if shut or line.lstrip(" \t").startswith(CLOSERS) else last
             last = j
         j += 1
     return last
 
 
 def heredoc_lines(lines):
-    """Line numbers inside shell here-documents: a body at column 0 there is text, not the end of a function."""
-    skip, j = set(), 0
+    """Line numbers inside shell here-documents: a body at column 0 there is text, not the end of a function. The set also
+    carries, from the walk of shell_context (UAK-423), deep: {line: how many quotes, `$( )`, lists and continued commands it
+    starts inside}, and text: the lines where no function can start. A walk that ends with something open, that met a closer
+    nothing opened, or whose quote stops in the middle of a function it holds, has lost its way: the answer is then the
+    plain search for `<<WORD` below, and nothing is deep."""
+    skip = type("Lines", (set,), {})()
+    _, here, skip.deep, skip.text, lost = shell_context(lines, None)
+    if not lost:
+        skip.update(here)
+        return skip
+    skip.deep, skip.text, j = {}, set(), 0
     while j < len(lines):
         m = SH_HEREDOC.search(lines[j]) if "<<<" not in lines[j] else None
         if m:
@@ -289,7 +302,7 @@ def shell_regions(lines):
     skip = heredoc_lines(lines)
     out = []
     for n, line in enumerate(lines, 1):
-        if n in skip:
+        if n in skip or n in skip.text:
             continue
         m = SH_DEF.match(line)
         if not m:
@@ -1259,85 +1272,227 @@ def python_context(text, anchor):
 
 def shell_context(lines, anchor):
     """line -> what is open where it starts (quotes, $( ), { }, if/case/do and the branch of each, a continuation): a
-    small reader, wrong in the same way on both versions; a here-document body is text."""
-    skip = heredoc_lines(lines)
-    stack, out, cont = [], {}, False
-    for n, line in enumerate(lines, 1):
-        if n in skip:
-            out[n] = (tuple(stack), "heredoc")
-            continue
-        out[n] = (tuple(stack), cont)
-        a, i, size, cmd, cont = anchor(n), 0, len(line), True, False
-        while i < size:
-            top, c = (stack[-1][0] if stack else ""), line[i]
-            if top == "'":
-                j = line.find("'", i)
-                if j < 0:
-                    break
-                stack.pop()
-                i = j + 1
-                continue
-            if top in ('"', "$'", "`"):
-                if c == "\\":
-                    i += 2
-                elif (top, c) in (('"', '"'), ("$'", "'"), ("`", "`")):
+    small reader, wrong in the same way on both versions; a here-document body is text.
+    UAK-423: it follows bash for quotes, `$( )`, backquotes, `${ }`, arithmetic, lists, `[[ ]]`, case patterns, comments and
+    here-documents. It does not know aliases, `eval`, `$[ ]`, `${ command; }` nor the grammar of other shells.
+    anchor None: the walk itself, for heredoc_lines: ({line: what is open, with line numbers}, the lines of here-documents,
+    deep, text, lost). The walks of the last files are kept: one reading of a version serves its regions and its context."""
+    kept, key = getattr(shell_context, "kept", {}), tuple(lines)
+    if key in kept:
+        out, here, deep, text, lost = kept[key]
+    else:
+        out, here, deep, text, lost = {}, set(), {}, set(), False
+        code = ("", "$(", "<(", "(", "{", "if", "elif", "else", "do", "case;")  # a line that starts here starts a command
+        blocks = ("(", "{", "if", "elif", "else", "do", "case", "case)", "case;")  # at any column by the rule
+        quotes, sums = ("'", '"', "$'", "`"), ("$((", "((", "a(")
+        plain = {k: re.compile(v) for k, v in (('"', r'[^\\"$`]+'), ("$'", r"[^\\']+"), ("`", r"[^\\`]+"), ("${", r"[^\\\"'`$}]+"),
+                                               ("a(", r"[^\\\"'`$()]+"))}
+        word, blank = re.compile(r"[^ \t;&|()<>'\"`\\$#]+"), " \t;&|()<>"
+        empty = re.compile(r"\([ \t]*\)")
+        piece = re.compile(r"""'([^']*)'|\$?"((?:\\.|[^"\\])*)"|\\(.)|([^ \t;&|()<>'"\\]+)""")
+        stack, pending, total, n = [], [], len(lines), 0
+        cont, cmd, start, named = False, True, True, False  # start: at the start of a word; named: a name follows, then maybe `do` or `{`
+        while n < total:
+            line, n = lines[n], n + 1
+            top = stack[-1][0] if stack else ""
+            out[n] = (tuple(stack), cont or top in ("case)", "case") and "pattern")
+            inside = sum(1 for k, _ in stack if k not in blocks) + cont
+            if inside:
+                deep[n] = inside
+            if cont or top not in code:
+                text.add(n)
+            if not cont and top not in quotes:
+                cmd, start = top in code, True
+            cont, i, size = False, 0, len(line)
+            while i < size:
+                top, c = (stack[-1][0] if stack else ""), line[i]
+                if top == "'":
+                    j = line.find("'", i)
+                    if j < 0:
+                        break
                     stack.pop()
-                    i += 1
-                elif top != "$'" and line.startswith(("$(", "${"), i):
-                    stack.append((line[i:i + 2], a))
+                    i = j + 1
+                    continue
+                raw = top in quotes or top == "${" or top in sums
+                if raw:
+                    m = plain["a(" if top in sums else top].match(line, i)
+                    if m:
+                        i = m.end()
+                        continue
+                if raw and c == "\\":
                     i += 2
-                elif top == '"' and c == "`":
-                    stack.append(("`", a))
-                    i += 1
-                else:
-                    i += 1
-                continue
-            if c == "\\":
-                cont = i == size - 1
-                i += 2
-            elif c in " \t<>":
-                i += 1
-            elif c == "#" and (i == 0 or line[i - 1] in " \t;&|("):
-                break
-            elif line.startswith(("$'", "$(", "${"), i):
-                stack.append((line[i:i + 2], a))
-                i, cmd = i + 2, line[i + 1] == "("
-            elif c in "'\"`":
-                stack.append((c, a))
-                i, cmd = i + 1, c == "`"
-            elif c == "(":
-                stack.append(("(", a))
-                i, cmd = i + 1, True
-            elif c == ")":
-                if top in ("(", "$("):
+                    continue
+                if (top, c) in (('"', '"'), ("$'", "'"), ("`", "`"), ("${", "}"), ("a(", ")")):
                     stack.pop()
-                i, cmd = i + 1, True
-            elif c == "}" and top == "${":
-                stack.pop()
-                i += 1
-            elif c in ";&|":
-                if line.startswith((";;", ";&"), i) and top == "case":
-                    stack[-1] = ("case", a)
-                    i += 1
-                i, cmd = i + 1, True
-            else:
-                j = i
-                while j < size and line[j] not in " \t;&|()<>'\"`\\$#" and (line[j] != "}" or top != "${"):
-                    j += 1
-                if j == i:
+                    i, cmd, start = i + 1, False, False
+                    continue
+                if c == "$" and top not in ("$'", "`"):
+                    two, cmd, start = line[i:i + 2], False, False
+                    if line.startswith("$((", i):
+                        stack.append(("$((", n))
+                        i += 3
+                    elif two in ("$(", "${") or two == "$'" and top != '"':
+                        stack.append((two, n))
+                        i += 2
+                        cmd = start = two == "$("
+                    elif two == '$"' and top != '"':
+                        stack.append(('"', n))
+                        i += 2
+                    else:  # $$ and $# are whole: what follows them is not theirs
+                        i += 2 if two[1:] and two[1] in "$#?!*@-" else 1
+                    continue
+                if top in ("$'", "`") or top == '"' and c != "`":
                     i += 1
                     continue
-                w = line[i:j]
-                if cmd:
-                    if w in ("if", "case", "do", "{"):
-                        stack.append((w, a))
-                    elif w in ("elif", "else") and top in ("if", "elif", "else"):
-                        stack[-1] = (w, a)
-                    elif (w, top) in (("fi", "if"), ("fi", "elif"), ("fi", "else"), ("esac", "case"), ("done", "do"), ("}", "{")):
+                if c in "'\"`":
+                    stack.append((c, n))
+                    i, cmd, start = i + 1, False, False
+                    continue
+                if top in sums:
+                    if c == "(":
+                        stack.append(("a(", n))
+                    elif line.startswith("))", i):
                         stack.pop()
-                cmd = cmd and w in ("then", "do", "else", "elif", "if", "while", "until", "!", "{", "}", "time")
-                i = j
-    return out
+                        i, cmd, start = i + 1, top == "((", top == "(("
+                    else:  # `$((a) | b)`: a subshell first in a $( ), no arithmetic
+                        stack[-1] = (top[:-1], stack[-1][1])
+                        cmd = start = True
+                    i += 1
+                    continue
+                if c == "\\":
+                    cont = i == size - 1
+                    if not cont:
+                        cmd = start = False
+                    i += 2
+                elif c in " \t":
+                    i, start = i + 1, True
+                elif c == "#" and start:
+                    break
+                elif c in "<>":
+                    if line.startswith("(", i + 1):
+                        stack.append(("<(", n))
+                        i, cmd = i + 2, True
+                    elif line.startswith("<<<", i):
+                        i += 3
+                    elif line.startswith("<<", i):
+                        i += 2
+                        dash = line.startswith("-", i)
+                        i += dash
+                        while i < size and line[i] in " \t":
+                            i += 1
+                        end, quoted, m = "", False, piece.match(line, i)
+                        lost = lost or not m
+                        while m:
+                            quoted = quoted or m.group(4) is None
+                            end += m.group(1) or re.sub(r'\\([$`"\\])', r"\1", m.group(2) or "") or m.group(3) or m.group(4) or ""
+                            i = m.end()
+                            m = piece.match(line, i)
+                        pending.append((end, dash, quoted))
+                    else:
+                        i += 2 if line[i + 1:i + 2] in ("&", "|", ">") else 1
+                    start = True
+                elif c == "(":
+                    m = empty.match(line, i)
+                    if top == "case)" and start:
+                        i += 1  # the bracket a pattern may open with
+                    elif top in ("[[", "l(", "case)") or not start and not m or line[i - 1:i] == "=":
+                        stack.append(("l(", n))  # a list `x=( … )`, a pattern `@(a|b)`, a group of a test: no command in it
+                        i, cmd, start = i + 1, False, True
+                    elif m:  # `name()`
+                        i, cmd, start = m.end(), True, True
+                    else:
+                        two = line.startswith("((", i)
+                        stack.append(("((" if two else "(", n))
+                        i, cmd, start, named = i + 1 + two, True, True, False
+                elif c == ")":
+                    if top == "case)":
+                        stack[-1] = ("case;", stack[-1][1])
+                    elif top in ("(", "$(", "<(", "l("):
+                        stack.pop()
+                    else:
+                        lost = True
+                    i, cmd = i + 1, top not in ("$(", "<(", "l(")
+                    start = cmd
+                elif c in ";&|":
+                    if top in code and line.startswith((";;", ";&"), i):
+                        lost = lost or top != "case;"
+                        if top == "case;":
+                            stack[-1] = ("case)", n)
+                        i, cmd = i + (3 if line.startswith(";;&", i) else 2), False
+                    elif line.startswith("&>", i):
+                        i += 2
+                    else:
+                        i, cmd = i + 1, top in code
+                    start = True
+                elif c == "#":
+                    i, start = i + 1, False
+                else:
+                    j = word.match(line, i).end()
+                    w = line[i:j] if start and (j == size or line[j] in blank) else ""
+                    i, start, was, cmd = j, False, cmd, False
+                    if top == "case" and w == "in":
+                        stack[-1] = ("case)", n)
+                    elif top == "case)" and w == "esac" or top == "[[" and w == "]]":
+                        stack.pop()
+                        cmd = w == "esac"
+                    elif named:
+                        named, cmd = False, True
+                    elif was and w in ("if", "do", "{", "case", "[["):
+                        stack.append((w, n))
+                        cmd = w not in ("case", "[[")
+                    elif was and w in ("elif", "else"):
+                        lost = lost or top not in ("if", "elif")
+                        if top in ("if", "elif"):
+                            stack[-1] = (w, n)
+                        cmd = True
+                    elif was and w in ("fi", "done", "}", "esac"):
+                        if top in {"fi": ("if", "elif", "else"), "done": ("do",), "}": ("{",), "esac": ("case;",)}[w]:
+                            stack.pop()
+                        else:
+                            lost = True
+                        cmd = True
+                    elif was:
+                        named, cmd = w in ("function", "for", "select"), w in ("then", "while", "until", "!", "time")
+            top = stack[-1][0] if stack else ""
+            if pending and not cont and top not in quotes and top != "${" and top not in sums:
+                for end, dash, quoted in pending:  # their texts follow this line, in order
+                    whole, found = "", False
+                    while n < total and not found:
+                        n += 1
+                        out[n] = (tuple(stack), "heredoc")
+                        here.add(n)
+                        got = whole + (lines[n - 1].lstrip("\t") if dash else lines[n - 1])
+                        if not quoted and (len(got) - len(got.rstrip("\\"))) % 2:
+                            whole = got[:-1]  # a continued line of the text: the next one ends nothing by itself
+                        else:
+                            whole, found = "", got == end
+                    lost = lost or not found
+                pending = []
+        lost = lost or bool(stack or pending or cont)
+        # A quote left open in one function is closed by the next quote of another: its text then stops inside a function
+        # whose head it holds. A script quoted whole holds the end of each function too.
+        frame = col = None
+        for n in sorted(text):
+            now = out[n][0][-1] if out[n][0] and out[n][0][-1][0] in quotes else None
+            if now is None or now != frame:
+                lost = lost or col is not None
+                frame = now
+            line = lines[n - 1]
+            m = SH_DEF.match(line) if now else None
+            if m and (m.group(3) or m.group(5)):
+                col = None if line.rstrip().endswith(("}", ")")) else len(m.group(1))
+            elif col is not None and indent(line) <= col and line.strip().startswith(("}", ")")):
+                col = None
+        lost = lost or col is not None
+        shell_context.kept = dict(list(kept.items())[-3:] + [(key, (out, here, deep, text, lost))])  # new: threads share it
+    if anchor is None:
+        return out, here, deep, text, lost
+    at = {}
+    for stack, _ in out.values():
+        for frame in stack:
+            if frame not in at:
+                at[frame] = ("case" if frame[0][:4] == "case" else frame[0], anchor(frame[1]))  # one name for its readers
+    return {n: (tuple([at[f] for f in stack]), how) for n, (stack, how) in out.items()}
 
 
 def js_context(lines, anchor):

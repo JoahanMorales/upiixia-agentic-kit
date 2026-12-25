@@ -178,9 +178,22 @@ bb_flush_job() {
 codex_env() { [ -n "${UAK_HARNESS:-}" ] || { UAK_HARNESS=codex; export UAK_HARNESS; }; }
 tokens_unstamp() { rm -f "$COMMON/uak-tokens.published"; }
 tokens_publish() {
-  local c=
+  local c= l=
   common_dir; c=$COMMON
   [ -n "$c" ] && ! fresh "$c/uak-tokens.published" 30 || return 0
+  # The black box's switch, by the rule of `enabled` in bin/bb and with no process (UAK-492: with the box off the counts
+  # still went out, with the project's path). Before the stamp, so the first Stop after turning it on publishes. Without
+  # the reader (lib/config.sh) bb stops and publishes nothing: so does this.
+  case "${UAK_BLACKBOX:-}" in off|0|no|false) return 0;; esac
+  declare -F uak_cfg_scan > /dev/null || return 0
+  # Read byte by byte, as bb does: in a UTF-8 locale `read` takes the newline after a Latin-1 accent that ends a line, and
+  # the next line (Blackbox: off) is not seen. By assignment: in bash 3.2 `LC_ALL=C uak_cfg_var` does not change
+  # the locale. Then the caller's locale again (x marks one that was set), for the rest of the hook and for the publish.
+  l=${LC_ALL+x}${LC_ALL-}
+  LC_ALL=C
+  uak_cfg_var .uak/PROJECT.md Blackbox 2> /dev/null
+  { if [ -n "$l" ]; then LC_ALL=${l#x}; else unset LC_ALL; fi; } 2> /dev/null
+  case "$CFG" in [Oo][Ff][Ff]|[Nn][Oo]|[Ff][Aa][Ll][Ss][Ee]|0) return 0;; esac
   stamp "$c/uak-tokens.published"
   # 300 s: it reads every transcript (6.4 s for 864 MB on Linux) and pushes. Killed, it is not "published": retry at once.
   start_detached 300 tokens_unstamp bash .uak/bin/tokens --publish --quiet > /dev/null 2>&1
@@ -315,6 +328,76 @@ start_windows() {
   case "${OSTYPE:-}" in msys*|cygwin*) return 0;; esac
   [ "${UAK_TEST_WINDOWS:-}" = 1 ]
 }
+start_native_winpid() { # PID: 0 when it stands for a native Windows program; NWP is its Windows PID, empty when unreadable
+  local exe=
+  NWP=
+  case "${OSTYPE:-}" in msys*|cygwin*) ;; *) return 1;; esac
+  # Git Bash's own programs live in /usr/bin and load the MSYS runtime; what cannot be read is taken for native.
+  { IFS= read -r exe < "/proc/$1/exename"; } 2>/dev/null
+  case "$exe" in /usr/bin/*|/bin/*) return 1;; '<defunct>') return 0;; esac   # defunct: gone, its Windows PID may be another's
+  { IFS= read -r NWP < "/proc/$1/winpid"; } 2>/dev/null
+  case "$NWP" in *[!0-9]*|0*) NWP=;; esac
+  return 0
+}
+start_native_tree() { # DEADLINE PIDS...: end these native programs and what is below them, each by its own Windows PID
+  local by=$1 p= of= ids= born= left= x=
+  shift
+  # BORN, in microseconds, is read before the PIDs: whoever has one of them and was created later is another process. 20 ms
+  # less, as Windows stamps a birth by a clock that lags up to 16 ms: a git younger than that is left alone.
+  # Both are the system's clock: one set back during these few seconds could make a later process look like the git.
+  born=${EPOCHREALTIME:-$(date +%s).000000}; born=$((${born//[!0-9]/} - 20000))   # kit-lint: ok (a time: 17 characters)
+  for p in "$@"; do
+    start_native_winpid "$p" && [ -n "$NWP" ] && of="$of $p:$NWP" ids="$ids $NWP"
+  done
+  [ -n "$of" ] || return 0
+  # One PowerShell does it all. It opens each process, compares its birth and ends it through that one handle: while a handle
+  # is open Windows gives the PID to nobody. A child is what a listing taken after it was opened shows under its parent, and
+  # is not older than that one (Windows gives the PID of a dead parent again); so it lists until nothing new is found (5 s at
+  # most, what is not confirmed by then is left alone). kit_latest_ask (lib/status.sh) has the same script, held equal by
+  # test_kill_tree_native_windows.py. The window left: a process started between the last listing and the end is missed, and
+  # so is what is below a git that ended before it was opened; no other process is ended for it.
+  # DEADLINE bounds the wait. A PowerShell that hangs is not signalled (it is a native program too) and does no harm later.
+  left=$((by - SECONDS))
+  if [ "$left" -gt 0 ] && read -r -t "$left" x < <(KILL_PIDS=$ids KILL_BORN=$born MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' powershell -NoProfile -NonInteractive -Command '$ErrorActionPreference = 0; $t = [Diagnostics.Stopwatch]::StartNew()
+    $last = [long]$env:KILL_BORN * 10 + 116444736000000000
+    $pin = @{}; $born = @{}; $up = @{}; $roots = @()
+    function Pin($i) {
+      $born[$i] = 0
+      try { $pin[$i] = [Diagnostics.Process]::GetProcessById($i); if ($pin[$i].Handle) { $born[$i] = $pin[$i].StartTime.ToFileTimeUtc() } } catch { }
+    }
+    function Below($links) {
+      $c = $roots
+      do {
+        $n = $c.Count
+        foreach ($i in @($links.Keys)) {
+          $u = $links[$i]
+          if ($c -contains $i -or $c -notcontains $u) { continue }
+          if (-not $born.ContainsKey($i)) { Pin $i }
+          if ($born[$i] -ge $born[$u]) { $c += $i }
+        }
+      } while ($c.Count -gt $n)
+      $c
+    }
+    foreach ($i in -split $env:KILL_PIDS) { $i = [int]$i; Pin $i; if ($born[$i] -and $born[$i] -le $last) { $roots += $i } }
+    while ($roots.Count -and $t.ElapsedMilliseconds -lt 5000) {
+      $held = $born.Clone(); $may = $up.Clone()
+      foreach ($r in Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId -OperationTimeoutSec 4) {
+        $i = [int]$r.ProcessId; $may[$i] = [int]$r.ParentProcessId
+        if ($held.ContainsKey($i)) { $up[$i] = $may[$i] }
+      }
+      $null = Below $may
+      if ($born.Count -eq $held.Count) { break }
+    }
+    if ($t) { $c = @(Below $up); foreach ($i in $c) { try { $pin[$i].Kill() } catch { } }; [string]$c }' < /dev/null 2>/dev/null); then return 0; fi
+  # No PowerShell, or a locked or late one: the births cannot be read. The gits alone, those that still are what they were.
+  # Here a window is left: one that ends after this look and whose PID is given again before taskkill opens it.
+  set --
+  for p in $of; do
+    ! start_native_winpid "${p%:*}" || [ "$NWP" != "${p#*:}" ] || set -- "$@" /PID "$NWP"
+  done
+  [ "$#" -eq 0 ] || read -r -t 2 x < <(MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' taskkill /F "$@" < /dev/null > /dev/null 2>&1; echo)
+  return 0
+}
 start_more() { # PIDS...: their children that are not among them
   local p= c=
   for p in "$@"; do
@@ -331,23 +414,48 @@ start_more() { # PIDS...: their children that are not among them
 # There every listed process is stopped first, and the children of the listed are listed again until a pass finds none
 # (at most 10 passes): a stopped process starts nothing more, and what it started is still listed under it. Then TERM,
 # CONT (a stopped process takes its TERM when it goes on), KILL. Linux and macOS keep the plain order (no escape seen).
+# A process that stands for a native program (git) gets none of these signals there (UAK-490): at a fatal one the MSYS runtime
+# walks the Windows processes by parent PID, without comparing creation times, and signals every MSYS group leader it
+# meets, also a Bash whose own parent ended long ago and whose PID Windows gave to that git or to a child of it. Forced on a
+# runner (run 51455861031): a Bash outside the job, named by no kill, ended with 2304 (signal 9). start_native_tree ends such a
+# process and what it started by their Windows PIDs, no other (/T is a tree by parent PID too), and its MSYS process then
+# ends by itself (2 s at most). STOP and CONT do not walk: only a fatal signal does.
 start_kill_tree() {
-  local pids= p= more= n=0 win=
+  local pids= p= more= n=0 win= all= natives= stopped= by=
   pids=$(start_tree "$1")
   if start_windows; then
-    win=1
-    for p in $pids; do kill -STOP "$p" 2>/dev/null; done
-    while [ "$n" -lt 10 ]; do
-      more=$(start_more $pids)
-      [ -n "$more" ] || break
-      for p in $more; do kill -STOP "$p" 2>/dev/null; done
-      pids="$pids $more"; n=$((n + 1))
+    win=1; more=$pids; pids=
+    while [ -n "$more" ] && [ "$n" -le 10 ]; do
+      for p in $more; do
+        all="$all $p"
+        if start_native_winpid "$p"; then natives="$natives $p"
+        else kill -STOP "$p" 2>/dev/null; stopped="$stopped $p"; fi
+      done
+      more=$(start_more $all); n=$((n + 1))
     done
+    # A Bash that became a git between its reading and its STOP is native now; it still gets the CONT that undoes the STOP.
+    for p in $stopped; do
+      if start_native_winpid "$p"; then natives="$natives $p"; else pids="$pids $p"; fi
+    done
+    by=$((SECONDS + 10))   # for PowerShell, in both calls together; each taskkill has 2 s: far within a lock's 30 s
+    [ -z "$natives" ] || start_native_tree "$by" $natives
   fi
   for p in $pids; do kill -TERM "$p" 2>/dev/null; done
-  [ -z "$win" ] || for p in $pids; do kill -CONT "$p" 2>/dev/null; done
+  for p in $stopped; do kill -CONT "$p" 2>/dev/null; done
   sleep 0.5
-  for p in $pids; do ! kill -0 "$p" 2>/dev/null || kill -KILL "$p" 2>/dev/null; done
+  more=
+  for p in $pids; do
+    kill -0 "$p" 2>/dev/null || continue
+    # A Bash that did not end at the TERM may have become a git since the CONT.
+    if start_native_winpid "$p"; then more="$more $p"; else kill -KILL "$p" 2>/dev/null; fi
+  done
+  [ -z "$more" ] || { natives="$natives $more"; start_native_tree "$by" $more; }
+  n=0
+  for p in $natives; do
+    while [ "$n" -lt 12 ] && kill -0 "$p" 2>/dev/null; do sleep 0.1; n=$((n + 1)); done
+  done
+  # A native job nobody could end: the caller's `wait` must not wait for it.
+  case " $natives " in *" $1 "*) ! kill -0 "$1" 2>/dev/null || disown "$1" 2>/dev/null;; esac
   return 0
 }
 # The limit of a job is UAK_START_LIMIT when set, else the job's own (job_limit: a status read is not a push over a slow
@@ -944,6 +1052,13 @@ case "${1:-}" in
     # Remember the harness of this worktree for black box lines written by background jobs.
     # bb harness's detection, by builtins (a whole bb process for one word; UAK-177).
     h=${UAK_HARNESS:-}
+    # uak-region:begin harness-env
+    # UAK-415: CODEX_CI alone identifies Codex. Keep the existing order when another harness is present.
+    if [ -z "$h" ] && [ -n "${CODEX_CI:-}" ] &&
+       [ -z "${CLAUDECODE:-}${CURSOR_TRACE_ID:-}${CURSOR_AGENT:-}${CURSOR_VERSION:-}${GEMINI_CLI:-}" ]; then
+      h=codex
+    fi
+    # uak-region:end harness-env
     # UAK-332: Codex sends every hook its session's model (gpt-…; step config of scripts/codex_proof.py, 2026-12-06), and
     # its hooks page lists no variable it gives a hook: such a payload names this session before an older session's file.
     case "$input" in *'"model":"gpt'*|*'"model": "gpt'*) cx=yes;; *) cx=;; esac

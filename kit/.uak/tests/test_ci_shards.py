@@ -73,9 +73,25 @@ def smoke(r, tests):
 
 
 def smoke_runs_only_its_shard(r):
-    out = smoke(r, "test_policy test_gate_scope")
+    """Its red names the file that failed, with that file's own lines (UAK-425). Why: it was red twice while other tests ran
+    (before 2026-12-15) and showed only the last 600 characters of smoke's output, which named no file. The cause was in
+    test_gate_scope: it counts processes in a trace, and under load two of them write on one line, so a count came out one
+    short and the comparison failed. UAK-383 mended it there (trace_pids, highest_counts)."""
+    shard = ["test_policy", "test_gate_scope"]
+    out = smoke(r, " ".join(shard))
     results = re.findall(r"(?m)^([A-Z0-9_]+)_RESULT ", out.stdout)
-    expect(out.returncode == 0 and "PACKAGE_PASS" in out.stdout, "the shard must pass: rc %d %s" % (out.returncode, (out.stdout + out.stderr)[-600:]))
+    red = ""
+    if out.returncode or "PACKAGE_PASS" not in out.stdout:
+        # smoke runs the files in this order and stops at the first red one: the first with no result line that says PASS.
+        passed = re.findall(r"(?m)^([A-Z0-9_]+)_RESULT PASS", out.stdout)
+        failed = [t for t in shard if t[len("test_"):].upper() not in passed]
+        own = re.split(r"(?m)^(?:Shard: |[A-Z0-9_]+_RESULT PASS).*\n?", out.stdout)[-1]
+        who = "no test file failed, smoke did" if not failed else "%s failed" % failed[0]
+        if "Shard: " not in out.stdout:
+            who = "smoke stopped before the first test file"
+        fails = "\n".join(line[:600] for line in own.splitlines() if line.startswith("FAIL"))[:1200]
+        red = "%s: %s\nits last lines: %s\nstderr: %s" % (who, fails or "no FAIL line", own[-500:], out.stderr[-500:])
+    expect(not red, "the shard must pass: rc %d, %s" % (out.returncode, red))
     expect(sorted(results) == ["GATE_SCOPE", "POLICY"], "only the shard's two files run: %s" % results)
     expect("2 of %d test files" % len(discovered(r)) in out.stdout, "smoke says how much of the suite it ran: %r" % out.stdout[-400:])
     return "ran %s" % results

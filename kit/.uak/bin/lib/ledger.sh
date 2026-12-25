@@ -33,6 +33,7 @@ ledger_end() { # EXIT_CODE ["TASK" when the command has not set ID]
     elif [ -n "${CODEX_SESSION_ID:-}${CODEX_VERSION:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_HOME:-}" ]; then hn=codex
     elif [ -n "${CURSOR_TRACE_ID:-}${CURSOR_AGENT:-}${CURSOR_VERSION:-}" ]; then hn=cursor
     elif [ -n "${GEMINI_CLI:-}" ]; then hn=gemini-cli
+    elif [ -n "${CODEX_CI:-}" ]; then hn=codex
     else hn=other; fi
   fi
   case "$hn" in *[!A-Za-z0-9._-]*) hn=other;; esac
@@ -71,7 +72,8 @@ ledger_owed() { # an exec'd engine script, once, at its top (before it sets trap
     if [ "$#" -eq 2 ] && { [ "$2" = EXIT ] || [ "$2" = 0 ]; }; then
       case "$1" in
         -|'') builtin trap 'lg_rc=$?; ledger_exit "$lg_rc"' EXIT;;
-        *) builtin trap "lg_rc=\$?; ledger_exit \"\$lg_rc\"; lg_st \"\$lg_rc\"
+        # Restoring a nonzero status with lg_st must not trigger errexit before the cleanup (UAK-406).
+        *) builtin trap "lg_rc=\$?; ledger_exit \"\$lg_rc\"; set +e; lg_st \"\$lg_rc\"
 $1" EXIT;;   # the line first (a trap that calls exit still leaves it), then the script's own trap with its $?
       esac
     else builtin trap "$@"; fi

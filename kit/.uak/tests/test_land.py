@@ -37,11 +37,6 @@ writes itself, naming the head it checked (`gh pr merge --match-head-commit`), t
                                                  title: refused before the merge (the scan reads the raw, the cleaned
                                                  and the stripped text)
   a_failing_cleaner_stops_land_in_a_sentence     an awk that fails: land says so, nothing merged, no forge call
-  a_key_split_by_anything_but_ascii_is_refused   round 5, the generated table: every kind secret_like names, split at
-                                                 its start, middle and end by every separator of a generated sample of
-                                                 code points, C0, C1, DEL and bytes that are not UTF-8, and by two
-                                                 separators: the joined text is the unsplit key (land_clean, in blocks);
-                                                 a sample through land_run --args one by one: refused
   ordinary_reasons_are_not_refused               150 ordinary reasons (Spanish, CJK, emoji, key-like prose, SHAs, base64
                                                  test names, typographic spaces, other scripts) land; the decided price
   a_cleaner_failure_after_the_merge_says_so      the cleaner fails after the forge merged: its own sentence, one merge;
@@ -54,20 +49,20 @@ writes itself, naming the head it checked (`gh pr merge --match-head-commit`), t
 Real Git, real `uak` (claims review mode, as this repository) on local bare remotes; the forge is the `gh` stand-in of
 test_merge_train.py for the checks, wrapped by one that answers the pull request read (GH_Q_PR) and `gh pr merge` the
 way GitHub does (a merge commit pushed to the bare remote; refused when the head is not --match-head-commit).
+The approved pull request most cases start from is made once and copied for each of them (UAK-385, scene()).
 Windows runs six cases (WINDOWS_SET; the result line counts the others as skipped); Linux and macOS run them all.
-The cleaner's case, which Windows runs, holds a row of each class of round 5 (the generated table does not run there).
+The cleaner's case, which Windows runs, holds a row of each class of round 5 (the generated table, test_land_table.py, does not run there).
 Standard library only. Run: python3 kit/.uak/tests/test_land.py [--case NAME] [--package KIT]."""
 import argparse
+import copy
 import importlib.machinery
 import importlib.util
 import os
-import random
 import re
 import shutil
 import sys
 import tempfile
 import time
-import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -184,13 +179,45 @@ def runner(scratch):
     return r
 
 
+SCENE = {}   # the scene most cases start from, made once: scratch -> (its fixture, the GIT_CONFIG_* it runs under)
+SCENE_DIRS = ("land-scene", "fixture-home")   # what making it wrote in the scratch folder: the repositories, and HOME
+
+
+def approved_scene(r):
+    """The scene every case with a github.com remote and the claims review starts from. Making it (three pushes, a claim, a
+    hand-in, a review) took most of this file's time, once a case; now it is made once, put aside before land touches it,
+    and copied back to the SAME path for each case (its clones, worktree and records hold absolute paths)."""
+    saved = r.scratch.with_name(r.scratch.name + "-scene")
+    if r.scratch not in SCENE:
+        f = tmt.board(r, SCENE_DIRS[0], 1, project=LAND_PROJECT, forge=True)
+        f.pr = tmt.GH_PR
+        f.tip = tmt.ship(r, f, 0, "HACK-001", 1000100, approve_now=1000200)
+        for d in SCENE_DIRS:
+            shutil.copytree(str(r.scratch / d), str(saved / d), symlinks=True)
+        SCENE[r.scratch] = f, {k: v for k, v in r.env.items() if k.startswith("GIT_CONFIG_")}
+        return f
+    f, config = SCENE[r.scratch]
+    for d in SCENE_DIRS:
+        rmtree(r.scratch / d)
+        shutil.copytree(str(saved / d), str(r.scratch / d), symlinks=True)
+    r.env.update(config)
+    f = copy.copy(f)
+    f.r = r
+    for d in (f.seed, *f.clones, *f.worktrees):   # a copied file has another inode: the index is told it is the same file
+        r.g(d, "update-index", "-q", "--refresh")
+    return f
+
+
 def scene(r, name, forge=True, project=LAND_PROJECT):
     """One task, HACK-001, handed in on a github.com pull request and approved at its tip by judge; its check is green."""
-    f = tmt.board(r, name, 1, project=project, forge=forge)
-    f.pr = tmt.GH_PR
-    f.tip = tmt.ship(r, f, 0, "HACK-001", 1000100, approve_now=1000200)
+    if forge and project == LAND_PROJECT:
+        f = approved_scene(r)
+    else:
+        f = tmt.board(r, name, 1, project=project, forge=forge)
+        f.pr = tmt.GH_PR
+        f.tip = tmt.ship(r, f, 0, "HACK-001", 1000100, approve_now=1000200)
     m = r.mock
-    (m / "remote").write_text((r.scratch / name / "remote.git").as_posix(), encoding="utf-8")
+    (m / "remote").write_text(f.remote.as_posix(), encoding="utf-8")
     (m / "pr-branch").write_text(f.branches[0], encoding="utf-8")
     (m / "pr-title").write_text(TITLE, encoding="utf-8")
     (m / "pr-body").write_text("The work of HACK-001.\n\n" + AI_LINE + "\n", encoding="utf-8")
@@ -401,7 +428,7 @@ def an_unread_forge_refuses_land(r):
 def land_names_the_head_it_checked(r):
     f = scene(r, "land-moved")
     before = claims_tip(r, f)
-    remote = (r.scratch / "land-moved" / "remote.git").as_posix()
+    remote = f.remote.as_posix()
     (r.mock / "before-merge").write_text(
         "export GIT_AUTHOR_NAME=x GIT_AUTHOR_EMAIL=x@example.invalid GIT_COMMITTER_NAME=x GIT_COMMITTER_EMAIL=x@example.invalid\n"
         "c=$(git --git-dir='%s' commit-tree '%s^{tree}' -p '%s' -m 'pushed between the check and the merge')\n"
@@ -454,7 +481,7 @@ def a_squash_on_the_forge_is_recorded_as_the_reviewers(r):
     tip, proves nothing by ancestry or by rebuilding it, and records the work as outside the gate (Integrated-Outside,
     Approval judge@..., no Reviewer) although judge approved exactly what landed."""
     f = scene(r, "land-squash")
-    remote = r.scratch / "land-squash" / "remote.git"
+    remote = f.remote
     who = ["-c", "user.name=forge", "-c", "user.email=forge@example.invalid"]
     sq = r.g(remote, *who, "commit-tree", f.tip + "^{tree}", "-p", f.main_head, "-m", TITLE + " (#1)").stdout.strip()
     later = r.g(remote, *who, "commit-tree", sq + "^{tree}", "-p", sq, "-m", "another task merged after it").stdout.strip()
@@ -653,7 +680,7 @@ def a_landing_carries_no_control_character(r):
     expect("merged: #1 at head %s, merge commit %s (Merge pull request #1: %s)" % (f.tip[:7], tmt.main_of(r, f)[:7], title) in stdout,
            "the merged line holds the cleaned title, cut at 256 characters: %s" % stdout[-1500:])
     m = r.scratch / "msg"
-    r.run([r.bash, "-c", 'git --git-dir="$1" log -1 --format=%B "$2" > "$3"', "_", (r.scratch / "land-c1" / "remote.git").as_posix(),
+    r.run([r.bash, "-c", 'git --git-dir="$1" log -1 --format=%B "$2" > "$3"', "_", f.remote.as_posix(),
            tmt.main_of(r, f), m.as_posix()])
     msg = control_bytes("the merge commit", m.read_bytes())
     expect(msg.splitlines()[0] == "Merge pull request #1: " + title and "Landed HACK-001 by boss: " + "é" * 200 + "??" in msg,
@@ -709,144 +736,6 @@ def a_failing_cleaner_stops_land_in_a_sentence(r):
            "Nothing was merged or recorded." in text and "integer expression" not in text and ": . " not in text and not calls(r),
            "a failing cleaner stops land in a sentence: rc %d %s" % (out.returncode, text[-1500:]))
     return "refused in a sentence naming awk's failure"
-
-
-# ---------------------------------------------------------------------------------- round 5: the joined text by bytes
-def key_kinds():
-    """One key of every kind secret_like (core.sh) names, built from pieces (never one literal): (kind it prints, key)."""
-    a = "a1B2c3D4e5F6g7H8i9J0"
-    return [("a private key", "-----BEGIN " + "RSA PRIVATE" + " KEY-----"),
-            ("an API key", "sk-" + "proj-" + a + "kLmN"), ("an API key", "sk-" + "svcacct-" + a),
-            ("an API key", "sk-" + "ant-" + "api03-" + a), ("an API key", "sk-" + a + "Zz"),
-            ("an API key", "sk-" + "live-" + a), ("an API key", "sk-" + "or-v1-" + a), ("an API key", "sk-" + "lf-" + a),
-            ("an API key", "sk-" + "4f6c2a1e-9b3d-4c7a-8e2f-1a2b3c4d5e6f"), ("an API key", "sk" + "_live_" + a),
-            ("an API key", "rk" + "_test_" + a), ("an API key", "sk-" + "a1b2c3d4-e5f6a7b8-c9d0e1"),
-            ("a GitHub token", "gh" + "p_" + a + "abcdefghijklmnop"), ("a GitHub token", "github" + "_pat_" + a + "_xyz"),
-            ("an AWS key", "AK" + "IA" + "Z7Q2X9K4M1P8R3T6"), ("an AWS key", "AS" + "IA" + "Q2X9K4M1P8R3T6Z7"),
-            ("a Google key", "AI" + "za" + "Sy" + a + "abcdefghijklm"), ("a Slack token", "xo" + "xb-" + "1234567890-" + "abcdefghijkl"),
-            ("a token", "np" + "m_" + a + "abcdefghijklmnop"), ("a token", "h" + "f_" + a + "abcdefghijklmn"),
-            ("a JWT", "ey" + "JhbGciOiJIUzI1" + "." + "ey" + "JzdWIiOiIxMjM0" + "." + "SflKxwRJSMeKKF2QT4fw"),
-            ("a database URL with a password", "postgres" + "://admin:" + "s3cr3tPa55" + "@db.example.com/app"),
-            ("a database URL with a password", "mongodb+srv" + "://app:" + "Zx9" + "Qw8" + "@cluster0.example.net/x")]
-
-
-# What a separator is made of: anything with no printable ASCII byte. Representatives of each class, for the rows that
-# run through land_run --args one by one (the generated sample below runs through land_clean in blocks).
-SEP_CLASSES = ["​", " ", "́", "⁥", "￰", "\U000e0080", "\U000e01f0", "\U0001bca1", " ", " ",
-               "　", " ", "中", "\U0001f600", "\t", "\x01", "\x7f", b"\x9b", b"\xff", b"\xc0\x80", b"\xed\xa0\x80"]
-
-
-def as_bytes(x):
-    return x if isinstance(x, bytes) else x.encode("utf-8")
-
-
-def generated_separators():
-    """Every code point of U+0080-U+00FF, U+0300-U+036F, U+2000-U+206F, U+FE00-U+FE0F, U+FFF0-U+FFFF, U+1BCA0-U+1BCA3;
-    U+2800, U+3000, U+FEFF; U+E0000-U+E0FFF every 16; the first, the last and one random code point of each Unicode
-    general category this Python knows (surrogates are not UTF-8: see the invalid bytes); 500 random code points of the 17
-    planes (seed 276); every C0 byte but NUL (argv and a shell variable cannot hold it), DEL, every C1 byte alone; invalid
-    and overlong UTF-8. Each as bytes."""
-    rnd = random.Random(276)
-    cps = set(range(0x80, 0x100)) | set(range(0x300, 0x370)) | set(range(0x2000, 0x2070)) | set(range(0xFE00, 0xFE10))
-    cps |= set(range(0xFFF0, 0x10000)) | set(range(0x1BCA0, 0x1BCA4)) | {0x2800, 0x3000, 0xFEFF} | set(range(0xE0000, 0xE1000, 16))
-    by_cat = {}
-    for cp in range(0x80, 0x110000):
-        if not 0xD800 <= cp <= 0xDFFF:
-            by_cat.setdefault(unicodedata.category(chr(cp)), []).append(cp)
-    for cat in sorted(by_cat):
-        cps |= {by_cat[cat][0], by_cat[cat][-1], rnd.choice(by_cat[cat])}
-    chosen = set()
-    while len(chosen) < 500:
-        cp = rnd.randrange(17) * 0x10000 + rnd.randrange(0x10000)
-        if cp >= 0x80 and not 0xD800 <= cp <= 0xDFFF:
-            chosen.add(cp)
-    seps = [chr(cp).encode("utf-8") for cp in sorted(cps | chosen)]
-    seps += [bytes([b]) for b in range(1, 0x20)] + [b"\x7f"] + [bytes([b]) for b in range(0x80, 0xA0)]
-    seps += [b"\xc0\x80", b"\xc1\xbf", b"\xe0\x80\x80", b"\xe0\x9f\xbf", b"\xf0\x80\x80\x80", b"\xf0\x8f\xbf\xbf", b"\xed\xa0\x80",
-             b"\xed\xbf\xbf", b"\xf4\x90\x80\x80", b"\xf5", b"\xf8\x88\x80\x80\x80", b"\xfc\x84\x80\x80\x80\x80", b"\xfe", b"\xff",
-             b"\xc3", b"\xe2\x82", b"\xf0\x9f\x98"]
-    return seps, sorted(by_cat)
-
-
-def split_key(key, cuts):
-    """KEY (bytes) with each separator of CUTS ((position, separator), ...) put before that byte."""
-    out, last = b"", 0
-    for pos, sep in sorted(cuts, key=lambda c: c[0]):
-        out += key[last:pos] + sep
-        last = pos
-    return out + key[last:]
-
-
-def positions(key):
-    return (1, len(key) // 2, len(key) - 1)
-
-
-def a_key_split_by_anything_but_ascii_is_refused(r):
-    """Round 4: the scan joined a split key by deleting a LIST of hidden characters, and a key split by one the list
-    lacked (U+2065, U+FFF0, U+E0080, U+1BCA1) landed. The joined text keeps what a key can hold (printable ASCII bytes).
-    The generated table: every kind secret_like names x a split at its start, middle and end x every separator of
-    generated_separators(), and two different separators in one key. (1) Through land_clean, the cleaner land_scan
-    calls (in blocks of 60 rows, each joined to the next by "~", a byte no key here holds): the joined text of every row is the unsplit text, byte for byte. (2)
-    Through land_run --args (the reason's own scan entry, one row a run): every kind whole and split by a representative
-    of each class (also with a character that is not ASCII glued before it, which the joins' lines give a boundary),
-    two separators, 60 rows drawn from the whole sample, and the rows that only the raw or only the cleaned text holds:
-    each refused with its kind, nothing printed of the value, before anything is read from the forge."""
-    kinds = key_kinds()
-    seps, cats = generated_separators()
-    rnd = random.Random(2760)
-    rows, whole = [], []
-    for kind, key in kinds:
-        k = key.encode("ascii")
-        for pos in positions(k):
-            for sep in seps:
-                rows.append(split_key(k, [(pos, sep)]))
-                whole.append(k)
-        for _ in range(40):
-            rows.append(split_key(k, [(len(k) // 3, rnd.choice(seps)), (2 * len(k) // 3, rnd.choice(seps))]))
-            whole.append(k)
-    t0 = time.monotonic()
-    blocks = [(rows[i:i + 60], whole[i:i + 60]) for i in range(0, len(rows), 60)]
-    got = clean_rows(r, "clean", [b"~".join(b[0]) for b in blocks])
-    wrong = []
-    for (rs, ws), g in zip(blocks, got):
-        if g[2] != b"~".join(ws):
-            parts = g[2].split(b"~")
-            wrong += [(rs[i], parts[i] if i < len(parts) else None) for i in range(len(rs)) if i >= len(parts) or parts[i] != ws[i]]
-    expect(not wrong, "%d of %d rows do not join into the unsplit key (row, joined): %r" % (len(wrong), len(rows), wrong[:6]))
-    joined_s = time.monotonic() - t0
-    # (2) One by one, through the reason's scan.
-    direct, label = [], []
-    for ki, (kind, key) in enumerate(kinds):
-        k = key.encode("ascii")
-        for ci, (pre, post) in enumerate(((b"key ", b" ok"), ("año→".encode("utf-8"), "…".encode("utf-8")))):
-            direct.append((kind, key, pre + k + post))
-            for pi, pos in enumerate(positions(k)):
-                sep = as_bytes(SEP_CLASSES[(ki * 6 + pi * 2 + ci) % len(SEP_CLASSES)])
-                direct.append((kind, key, pre + split_key(k, [(pos, sep)]) + post))
-        direct.append((kind, key, b"key " + split_key(k, [(len(k) // 3, as_bytes(SEP_CLASSES[ki % len(SEP_CLASSES)])),
-                                                          (2 * len(k) // 3, as_bytes(SEP_CLASSES[(ki + 7) % len(SEP_CLASSES)]))]) + b" ok"))
-    aws = kinds[14][1].encode("ascii")
-    for sep in SEP_CLASSES:
-        direct.append(("an AWS key", kinds[14][1], b"key " + split_key(aws, [(6, as_bytes(sep))]) + b" ok"))
-    for _ in range(60):
-        kind, key = rnd.choice(kinds)
-        k = key.encode("ascii")
-        direct.append((kind, key, b"key " + split_key(k, [(rnd.choice(positions(k)), rnd.choice(seps))]) + b" ok"))
-    # Only the raw text holds this one whole (a password of Cyrillic letters around a tab: the cleaned text has a space
-    # there, the joined text no password); only the cleaned text this one (the space of a private key header is a tab).
-    raw_only = ("postgres" + "://admin:" + "пароль\tсекрет" + "@db.example.com/app").encode("utf-8")
-    clean_only = ("-----BEGIN" + "\tRSA PRIVATE" + " KEY-----").encode("ascii")
-    direct += [("a database URL with a password", "пароль", raw_only), ("a private key", "PRIVATE KEY-----", clean_only)]
-    t1 = time.monotonic()
-    got = clean_rows(r, "reason", [d[2] for d in direct])
-    bad = [(direct[i][2], g) for i, g in enumerate(got)
-           if not (g[0] == b"3" and direct[i][0].encode() in g[1] and b"secret" in g[1] and b"Nothing was merged" in g[1]
-                   and direct[i][1][len(direct[i][1]) // 2:].encode("utf-8") not in g[1])]
-    expect(not bad, "%d of %d reasons with a split key were not refused, naming the kind and not the value (row, got): %r"
-           % (len(bad), len(direct), bad[:6]))
-    return ("%d rows (%d kinds x 3 places x %d separators, %d general categories sampled, + %d with two separators) join "
-            "into the unsplit key (%.0f s); %d refused one by one through land_run --args (%.0f s)"
-            % (len(rows), len(kinds), len(seps), len(cats), 40 * len(kinds), joined_s, len(direct), time.monotonic() - t1))
 
 
 def ordinary_texts():
@@ -1090,7 +979,7 @@ CASES = [land_merges_and_records_an_approved_green_pr, land_is_refused_to_an_age
          a_second_land_finishes_after_the_forge_merged, a_squash_on_the_forge_is_recorded_as_the_reviewers,
          land_refuses_a_secret_and_cleans_control_characters, the_cleaner_is_byte_exact_and_counts_characters,
          a_landing_carries_no_control_character, a_split_key_is_refused_in_the_title_and_the_reason,
-         a_failing_cleaner_stops_land_in_a_sentence, a_key_split_by_anything_but_ascii_is_refused,
+         a_failing_cleaner_stops_land_in_a_sentence,
          ordinary_reasons_are_not_refused, a_cleaner_failure_after_the_merge_says_so,
          a_key_split_by_anything_but_ascii_never_reaches_the_forge, land_bounds_every_forge_read_in_gh_review_mode,
          land_without_gh_prints_the_manual_steps, land_refuses_a_dirty_main_checkout]
@@ -1113,13 +1002,17 @@ def main():
     args = parser.parse_args()
     PACKAGE = tmt.PACKAGE = args.package.resolve()
     failed = skipped = 0
-    for case in CASES:
+    root = Path(tempfile.mkdtemp(prefix="uak-land-"))
+    for at, case in enumerate(CASES):
         if args.case and case.__name__ not in args.case:
             continue
         if WINDOWS and not args.case and case.__name__ not in WINDOWS_SET:
             skipped += 1
             continue
-        scratch = Path(tempfile.mkdtemp(prefix="uak-land-"))
+        scratch = root / "run"
+        if scratch.exists():   # a file still held after the last case (Windows): another folder, with a scene of its own
+            scratch = root / ("run%d" % at)
+        scratch.mkdir()
         t0 = time.monotonic()
         try:
             said = case(runner(scratch))
@@ -1129,6 +1022,7 @@ def main():
             print("FAIL %s (%.0fs): %s" % (case.__name__, time.monotonic() - t0, str(e)[:6000]), flush=True)
         finally:
             rmtree(scratch)
+    rmtree(root)
     print("LAND_RESULT %s failed=%d skipped=%d%s" % ("PASS" if failed == 0 else "FAIL", failed, skipped,
                                                     " (on Windows only %s run: the others run on Linux and macOS)"
                                                     % ", ".join(WINDOWS_SET) if skipped else ""))

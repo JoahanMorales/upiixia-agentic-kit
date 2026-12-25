@@ -1,0 +1,3 @@
+# Estimate for four small bare remotes and six reports.
+ci 15
+windows 65

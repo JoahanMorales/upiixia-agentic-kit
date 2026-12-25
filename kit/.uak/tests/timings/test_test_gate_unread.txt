@@ -1,0 +1,4 @@
+# rule: Linux local 47 s x 1.25
+# Windows an estimate until CI measures it: 23 s (the cases it runs there, timed on Linux) x 7 (the ratio of test_done_base_ref) x 1.25
+ci 59
+windows 202

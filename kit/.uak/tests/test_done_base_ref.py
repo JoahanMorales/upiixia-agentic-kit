@@ -307,7 +307,7 @@ def on_ref(x, ref):
 
 
 def the_base_is_the_full_remote_ref(r):
-    good, blind = ("VALID", "ok"), ("STALE", "tests-missing")
+    good, blind = ("VALID", "ok"), ("STALE", "tests-unread")
     wrong = []
 
     def row(what, want, prepare, base="main", remote="origin"):
