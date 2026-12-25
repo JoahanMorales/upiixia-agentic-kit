@@ -1,15 +1,15 @@
 # Session checkpoint · codex-mac
 
 Agent: codex-mac
-Session: codex-mac-verify-446-dec25
-Checkpoint: 1798236799
+Session: codex-mac-verify-441-dec25
+Checkpoint: 1798237024
 
 ## Live summary
-- Done: PR #446 at 0add88ec417f441b33140d072a9bffb150987bab. test_claims_no_local_paths.py PASS 22 s, three cases.
+- Done: PR #441 at 759757a796334319384ac9c64b95c2aea7611e9d. Three files, 21 PASS. All four checks of #2813 delivered.
 - Decision: Verified only the requested files in a detached checkout, then removed that checkout.
 - Why: Targeted Mac verification per #2813.
 - Failing: None.
-- Commands: python3 kit/.uak/tests/test_claims_no_local_paths.py
+- Commands: python3 kit/.uak/tests/test_integrate_base_merges.py && python3 kit/.uak/tests/test_integrate_unreviewed.py && python3 kit/.uak/tests/test_integrate_on_main.py
 - Next: Follow direct requests from Fable. No new claims.
 
 ## History
@@ -51,3 +51,4 @@ Checkpoint: 1798236799
 - 1798236526 | checkpoint | codex-mac | session codex-mac-verify-398-dec25; next: Follow the remaining requests from Fable in order.
 - 1798236706 | checkpoint | codex-mac | session codex-mac-verify-447-dec25; next: Follow direct requests from Fable. No new claims.
 - 1798236799 | checkpoint | codex-mac | session codex-mac-verify-446-dec25; next: Follow direct requests from Fable. No new claims.
+- 1798237024 | checkpoint | codex-mac | session codex-mac-verify-441-dec25; next: Follow direct requests from Fable. No new claims.
