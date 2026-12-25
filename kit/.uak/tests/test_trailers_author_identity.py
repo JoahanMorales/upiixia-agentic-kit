@@ -160,6 +160,8 @@ def corrected(r, repo, remote, branch, cwd=None):
     expect("rebase" not in said and "--amend" not in said and "delete the line" not in said and "without the line" not in said,
            "nothing that makes a merge or a change again: " + said)
     expect("signature" in said and "--force-with-lease" in said, "what is lost is said: " + said)
+    expect("every commit above must be your own" in said and "a person runs it" in said and "a remote already has" not in said
+           and "not on the remote yet" not in said, "whose commits, who runs it, and only what this clone knows: " + said)
     r.run([r.bash, "-c", fix[0]], cwd=cwd or repo)
     out = r.run([r.bash, "-c", check[0]], cwd=cwd or repo)
     expect(old != head(r, repo, branch) and out.stdout == "" and r.g(repo, "diff", old, branch).stdout == "", "the check prints nothing: " + out.stdout)
@@ -222,6 +224,41 @@ def the_correction_keeps_an_edit_inside_a_merge(r):
     return "a merge with an edit by hand, a merge of main"
 
 
+def a_commit_already_on_a_remote_stays_the_same(r):
+    """The branch is on the remote with a tool's commit, then another one is made: only the new one is refused and rewritten."""
+    repo, remote = project(r, "pushed")
+    r.g(repo, "checkout", "-q", "-b", "feat/pushed")
+    make(r, repo, "there\n", CLAUDE, CLAUDE)
+    r.run([r.git, "push", "-q", "origin", "feat/pushed"], cwd=repo, env={"UAK_KEEP_AI_LINE": "1"})
+    there = head(r, repo)
+    new = make(r, repo, "new\n", CLAUDE, CLAUDE)
+    said = text(push(r, repo, "origin", "feat/pushed"))
+    expect(new in said and there[:7] not in said, "the new one alone is named: " + said)
+    r.run([r.bash, "-c", [l.strip() for l in said.splitlines() if "git filter-branch " in l][0]], cwd=repo)
+    expect(head(r, repo) != new and head(r, repo, "HEAD^") == there, "the one on the remote is the same object: %s" % r.g(repo, "log", "--format=%H %an").stdout)
+    out = push(r, repo, "origin", "feat/pushed")
+    expect(out.returncode == 0 and remote_ref(r, remote, "refs/heads/feat/pushed") == head(r, repo), "it goes with no force: " + text(out))
+    return "one there, one new"
+
+
+def the_commit_of_somebody_else_is_named(r):
+    """The case of the second review: Beto's commit came from refs/pull/N/head, which no remote-tracking branch holds."""
+    repo, _ = project(r, "beto")
+    r.g(repo, "checkout", "-q", "-b", "feat/beto")
+    mine = make(r, repo, "mine\n", CLAUDE)
+    his = make(r, repo, "his\n", CLAUDE, ("Be\u202eto", BETO[1]))
+    hers = make(r, repo, "hers\n", BETO, CLAUDE)
+    rows = [l for l in text(push(r, repo, "origin", "feat/beto")).splitlines() if "Another person is in " in l]
+    expect(len(rows) == 1 and his + " (committer Be" in rows[0] and hers + " (author Beto <beto@example.com>)" in rows[0]
+           and mine not in rows[0] and "\u202e" not in rows[0], "one line names them, not mine, cleaned: %s" % rows)
+    r.g(repo, "checkout", "-q", "-b", "feat/mine", "main")
+    make(r, repo, "mine\n", CLAUDE)
+    make(r, repo, "both\n", CLAUDE, CLAUDE)
+    said = text(push(r, repo, "origin", "feat/mine"))
+    expect("git filter-branch " in said and "Another person" not in said, "nobody else: " + said)
+    return "a committer and an author"
+
+
 def a_line_and_an_identity_are_both_answered(r):
     repo, _ = project(r, "both")
     r.g(repo, "checkout", "-q", "-b", "feat/both")
@@ -268,6 +305,7 @@ def the_ci_step_refuses_a_tool_identity(r):
 
 TESTS = [a_tool_author_is_refused, a_tool_committer_is_refused, a_persons_address_passes, a_commit_the_base_has_is_not_judged,
          the_refusal_says_how_to_correct_it, the_correction_keeps_an_edit_inside_a_merge,
+         a_commit_already_on_a_remote_stays_the_same, the_commit_of_somebody_else_is_named,
          a_line_and_an_identity_are_both_answered, the_identity_shown_is_cleaned, the_ci_step_refuses_a_tool_identity]
 
 
