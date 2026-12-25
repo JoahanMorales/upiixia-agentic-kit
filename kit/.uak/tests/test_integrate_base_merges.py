@@ -196,7 +196,7 @@ class Shape:
     """One small repository: main, and the task's branch feat/hack-001 whose first commit is the approved one."""
 
     def __init__(self, r, name):
-        self.r, self.name, self.dir = r, name, r.scratch / "shapes" / name
+        self.r, self.name, self.dir, self.env = r, name, r.scratch / "shapes" / name, {}
         self.dir.mkdir(parents=True)
         self.git("init", "-q")
         self.git("config", "user.name", "t")
@@ -522,6 +522,41 @@ def shape_side_cut_from_its_parent(s):
     (s.dir / ".git" / "shallow").write_text(s.git("rev-parse", "feat/side") + "\n", encoding="utf-8")
 
 
+def hidden_side(s):
+    """The side commit is on main; the text of a graft that takes it out of the history of the merge that brought it."""
+    side(s, "polish the work")
+    return "%s %s\n" % tuple(s.git("rev-parse", "main^1", "main^1^1").split())
+
+
+def shape_side_hidden_by_a_graft_variable(s):
+    graft = hidden_side(s)
+    s.env = {"GIT_GRAFT_FILE": str(s.dir.parent / (s.name + "-grafts"))}
+    Path(s.env["GIT_GRAFT_FILE"]).write_text(graft, encoding="utf-8")
+
+
+def shape_side_hidden_by_a_graft_file(s):
+    (s.dir / ".git" / "info").mkdir(exist_ok=True)
+    (s.dir / ".git" / "info" / "grafts").write_text(hidden_side(s), encoding="utf-8")
+
+
+def shape_side_hidden_by_a_replaced_object(s):
+    s.git("replace", "--graft", *hidden_side(s).split())
+
+
+def shape_side_cut_by_a_shallow_variable(s):
+    side(s, "polish the work")
+    s.env = {"GIT_SHALLOW_FILE": str(s.dir.parent / (s.name + "-shallow"))}
+    Path(s.env["GIT_SHALLOW_FILE"]).write_text(s.git("rev-parse", "feat/side") + "\n", encoding="utf-8")
+
+
+def shape_clean_under_a_graft_variable(s):
+    """The graft shows the branch's merge of main as a plain commit; the history as it is proves the same as without it."""
+    taken(s)
+    s.land()
+    s.env = {"GIT_GRAFT_FILE": str(s.dir.parent / (s.name + "-grafts"))}
+    Path(s.env["GIT_GRAFT_FILE"]).write_text("%s %s\n" % tuple(s.git("rev-parse", "feat/hack-001", "feat/hack-001^1").split()), encoding="utf-8")
+
+
 def copied(s, msg):
     s.branch("tmp", "src/k.txt", msg, at="feat/hack-001")
     s.main("docs/a.txt")
@@ -605,7 +640,7 @@ def shape_leftover_after_other_work(s):
 # What a shape must give: CLEAN (no mark, nothing named), or a list (the mark stays, and only these are named: what main brought
 # is left out). A shape that is not here gives the answer from before UAK-358, to the letter.
 CLEAN = "clean"
-WANT = {"clean": CLEAN, "clean_with_another_task_merged_on_main": CLEAN, "small_commit": ["HACK-001: small"],
+WANT = {"clean": CLEAN, "clean_under_a_graft_variable": CLEAN, "clean_with_another_task_merged_on_main": CLEAN, "small_commit": ["HACK-001: small"],
         "commit_and_revert": ['Revert "HACK-001: k"', "HACK-001: k"], "change_in_the_merge": [], "rename_in_the_merge": [],
         "submodule_in_the_merge": [], "conflict_by_hand": [], "conflict_by_option": [], "mains_side_dropped": [],
         "landing_with_more": [], "landing_with_less": [], "missing_object": []}
@@ -620,9 +655,11 @@ printf 'CARRIED=%s\nNAMED=%s\n' "${INT_CARRIED:-}" "$INT_UNREVIEWED"
 
 
 def main_names(s, tip):
-    """The commits named before UAK-358: every one after the approved SHA that is not a merge and is on main."""
-    off = set(s.git("rev-list", "%s..%s" % (s.sha, tip), "--not", "main").split())
-    rows = [row.split(" ", 2) for row in s.git("log", "--no-merges", "--format=%H %h %s", "%s..%s" % (s.sha, tip)).splitlines()]
+    """The commits named before UAK-358: every one after the approved SHA that is not a merge and is on main, in the history as
+    the caller's environment shows it."""
+    git = lambda *args: s.r.run([s.r.git, *args], cwd=s.dir, env=s.env).stdout.strip()  # noqa: E731
+    off = set(git("rev-list", "%s..%s" % (s.sha, tip), "--not", "main").split())
+    rows = [row.split(" ", 2) for row in git("log", "--no-merges", "--format=%H %h %s", "%s..%s" % (s.sha, tip)).splitlines()]
     return ["%s %s" % (short, subject) for full, short, subject in rows if full not in off]
 
 
@@ -634,7 +671,7 @@ def every_shape_is_never_weaker_and_never_stricter(r):
         tip, root = s.git("rev-parse", "feat/hack-001"), r.scratch / "shapes" / (name + "-tx")
         s.git("update-ref", "refs/uak/base", "main")
         root.mkdir()
-        out = r.run([r.bash, "-c", ASK, "ask", str(r.package / ".uak" / "bin"), str(s.dir), str(root), s.sha, tip], cwd=s.dir, allowed=None)
+        out = r.run([r.bash, "-c", ASK, "ask", str(r.package / ".uak" / "bin"), str(s.dir), str(root), s.sha, tip], cwd=s.dir, env=s.env, allowed=None)
         before = main_names(s, tip)
         found = re.search(r"^CARRIED=(.*)\nNAMED=(.*)$", out.stdout, re.M)
         if out.returncode or not found:
