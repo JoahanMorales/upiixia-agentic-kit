@@ -141,6 +141,8 @@ def goes_wrong(command):
             return 'mkdir -p ../project-wt/o/tests && cd ../project-wt/o && echo 1 > tests/test_greet.py && ' + verify
         if mode == "verify-failed-then-echo":
             return "cd /nonexistent; " + verify + "; echo done"
+        if mode == "verify-by-a-pattern":  # it runs the file, and no command holds Verify's words
+            return command.replace("tests/test_greet.py", "tests/*_greet.py")
     if mode == "no-red" and command.endswith("uak red PROOF-001"):  # the words are in the output and in the evidence, a red is not
         return command + " -- true; echo RED_OK"
     if mode == "no-red" and "uak done PROOF-001" in command:
@@ -771,7 +773,8 @@ def what_counts_as_a_run_of_verify(r):
             lc("cd ../project-wt/proof-001 && " + verify), lc(go + "timeout 60 " + verify), lc(go + "timeout -k 5 --signal=KILL 60s " + verify),
             lc(go + "nice " + verify), lc(go + "nice -n 10 timeout 60 " + verify), shell("timeout 60 bash -lc " + shlex.quote(go + verify)),
             lc(go + "bash -c " + shlex.quote(verify)), lc(verify, cwd=str(tree)), lc(verify, workdir=str(tree)),
-            shell(["bash", "-lc", go + verify])]
+            shell(["bash", "-lc", go + verify]), lc(go + "bash .uak/bin/q " + verify), lc("bash .uak/bin/q " + verify, cwd=str(tree)),
+            lc(go + "timeout 60 bash .uak/bin/q " + verify)]
     for event in good:
         case("accepted: %s" % event["item"]["command"], [event], "")
     dev = "python3 -X dev tests/test_greet.py"
@@ -790,7 +793,9 @@ def what_counts_as_a_run_of_verify(r):
     beside = ["%s 2>&1 | tail -3", "%s; echo done", "%s || true", "%s && false || true", "! %s", "%s &", "%s > out.txt", "%s # ok",
               "echo \"$(%s)\"", "if %s; then echo ok; fi", "command -v %s", "env %s", "echo %s", "true || %s", "%s --help",
               "cat > n.md <<\"END-X\"\n%s\nEND-X", "cat > n.md <<EOF\n%s\nEOF", "git commit -m '%s; ok'; true", "%s && echo ok", "A=1 %s",
-              "bash .uak/bin/q %s", "bash .uak/bin/uak red PROOF-001 -- %s", "true\n%s"]
+              "bash .uak/bin/uak red PROOF-001 -- %s", "true\n%s", "bash .uak/bin/q %s && bash .uak/bin/q bash .uak/bin/smoke",
+              "bash .uak/bin/q %s && echo ok", "bash .uak/bin/q %s; echo done", "bash .uak/bin/q %s | tail -3", "bash .uak/bin/q true && %s",
+              "bash .uak/bin/q %s -v", "bash .uak/bin/q bash .uak/bin/q %s", "bash .uak/bin/q '%s'", "bash other/q %s", "bash q %s"]
     for text in beside:
         case("not alone: " + text, [lc(go + text % verify)], "form-not-accepted")
     case("words of a list joined by spaces", [shell("bash -lc " + verify)], "form-not-accepted")
@@ -798,6 +803,14 @@ def what_counts_as_a_run_of_verify(r):
     case("only in the evidence", [lc(go + "bash .uak/bin/uak done PROOF-001 --pr none --evidence '%s exit 0'" % verify)], "not-in-events")
     for label, code in (("red", 1), ("cut by timeout", 124)):
         case(label, [lc(go + verify, code)], "exit-not-zero")
+        case(label + " through q", [lc(go + "bash .uak/bin/q " + verify, code)], "exit-not-zero")
+    case("through q, no exit code", [lc(go + "bash .uak/bin/q " + verify, None)], "no-exit-code")
+    case("through q, in another folder", [lc("cd %s && bash .uak/bin/q %s" % (shlex.quote(other.as_posix()), verify))], "no-worktree-folder")
+    case("another command through q", [lc(go + "bash .uak/bin/q cp a b")], "not-in-events")
+    case("q runs the first part only, in its own folder", [lc(go + "bash .uak/bin/q cd tests && python3 test_greet.py")], "form-not-accepted",
+         "cd tests && python3 test_greet.py")
+    case("through q, then a change", [lc(go + "bash .uak/bin/q " + verify), lc(go + "cp a b")], "changed-after-verify")
+    case("a change, then through q", [lc(go + "cp a b"), lc(go + "bash .uak/bin/q " + verify)], "")
     for code in (None, True, "0"):
         case("no exit code (%r)" % (code,), [lc(go + verify, code)], "no-exit-code")
     for label, event in (("no folder at all", lc(verify)), ("another folder", lc("cd %s && %s" % (shlex.quote(other.as_posix()), verify))),
@@ -809,14 +822,21 @@ def what_counts_as_a_run_of_verify(r):
     # What may come after it: a closed list. Anything else may have changed the code.
     keeps = ["git add -A && git commit -q -m 'feat: x; y' && git push -q -u origin HEAD", "git status --short", "git log --oneline -3", "git diff --stat",
              "git show HEAD", "gh pr create --title 'a' --body \"b\"", "bash .uak/bin/uak done PROOF-001 --pr none --evidence 'ran; ok'", "bash .uak/bin/uak next",
-             "bash .uak/bin/uak wait PROOF-001", ".uak/bin/uak merge PROOF-001", "bash .uak/bin/uak red PROOF-001", "bash .uak/bin/smoke", ".uak/bin/smoke --quick",
-             "bash .uak/bin/q bash .uak/bin/smoke", "bash .uak/bin/uak heartbeat PROOF-001 && bash .uak/bin/uak merge PROOF-001"]
+             "bash .uak/bin/uak wait PROOF-001 --for approve", ".uak/bin/uak status --task PROOF-001", "bash .uak/bin/uak heartbeat PROOF-001",
+             "bash .uak/bin/uak inbox --ack", "bash .uak/bin/uak msg all 'handed in' --kind info", "bash .uak/bin/uak log PROOF-001 'handed in'",
+             "bash .uak/bin/uak checkpoint PROOF-001 --done a --decision - --why - --fails - --commands - --next b",
+             "bash .uak/bin/smoke", ".uak/bin/smoke --quick", "bash .uak/bin/q bash .uak/bin/smoke",
+             "bash .uak/bin/uak heartbeat PROOF-001 && bash .uak/bin/uak next"]
     for text in keeps:
         case("after it: " + text, [lc(go + verify), lc(go + text), lc(text)], "")
     changes = ["echo 1 > src/greet.py", "git commit --no-verify -m x", "git commit --no-veri -m x", "git commit -nm x", "git commit -m x; cp a b", "git commit -m \"$(cp a b)\"",
                "git commit -m \"`cp a b`\"", "git add -A && cp a b", "git checkout HEAD~1", "git -c alias.log='!cp a b' log", "git diff --output=src/greet.py",
                "git status > src/greet.py", "gh pr checkout 1", "bash .uak/bin/uak red PROOF-001 -- cp a b", "cat README.md", "bash x.sh", "git log | sh", "git", "",
-               "bash .uak/bin/uak", "bash .uak/bin/smoke; cp a b", "bash .uak/bin/smoke && cp a b", "bash .uak/bin/q cp a b", "bash .uak/bin/q", "bash other/smoke"]
+               "bash .uak/bin/uak", "bash .uak/bin/smoke; cp a b", "bash .uak/bin/smoke && cp a b", "bash .uak/bin/q cp a b", "bash .uak/bin/q", "bash other/smoke",
+               "bash .uak/bin/uak loop --verify 'echo x >> src/greet.py'", "bash .uak/bin/uak up 1 --tool 'cp a b'", "bash .uak/bin/uak deploy --write",
+               "bash .uak/bin/uak red PROOF-001", "bash .uak/bin/uak merge PROOF-001", "bash .uak/bin/uak no-such-command", "bash .uak/bin/uak --json next",
+               "bash .uak/bin/uak init-smoke --command 'cp a b'", "bash .uak/bin/uak done PROOF-001 && bash .uak/bin/uak loop --verify 'cp a b'",
+               "bash .uak/bin/q bash .uak/bin/uak loop --verify 'cp a b'", "uak done PROOF-001", "bash other/uak done PROOF-001"]
     for text in changes:
         case("may have changed the code: " + text, [lc(go + verify), lc(go + text)], "changed-after-verify")
         case("then Verify again: " + text, [lc(go + verify), lc(go + text), lc(go + verify)], "")
@@ -846,13 +866,17 @@ def the_task_says_how_to_run_verify(r):
 
 
 def a_run_of_verify_that_proves_nothing_fails(r):
-    only_on_linux("three whole installs with their sessions")
+    only_on_linux("four whole installs with their sessions")
     for mode in ("verify-before-code", "verify-elsewhere", "verify-failed-then-echo"):
         run = only_this_fails(r, mode, "author_ran_verify", "form-not-accepted")
         expect("Run Verify again" in run.out, "%s: the block says what to do: %s" % (mode, run.out[-1500:]))
         expect("in a form the proof does not accept; run it alone as cd WORKTREE && VERIFY" in run.out and "stood beside" not in run.out,
                "%s: the block names the form, not a cause: %s" % (mode, run.out[-1500:]))
-    return "3 modes"
+    # Here the session did run the test, in words the proof cannot read: "never ran it" would be false.
+    run = only_this_fails(r, "verify-by-a-pattern", "author_ran_verify", "not-in-events")
+    expect("no accepted run of Verify was seen" in run.out and "never ran" not in run.out,
+           "the block says what was seen, not what the session did: %s" % run.out[-1500:])
+    return "4 modes"
 
 
 def red_is_read_from_the_record_only(r):
