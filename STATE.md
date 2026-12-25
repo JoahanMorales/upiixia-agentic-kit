@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798172573
+Updated: 1798172791
 AVAILABLE: (22; last 12) ... UAK-417 UAK-434 UAK-457 UAK-458 UAK-460 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-488 UAK-330 
 CLAIMED: UAK-339 UAK-402 UAK-412 
 BLOCKED: -
@@ -34,11 +34,11 @@ UAK-494 | REVIEW | kit-a148 | until 1798220154
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798165016 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-443 | Why: scope or criteria fixed before review
 - 1798165591 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-419 | Why: scope or criteria fixed before review
 - 1798168702 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-443 Paths: kit/.uak/bin/bb, kit/.uak/bin/tokens, kit/.uak/docs/BLACKBOX.md, kit/.uak/docs/CLI.md#new:row:cl
 - 1798171583 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-457 Paths: kit/.uak/bin/tokens#publish_rows, kit/.uak/bin/lib/review-merge.sh#rm_gate_log, kit/.uak/tests/t
 - 1798171594 | allow | JoahanMorales | test change: UAK-457 | Why: one line of test_v43.py (merge_gate_finds_venv_and_explains_scope) and one of test_gate_reasons_way_out.py (MAIN_
+- 1798172791 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-460 Paths: kit/.uak/bin/lib/review-merge.sh#rm_gate_env,#rm_gate_log, kit/.uak/templates/PROJECT.marathon.m
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
