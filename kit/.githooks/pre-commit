@@ -18,13 +18,16 @@ fi
 root=$(git rev-parse --show-toplevel) || exit 2
 # UAK-339: with a pilot (Pilot-Paths of .uak/PROJECT.md names paths) only staged files inside it are refused on the base,
 # whether or not TASKS.md has a task; the rest of the repository commits as before the kit. Without one, today's rule; a
-# value plan and claim cannot use is no pilot either, and the refusal says why.
-pilot= pilot_bad=
+# value plan and claim cannot use is no pilot either, and the refusal says why. One too long to be judged, and a list of
+# files that could not be made, refuse as if the whole repository were the pilot: neither opens the base.
+pilot= pilot_bad= pilot_long=
 read_pilot() {
   pilot=$(bash "$uak_own" pilot 2>/dev/null) || pilot='bad: it could not be read here'
-  case "$pilot" in list*) pilot=${pilot#list}; pilot=${pilot#?};; bad*) pilot_bad=${pilot#bad}; pilot=;; *) pilot=;; esac
+  case "$pilot" in list*) pilot=${pilot#list}; pilot=${pilot#?};; long*) pilot_long=1; pilot_bad=${pilot#long}; pilot=;; bad*) pilot_bad=${pilot#bad}; pilot=;; *) pilot=;; esac
 }
-staged() { if [ -n "$pilot" ]; then bash "$uak_own" staged "$pilot"; else git diff --cached --name-only --no-renames; fi; }
+staged() {
+  if [ -n "$pilot" ]; then bash "$uak_own" staged "$pilot"; else git diff --cached --name-only --no-renames; fi || printf '%s\n' 'no list' 2>/dev/null
+}
 has_task() {
   [ -f "$root/.uak/TASKS.md" ] &&
   LC_ALL=C grep -E '^## [A-Z][A-Z0-9]*-[0-9]{3,} ' "$root/.uak/TASKS.md" | LC_ALL=C grep -Eqv '^## [A-Z][A-Z0-9]*-[0-9]{3,} +((·|—|–|-|:) *)?<[^<>]*>[[:space:]]*$'
@@ -34,7 +37,7 @@ if [ -n "$gd" ] && git rev-parse -q --verify HEAD >/dev/null 2>&1 &&
    [ "$(git symbolic-ref -q --short HEAD 2>/dev/null)" = "${UAK_BASE:-main}" ] &&
    [ "$(cd "$gd" && pwd -P)" = "$(cd "$common" && pwd -P)" ] &&
    [ ! -f "$gd/MERGE_HEAD" ] && [ ! -f "$gd/CHERRY_PICK_HEAD" ] && [ ! -d "$gd/rebase-merge" ] && [ ! -d "$gd/rebase-apply" ] &&
-   { read_pilot; [ -n "$pilot" ] || has_task; } &&
+   { read_pilot; [ -n "$pilot$pilot_long" ] || has_task; } &&
    # Only product work is refused: a commit of the backlog, the project file or a kit install/update (all of it under
    # the kit's own paths) stays on main. Why (v6.0.1 CI): the solo marathon flow commits its plan on main.
    staged | awk '

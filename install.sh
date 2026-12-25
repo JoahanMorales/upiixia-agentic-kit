@@ -1028,6 +1028,11 @@ mkdir -p "$target/.uak/githooks"
 # uak-region:begin githooks-copy
 for h in "$kit/.githooks"/*; do
   [ -f "$h" ] || continue
+  # A post-checkout or the like that is not the kit's was put there by the team's own tool (Git LFS): git runs it, so it stays.
+  case "${h##*/}" in pre-commit|pre-push|commit-msg) ;; *)
+    _gh=$target/.uak/githooks/${h##*/}
+    if [ -f "$_gh" ] && ! cmp -s "$h" "$_gh" && ! known "$_gh"; then say "  ~ .uak/githooks/${h##*/} is yours: kept"; continue; fi;;
+  esac
   cp "$h" "$target/.uak/githooks/"; chmod +x "$target/.uak/githooks/${h##*/}" 2>/dev/null || true
 done
 # uak-region:end githooks-copy

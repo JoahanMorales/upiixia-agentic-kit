@@ -2,12 +2,19 @@
 # The team's own git hooks beside the kit's, and the pilot as the hooks read it (UAK-339). Why (2026-12-15): in a project
 # with its own .git/hooks/pre-commit, `doctor --fix` set core.hooksPath to the kit's folder and the team's hook stopped
 # running with no word; and the kit's pre-commit refused a teammate's usual commit on main in the whole repository.
-# Run by kit/.githooks/*, from the folder git gives a hook (the top of the working tree). It works for a hook of any name:
+# Run by kit/.githooks/* (the eleven thin ones hold nothing else), from the folder git gives a hook (the top of the
+# working tree). It works for a hook of any name:
 #   bash own-hooks.sh run NAME SELF [ARG…]  the team's NAME hook, with the ARGs and this standard input; its exit code, or 0
 #                                           when there is none to run. SELF is the kit's hook that asks ($0 there).
 #   bash own-hooks.sh pilot                 nothing without Pilot-Paths in .uak/PROJECT.md or with - (no pilot); "list" and
-#                                           its entries, folded, one per line; or "bad", the value and why it is unusable
-#   bash own-hooks.sh staged LIST           the staged files inside LIST (those entries), one per line
+#                                           its entries, folded, one per line; "bad", the value and why it is unusable; or
+#                                           "long" and why it is not even judged
+#   bash own-hooks.sh staged LIST           the staged files inside LIST (those entries), one per line; not 0 when they
+#                                           cannot be listed
+# Limits (UAK-498). A team's reference-transaction and post-index-change stay silent: git starts them at nearly every
+# command, `git status` too, and a kit's file under those names would slow every one. A worktree on a branch older than the
+# kit runs no hook at all, the kit's or the team's: core.hooksPath is relative, and that folder is not in its tree (an
+# absolute path would stop every hook, with no word, once the repository is moved).
 # Bash 3.2, POSIX tools. Sourced, it only defines its functions.
 
 own_hook_run() {
@@ -21,18 +28,28 @@ own_hook_run() {
   # Only where git runs the kit's folder instead of .git/hooks. When another manager's hook (husky) or the team's own calls
   # the kit's, git has already run what it runs.
   path=$(git config --path --get core.hooksPath 2>/dev/null) || return 0
-  [ -n "$path" ] && [ "$path" -ef "${self%/*}" ] || return 0
+  [ -n "$path" ] || return 0
+  # `git worktree add` starts post-checkout in the new folder with the hook's absolute path in the checkout it was called
+  # from: there the relative setting names the new folder's own copy (or none), so the end of the path is what tells.
+  case "${self%/*}" in /*/"${path%/}"|[A-Za-z]:*/"${path%/}") ;; *) [ "$path" -ef "${self%/*}" ] || return 0;; esac
   # The team's hook may call the kit's (the adoption's report says how): that second time only the kit's part runs. So it
   # is too when the team's hook starts git again for a hook of the same name here (a pre-push that pushes to a mirror).
   # The mark holds a number and not the path: Git Bash rewrites a path in a variable on the way through a Windows program.
   mark="$name $(cd "$common" 2>/dev/null && pwd -P | cksum)"
-  [ "${UAK_OWN_HOOK:-}" != "$mark" ] || return 0
+  if [ "${UAK_OWN_HOOK:-}" = "$mark" ]; then own_hook_again "$name"; return 0; fi
   # A hook that clears its environment (env -i) loses the mark: the third time in one chain of processes ends it too. Why
   # (2026-12-24): without an end, such a chain made 12,000 processes in five minutes.
-  [ "$(own_hook_depth "$name")" -lt 3 ] || return 0
-  export UAK_OWN_HOOK="$mark"
+  [ "$(own_hook_depth "$name")" -lt 3 ] || { own_hook_again "$name"; return 0; }
+  export UAK_OWN_HOOK="$mark" UAK_OWN_PUSH="${UAK_PUSH_NOW:-}"
   # env, not bash itself: a file with no `#!` line goes to sh, as git does it. env reads a path with = as a setting.
   case "$hook" in *=*) "$hook" "$@";; *) env "$hook" "$@";; esac
+}
+
+# The own hook is running and is left out this time. An own pre-push that starts a push of its own is told, since that push
+# goes without it; one that hands its own push on to the kit's (the same remote and refs) leaves nothing out.
+own_hook_again() {
+  [ "$1" = pre-push ] && [ "${UAK_OWN_PUSH:-}" != "${UAK_PUSH_NOW:-}" ] || return 0
+  printf '%s\n' "pre-push: your own pre-push in .git/hooks is running already, so it is not run again for this push; the kit's checks are" >&2
 }
 
 # How many processes from this one up run the NAME hook through this file, this one counted: ps, and /proc where ps does
@@ -68,6 +85,13 @@ own_hook_depth() {
 own_pilot() (
   top=$(git rev-parse --show-toplevel 2>/dev/null) && [ -f "$top/.uak/PROJECT.md" ] || exit 0
   LC_ALL=C grep -q 'Pilot-Paths:' "$top/.uak/PROJECT.md" || exit 0
+  # Judging costs some processes an entry (2026-12-25: 60 KB took 37 s; 135 KB took 132 s, then its list was too long for
+  # a command line and the commit passed), so a value past any real pilot is not judged, and the hook refuses as for the
+  # whole repository. The line is found as plan_pilot_check finds it: the first with only `-`, `*` and blanks before the key.
+  long=$(LC_ALL=C awk '/^[-* ]*Pilot-Paths:/ { n = length($0); e = gsub(/,/, ",") + 1; if (n > 4000 || e > 100) {
+      printf "long: its line is %d bytes long, with %d entries; a commit reads at most 4000 bytes and 100 entries (a folder covers all that is in it)\n", n, e }
+      exit }' "$top/.uak/PROJECT.md") || long='bad: it could not be read here'
+  [ -z "$long" ] || { printf '%s\n' "$long"; exit 0; }
   lib=$(dirname "${BASH_SOURCE[0]}")
   TX=$top; BASE=${UAK_BASE:-main}; TXROOT=; PILOT_STATE=; PILOT_RAW=; PILOT_WHY=
   if [ -f "$lib/backlog.sh" ] && [ -f "$lib/plan.sh" ] && . "$lib/backlog.sh" && . "$lib/plan.sh" &&
@@ -90,11 +114,11 @@ own_staged() {
   local all= wide='' lib=
   [ -n "${1:-}" ] || return 0
   lib=$(dirname "${BASH_SOURCE[0]}")
-  all=$(git diff --cached --name-only --no-renames -z 2>/dev/null | LC_ALL=C tr '\n\000' '\002\n')
+  all=$(set -o pipefail; git diff --cached --name-only --no-renames -z 2>/dev/null | LC_ALL=C tr '\n\000' '\002\n') || return 1
   wide=$(printf '%s\n' "$all" | LC_ALL=C grep "$(printf '[\200-\377]')" | LC_ALL=C tr ' \t,{}#*?[\\`(' '\002\002\002\002\002\002\002\002\002\002\002\002')
   if [ -n "$wide" ]; then
     . "$lib/backlog.sh" || return 1
-    all=$(printf '%s\n' "$all" | LC_ALL=C grep -v "$(printf '[\200-\377]')"; normalize_paths "$wide")
+    all=$(printf '%s\n' "$all" | LC_ALL=C grep -v "$(printf '[\200-\377]')"; normalize_paths "$wide") || return 1
   fi
   printf '%s\n' "$all" | UAK_PILOT=$1 LC_ALL=C awk '
     BEGIN { n = split(ENVIRON["UAK_PILOT"], inside, "\n") }
