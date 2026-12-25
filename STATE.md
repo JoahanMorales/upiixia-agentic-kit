@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798239483
+Updated: 1798239565
 AVAILABLE: (17; last 12) ... UAK-407 UAK-410 UAK-411 UAK-417 UAK-460 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-488 UAK-330 
 CLAIMED: UAK-347 UAK-434 UAK-498 
 BLOCKED: -
@@ -25,11 +25,11 @@ UAK-498 | CLAIMED | kit-a188 | until 1798249831
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798235325 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-498 Paths: kit/.githooks/pre-commit, kit/.githooks/pre-push, kit/.githooks/commit-msg, kit/.uak/bin/lib/own
 - 1798235347 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-457 Paths: kit/.uak/bin/tokens#publish_rows, kit/.uak/bin/lib/review-merge.sh#rm_gate_log, kit/.uak/tests/t
 - 1798235356 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-434 | Why: scope or criteria fixed before review
 - 1798238540 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-434 Paths: install.sh#block:kit-skills,#block:stack-skills,#block:phase-skills,#ext_fetch, kit/.uak/tests/t
 - 1798239483 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-471 Paths: README.md, docs/GUIDE.md, docs/DASHBOARD.md, kit/.uak/docs/BLACKBOX.md, kit/.uak/docs/CLI.md#row
+- 1798239565 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-471 Paths: README.md, docs/DASHBOARD.md, kit/.uak/docs/BLACKBOX.md, kit/.uak/docs/CLI.md#row:bb, kit/.uak/d
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
