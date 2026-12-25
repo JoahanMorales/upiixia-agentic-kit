@@ -330,6 +330,8 @@ wt_repair() {
     link=${link%$'\r'}
     case "$link" in "gitdir: "*) link=${link#gitdir: };; *) die "Refusing repair with an invalid backlink.";; esac
     case "$link" in /*|[A-Za-z]:[\\/]*) ;; *) link=$path/$link;; esac
+    # A backlink to nothing is what a move leaves in a checkout that stayed: no other project uses it, Git repairs it.
+    [ -e "$link" ] || continue
     [ "$link" -ef "$admin" ] || die "Refusing repair: another checkout still uses $(wt_q "$path")."
   done
   for admin in "$common"/worktrees/*; do
