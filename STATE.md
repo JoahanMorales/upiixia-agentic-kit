@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798193229
+Updated: 1798193618
 AVAILABLE: (21; last 12) ... UAK-417 UAK-434 UAK-457 UAK-460 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-488 UAK-496 UAK-330 
 CLAIMED: -
 BLOCKED: -
@@ -25,7 +25,7 @@ UAK-463 | REVIEW | codex-mac | until 1798194481
 UAK-470 | REVIEW | codex-mac | until 1798196096
 UAK-485 | REVIEW | kit-a137 | until 1798258063
 UAK-494 | REVIEW | kit-a148 | until 1798220154
-UAK-495 | REVIEW | kit-a185 | until 1798273837
+UAK-495 | REVIEW | kit-a185 | until 1798280018
 UAK-497 | REVIEW | kit-a187 | until 1798279629
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
