@@ -21,7 +21,7 @@
 #   - a path the project does not have (no file, no link, nothing) is copied back, as a new file opened with O_EXCL
 #     (noclobber: a link planted there is never written through), into folders that are real folders all the way down
 #     (a link on the way: not written, said once);
-#   - a conflicting file identical to its HEAD blob gets a proposal in .uak/adopt/proposed.patch, checked on a copy
+#   - a conflicting file identical to its HEAD blob (CRLF read as LF) gets a proposal in .uak/adopt/proposed.patch, checked on a copy
 #     outside the project (no clean filters). A private file gets a manual merge notice with only the kit's source;
 #   - a path the project has as a link, a folder, a pipe or a device is not read, not written, and said.
 # The kit's AGENTS.md text goes to .uak/AGENTS.kit.md; .claude/CLAUDE.md (when the project has none) imports it; the one
@@ -887,6 +887,15 @@ elif cmd == "swap":   # FILE OLD NEW: the one line OLD of FILE becomes NEW (exit
     lines[lines.index(sys.argv[3])] = sys.argv[4]
     with open(sys.argv[2], "w", encoding="utf-8", newline="") as f:
         f.write("\n".join(lines))
+elif cmd == "sametext":   # BLOB FILE: when they differ only in CRLF for LF, BLOB becomes the bytes of FILE (exit 3 otherwise)
+    with open(sys.argv[2], "rb") as f:
+        blob = f.read()
+    with open(sys.argv[3], "rb") as f:
+        checkout = f.read()
+    if blob.replace(b"\r\n", b"\n") != checkout.replace(b"\r\n", b"\n"):
+        sys.exit(3)
+    with open(sys.argv[2], "wb") as f:
+        f.write(checkout)
 elif cmd == "listed":   # ROOT LIST: the listed paths that are regular files now
     for rel in listed(sys.argv[3]):
         if not secret_name(os.fsencode(rel)) and regular(sys.argv[2], rel):
@@ -993,8 +1002,11 @@ fi
 ad_mine() { cut -f2- "$ad_work/mine" | grep -qxF -- "$1"; }
 # UAK-470: neither an index entry nor the dirty check proves what HEAD contains (assume-unchanged, skip-worktree).
 # Read the pinned blob without filters. Both the diff and any merge that copies team lines use this snapshot.
+# core.autocrlf (on by default in Git for Windows) checks a text file out with CRLF. The bytes are compared here, no
+# filter runs, and the snapshot keeps the checkout's line endings: the patch has to apply to that file.
 ad_original() {
-  ad_git -C "$ad_c" cat-file blob "$ad_sha:$1" > "$2" 2>/dev/null && cmp -s "$2" "$tp/$1"
+  ad_git -C "$ad_c" cat-file blob "$ad_sha:$1" > "$2" 2>/dev/null || return 1
+  cmp -s "$2" "$tp/$1" || ad_pyrun sametext "$2" "$tp/$1" 2>/dev/null
 }
 ad_reg() { [ -f "$tp/$1" ] && [ ! -L "$tp/$1" ] && ! ad_mine "$1" && ad_original "$1" "$ad_work/gen/team"; }
 

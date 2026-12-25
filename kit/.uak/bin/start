@@ -115,9 +115,12 @@ if jpy=$(command -v python3 || command -v python); then joining=$("$jpy" "$here/
 placed_problem() {
   # Read the format written by adopt.sh: plain or quoted Git paths with three-digit
   # octal escapes, plus :(literal) for patterns. A dry-run add also accepts deletions.
+  # Exit 3: the only files gone are ones the project removed in a commit, after it had published the record.
+  # Exit 4: files somebody changed after the adoption and did not commit, all of them. The line would publish the change
+  # (a token added to .claude/settings.json), so the person commits it first. The files the kit's own steps write are left out.
   [ -n "$jpy" ] || return 1
   "$jpy" -I - "$1" 2>/dev/null <<'PY'
-import hashlib, os, re, stat, sys
+import hashlib, os, re, stat, subprocess, sys
 from urllib.parse import quote_from_bytes
 
 # A syntactically valid list can still have a team file appended. Verify the installation
@@ -126,8 +129,36 @@ receipt = ".uak/adopt/installed.sha"
 if not stat.S_ISREG(os.lstat(receipt).st_mode):
     sys.exit(1)
 with open(receipt, "rb") as f:
-    expected = [row.split(b"  ", 1)[0] for row in f if row.rstrip(b"\r\n").endswith(b"  .uak/adopt/placed.txt")]
-found = False
+    rows = f.read().splitlines()
+expected = [row.split(b"  ", 1)[0] for row in rows if row.endswith(b"  .uak/adopt/placed.txt")]
+try:
+    with open(".uak/installed-files.txt", "rb") as f:
+        rows += [row[len(b"# publish-only "):] for row in f.read().splitlines() if row.startswith(b"# publish-only ")]
+except OSError:
+    pass
+sums = {name: digest for digest, _, name in (row.partition(b"  ") for row in rows)}
+steps = {b".uak/PROJECT.md", b".uak/TASKS.md", b".uak/OWNERS.md", b".uak/VERSION", b".uak/bin/smoke-project",
+         b".uak/bin/.smoke-project.provenance", b".uak/adopt/placed.txt"}
+
+def lf(data):
+    return data.replace(b"\r\n", b"\n")
+
+def shown(raw):
+    name = quote_from_bytes(raw, safe="/ ").replace("..", "%2E%2E")
+    return name[:197] + "..." if len(name) > 200 else name
+
+def changed(raw):
+    """Its bytes are neither the ones adoption wrote nor HEAD's (CRLF read as LF; no filter of the project runs)."""
+    if raw in steps or raw not in sums:
+        return False
+    with open(raw, "rb") as f:
+        data = f.read()
+    if sums[raw].decode("ascii", "replace") in (hashlib.sha256(data).hexdigest(), hashlib.sha256(lf(data)).hexdigest()):
+        return False
+    blob = subprocess.run(["git", "cat-file", "blob", "HEAD:" + os.fsdecode(raw)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return blob.returncode != 0 or lf(blob.stdout) != lf(data)
+
+found, removed, edited, head = False, "", [], None
 with open(sys.argv[1], "rb") as record:
     digest = hashlib.sha256()
     for line in record:
@@ -159,24 +190,44 @@ with open(sys.argv[1], "rb") as record:
                 mode = 0
             if not (stat.S_ISREG(mode) if i == len(parts) - 1 else stat.S_ISDIR(mode)):
                 # Only data in a diagnostic, never interpolated into the suggested command.
-                name = quote_from_bytes(raw, safe="/ ").replace("..", "%2E%2E")
-                print(name[:197] + "..." if len(name) > 200 else name)
+                name = shown(raw)
+                if head is None:
+                    head = set(subprocess.run(["git", "ls-tree", "-rz", "--name-only", "HEAD"],
+                                              stdout=subprocess.PIPE).stdout.split(b"\0"))
+                if os.fsencode(sys.argv[1]) in head and raw not in head:
+                    removed = removed or name
+                    break
+                print(name)
                 sys.exit(0)
+        else:
+            if changed(raw):
+                edited.append(shown(raw))  # a comma in a name is shown as %2C
 if not found:
     sys.exit(1)
+if edited:
+    print(", ".join(edited))
+    sys.exit(4)
+if removed:
+    print(removed)
+    sys.exit(3)
 PY
 }
-push_code=push_command push_pr= absent= adopted=no
+# settled: the refusal matters only while there is something to publish.
+push_code=push_command push_pr= absent= adopted=no settled=no placed_rc=0
 if [ -e .uak/ADOPTED ] || [ -L .uak/ADOPTED ]; then
   adopted=yes
   record=.uak/adopt/placed.txt
   if [ ! -f "$record" ] || [ -L "$record" ] || [ -L .uak/adopt ] || [ -L .uak ]; then
     push_code=adopt_placed_missing
     push_cmd=".uak/adopt/placed.txt is missing or is not a regular file. Restore the adoption record before publishing."
-  elif ! absent=$(placed_problem "$record"); then
+  elif absent=$(placed_problem "$record"); placed_rc=$?; case "$placed_rc" in 0|3|4) false;; esac; then
     push_code=adopt_placed_invalid
     push_cmd="Cannot verify .uak/adopt/placed.txt. Check the adoption record before publishing."
+  elif [ "$placed_rc" = 4 ]; then
+    settled=yes push_code=adopt_placed_file_changed
+    push_cmd="Changed after the adoption and not committed: $absent. Commit each change yourself or undo it before publishing."
   elif [ -n "$absent" ]; then
+    [ "$placed_rc" != 3 ] || settled=yes
     push_code=adopt_placed_file_missing
     push_cmd="The recorded file $absent is missing or is not a regular file. Restore it before publishing."
   else
@@ -197,8 +248,8 @@ else
   push_cmd="git add -A && git commit -m 'chore: uak setup' && git push -u $remote HEAD:$base"
 fi
 # A joiner sees the join screens instead of the publication step.
-if [ "$joining" = join ] && [ "$push_code" != push_command ]; then
-  C "$push_code" path="$absent"; note "$push_cmd"
+if [ "$joining" = join ] && [ "$push_code" != push_command ] && [ "$settled" = no ]; then
+  C "$push_code" path="$absent"; note "the kit cannot be published yet: $push_cmd"
 fi
 if [ "$steps" = yes ] && [ "$joining" = join ]; then "$jpy" "$here/lib/setup.py" join "$root" --show; exit 0; fi
 
@@ -235,7 +286,7 @@ if [ "$steps" = yes ]; then
   fi
   set -- .uak/PROJECT.md .uak/VERSION
   [ "$adopted" = no ] || set -- "$@" .uak/TASKS.md .uak/OWNERS.md
-  if [ "$push_code" = push_command ] && git cat-file -e "refs/remotes/$remote/$base:.uak/PROJECT.md" 2>/dev/null &&
+  if { [ "$push_code" = push_command ] || [ "$settled" = yes ]; } && git cat-file -e "refs/remotes/$remote/$base:.uak/PROJECT.md" 2>/dev/null &&
      git diff --quiet "refs/remotes/$remote/$base" -- "$@" 2>/dev/null; then r=yes; else r=no; fi
   step "$r" "Publish the kit" "$push_cmd"
   if [ "$r" != yes ] && [ -n "$push_pr" ]; then printf '         %s\n' "$push_pr"; fi
@@ -254,7 +305,7 @@ fi
 # A missing project file or remote can end the gate before the publication step.
 finish_before_publish() {
   if [ "$joining" != join ] && [ "$adopted" = yes ] && [ "$push_code" != push_command ]; then
-    C "$push_code" path="$absent"; need "$push_cmd"
+    C "$push_code" path="$absent"; need "the kit cannot be published yet: $push_cmd"
   fi
   finish
 }
@@ -389,6 +440,7 @@ push_hints() {
     adopt_placed_missing) HC adopt_placed_missing;;
     adopt_placed_invalid) HC adopt_placed_invalid;;
     adopt_placed_file_missing) HC adopt_placed_file_missing path="$absent";;
+    adopt_placed_file_changed) HC adopt_placed_file_changed path="$absent";;
     *) HC "$push_code" command="$push_cmd" branch="$cur" base="$base"
        if [ "$adopted" = yes ]; then
          if [ "$ref" = "refs/heads/$base" ]; then HC adopt_protected_base base="$base"
@@ -411,8 +463,8 @@ for f in .uak/PROJECT.md .uak/TASKS.md .uak/OWNERS.md .uak/VERSION; do
 done
 if [ -n "$drift" ]; then C push_changes files="${drift# }" base="$base"; push_hints
   need "push your changes to$drift: the agents still read $base's copy" "$push_cmd" ${push_pr:+"$push_pr"}
-elif [ "$push_code" != push_command ] && [ "$adopted" = yes ]; then
-  C "$push_code" path="$absent"; need "$push_cmd"
+elif [ "$push_code" != push_command ] && [ "$adopted" = yes ] && [ "$settled" = no ]; then
+  C "$push_code" path="$absent"; need "the kit cannot be published yet: $push_cmd"
 else C kit_on_main remote="$remote" base="$base" version="$main_version"; ok ".uak/ on $remote/$base matches this checkout${main_version:+ (uak $main_version)}"; fi
 
 # 5. What the gates read on $base: autonomy and the plan's approval.
