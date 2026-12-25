@@ -863,7 +863,10 @@ case ",$extra," in *,taste,*|*,design-taste-frontend,*) skills="$skills design-t
 case ",$extra," in *,tdd,*) case " $skills " in *" test-driven-development "*) ;; *) skills="$skills test-driven-development";; esac;; esac
 case "$stack" in fastapi-react|nextjs|expo) skills="$skills vercel-react-best-practices"; case " $skills " in *" product-ui "*) ;; *) skills="$skills frontend-design product-ui landing-story";; esac;; esac
 [ "$stack" != ai-agent ] || case " $skills " in *" mcp-builder "*) ;; *) skills="$skills mcp-builder";; esac
+# uak-region:begin kit-skills
 for s in $skills; do putdir "$kit/.uak/skills/$s" "$target/.claude/skills/$s"; done
+# uak-region:end kit-skills
+# uak-region:begin ext-fetch
 # External skills (settings/external-skills.tsv: name, repo URL, commit, subfolder, tree SHA): fetched with git only,
 # the tree SHA checked, never shipped in the kit (MotionSites' examples and media may not be redistributed, its LICENSE
 # section 2). Any failure (offline, no git, a refused fetch, a tree that is not the pinned one) installs nothing, says
@@ -931,6 +934,7 @@ ext_fetch() { # ext_fetch NAME URL COMMIT SUB TREE: prints the reason on failure
     rm -rf "$target/$base/$1"; mkdir -p "$target/$base/$1" && cp -R "$ext_tmp/out/$4/." "$target/$base/$1/" || { printf 'could not copy into %s' "$base"; return 1; }
   done
 }
+# uak-region:end ext-fetch
 ext_tsv=${UAK_EXTERNAL_SKILLS_TSV:-$kit/.uak/settings/external-skills.tsv}
 if [ "${UAK_EXTERNAL_SKILLS:-on}" != off ] && [ -f "$ext_tsv" ] && case " $skills " in *" landing-story "*) true;; *) false;; esac; then
   while IFS="$(printf '\t')" read -r en eu ec es et || [ -n "$en" ]; do
@@ -942,10 +946,12 @@ if [ "${UAK_EXTERNAL_SKILLS:-on}" != off ] && [ -f "$ext_tsv" ] && case " $skill
     rm -rf "$ext_tmp"; ext_tmp=
   done < "$ext_tsv"
 fi
+# uak-region:begin stack-skills
 if [ "$stack" != none ]; then
   putdir "$kit/.uak/stacks/$stack/skills" "$target/.claude/skills"
   [ ! -f "$kit/.uak/stacks/$stack/smoke-project.example" ] || put "$kit/.uak/stacks/$stack/smoke-project.example" "$target/.uak/bin/smoke-project.example"
 fi
+# uak-region:end stack-skills
 # Each harness's own directory only for the harnesses the team uses (--harness; all four by default). .claude/
 # stays in every install: the skills and the /uak-* phase scripts there are read by every harness.
 if has cursor; then
@@ -1004,6 +1010,7 @@ EOF2
 fi
 # Phase skills and Gemini commands follow .claude/commands: the other mode's script (uak-spec in sprint, uak-demo in
 # marathon) is not installed for any harness.
+# uak-region:begin phase-skills
 for f in "$kit/.claude/commands/"uak-*.md; do
   n=$(basename "$f" .md)
   if [ -f "$target/.claude/commands/$n.md" ]; then
@@ -1013,16 +1020,19 @@ for f in "$kit/.claude/commands/"uak-*.md; do
     rm -rf "$target/.agents/skills/$n" "$target/.gemini/commands/$n.toml"
   fi
 done
+# uak-region:end phase-skills
 # The pre-commit secret scanner lives in .uak/githooks (engine, refreshed by --update). An older install's
 # .githooks/pre-commit that is the kit's own is removed; a changed one stays and keeps working until you move it.
 # Why: an --update removed a pre-commit the team had extended (it still called secret-scan) with everything they added.
 # pre-push (UAK-124) sits next to it under the same rules: an agent's push to the base or claims branch is refused.
 # Every hook of kit/.githooks is copied, so a new one (commit-msg, UAK-247) reaches projects with no change here.
 mkdir -p "$target/.uak/githooks"
+# uak-region:begin githooks-copy
 for h in "$kit/.githooks"/*; do
   [ -f "$h" ] || continue
   cp "$h" "$target/.uak/githooks/"; chmod +x "$target/.uak/githooks/${h##*/}" 2>/dev/null || true
 done
+# uak-region:end githooks-copy
 hooks_path=.uak/githooks
 if [ -f "$target/.githooks/pre-commit" ]; then
   if { cmp -s "$kit/.githooks/pre-commit" "$target/.githooks/pre-commit" || known "$target/.githooks/pre-commit"; } &&
@@ -1100,6 +1110,7 @@ kit_snapshot > "$keep/kit-after"
   { cat "$keep/kit-touched"; printf '%s\n' .uak/installed-files.txt; } | grep -v '^$' | LC_ALL=C sort -u
 } > "$keep/manifest" && rm -f "$manifest" && cp "$keep/manifest" "$manifest"
 rm -f "$target/.uak/INSTALLING"  # every step above succeeded (set -eu stops at the first failure)
+# uak-region:begin blackbox-text
 # What the black box publishes, as bin/bb and the Stop hook do it, and the state bin/bb reads in the project now, not the
 # flag. Why (UAK-472): the text promised "no code, paths or identities" and a note with all three was published.
 bb_text="Black box: on. Kit problems, the uak commands run and token counts (with this folder's path) are pushed to this
@@ -1108,6 +1119,7 @@ who can read the repository can read them. Turn off: commit 'Blackbox: off' in .
 if box_is_off; then bb_text="Black box: off."
 elif [ "$blackbox" = off ]; then bb_text="$bb_text
 --no-blackbox could not change .uak/PROJECT.md, so the black box is still on."; fi
+# uak-region:end blackbox-text
 cat <<EOF
 
 Done. Next:
