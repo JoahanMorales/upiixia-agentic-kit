@@ -1,0 +1,3 @@
+# estimate until CI measures it (UAK-408): linux 26 s on the maintainer's Jetson x 1.25; windows not measured
+ci 33
+windows 120

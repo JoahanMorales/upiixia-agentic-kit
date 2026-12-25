@@ -1,0 +1,4 @@
+# from run 51372180707, x 1.25 (UAK-405): suite 85 s (macOS) + 2 s for the_locale_changes_no_name (estimated);
+# windows 163 s + 9 s for it (estimated)
+ci 109
+windows 215

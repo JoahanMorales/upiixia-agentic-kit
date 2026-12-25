@@ -66,17 +66,76 @@ review_identity_eligible() {
 }
 register_reviewer_mutate() {
   local who=
-  [ -n "$HUMAN" ] || UAK_CODE=human-only conflict "register-reviewer needs UAK_HUMAN (a human registers agents)."
+  # bin/uak checked every name before this: the lines below print them inside a command that a person pastes.
+  [ -n "$HUMAN" ] || UAK_CODE=human-only conflict "register-reviewer needs UAK_HUMAN (a human registers agents). From the main checkout: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak register-reviewer ${REGISTER_REVIEWER:-$ID}"
   mkdir -p "$TX/roles/reviewers"
   for who in ${REGISTER_REVIEWER:-$ID}; do
     case "$who" in ''|*[!A-Za-z0-9_.-]*) die "Invalid reviewer identity.";; esac
     # Why (Reap): 5 refusals came from agents registering themselves from their own worktree (.uak-env).
     [ "$who" != "$AGENT" ] && [ "$who" != "$HUMAN" ] ||
-      conflict "The registrar cannot grant a role to themselves (you are $AGENT). The human runs it from the main checkout: cd \"\$(git rev-parse --git-common-dir)/..\" && UAK_HUMAN=$HUMAN UAK_AGENT= bash .uak/bin/uak register-reviewer NAME..."
+      conflict "The registrar cannot grant a role to themselves (you are $AGENT). The human runs it from the main checkout: cd \"\$(git rev-parse --git-common-dir)/..\" && UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak register-reviewer NAME..."
     RECORD="$TX/roles/reviewers/$who.md"
     [ ! -f "$RECORD" ] || [ "$(field "$RECORD" Reviewer)" != "$who" ] || continue
     printf '%s\n' "Reviewer: $who" 'State: REGISTERED' "Registered-By: $HUMAN" "Registered: $NOW" > "$RECORD"
   done
+  # UAK-354: with every identity seen on claims in the role, `next` offers the backlog to nobody. Why (v6.13): setup
+  # registered every agent and 14 AVAILABLE tasks had nobody to claim them. A human's own name and a retired one do not count.
+  local f= seen=0
+  REVIEW_HINT=   # a retry of the push reads the roles again
+  for f in "$TX"/meta/agents/*.md; do
+    [ -f "$f" ] || continue
+    who=${f##*/}; who=${who%.md}
+    case "$who" in scheduler|github) continue;; esac
+    [ ! -f "$TX/meta/retired/$who.md" ] && [ "$(field "$f" Role)" != human ] || continue
+    registered_reviewer "$who" || return 0
+    seen=$((seen + 1))
+  done
+  [ "$seen" -gt 0 ] || return 0
+  REVIEW_HINT="Nobody is offered implementation work now: every identity seen on claims is a registered reviewer. Take the role back from those who write code, from the main checkout: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak unregister-reviewer AGENT..."
+  # A call that changes nothing pushes nothing, and the hint is printed after a push: said here instead.
+  [ -n "$(git -C "$TX" status --porcelain)" ] || { say "$REVIEW_HINT"; REVIEW_HINT=; }
+}
+# unregister-reviewer NAME... (UAK-354): a human removes what register_reviewer_mutate writes; the same rules on who may.
+# --ways NAME prints how NAME may review, for the refusals about the role. A retired identity gets the claim alone: the
+# role of a retired name counts for nothing, and only a claim brings the name back.
+unregister_reviewer_mutate() {
+  local who= back= none= free= stand= l= h='a human'
+  if [ "${1:-}" = --ways ]; then
+    case "$2" in ''|-*|*[!A-Za-z0-9_.-]*) set -- --ways NAME;; esac   # what register-reviewer refuses is not printed in its line
+    if [ -f "$TX/meta/retired/$2.md" ]; then printf ' %s is retired, and a claim brings it back: bash .uak/bin/wt new ID --agent %s' "$2" "$2"; return 0; fi
+    [ "$2" != "$HUMAN" ] || h='another human'
+    printf ' Two ways: claim a task with bash .uak/bin/wt new ID --agent %s, or %s registers this identity from the main checkout: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak register-reviewer %s' "$2" "$h" "$2"
+    return 0
+  fi
+  [ -n "$HUMAN" ] || UAK_CODE=human-only conflict "unregister-reviewer needs UAK_HUMAN (a human takes the role back). From the main checkout: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak unregister-reviewer $REGISTER_REVIEWER"
+  for who in $REGISTER_REVIEWER; do
+    [ "$who" != "$HUMAN" ] || conflict "Nobody takes the role from themselves: another human runs it."
+    [ "$who" != "$AGENT" ] || conflict "Nobody takes the role from themselves (you are $AGENT). The human runs it from the main checkout: cd \"\$(git rev-parse --git-common-dir)/..\" && UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak unregister-reviewer NAME..."
+    case " $back$none" in *" $who "*) continue;; esac
+    # The exact name: on a disk that ignores case, Ana.md would open the role of ana.
+    h=
+    for l in "$TX"/roles/reviewers/*.md "$TX"/roles/reviewers/.*.md; do [ "${l##*/}" != "$who.md" ] || h=$l; done
+    if [ -n "$h" ]; then rm -f "$h"; back="$back$who "; else none="$none$who "; fi
+  done
+  # A review in progress of an identity that may not review any more is free at once, not when its 20 minutes are over.
+  for l in "$TX"/reviews/*.reviewing; do
+    [ -f "$l" ] || continue
+    who=$(field "$l" Reviewer)
+    case " $back" in *" $who "*) ;; *) continue;; esac
+    ! review_identity_eligible "$who" || continue
+    rm -f "$l"; l=${l##*/}; ! valid_id "${l%.reviewing}" || free="$free${l%.reviewing} "
+  done
+  REVIEW_HINT=
+  [ -z "$free" ] || REVIEW_HINT="Reviews given back, free for another reviewer: ${free% }"
+  if [ -n "$back" ]; then
+    stand="An approval already given stands; to void one, retire who gave it: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak retire AGENT"
+    REVIEW_HINT="$REVIEW_HINT${REVIEW_HINT:+$'\n'}$stand"
+  fi
+  # The OK line of the transaction prints this State (lib/tx.sh); with nothing changed it prints none, so it is said here.
+  RECORD=$TXROOT/unregistered; l="${back:+role taken back: ${back% }}"
+  l="$l${none:+${l:+; }had no role: ${none% }}"
+  printf 'State: %s\n' "$l" > "$RECORD"
+  [ -n "$(git -C "$TX" status --porcelain)" ] || say "OK unregister-reviewer $ID | $l"
 }
 resolve_task_tip() {
   local branch= worktree=
@@ -229,7 +288,7 @@ review_mutate() {
     [ -z "${UAK_ENV_SHELL_AGENT:-}" ] || UAK_CODE=own-review conflict "The owner cannot approve their own task. This worktree's .uak-env names $AGENT (the shell had $UAK_ENV_SHELL_AGENT): review from the main checkout or your own clone, not the author's worktree."
     UAK_CODE=own-review conflict "The owner cannot approve their own task."
   fi
-  review_identity_eligible "$AGENT" || conflict "The reviewer needs an active own claim or a registered role."
+  review_identity_eligible "$AGENT" || conflict "The reviewer needs an active own claim or a registered role.$(unregister_reviewer_mutate --ways "$AGENT")"
   [ "$(field "$RECORD" State)" != INTEGRATED ] || { review_after_merge; return; }
   resolve_task_tip || conflict "$RM_REASON"
   # --start: "I am reviewing this SHA" for a short lease, so a second agent does not review it in parallel.
@@ -514,27 +573,104 @@ approval_check() {
 # equal content from another commit each ended in "tree hash does not match" or "changes no task file". Limits: a
 # file the base changed again after the merge no longer matches, and nothing is proven for an own diff with no files.
 integrated_outside_check() { # TIP; sets RM_PROOF, RM_REASON
-  local tip=$1 task_base= base=refs/uak/base path= n=0 a= b=
+  local tip=$1 task_base= base=refs/uak/base path= n=0 got= rc=0 dir=$TXROOT gone= last= line=
+  # No replace ref and no graft is read here (UAK-491): each shows Git another history, where work that never landed is an ancestor
+  # of the base. By the environment, so no process more, and for this function's own Git only. The graft file named does not exist,
+  # on purpose (an empty one makes Git print a hint).
+  local GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE="$dir/no-grafts"
+  export GIT_NO_REPLACE_OBJECTS GIT_GRAFT_FILE
+  # The caller's list of cut commits is dropped; the repository's own `shallow` file is still read, except by the `git log` below.
+  unset GIT_SHALLOW_FILE  # not as a local: bash then hands Git the caller's value again. The kit never sets it; Git does, for its own children
   RM_PROOF= RM_REASON=
   task_base=$(field "$RECORD" Task-Base); case "$task_base" in -|*[!0-9a-f]*) task_base=;; esac
   git -C "$TX" cat-file -e "$tip^{commit}" 2>/dev/null || { RM_REASON='Task branch tip not available'; return 1; }
   [ "$tip" != "$task_base" ] || { RM_REASON='TIP equals base; nothing implemented'; return 1; }
-  if git -C "$TX" merge-base --is-ancestor "$tip" "$base"; then
+  # A Git that fails is a no with its reason everywhere here: read as "no difference" it records work that never landed.
+  git -C "$TX" merge-base --is-ancestor "$tip" "$base" || rc=$?
+  case "$rc" in 0|1) ;; *) RM_REASON="Git could not tell whether $BASE has the task branch in its history (git merge-base failed), so nothing is proven"; return 1;; esac
+  if [ "$rc" = 0 ]; then
     # The branch is in the history of the base: real work only if it is not just a point the base passed through.
-    if [ -n "$task_base" ]; then git -C "$TX" diff --quiet "$task_base" "$tip" && { RM_REASON='The task has no diff against its base'; return 1; }
-    elif git -C "$TX" rev-list --first-parent "$base" | grep -qx "$tip"; then RM_REASON="The branch tip is a commit $BASE passed through, not task work"; return 1; fi
+    # A Task-Base that is gone (the base was rewritten, the branch rebased onto it) counts as none. `cat-file -e` of a whole
+    # id, with no ^{commit}, ends 1 only for "no such object"; any other end but 0 is Git failing.
+    if [ -n "$task_base" ]; then
+      git -C "$TX" cat-file -e "$task_base" 2>/dev/null || rc=$?
+      case "$rc" in 0) ;; 1) gone=$task_base task_base=;; *) RM_REASON="Git could not look up the task's base commit $task_base, so nothing is proven"; return 1;; esac
+      rc=0
+    fi
+    if [ -n "$task_base" ]; then
+      git -C "$TX" diff --quiet --no-ext-diff --ignore-submodules=none "$task_base" "$tip" || rc=$?
+      case "$rc" in
+        0) RM_REASON='The task has no diff against its base'; return 1;;
+        1) ;;
+        *) RM_REASON="Git could not compare the task branch with its base commit $task_base, so nothing is proven"; return 1;;
+      esac
+    else
+      git -C "$TX" rev-list --first-parent "$base" > "$dir/outside-history" || { RM_REASON="Could not read the history of $BASE, so nothing is proven"; return 1; }
+      grep -qx "$tip" "$dir/outside-history" || rc=$?
+      case "$rc" in
+        0) RM_REASON="The branch tip is a commit $BASE passed through, not task work"
+          [ -z "$gone" ] || RM_REASON="The branch tip is on the line of commits of $BASE itself and the task's base commit $gone is no longer in the repository, so nothing tells task work from a commit $BASE passed through"
+          return 1;;
+        1) ;;
+        *) RM_REASON="Could not search the history of $BASE, so nothing is proven"; return 1;;
+      esac
+      # "Not on that line" holds only if the line is whole. A shallow clone cuts it at a commit that still names a parent.
+      last=$(tail -n 1 "$dir/outside-history") && [ -n "$last" ] && git -C "$TX" cat-file commit "$last" > "$dir/outside-history.last" || {
+        RM_REASON="Could not read the first commit of $BASE, so nothing is proven"; return 1; }
+      while IFS= read -r line && [ -n "$line" ]; do
+        case "$line" in 'parent '*) RM_REASON="The history of $BASE is cut at $last (a shallow clone), so nothing tells task work from a commit $BASE passed through"; return 1;; esac
+      done < "$dir/outside-history.last"
+    fi
     RM_PROOF=ancestry; return 0
   fi
-  git -C "$TX" log --no-merges --no-renames --name-only --format= -z "$tip" --not "$base" > "$TXROOT/outside-paths" || { RM_REASON='Could not read the task branch'; return 1; }
-  sort -zu "$TXROOT/outside-paths" > "$TXROOT/outside-paths.u" 2>/dev/null || cp "$TXROOT/outside-paths" "$TXROOT/outside-paths.u"
-  while IFS= read -r -d '' path; do
-    [ -n "$path" ] || continue
-    n=$((n + 1))
-    a=$(git -C "$TX" ls-tree "$tip" -- "$path" | cut -f 1); b=$(git -C "$TX" ls-tree "$base" -- "$path" | cut -f 1)
-    [ "$a" = "$b" ] || { RM_REASON="$path is not on $BASE as the task branch has it: the work did not land (or $BASE changed it again; merge it with uak merge or record it as a human)"; return 1; }
-  done < "$TXROOT/outside-paths.u"
-  [ "$n" -gt 0 ] || { RM_REASON='The task branch has no commits of its own to find on the base'; return 1; }
-  RM_PROOF="outside:content:$n"
+  # Each option is one the user's config would answer otherwise: log.showSignature puts the text of a signature before the first
+  # name (a name on neither side is a match: work that never landed was recorded), diff.ignoreSubmodules and submodule.NAME.ignore
+  # leave a submodule out of the list, log.showRoot=false the files of a first commit.
+  # GIT_SHALLOW_FILE names a file that does not exist: Git then takes no commit as cut and fails on a parent it does not have. The
+  # fetch of fresh_state (--depth 2) cuts the branch at a tag of its own with remote.origin.tagOpt=--tags, and a file deleted before
+  # the cut was in no list: a false yes. Not for merge-base: a cut hides ancestors and invents none, so its yes holds.
+  GIT_SHALLOW_FILE="$dir/no-shallow" git -C "$TX" log --no-merges --no-renames --no-show-signature --ignore-submodules=none --root --name-only --format= -z "$tip" --not "$base" > "$dir/outside-paths" || { RM_REASON='Could not read every commit of the task branch (git log failed: its history may be cut, as in a shallow clone), so nothing is proven'; return 1; }
+  # LC_ALL=C: a name is bytes. In a UTF-8 locale the sort of macOS writes a byte that is not UTF-8 (`latin\xe9`) as another name,
+  # absent on both sides and so a match, and -u drops one of two names that weigh the same (two Korean ones with glibc): false yes.
+  LC_ALL=C sort -zu "$dir/outside-paths" > "$dir/outside-paths.u" 2>/dev/null || cp "$dir/outside-paths" "$dir/outside-paths.u" || {
+    RM_REASON='Could not write the list of files of the task branch, so nothing is proven'; return 1; }
+  # Each side's tree is read once, not with two `git ls-tree` per path (UAK-405: 2992 git processes for 733 paths, 200 s on
+  # Windows). One stream: the paths, /tip, the tip's tree, /base, the base's tree, /end; no path of Git starts with "/", so a
+  # mark is never a name, and a stream without its three marks in order was cut short. -t: a path may be a directory now.
+  { cat "$dir/outside-paths.u" && printf '/tip\0' && git -C "$TX" ls-tree -r -t -z "$tip" &&
+    printf '/base\0' && git -C "$TX" ls-tree -r -t -z "$base" && printf '/end\0'; } > "$dir/outside-trees" &&
+    # Not every awk reads NUL: a record becomes a line and a newline in a name \001. So does a carriage return: the awk of Git
+    # for Windows drops the one that ends a line, and `b\r` could be read as `b`. The second copy writes a real \001 as \002 and a
+    # carriage return as \003, so the two lines together still tell the names apart.
+    LC_ALL=C tr '\n\r\000' '\001\001\n' < "$dir/outside-trees" > "$dir/outside-trees.1" &&
+    LC_ALL=C tr '\n\001\r\000' '\001\002\003\n' < "$dir/outside-trees" > "$dir/outside-trees.2" || {
+    RM_REASON="Could not list the files of the task branch and of $BASE (a missing object or a full disk?), so nothing is proven"; return 1; }
+  got=$(RM_TWIN="$dir/outside-trees.2" LC_ALL=C awk '
+    function name(a, b) { return index(a, "\001") ? a "\n" b : a }
+    BEGIN { file = ENVIRON["RM_TWIN"]; part = 0; last = 0; n = 0 }
+    {
+      if ((getline twin < file) <= 0) { part = 9; exit }
+      if ((part == 0 && $0 == "/tip") || (part == 1 && $0 == "/base") || (part == 2 && $0 == "/end")) { part++; next }
+      if (part == 0) { last++; if ($0 != "") { n++; k = name($0, twin); own[last] = k; mine[k] = 1 }; next }
+      tab = index($0, "\t")
+      if (part == 3 || !tab) { part = 9; exit }
+      k = name(substr($0, tab + 1), substr(twin, tab + 1))
+      if (k in mine) side[part, k] = side[part, k] "\n" substr($0, 1, tab - 1)
+    }
+    END {
+      if (part != 3) { print "unread"; exit }
+      for (i = 1; i <= last; i++) if ((i in own) && side[1, own[i]] "" != side[2, own[i]] "") { print "differs", i; exit }
+      print "same", n
+    }' < "$dir/outside-trees.1") || got=unread
+  case "$got" in
+    'same 0') RM_REASON='The task branch has no commits of its own to find on the base'; return 1;;
+    'same '[1-9]*) RM_PROOF="outside:content:${got#same }"; return 0;;
+    'differs '[1-9]*)
+      while [ "$n" -lt "${got#differs }" ] && IFS= read -r -d '' path; do n=$((n + 1)); done < "$dir/outside-paths.u"
+      [ -n "$path" ] || { RM_REASON="Could not read the list of files of the task branch again, so nothing is proven"; return 1; }
+      RM_REASON="$path is not on $BASE as the task branch has it: the work did not land (or $BASE changed it again; merge it with uak merge or record it as a human)"; return 1;;
+    *) RM_REASON="Could not compare the files of the task branch with those of $BASE, so nothing is proven"; return 1;;
+  esac
 }
 integrated_check() {
   local tip=$1 merged=$2 task_base= parent= expected= actual= path= entry= mode= type= blob= changed=no
@@ -623,10 +759,27 @@ rm_human_entry() {
   [ -z "${RM_CONFLICT_WITH:-}" ] || [ "$again" = yes ] || msg_append "task:$ID" request "$ID" "$RM_CONFLICT_WITH"
 }
 rm_coord_mutate() {
-  local lock="$TX/queue/merge-lock.md" until= current_base=
+  local lock="$TX/queue/merge-lock.md" until= current_base= CFG= names= one=
   RECORD=$(task_file); CLAIM=$(claim_file); mkdir -p "$TX/queue"
+  # Mergers: NAME, NAME (PROJECT.md on the remote base, a human's file; UAK-446): who merges an approved task for its owner at
+  # once, with no owner window and no claim. Read as coord_init read that file (coord-source), never from claims, a checkout or
+  # the task's branch, so no agent names a merger. Each item is one whole name; anything else (a sentence, `-`) names nobody.
+  # RM_MERGER: yes, no, or retired (listed, and closed with uak retire: the window holds for it as for any agent).
+  # Why (2026-12-16): an orchestrator ran 61 merges under their owners' names to skip the window, and 58 records named no merger.
+  RM_MERGER=no
+  case "$RM_ACTION:$AGENT" in
+    *:|*:-) ;;
+    enqueue:*|enqueue_lock:*|lock:*|finalize:*|check:*|train_finalize:*)
+      uak_cfg_var "$TXROOT/coord-source" Mergers -; names="${CFG%%#*},"
+      while [ -n "$names" ]; do
+        one=${names%%,*}; names=${names#*,}
+        one=${one#"${one%%[![:space:]]*}"}; one=${one%"${one##*[![:space:]]}"}
+        [ "$one" != "$AGENT" ] || RM_MERGER=yes
+      done
+      [ "$RM_MERGER" = no ] || [ ! -f "$TX/meta/retired/$AGENT.md" ] || RM_MERGER=retired;;
+  esac
   case "$RM_ACTION" in
-    enqueue|lock|finalize|check)
+    enqueue|enqueue_lock|lock|finalize|check)
       # Merged by another agent while this one waited for the queue: done, not a human problem.
       # Why (Chilangatón): the owner's merge waited on "Queue busy" while an adopter merged PB-024; it then went
       # to the human queue as "Task without claim" and wrote "Humano: …" on the INTEGRATED record.
@@ -650,16 +803,38 @@ rm_coord_mutate() {
         else
           [ "$(field "$rv" Verdict)" = approve ] || { RM_REASON="Only the owner ($(field "$RECORD" Owner)) merges a task without an approval"; return 3; }
         fi
-        [ $((NOW - reviewed)) -ge "$adopt" ] || {
-          RM_REASON="The owner $(field "$RECORD" Owner) has $(( (adopt - NOW + reviewed + 59) / 60 )) min left to merge its approved task; after that any agent can"; return 3; }
-        review_identity_eligible "$AGENT" || { RM_REASON='Merging another agent'"'"'s task needs an active claim or a registered role'; return 3; }
+        [ "$RM_MERGER" = yes ] || [ $((NOW - reviewed)) -ge "$adopt" ] || {
+          RM_REASON="The owner $(field "$RECORD" Owner) has $(( (adopt - NOW + reviewed + 59) / 60 )) min left to merge its approved task; after that any agent can"
+          case "$RM_ACTION:$RM_MERGER" in
+            check:*) ;;  # why a task stays out of another's candidate: its owner reads it, who needs no way out
+            *:retired) RM_REASON="$RM_REASON. $AGENT is in Mergers: and is retired: a claim by it brings it back";;
+            *) RM_REASON="$RM_REASON. A lead that merges for others: the human adds it to Mergers: in the project file";;
+          esac
+          return 3; }
+        [ "$RM_MERGER" = yes ] || review_identity_eligible "$AGENT" || {
+          RM_REASON='Merging another agent'"'"'s task needs an active claim or a registered role'
+          case "$RM_ACTION" in check) ;; *) RM_REASON="$RM_REASON.$(unregister_reviewer_mutate --ways "$AGENT")";; esac
+          return 3; }
         RM_ADOPTED=yes
       fi;;
   esac
   case "$RM_ACTION" in
-    enqueue)
-      printf '%s\n' "ID: $ID" 'State: WAITING' "Owner: $AGENT" "Queued: $NOW" 'Reason: Waiting for queue' > "$TX/queue/$ID.md";;
-    lock)
+    enqueue|enqueue_lock|lock)
+      if [ "$RM_ACTION" != lock ]; then
+        printf '%s\n' "ID: $ID" 'State: WAITING' "Owner: $AGENT" "Queued: $NOW" 'Reason: Waiting for queue' > "$TX/queue/$ID.md"
+      fi
+      # A free queue: the entry and the lock in one commit (UAK-445: 270 claims commits for 83 merges). Not free (another
+      # task waits, or a lock that is not this identity's on this task, its lease over or not), or a lease or wait the gate
+      # refuses: the entry alone, and the gate takes the lock in a second step. RM_ACTION tells the gate which it was.
+      if [ "$RM_ACTION" = enqueue_lock ]; then
+        RM_LOCK_LEASE=$(rm_config Merge-Lease-Seconds 1800)
+        case "$RM_LOCK_LEASE:$(rm_config Merge-Wait-Seconds 180)" in *[!0-9:]*|0:*|*:0) RM_ACTION=enqueue;; esac
+        [ ! -f "$lock" ] || { [ "$(field "$lock" Owner)" = "$AGENT" ] && [ "$(field "$lock" Task)" = "$ID" ]; } || RM_ACTION=enqueue
+        [ -z "$(grep -l '^State: WAITING' "$TX"/queue/*.md 2>/dev/null | grep -vF "/queue/$ID.md")" ] || RM_ACTION=enqueue
+        # The lease counts from now, not from the start of the merge; Queued keeps the start, also when the push is retried.
+        local NOW=${UAK_NOW:-$(date +%s)}
+      fi
+      [ "$RM_ACTION" != enqueue ] || return 0
       merge_tick_lock
       # Its own earlier lock on the same task (a merge that was interrupted, or retried from a new process) is taken
       # back. Why (Hacktoberfest): an agent held the lock for the full 30 min and its own retries could not reclaim
@@ -725,13 +900,13 @@ rm_record_integrated() {
         [ "$(field "$RECORD" Owner)" = "$APPROVED_BY" ] || msg_append "agent:$(field "$RECORD" Owner)" info "$ID" "$rd_msg"
       fi
       if [ "$RM_CI_RELEASED" = yes ]; then put "$RECORD" Merge-Policy ci; put "$RECORD" Merge-Checks "$RM_CI_COUNT: $RM_CI_CHECKS"; fi
-      [ "${RM_ADOPTED:-no}" != yes ] || put "$RECORD" Merged-By "$AGENT"
+      [ "${RM_ADOPTED:-no}" != yes ] || put "$RECORD" Merged-By "$AGENT$([ "${RM_MERGER:-no}" != yes ] || printf ' (for %s)' "$(field "$RECORD" Owner)")"
       put "$RECORD" Lease-Until 0; put "$RECORD" Updated "$NOW"; put "$RECORD" Next "Integrated in $BASE: $RM_CANDIDATE"
       update_summary_field Next "Integrated in $BASE: $RM_CANDIDATE"; event "merge; smoke and Verify PASS (smoke: ${RM_SMOKE_NOTE:-full}); commit $RM_CANDIDATE; reviewer $APPROVED_BY${RM_REGENERATED:+; regenerated $RM_REGENERATED}${RM_ROWS_JOINED:+; rows joined $RM_ROWS_JOINED}${RM_GEN_ACCEPTED:+; generated accepted $RM_GEN_ACCEPTED}$([ "$RM_CI_RELEASED" != yes ] || printf '; policy ci (%s checks)' "$RM_CI_COUNT")"
       msg_notify_related "$ID" integrated "$ID integrated in $BASE ($RM_CANDIDATE). If you depend on it: git fetch origin && git merge --no-edit origin/$BASE"
 }
 rm_coord_update() {
-  local rc= attempts=0
+  local rc= attempts=0 out= kind= line= full= bare= flat= who= way=
   RM_ACTION=$1
   while [ "$attempts" -lt 80 ]; do
     attempts=$((attempts + 1)); RM_COUNTER=$((RM_COUNTER + 1)); ATTEMPT="${RM_ATTEMPT_PREFIX:-merge}-$RM_COUNTER"
@@ -760,8 +935,97 @@ rm_coord_update() {
     else
       git -C "$TX" push --porcelain origin HEAD:refs/heads/claims > "$TXROOT/merge-push" 2>&1 && return 0
     fi
-    if ! grep -Eqi 'fetch first|non-fast-forward|cannot lock ref|already exists|failed to update ref|incorrect old value provided' "$TXROOT/merge-push"; then
-      RM_REASON='Queue/base push rejected; check remote, atomic push and permissions'; return 3
+    # What the push said (UAK-459), read by one awk with the kit's cleaner (lib/untrusted.sh): six lines, the kind of the
+    # refusal, who said the line, the line to show (its first `remote:` line, else git's `!` line, else git's first
+    # line; under GH006 and GH013, which are headings, the first rule they list joins it), and three times the same line
+    # uncut, as it is, without its hidden characters and without the control characters a newer Git writes as `^G` (seen
+    # with 2.56.1) or a terminal's sequences, for the scan for secrets. The line is untrusted and claims is public, so
+    # after the cleaner it is read word by word, by what a word holds and never by the name of a credential: a word with
+    # `=`, `?`, `@`, %3D or %40, or with 20 or more letters and digits in a row, a digit among them, is shown as `<…>`; a
+    # line with authorization, bearer, basic or password in a word and something after it is not shown (the copies are
+    # empty). A hidden character does not count as part of a word; `^G` and a sequence are judged both with and without.
+    # Then it is cut at 140 characters. The text is data: it only picks one of the fixed sentences below. Why
+    # (2026-12-16): 9 merges of a project were refused with one fixed text while the forge said which status check it wanted.
+    out=$( { . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" &&
+      LC_ALL=C tr '\000\r' '\001\n' < "$TXROOT/merge-push" | LC_ALL=C awk -v base="$BASE" -v act="$RM_ACTION" "$UAK_CLEAN_AWK"'
+      function names(s,   p, c) {
+        p = index(s, "refs/heads/" base); if (!p) return 0
+        c = substr(s, p + 11 + length(base), 2); return c == "" || c == "." || c ~ /^[^A-Za-z0-9_.\/-]/ || c ~ /^[.] /
+      }
+      function visible(s) { gsub(/(\^\[|[?])\[[0-9;:<=>?]*[@-~]/, "", s); gsub(/\^[?@-_=]/, "", s); gsub(/[?]/, "", s); return s }
+      /^To / || /^error: failed to push some refs/ || /^hint: / || /^Done$/ || /^[-=+* ]\t/ || /^[Ww]arning: / { next }
+      { low = tolower($0) }
+      /^remote:/ {
+        t = $0; sub(/^remote: */, "", t); sub(/[ \t]+$/, "", t); d = t; gsub(/[-=*#_. \t]|\342\200\224/, "", d)
+        if (d == "" || t ~ /^(Resolving|Counting|Compressing|Enumerating|Unpacking) (deltas|objects)/) next
+        if (low ~ /refs\/heads\//) { rnamed = 1; if (names($0)) rbase = 1 }
+        if (said == "") { said = "remote: " t; heading = (t ~ /GH0(06|13)/) }
+        else if (heading && rule == "" && low !~ /^remote: *(review all|- github push protection|resolve the following)/) { rule = t; sub(/^(error: *|- *)/, "", rule) }
+      }
+      /^!/ {
+        n = split($0, part, "\t"); st = tolower(part[n]); dest = part[2]; sub(/^.*:/, "", dest)
+        if (st ~ /remote rejected/) answered = 1
+        if (st ~ /hook declined|protected branch|rule violations/) no = 1
+        if (st ~ /atomic/) { if (bang2 == "") bang2 = $0 }
+        else { if (bang == "") bang = $0; if (dest == "refs/heads/" base) bbase = 1 }
+      }
+      low ~ /gh006|gh013|protected branch|required status check|repository rule violations/ { prot = 1 }
+      low ~ /permission denied|permission to .* denied|denied to |returned error: 40[13]|authentication failed|could not read (username|password)|invalid username/ { perm = 1 }
+      low ~ /could not resolve|connection (refused|reset|closed|timed out)|timed out|unexpected disconnect|hung up|rpc failed|early eof|failed to connect|returned error: 5|unreachable|broken pipe/ { net = 1 }
+      low ~ /stale info/ { stale = 1 }
+      other == "" && !/^remote:/ && !/^!/ && /[^ \t]/ { other = $0 }
+      END {
+        if (UAK_BAD) exit UAK_BAD
+        who = (said != "") ? "The forge" : "Git"
+        if (said == "") said = (bang != "") ? bang : (bang2 != "") ? bang2 : other
+        if (rule != "") said = said " " rule
+        kind = "-"
+        if (prot) {
+          onbase = rnamed ? rbase : (bang != "") ? bbase : (act ~ /finalize$/)
+          kind = onbase ? "base" : "branch"
+        } else if (perm && !answered) kind = "account"
+        else if (net && !answered) kind = "network"
+        else if (stale) kind = "stale"
+        if (length(said) > 4000) { said = substr(said, 1, 4000); sub(/[^ \t]*$/, "<\342\200\246>", said) }
+        # A `?` of the text becomes `=` in the copy that is judged, so there every `?` is a hidden character.
+        probe = said; gsub(/[?]/, "=", probe); full = uak_clean(said, 0); bare = full; gsub(/[?]/, "", bare); flat = visible(full)
+        n = split(full, word, " "); split(uak_clean(probe, 0), part, " "); line = low = also = ""
+        for (i = 1; i <= n; i++) {
+          t = part[i]; also = also " " tolower(visible(t)); gsub(/[?]/, "", t); low = low " " tolower(t); hide = (t ~ /[=@]|%3[Dd]|%40/)
+          t = t " " visible(part[i])
+          while (match(t, /[A-Za-z0-9]+/)) {
+            if (RLENGTH >= 20 && substr(t, RSTART, RLENGTH) ~ /[0-9]/) hide = 1
+            t = substr(t, RSTART + RLENGTH)
+          }
+          line = line (i > 1 ? " " : "") (hide ? "<\342\200\246>" : word[i])
+        }
+        if ((low "\n" also) ~ /(authorization|bearer|basic|password)[^\n]*[^ .,:;!)"\n]/) full = bare = flat = ""
+        line = uak_clean(line, 140); if (UAK_NCH > UAK_KEPT) line = line "\342\200\246"
+        printf "%s\n%s\n%s\n%s\n%s\n%s\n", kind (no ? " no" : ""), who, line, full, bare, flat
+      }'; } 2>/dev/null) || out=
+    { IFS= read -r kind; IFS= read -r who; IFS= read -r line; IFS= read -r full; IFS= read -r bare; IFS= read -r flat; } <<< "$out" || :
+    # A race is pushed again; a refusal of a rule or a hook is not, whatever words of a race its text holds.
+    if [ "${kind% no}" != "$kind" ] ||
+       ! grep -Eqi 'fetch first|non-fast-forward|cannot lock ref|already exists|failed to update ref|incorrect old value provided' "$TXROOT/merge-push"; then
+      kind=${kind% no}
+      way='rejected; check remote, atomic push and permissions'
+      case "$kind" in
+        # One way out, whatever rule refused: the one that works under all of them, as rm_human_hint says it after.
+        base) way="rejected: the base is protected: a person merges its pull request on the forge's page, then bash .uak/bin/uak integrate $ID records it (an agent when the merged commit has an approval, else a human with --reason TEXT)";;
+        branch) way='rejected: the forge protects a branch the kit writes itself: a person lets this account push to claims (and to uak-train/* under Merge-Engine: ci) in its rules';;
+        account)
+          way="rejected: the forge refused this machine's Git account: check that it may write to the repository, and its key or password"
+          case "${REMOTE_URL:-}" in https://github.com/*|https://*@github.com/*) way="$way (gh auth login && gh auth setup-git)";; esac;;
+        network) way="failed: the connection to the forge failed, so the push may or may not have arrived: run uak merge $ID again when it answers";;
+        stale) way="rejected: the remote moved since it was read: run uak merge $ID again";;
+      esac
+      RM_REASON="Queue/base push $way"
+      if [ -n "$line" ]; then
+        if [ -z "$full" ] || printf '%s\n%s\n%s\n' "$full" "$bare" "$flat" | secret_like > /dev/null; then
+          RM_REASON="$RM_REASON. $who's line is not shown: it may hold a credential"
+        else RM_REASON="$RM_REASON. $who said: $(rm_reason_text "$line" | tr '|' '/')"; fi
+      fi
+      return 3
     fi
   done
   RM_REASON='Contention exceeded retries; try again'; return 3
@@ -1411,10 +1675,12 @@ rm_gate_stop() {
   fi
   return 0
 }
-# Node packages for the candidate: each package.json (up to 2 levels deep) gets the worktree's or the main
-# checkout's node_modules when its lockfile is identical (a link, or a junction on Windows); a changed lockfile
-# gets `npm ci`. Why (MLB hackathon): 3 merges went to the human queue with "vitest: command not found" though
-# Verify had passed in the worktree.
+# Node packages for the candidate: each package.json (up to 2 levels deep) gets a copy of the worktree's or the main
+# checkout's node_modules when its lockfile is identical; a changed lockfile gets `npm ci`. Why (MLB hackathon): 3 merges
+# went to the human queue with "vitest: command not found" though Verify had passed in the worktree.
+# Never a link to the checkout's folder (UAK-486): the project's smoke, a Verify and a generator run in the candidate, and
+# `npm ci` in one of them empties node_modules through a link. The merge was green and the person had no packages left.
+# This link (a junction on Windows) is only for one inside a copied folder, made again to its place in the candidate.
 rm_link_dir() { # $1 existing dir, $2 link path
   case "$(uname -s 2>/dev/null)" in
     MINGW*|MSYS*|CYGWIN*) command -v cygpath >/dev/null 2>&1 &&
@@ -1423,30 +1689,178 @@ rm_link_dir() { # $1 existing dir, $2 link path
     *) ln -s "$1" "$2" 2>/dev/null;;
   esac
 }
-rm_gate_node() {
-  local pj= d= lock= src= done_=
-  git -C "$RM_BUILD" ls-files -- 'package.json' '*/package.json' '*/*/package.json' 2>/dev/null | grep -v node_modules > "$TXROOT/gate-node" || return 0
-  while IFS= read -r pj; do
-    d=$(dirname "$pj"); [ "$d" != . ] || d=
-    [ ! -e "$RM_BUILD/${d:+$d/}node_modules" ] || continue
-    lock=
-    for f in package-lock.json pnpm-lock.yaml yarn.lock bun.lockb npm-shrinkwrap.json; do [ -f "$RM_BUILD/${d:+$d/}$f" ] && { lock=$f; break; }; done
-    [ -n "$lock" ] || continue
-    done_=no
-    for src in "$ROOT/${d:+$d/}" "$RM_MAIN/${d:+$d/}"; do
-      # Ignoring CR: a Windows checkout (core.autocrlf) has the same lockfile with other line ends.
-      [ -d "${src}node_modules" ] && [ "$(tr -d '\r' < "${src}$lock" | cksum)" = "$(tr -d '\r' < "$RM_BUILD/${d:+$d/}$lock" | cksum)" ] || continue
-      if rm_link_dir "${src}node_modules" "$RM_BUILD/${d:+$d/}node_modules"; then
-        printf '%s\n' "$RM_BUILD/${d:+$d/}node_modules" >> "$TXROOT/gate-links"; done_=yes
-        printf 'node: %snode_modules linked from %s\n' "${d:+$d/}" "$src" >> "$TXROOT/gate-node.log"; break
-      fi
-      printf 'node: could not link %snode_modules from %s\n' "${d:+$d/}" "$src" >> "$TXROOT/gate-node.log"
-    done
-    [ "$done_" = yes ] || printf 'node: no node_modules with the same %s for %s\n' "$lock" "${d:-.}" >> "$TXROOT/gate-node.log"
-    if [ "$done_" = no ] && [ "$lock" = package-lock.json ] && command -v npm >/dev/null 2>&1; then
-      (cd "$RM_BUILD/${d:-.}" && npm ci --no-audit --no-fund --loglevel=error) >> "$TXROOT/gate-node.log" 2>&1 || true
+# Makes one node_modules, a real folder that shares nothing with a checkout. $4 says for whom:
+#   next   a package that names `next`: `npm ci` for a package-lock.json with npm on PATH, else (or when npm ci fails) a
+#          copy of the node_modules whose lockfile is the same. Returns 1, nothing done, for a package that does not name it.
+#   copy   any other package: that copy, and no npm.
+#   regen  the worktree of a regeneration ($TXROOT/regen): a copy of the candidate's own folder.
+# gate-node.log gets one line: how it was made and the seconds, or why it was not. A copy that stops (a full disk, no
+# permission) is removed whole: no half folder and no link in its place, and the red smoke's reason quotes that line.
+# A folder that was made is listed in gate-folders (rm_regenerate reads it), not in gate-links: those the exit cleanup unlinks.
+# A member of a workspace with no lockfile of its own gets nothing here: it finds its packages in the folder above.
+# The links inside a copy: one that climbs no higher than the candidate stays as it is. Any other is followed in the
+# checkout: a place of the checkout (a workspace member, `file:`) becomes the same place of the candidate, or the link is
+# taken out, with a line, when the candidate has none; a place outside every checkout (a store) is linked by its full path.
+# Why (black boxes, 2026-12-11): "Next 16 Turbopack refuses a node_modules symlink outside the project root, so next dev
+# answers 500 and every web task fails smoke".
+rm_gate_node_copy() { # $1 the package's folder in the candidate (empty: its root), $2 its lockfile (regen: empty), $3 a link that leads out (then no npm), $4 next|copy|regen
+  local at="${1:+$1/}" dst= src= t0= rc= err= cperr= npm= why= cow= to=$RM_BUILD who='its commands cannot find their packages'
+  local win= l= rel= v= t= up= n= m= sp= bp= wp= mp=
+  case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) win=yes;; esac
+  [ "$4" != regen ] || to="$TXROOT/regen"
+  dst="$to/${at}node_modules"
+  # A key "next" of the top level's dependencies or devDependencies, however the JSON is laid out (no jq, no node).
+  [ "$4" != next ] || LC_ALL=C awk '
+    { line = $0
+      while (match(line, /"([^"\\]|\\.)*"|[][{}:,]/)) {
+        tok = substr(line, RSTART, RLENGTH); line = substr(line, RSTART + RLENGTH)
+        if (tok == "{" || tok == "[") { depth++; if (depth == 2) inside = (tok == "{" && sect) }
+        else if (tok == "}" || tok == "]") { if (depth == 2) inside = 0; depth-- }
+        else if (tok == ",") { if (depth == 1) sect = 0 }
+        else if (tok == ":") {
+          if (depth == 1) sect = (last == "\"dependencies\"" || last == "\"devDependencies\"")
+          if (depth == 2 && inside && last == "\"next\"") found = 1
+        } else last = tok
+      } }
+    END { exit !found }' < "$RM_BUILD/${at}package.json" 2>/dev/null || return 1
+  [ "$4" != next ] || who='next cannot find its packages'
+  if [ -L "$dst" ]; then
+    printf 'node: %snode_modules not made, %s: the branch commits a link there that leads nowhere\n' "$at" "$who" >> "$TXROOT/gate-node.log"
+    return 0
+  fi
+  [ -z "$3" ] || npm="; npm ci not run beside the link $3, which leads out of the candidate"
+  if [ "$4" = next ] && [ -z "$3" ] && [ "$2" = package-lock.json ] && command -v npm >/dev/null 2>&1; then
+    t0=$SECONDS
+    # --prefix . as in rm_gate_node. HUSKY=0: a `prepare` that runs husky would put its hooks on the clone the gate commits in.
+    # The gate's bounded runner (no stdin; its log is moved so a later reason does not quote it), at most 900 s.
+    rm_regen_run "$RM_BUILD/${1:-.}" 'HUSKY=0 exec npm ci --prefix . --prefer-offline --no-audit --no-fund --loglevel=error' 900; rc=$?
+    mv -f "$TXROOT/gate-regenerate.log" "$TXROOT/gate-npm.log" 2>/dev/null
+    if [ "$rc" = 0 ] && [ -d "$dst" ] && [ ! -L "$dst" ]; then
+      printf '%s\n' "$dst" >> "$TXROOT/gate-folders"
+      printf 'node: %snode_modules made by npm ci in %s s\n' "$at" "$((SECONDS - t0))" >> "$TXROOT/gate-node.log"
+      return 0
     fi
-  done < "$TXROOT/gate-node"
+    # Without the words rm_gate_log looks for (error, fail, exit): after a copy that worked, the reason is the smoke's line.
+    if [ "$RM_REGEN_LATE" = yes ]; then npm="; npm ci stopped at its limit of 900 s"; else npm="; npm ci gave $rc after $((SECONDS - t0)) s"; fi
+    err=$(grep -Ev '^[[:space:]]*$' "$TXROOT/gate-npm.log" | head -n 1 | tr -d '\r' | cut -c 1-100)
+    rm -rf "$dst"
+  fi
+  why="no node_modules with the same $2"
+  bp=$(cd "$RM_BUILD" && pwd -P); wp=$(cd "$ROOT" && pwd -P); mp=$(cd "$RM_MAIN" && pwd -P)
+  for src in "$ROOT/$at" "$RM_MAIN/$at"; do
+    if [ "$4" = regen ]; then src="$RM_BUILD/$at"
+    else [ -d "${src}node_modules" ] && [ "$(tr -d '\r' < "${src}$2" | cksum)" = "$(tr -d '\r' < "$RM_BUILD/$at$2" | cksum)" ] || continue; fi
+    # Copy-on-write only when a trial on one file works: an old cp, another disk or file system gets the plain copy.
+    case "$(uname -s 2>/dev/null)" in Darwin) cow=-c;; *) cow=--reflink=auto;; esac
+    cp "$cow" "${src}${2:-package.json}" "$TXROOT/gate-cp-trial" 2>/dev/null || cow=
+    t0=$SECONDS
+    # "/.": the content, also when the checkout's node_modules is a link. -P: links inside stay links. head ends at the
+    # first error, and cp at its next one: a full disk is not tried again for each of thousands of files.
+    # winsymlinks:lnk: Git Bash would copy all that a junction leads to; the loop below makes each one again.
+    cperr=$([ -z "$win" ] || export MSYS=winsymlinks:lnk; mkdir -p "$dst" 2>&1 && { LC_ALL=C cp ${cow:+"$cow"} -RP "${src}node_modules/." "$dst/" 2>&1 | head -n 1; exit "${PIPESTATUS[0]}"; }); rc=$?
+    # A read-only folder in it would outlive every rm -rf. The copy is a real folder and chmod -R follows no link in it.
+    chmod -R u+w "$dst" 2>/dev/null
+    if [ "$rc" = 0 ]; then
+      sp=$(cd "${src}node_modules" && pwd -P)
+      find "${src}node_modules/." -type l -print0 2>/dev/null | while IFS= read -r -d '' l; do
+        rel=${l#"${src}node_modules/./"}; v=$(readlink "$l" 2>/dev/null)
+        # The common link (.bin, a member, pnpm's own) costs one readlink: relative, and its leading ../ stay in the candidate.
+        if [ -z "$win" ]; then
+          case "$v" in (''|/*|*[!./]*/../*|*[!./]*/..) ;; (*)
+            t=$v; up="/${at}node_modules/$rel"; up=${up%/*}
+            while :; do case "$t" in
+              (../*) [ -n "$up" ] || break; up=${up%/*}; t=${t#../};;
+              (..) [ -n "$up" ] || break; t=;;
+              (./*) t=${t#./};;
+              (*) continue 2;;
+            esac; done;;
+          esac
+        fi
+        case "$v" in (/*) t=$v;; (*) t="${l%/*}/$v";; esac
+        n=0; while [ -L "$t" ] && [ "$n" -lt 40 ]; do n=$((n + 1)); m=$(readlink "$t"); case "$m" in (/*) t=$m;; (*) t="${t%/*}/$m";; esac; done
+        if [ -d "$t" ]; then t=$(cd "$t" && pwd -P); else m=$(cd "${t%/*}" 2>/dev/null && pwd -P) && t="$m/${t##*/}"; fi
+        case "$t/" in
+          ("$sp"/*) m="$dst${t#"$sp"}";;
+          ("$bp"/*) m="$to${t#"$bp"}";;
+          ("$wp"/*) m="$to${t#"$wp"}";;
+          ("$mp"/*) m="$to${t#"$mp"}";;
+          (*) m=$t; [ -e "$t" ] || continue;;
+        esac
+        rm -rf "${dst:?}/${rel:?}"   # the link itself: no slash at its end
+        if [ ! -e "$m" ]; then
+          printf 'node: %snode_modules/%s taken out: it leads to %s, which the candidate does not have\n' "$at" "$rel" "$t" >> "$TXROOT/gate-node.log"
+        elif [ -n "$win" ] && [ ! -d "$m" ]; then cp -L "$m" "$dst/$rel" 2>/dev/null
+        else rm_link_dir "$m" "$dst/$rel"; fi
+      done
+      [ "$4" = regen ] || printf '%s\n' "$dst" >> "$TXROOT/gate-folders"
+      printf 'node: %snode_modules copied from %s in %s s (cp %s-RP)%s\n' "$at" "$src" "$((SECONDS - t0))" "${cow:+$cow }" "$npm" >> "$TXROOT/gate-node.log"
+      return 0
+    fi
+    rm -rf "$dst"
+    why="the copy stopped: ${cperr##*: }"
+    [ "$4" != regen ] || break
+  done
+  printf 'node: %snode_modules not made, %s: %s%s\n' "$at" "$who" "$why" "$npm${err:+ ($err)}" >> "$TXROOT/gate-node.log"
+  return 0
+}
+# While npm runs here the candidate holds no link that leads out of it. `npm ci` empties the node_modules of its folder and
+# of every workspace member, through a link too (npm 10.8.2, lib/commands/ci.js), and a link could lead to the person's
+# checkout: a merge emptied it. The gate makes none (UAK-486), and npm is not run at all beside one it did not make
+# (committed, or left by a smoke). Every folder npm makes comes first, a folder before those inside it, as npm ci of a
+# workspace empties its members; the copies come last, only where there is still no folder. So a member's `prepare` that
+# uses a tool of the folder above does not find it when that folder is a copy: it is made after.
+# The step runs again on the same candidate (a conflict regenerated, each task of a train). A folder is made once for a
+# candidate, and again only when its package.json or its lockfile is no longer the one it was made for (gate-node-made).
+rm_gate_node() {
+  local pj= d= lock= src= nm= l= t= f= pass= out= same= top= sum= made="$TXROOT/gate-node-made"
+  if [ -s "$made" ]; then
+    while IFS=$'\t' read -r sum lock nm; do
+      case "$nm" in "$RM_BUILD"/*) ;; *) continue;; esac
+      [ "$sum" != "$(cat "${nm%/*}/package.json" "${nm%/*}/$lock" 2>/dev/null | cksum)" ] || { printf '%s\t%s\t%s\n' "$sum" "$lock" "$nm"; continue; }
+      rm -rf "${nm:?}"
+    done < "$made" > "$made.kept"
+    mv -f "$made.kept" "$made"
+  fi
+  git -C "$RM_BUILD" ls-files -- 'package.json' '*/package.json' '*/*/package.json' 2>/dev/null | grep -v node_modules |
+    awk -F/ '{ print NF "\t" $0 }' | LC_ALL=C sort -n | cut -f 2- > "$TXROOT/gate-node-folders"
+  : > "$TXROOT/gate-node-copies"   # what the second pass reads: the packages whose folder in a checkout has the same lockfile
+  top=$(cd "$RM_BUILD" && pwd -P) || return 0
+  for pass in folders copies; do
+    while IFS= read -r pj; do
+      d=$(dirname "$pj"); [ "$d" != . ] || d=
+      nm="$RM_BUILD/${d:+$d/}node_modules"
+      rmdir "$nm" 2>/dev/null   # an empty folder is what npm ci of a folder above leaves of a member's: made again
+      [ ! -e "$nm" ] || continue
+      lock=
+      for f in package-lock.json pnpm-lock.yaml yarn.lock bun.lockb npm-shrinkwrap.json; do [ -f "$RM_BUILD/${d:+$d/}$f" ] && { lock=$f; break; }; done
+      [ -n "$lock" ] || continue
+      [ "$pass" = folders ] || { rm_gate_node_copy "$d" "$lock" '' copy; continue; }
+      # Nothing is at this path: what is found there from now on was made for these two files.
+      printf '%s\t%s\t%s\n' "$(cat "$RM_BUILD/${d:+$d/}package.json" "$RM_BUILD/${d:+$d/}$lock" 2>/dev/null | cksum)" "$lock" "$nm" >> "$made"
+      # Each pattern below has its opening parenthesis: without it bash 3.2 (macOS) cannot parse this file.
+      out=$(find "$RM_BUILD" \( -name .git -o -name node_modules -type d \) -prune -o -type l -print 2>/dev/null |
+        while IFS= read -r l; do
+          t=$(cd "$l" 2>/dev/null && pwd -P) || continue
+          case "$t/" in ("$top"/*) ;; (*) printf '%s' "${l#"$RM_BUILD"/}"; break;; esac
+        done)
+      ! rm_gate_node_copy "$d" "$lock" "$out" next || continue
+      same=no
+      for src in "$ROOT/${d:+$d/}" "$RM_MAIN/${d:+$d/}"; do
+        # Ignoring CR: a Windows checkout (core.autocrlf) has the same lockfile with other line ends.
+        [ -d "${src}node_modules" ] && [ "$(tr -d '\r' < "${src}$lock" | cksum)" = "$(tr -d '\r' < "$RM_BUILD/${d:+$d/}$lock" | cksum)" ] || continue
+        same=yes; printf '%s\n' "$pj" >> "$TXROOT/gate-node-copies"; break
+      done
+      [ "$same" = no ] || continue
+      printf 'node: no node_modules with the same %s for %s\n' "$lock" "${d:-.}" >> "$TXROOT/gate-node.log"
+      [ "$lock" = package-lock.json ] && command -v npm >/dev/null 2>&1 || continue
+      if [ -n "$out" ]; then
+        printf 'node: npm ci not run for %s beside the link %s, which leads out of the candidate\n' "${d:-.}" "$out" >> "$TXROOT/gate-node.log"
+        continue
+      fi
+      # --prefix .: in a folder that a package.json above lists in "workspaces", npm would work on the folder above.
+      (cd "$RM_BUILD/${d:-.}" && npm ci --prefix . --no-audit --no-fund --loglevel=error) < /dev/null >> "$TXROOT/gate-node.log" 2>&1 || true
+    done < "$TXROOT/gate-node-$pass"
+  done
   return 0
 }
 # Keeps a failed gate log (the temp dir is deleted) and returns ": last error line (log: PATH)".
@@ -1939,18 +2353,16 @@ rm_regenerate() {
     m0=$(git -C "$RM_BUILD" commit-tree "$tree" -p "$RM_BASE_TIP" -p "$RM_REVIEWED_TIP" -m "Merge $ID (regeneration of generated files)") &&
     git -C "$RM_BUILD" worktree add -q --detach "$wt" "$m0" > "$TXROOT/gate-regenerate.log" 2>&1 ||
     { RM_REASON="Could not prepare the regeneration of a generated file$(rm_gate_log regenerate)"; rm_regen_drop; return 1; }
-  # The node_modules rm_gate_node linked into the clone, linked into the worktree too (the same environment); each link
-  # is listed in gate-links before it is made, so the exit cleanup unlinks it before any recursive delete.
-  : > "$TXROOT/regen-links"
-  if [ -s "$TXROOT/gate-links" ]; then
-    cp "$TXROOT/gate-links" "$TXROOT/regen-gate-links"
-    while IFS= read -r line; do
-      case "$line" in "$RM_BUILD"/*) entry="$wt/${line#"$RM_BUILD"/}";; *) continue;; esac
-      [ ! -e "$entry" ] && [ ! -L "$entry" ] && [ -d "$(dirname "$entry")" ] || continue
-      printf '%s\n' "$entry" >> "$TXROOT/gate-links"
-      if rm_link_dir "$line" "$entry"; then printf '%s\n' "$entry" >> "$TXROOT/regen-links"; fi
-    done < "$TXROOT/regen-gate-links"
-  fi
+  # The node_modules of the clone (gate-folders; gate-links when a caller linked one) are copied into the worktree too (the
+  # same environment), never linked: a command that runs `npm ci` there would empty the clone's (UAK-486), which the smoke
+  # and Verify need after.
+  cat "$TXROOT/gate-links" "$TXROOT/gate-folders" 2>/dev/null | LC_ALL=C sort -u > "$TXROOT/regen-gate-folders"
+  while IFS= read -r line; do
+    case "$line" in "$RM_BUILD"/node_modules) entry=;; "$RM_BUILD"/*/node_modules) entry=${line#"$RM_BUILD"/}; entry=${entry%/node_modules};; *) continue;; esac
+    line="$wt/${entry:+$entry/}node_modules"
+    [ ! -e "$line" ] && [ ! -L "$line" ] && [ -d "${line%/*}" ] && [ -d "$RM_BUILD/${entry:+$entry/}node_modules" ] || continue
+    rm_gate_node_copy "$entry" '' '' regen
+  done < "$TXROOT/regen-gate-folders"
   git -C "$wt" ls-files --others --exclude-standard > "$TXROOT/regen-wt-before" 2>/dev/null
   while IFS= read -r line || [ -n "$line" ]; do
     gp=${line%%$'\t'*}; cmd=${line#*$'\t'}
@@ -2034,6 +2446,13 @@ rm_regen_drop() {
 rm_regen_declared() {
   local todo="$TXROOT/regen-todo" gp= cmd= line= limit= c0= tree= entry= changed= fresh= other= n0= m0= b0=
   RM_REGEN_CONFLICT=${RM_REGENERATED:-}
+  # A path with a tab is no line of that list (PATH<TAB>COMMAND: uak_generated_list drops it): said here, not passed over.
+  [ ! -f "$TXROOT/merge-engine-project" ] || while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in *Generated:*=*) ;; *) continue;; esac
+    case "${line%%Generated:*}" in *[!-*\ ]*) continue;; esac
+    gp=${line#*Generated:}; gp=${gp%%=*}; gp=${gp# }; gp=${gp% }
+    case "$gp" in *$'\t'*) say "NOTE $ID: the gate did not regenerate $(rm_reason_text "$gp") (Generated: in PROJECT.md of $BASE): its path holds a tab, which the kit does not read there. Write the path without the tab.";; esac
+  done < "$TXROOT/merge-engine-project"
   [ -s "$TXROOT/merge-generated-list" ] || return 0
   # Each path once; one regenerated after a conflict is done already.
   [ "${RM_REGEN:-}" = yes ] || : > "$TXROOT/merge-regen"
@@ -2044,7 +2463,9 @@ rm_regen_declared() {
   : > "$todo"; : > "$TXROOT/regen-modes"
   while IFS= read -r line || [ -n "$line" ]; do
     gp=${line%%$'\t'*}
-    entry=$(git -C "$RM_BUILD" --literal-pathspecs ls-files -s -- "$gp" 2>/dev/null)
+    # -z: without it Git writes a name with a letter beyond ASCII or a quote as "\303\251.txt", which equals no path.
+    if git -C "$RM_BUILD" --literal-pathspecs ls-files -z -s -- "$gp" > "$TXROOT/regen-entry" 2>/dev/null; then entry=$(tr '\000' '\n' < "$TXROOT/regen-entry")
+    else say "NOTE $ID: the gate did not regenerate $(rm_reason_text "$gp") (Generated: in PROJECT.md of $BASE): Git could not read it in the merge."; continue; fi
     case "$entry" in
       '100644 '*' 0'$'\t'"$gp"|'100755 '*' 0'$'\t'"$gp") printf '%s\n' "$line" >> "$todo"; printf '%s\t%s\n' "${entry%%$'\t'*}" "$line" >> "$TXROOT/regen-modes";;
     esac
@@ -2068,7 +2489,7 @@ rm_regen_declared() {
       { RM_REASON="Generated file $(rm_reason_text "$gp"): its command ($(rm_reason_text "$cmd")) moved HEAD or staged changes"; return 1; }
     fresh=$(git -C "$RM_BUILD" ls-files --others --exclude-standard 2>/dev/null | grep -vxF -f "$TXROOT/regen-clone-before" | head -n 5 | tr '\n' ' ')
     [ -z "$fresh" ] || { RM_REASON="Generated file $(rm_reason_text "$gp"): its command ($(rm_reason_text "$cmd")) left untracked files: $(rm_reason_text "${fresh% }")"; return 1; }
-    other=$(git -C "$RM_BUILD" -c core.quotePath=false diff --name-only HEAD 2>/dev/null | grep -vxF -f "$TXROOT/regen-paths" | head -n 5 | tr '\n' ' ')
+    other=$(git -C "$RM_BUILD" diff --name-only -z HEAD 2>/dev/null | tr '\n\000' '?\n' | grep -vxF -f "$TXROOT/regen-paths" | head -n 5 | tr '\n' ' ')
     [ -z "$other" ] || { RM_REASON="Generated file $(rm_reason_text "$gp"): its command ($(rm_reason_text "$cmd")) changed other files too: $(rm_reason_text "${other% }")"; return 1; }
   done < "$todo"
   while IFS="$(printf '\t')" read -r m0 gp cmd; do
@@ -2082,7 +2503,7 @@ rm_regen_declared() {
       *) RM_REASON="Generated file $(rm_reason_text "$gp"): its command ($(rm_reason_text "$cmd")) changed its mode (${entry%% *})"; return 1;;
     esac
     entry=${entry#* }; entry=${entry%% *}
-    [ "$entry" = "$b0" ] || changed="$changed${changed:+ }$gp"
+    [ "$entry" = "$b0" ] || changed="$changed$gp"$'\t'
   done < "$TXROOT/regen-modes"
   # Back to the staged merge: HEAD the base tip, MERGE_HEAD the reviewed tip (--no-ff, as rm_cand_merge), the new tree.
   tree=$(git -C "$RM_BUILD" write-tree) &&
@@ -2095,9 +2516,9 @@ rm_regen_declared() {
   # Unchanged: checked on this merge already. Changed: recorded, and checked again on the merge commit that lands.
   while IFS= read -r line || [ -n "$line" ]; do
     gp=${line%%$'\t'*}
-    case " $changed " in
-      *" $gp "*) RM_REGENERATED="${RM_REGENERATED:-}${RM_REGENERATED:+ }$gp"
-                 grep -qxF -- "$line" "$TXROOT/merge-generated" 2>/dev/null || printf '%s\n' "$line" >> "$TXROOT/merge-generated";;
+    case $'\t'"$changed" in
+      *$'\t'"$gp"$'\t'*) RM_REGENERATED="${RM_REGENERATED:-}${RM_REGENERATED:+ }$gp"
+                     grep -qxF -- "$line" "$TXROOT/merge-generated" 2>/dev/null || printf '%s\n' "$line" >> "$TXROOT/merge-generated";;
       *) grep -vxF -- "$line" "$TXROOT/merge-generated" > "$TXROOT/merge-generated.new" 2>/dev/null || :
          cat "$TXROOT/merge-generated.new" > "$TXROOT/merge-generated";;
     esac
@@ -2536,6 +2957,7 @@ rm_train_side_records() {
     mkdir -p "$TX/meta"; [ -f "$u" ] || printf '%s\n' '# Unstable jobs: failed, then passed when run again alone with no change (uak merge, UAK-228)' > "$u"
     printf '%s\n' "$RM_TRAIN_UNSTABLE" | tr '|' '\n' | while IFS= read -r job; do
       [ -n "$job" ] || continue
+      job=$(rm_reason_text "$job")
       grep -qF -- "| $cand | $job |" "$u" || printf '%s\n' "- $NOW | $cand | $job | $(one_line "$RM_TRAIN_IDS")" >> "$u"
     done
   fi
@@ -2552,7 +2974,7 @@ rm_train_side_records() {
 }
 # Lands the first $1 tasks of the train: the base becomes the commit after the last of them, the one that was tested.
 rm_train_land() {
-  local k=$1 m= line=
+  local k=$1 m= line= job= n= sep= names=
   RM_TRAIN_LAND=$(rm_nth_list "$k" $RM_TRAIN_IDS); RM_TRAIN_LAND_COMMIT=$(rm_nth "$k" $RM_TRAIN_COMMITS)
   [ -n "${RM_TRAIN_SRC:-}" ] || { RM_TRAIN_SRC=$RM_BUILD; RM_TRAIN_SRCREF=$RM_TRAIN_LAND_COMMIT; }
   clock_now
@@ -2569,9 +2991,16 @@ rm_train_land() {
     [ -z "$line" ] || say "NOTE $m: the gate joined the rows of $line after a conflict with $BASE, so the forge may still show the pull request as conflicting although the merge is in $BASE."
   done
   say "TRAIN: $(rm_count $RM_TRAIN_LAND) task(s) landed in one push ($RM_TRAIN_LAND); $BASE is $RM_TRAIN_LAND_COMMIT, the commit that was tested ($RM_TRAIN_TESTED)."
-  [ -z "${RM_TRAIN_UNSTABLE:-}" ] || say "UNSTABLE: $(printf '%s' "$RM_TRAIN_UNSTABLE" | sed 's/|/, /g') failed, then passed run again alone with no change: recorded in claims meta/unstable.md, no task sent back."
+  # A job's name is the forge's text: each one is shown cleaned (rm_reason_text), as rm_train_side_records wrote it.
+  if [ -n "${RM_TRAIN_UNSTABLE:-}" ]; then
+    names=$(printf '%s\n' "$RM_TRAIN_UNSTABLE" | tr '|' '\n' | while IFS= read -r job; do printf '%s%s' "$sep" "$(rm_reason_text "$job")"; sep=', '; done)
+    say "UNSTABLE: $names failed, then passed run again alone with no change: recorded in claims meta/unstable.md, no task sent back."
+  fi
   [ -z "${RM_TRAIN_UNSTABLE:-}" ] || [ ! -f "$TX/meta/unstable.md" ] ||
-    say "UNSTABLE: times each job is recorded in meta/unstable.md: $(awk -F' [|] ' '/^- / { print $3 }' "$TX/meta/unstable.md" | sort | uniq -c | awk '{ c = $1; sub(/^ *[0-9]+ /, ""); printf "%s%s %d", (NR > 1 ? ", " : ""), $0, c }')."
+    say "UNSTABLE: times each job is recorded in meta/unstable.md: $(awk -F' [|] ' '/^- / { print $3 }' "$TX/meta/unstable.md" | sort | uniq -c |
+      while read -r n job; do printf '%s %s\n' "$n" "$(rm_reason_text "$job")"; done |
+      awk '{ c = $1; sub(/^ *[0-9]+ /, ""); if (!($0 in n)) name[++k] = $0; n[$0] += c }
+        END { for (i = 1; i <= k; i++) printf "%s%s %d", (i > 1 ? ", " : ""), name[i], n[name[i]] }')."
   return 0
 }
 rm_train_repo() {
@@ -2762,7 +3191,7 @@ rm_train_resume() {
 }
 # The train, with the merge lock held. Returns what merge_run_gate returns.
 rm_train_run() {
-  local members= round=0 rc=0 head=$ID n= landed=
+  local members= round=0 rc=0 head=$ID n= landed= job= sep= names=
   RM_TRAIN_UNSTABLE= RM_TRAIN_CULPRIT= RM_TRAIN_SRC= RM_TRAIN_SRCREF= RM_TRAIN_RESUMED= RM_TRAIN_DELREFS= RM_TRAIN_MORE=no
   if [ -n "${RM_TAKEN_BACK:-}" ]; then say "TRAIN: starts again: an earlier merge by $AGENT of $ID was stopped before it finished; nothing of it reached $BASE."; fi
   if [ -f "$TX/queue/train.md" ] && rm_train_resume; then
@@ -2805,7 +3234,9 @@ rm_train_run() {
     say "TRAIN: one candidate of $n task(s) on $BASE $(printf '%s' "$RM_TRAIN_BASE" | cut -c 1-12): $RM_TRAIN_IDS."
     rm_train_local
     if [ -n "$RM_TRAIN_UNSTABLE" ] && [ "$RM_TRAIN_GREEN" -eq "$n" ]; then
-      RM_TRAIN_TESTED="smoke and the Verify of each task on that commit; $(printf '%s' "$RM_TRAIN_UNSTABLE" | sed 's/|/, /g') failed once and passed when run a second time alone, with no change"
+      # Shown in the TRAIN: line: each name cleaned; RM_TRAIN_UNSTABLE stays raw.
+      names=$(printf '%s\n' "$RM_TRAIN_UNSTABLE" | tr '|' '\n' | while IFS= read -r job; do printf '%s%s' "$sep" "$(rm_reason_text "$job")"; sep=', '; done)
+      RM_TRAIN_TESTED="smoke and the Verify of each task on that commit; $names failed once and passed when run a second time alone, with no change"
     else RM_TRAIN_TESTED="smoke and the Verify of each task, once, on that commit"; fi
     members=
     if [ -n "$RM_TRAIN_CULPRIT" ]; then
@@ -2894,7 +3325,7 @@ merge_run() { [ "${MERGE_WAIT_FLAG:-no}" != yes ] || { merge_wait_run; return "$
 # seconds over the interval plus two rounds, whatever the forge says. The interval: 60 s (UAK_MERGE_WAIT_EVERY, for
 # tests). The clock: date +%s, as the lock wait of merge_run_gate.
 merge_wait_run() {
-  local every=${UAK_MERGE_WAIT_EVERY:-60} engine= bound= max= round=0 rc= start= now= said= last= ans= stop= sp=
+  local every=${UAK_MERGE_WAIT_EVERY:-60} engine= bound= max= round=0 rc= start= now= said= last= ans= stop= sp= on= open=
   case "$every" in ''|0*|*[!0-9]*|???????*) die "UAK_MERGE_WAIT_EVERY takes whole seconds from 1 to 999999.";; esac
   # The policy of the base, as the gate reads it: Merge-Engine and Merge-Train-Wait-Seconds of its PROJECT.md. Not read:
   # the defaults (the rounds read it themselves and say why they cannot).
@@ -2913,20 +3344,25 @@ merge_wait_run() {
     now=$(date +%s)
     ans=$(grep -E "^(OK merge|MERGE_[A-Z]+) $ID [|]" "$TXROOT/out" | tail -n 1)
     stop=answer
-    case "$rc:$ans" in "3:MERGE_WAIT $ID | TRAIN: "*|"3:MERGE_WAIT $ID | Merge-Engine ci: waiting"*) stop=;; esac
+    # The lock can clear between rounds, under the same time and round limits as a pending CI run.
+    case "$rc:$ans" in
+      "3:MERGE_BUSY $ID | "*|"3:MERGE_WAIT $ID | TRAIN: "*|"3:MERGE_WAIT $ID | Merge-Engine ci: waiting"*) stop=;;
+    esac
+    on='the forge' open='no final answer from the forge'
+    case "$ans" in "MERGE_BUSY $ID | "*) on='the merge lock' open='the merge lock still taken at the last one';; esac
     [ -n "$stop" ] || { [ $((now - start)) -lt "$bound" ] && [ "$round" -lt "$max" ]; } || stop=bound
     # The first answer, an answer that changed and the last one are printed whole; a wait that did not change, not.
     if [ -n "$stop" ] || [ "$round" -eq 1 ] || [ "$ans" != "$last" ]; then
       cat "$TXROOT/out"; cat "$TXROOT/err" >&2; said=$now
     elif [ $((now - said)) -ge 300 ]; then
-      say "MERGE_WAIT $ID | still waiting for the forge: $(((now - start) / 60)) of $(((bound + 59) / 60)) min"; said=$now
+      say "MERGE_WAIT $ID | still waiting for $on: $(((now - start) / 60)) of $(((bound + 59) / 60)) min"; said=$now
     fi
     last=$ans
     case "$TXROOT" in "$TMP_BASE"/hack.??????) rm -rf "$TXROOT";; esac; TXROOT=
     case "$stop" in
-      answer) [ "$engine" != human ] || say "NOTE $ID: Merge-Engine is human on $BASE, so --wait has nothing to wait for: this was one merge, as without --wait."
+      answer) [ "$engine" != human ] || [ "$round" -ne 1 ] || say "NOTE $ID: Merge-Engine is human on $BASE, so --wait has nothing to wait for: this was one merge, as without --wait."
               return "$rc";;
-      bound) say "MERGE_WAIT $ID | --wait stopped after $round round(s) in $((now - start)) s with no final answer from the forge (bound: Merge-Train-Wait-Seconds, $bound s, plus one round; at most $max rounds). Run uak merge $ID again, with or without --wait."
+      bound) say "MERGE_WAIT $ID | --wait stopped after $round round(s) in $((now - start)) s with $open (bound: Merge-Train-Wait-Seconds, $bound s, plus one round; at most $max rounds). Run uak merge $ID again, with or without --wait."
              return 3;;
     esac
     sleep "$every" < /dev/null > /dev/null 2>&1 &
@@ -2961,15 +3397,18 @@ merge_run_gate() {
     esac
   fi
   RM_TOKEN="$(basename "$TXROOT")-$AGENT-$ID"; RM_HELD=no; RM_FINISHED=no
-  rm_coord_update enqueue; rc=$?
+  rm_coord_update enqueue_lock; rc=$?
   [ "$rc" -ne 5 ] || { rm_already_integrated; return 0; }
+  # A push whose answer was lost may have landed with the lock in it: given back (nothing is written when it did not).
+  [ "$RM_ACTION:$rc" != enqueue_lock:3 ] || case "$RM_REASON" in 'Queue/base push '*) (rm_coord_update unlock) >/dev/null 2>&1 || :;; esac
   [ "$rc" -eq 0 ] || { say "MERGE_HUMAN $ID | $RM_REASON"; return 3; }
   RM_LOCK_LEASE=$(rm_config Merge-Lease-Seconds 1800); RM_WAIT=$(rm_config Merge-Wait-Seconds 180)
   case "$RM_LOCK_LEASE:$RM_WAIT" in *[!0-9:]*|0:*|*:0) die 'Merge lease/wait must be positive seconds.';; esac
   wait_started=$(date +%s)
   while :; do
     clock_now
-    rm_coord_update lock; rc=$?
+    # The queue was free: the lock came with the entry (UAK-445).
+    if [ "$RM_ACTION" = enqueue_lock ]; then rc=0; else rm_coord_update lock; rc=$?; fi
     if [ "$rc" -eq 0 ]; then RM_HELD=yes; break; fi
     [ "$rc" -ne 5 ] || { rm_already_integrated; return 0; }
     waited=$(($(date +%s) - wait_started))

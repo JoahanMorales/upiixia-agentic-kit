@@ -20,7 +20,7 @@
 # Step of a task: author (work in its worktree), review (`uak review ID`), merge (`uak merge ID`: the gate), lead
 # (coordination: the main checkout, `uak claim|done|status … ID` from there). Only counts, model names and task IDs
 # are read out of a transcript, never its text.
-# --publish writes this machine's totals to claims:tokens/<machine>.md (one file per machine, replaced); a failed
+# --publish writes this machine's totals to claims-box:tokens/<machine>.md (one file per machine, replaced); a failed
 # publish leaves one black box line with the reason; after a failure to reach the remote the quiet publish of the hooks
 # waits 24 h (git dir uak-tokens.unreachable). --team adds every machine's file (the agent column comes from the
 # task owner on claims), names the machines that worked but never published, and shows the main checkout's share.
@@ -83,6 +83,8 @@ scan_local() {
   local cutoff; cutoff=$(( $(date +%s) - since * 86400 ))
   local claude=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects codex=${CODEX_HOME:-$HOME/.codex}/sessions p d name task f
   : > "$tmp/rows"
+  # An empty window reads nothing. GNU find -mtime -0 can still select a very recent file.
+  [ "$since" -ne 0 ] || return 0
   if [ -d "$claude" ]; then
     # Where a transcript lives tells where its session started: the main checkout, a worktree of it, or elsewhere. A
     # session from elsewhere is read only when it names this repository at all (a plain grep of the paths).
@@ -163,7 +165,8 @@ scan_local() {
                 printf "%s|claude-code|%s|%s|1|%d|%d|%d|%d|%s\n", a[1], a[2], scope, I[k], W[k], R[k], O[k], a[3] } }' "$f"
     done >> "$tmp/rows"
   fi
-  if [ -d "$codex" ]; then
+  local archive=${CODEX_HOME:-$HOME/.codex}/archived_sessions
+  if [ -d "$codex" ] || [ -d "$archive" ]; then
     # UAK-332: one line per session, keyed by its session_meta id (a session found in two files, a copy or a restored
     # backup, counts once: the larger count); "#missing" for a session of this project whose rollout holds no whole
     # token_count, "#unread" for a non-empty file with no session record and cwd (a format this reader does not know).
@@ -171,13 +174,17 @@ scan_local() {
     # {"timestamp", "type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": {…}}, …}}. A line
     # cut mid-way (Codex still writing it) is never read as a smaller number: the usage object must close on that line.
     # The model name is shown on the board: letters, digits and . _ : / - only, at most 64, else "?".
-    local n=0 miss=0 unread=0 note= gmain=
+    local n=0 miss=0 unread=0 clamped=0 compressed=0 archived=0 note= gmain=
     # The main checkout as Git prints it too (Git for Windows: UTF-8, D:/…). Under LC_ALL=C, Git Bash's pwd and cygpath
     # gave a folder named with letters outside ASCII (C:\Users\José) in other bytes than the rollout's UTF-8 cwd, and no
     # session of it was counted (Windows CI, 2026-12-06). awk reads it from a file: no conversion on the way.
     gmain=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && gmain=${gmain%$'\r'} && gmain=${gmain%/*} || gmain=
     printf '%s\n' "$gmain" > "$tmp/gmain"
-    find "$codex" -name 'rollout-*.jsonl' -mtime "-$since" 2>/dev/null | while IFS= read -r f; do
+    # Count skipped files by name only. The archive is separate, so a compressed archive counts just once.
+    find "$codex" \( -name 'rollout-*.jsonl' -o -name 'rollout-*.zst' \) -mtime "-$since" -print0 2>/dev/null |
+    while IFS= read -r -d '' f; do
+      [ -f "$f" ] || continue  # Include links to regular rollouts without traversing linked folders.
+      case "$f" in *.zst) echo '#compressed'; continue;; esac
       n=$((n + 1))
       awk -v cutoff="$cutoff" -v main="$main" -v wmain="$(cygpath -m "$main" 2>/dev/null)" -v gfile="$tmp/gmain" -v fileno="$n" '
         BEGIN { if ((getline gmain < gfile) <= 0) gmain = ""; close(gfile) }
@@ -204,32 +211,51 @@ scan_local() {
           s = substr(s, 1, e); i = val(s, "input_tokens"); c = val(s, "cached_input_tokens"); o = val(s, "output_tokens")
           if (i < 0 || o < 0) next
           if (c < 0) c = 0
+          sample_clamped = (c > i); if (sample_clamped) c = i
           I = i; C = c; O = o; seen = 1
-          # The total is cumulative: what the session had spent when the window began is taken off at the end.
-          v = sval($0, "timestamp"); if (ts_ok(v) && ts2e(v) < cutoff) { BI = I; BC = C; BO = O } }
+          # Keep the last baseline before the window, but remember any clamp inside it.
+          v = sval($0, "timestamp")
+          if (ts_ok(v) && ts2e(v) < cutoff) { BI = I; BC = C; BO = O; base_clamped = sample_clamped }
+          else if (sample_clamped) clamped = 1 }
         END {
           if (cwd == "") { if (lines) print "#unread"; exit }
           task = where(cwd); if (task == "") task = wloc
           if (task == "") exit
           if (!seen) { print "#missing"; exit }
           I -= BI; C -= BC; O -= BO
+          # Even valid cumulative readings can give a window with more cache hits than input.
+          if (I < 0) I = 0
+          if (C < 0) C = 0
+          if (C > I) { C = I; clamped = 1 }
           if (I + O == 0) exit
-          printf "%s|%s|codex|%s|lead|1|%d|0|%d|%d|%s\n", (sid == "" ? "file-" fileno : sid), task, (model == "" ? "?" : model), I - C, C, O, (task == "main" ? "lead" : "author") }' "$f"
+          printf "%s|%s|codex|%s|lead|1|%d|0|%d|%d|%s|%d\n", (sid == "" ? "file-" fileno : sid), task, (model == "" ? "?" : model), I - C, C, O, (task == "main" ? "lead" : "author"), (clamped || base_clamped) }' "$f"
     done > "$tmp/codex-rows"
+    if [ "$quiet" = no ] && [ -z "$budget_id" ] && [ -d "$archive" ]; then
+      find "$archive" -type f \( -name 'rollout-*.jsonl' -o -name 'rollout-*.zst' \) -mtime "-$since" -print0 2>/dev/null |
+      while IFS= read -r -d '' f; do echo '#archived'; done >> "$tmp/codex-rows"
+    fi
     awk -F'|' -v notes="$tmp/codex-notes" '
       $1 == "#missing" { miss++; next }
       $1 == "#unread" { unread++; next }
-      NF == 11 { t = $7 + $9 + $10; if (!($1 in best) || t > bt[$1]) { best[$1] = $0; bt[$1] = t } }
-      END { for (k in best) { r = best[k]; sub(/^[^|]*\|/, "", r); print r }
-            printf "%d %d\n", miss, unread > notes }' "$tmp/codex-rows" >> "$tmp/rows"
+      $1 == "#compressed" { compressed++; next }
+      $1 == "#archived" { archived++; next }
+      # Any copy can show a clamp, even when another copy supplies the totals.
+      NF == 12 {
+        if ($12 == 1) clipped[$1] = 1
+        t = $7 + $9 + $10
+        if (!($1 in best) || t > bt[$1]) { sub(/\|[01]$/, ""); best[$1] = $0; bt[$1] = t } }
+      END { for (k in best) { clamped += clipped[k]; r = best[k]; sub(/^[^|]*\|/, "", r); print r }
+            printf "%d %d %d %d %d\n", miss, unread, clamped, compressed, archived > notes }' "$tmp/codex-rows" >> "$tmp/rows"
     # Said once, to a person (never in the hooks quiet publish or the budget check): a session whose spend could not be
     # read is not a zero spend. Under --json the line goes to stderr, so the JSON stays whole.
     if [ "$quiet" = no ] && [ -z "$budget_id" ] && [ -s "$tmp/codex-notes" ]; then
-      read -r miss unread < "$tmp/codex-notes" || :
-      case "$miss$unread" in *[!0-9]*|'') miss=0 unread=0;; esac
+      read -r miss unread clamped compressed archived < "$tmp/codex-notes" || :
+      case "$miss$unread$clamped$compressed$archived" in *[!0-9]*|'') miss=0 unread=0 clamped=0 compressed=0 archived=0;; esac
       note=
       [ "$miss" -eq 0 ] || note=" Codex data was not found for $miss Codex session(s) of this project (no token_count in its rollout file): their spend is not counted, it is not zero."
       [ "$unread" -eq 0 ] || note="$note $unread Codex session file(s) were not recognised (no session record with a cwd) and were not read."
+      [ "$clamped" -eq 0 ] || note="$note $clamped Codex session(s) had cached input clamped to total input."
+      [ $((compressed + archived)) -eq 0 ] || note="$note $((compressed + archived)) Codex rollout file(s) were not read ($compressed compressed, $archived archived)."
       if [ -n "$note" ]; then if [ "$json" = yes ]; then say "TOKENS:$note" >&2; else say "TOKENS:$note"; fi; fi
     fi
   fi
@@ -252,21 +278,28 @@ utc_time() { awk -v t="$1" 'BEGIN { s = t % 86400; z = (t - s) / 86400 + 719468;
   mp = int((5 * doy + 2) / 153); d = doy - int((153 * mp + 2) / 5) + 1; m = (mp < 10) ? mp + 3 : mp - 9; y = yoe + era * 400 + (m <= 2)
   printf "%04d-%02d-%02d %02d:%02d:%02d UTC", y, m, d, int(s / 3600), int((s % 3600) / 60), s % 60 }'; }
 publish_rows() {
-  local url ok=1 rel attempt
+  local url ok=1 rel attempt who mail heads=
   PUB_WHY= PUB_UNREACHED=no
   url=$(git -C "$top" config --get "remote.$REMOTE.url") || { PUB_WHY="no remote $REMOTE"; return 1; }
   case "$url" in /*|[A-Za-z]:*|*://*|*@*:*) ;; *) url="$main/$url";; esac
   rel="tokens/$(machine).md"
+  # The checkout's identity, as the claims transactions take it (lib/tx.sh remote_setup), else the agent and
+  # uak@localhost; GIT_AUTHOR_* and GIT_COMMITTER_* still win (UAK-352).
+  who=$(git -C "$top" config user.name 2>/dev/null || true); [ -n "$who" ] || who=${UAK_AGENT:-uak}
+  mail=$(git -C "$top" config user.email 2>/dev/null || true); [ -n "$mail" ] || mail=uak@localhost
   git -C "$tmp" init -q repo && git -C "$tmp/repo" remote add origin "$url" &&
-    git -C "$tmp/repo" config user.name "${UAK_AGENT:-uak}" && git -C "$tmp/repo" config user.email uak@localhost || { PUB_WHY="git init failed"; return 1; }
+    git -C "$tmp/repo" config user.name "$who" && git -C "$tmp/repo" config user.email "$mail" || { PUB_WHY="git init failed"; return 1; }
+  # The branch claims-box, not claims (UAK-443, as publish of bin/bb): these rows coordinate nothing.
   for attempt in 1 2 3 4; do
     # ls-remote --exit-code: 0 the branch exists, 2 the remote answered and has no such branch, anything else (128) the
     # remote could not be read at all (no network, no credentials, a wrong path). Why: all three said "no claims branch".
-    reach=0; git -C "$tmp/repo" ls-remote --exit-code --heads origin claims >/dev/null 2> "$tmp/reach-err" || reach=$?
+    reach=0; git -C "$tmp/repo" ls-remote --exit-code --heads origin refs/heads/claims-box >/dev/null 2> "$tmp/reach-err" || reach=$?
     if [ "$reach" = 0 ]; then
-      git -C "$tmp/repo" fetch -q --depth 1 origin refs/heads/claims 2> "$tmp/pub-err" && git -C "$tmp/repo" checkout -q -B claims FETCH_HEAD || { PUB_WHY="fetch of claims failed: $(head -n 1 "$tmp/pub-err" 2>/dev/null)"; return 1; }
+      git -C "$tmp/repo" fetch -q --depth 1 origin refs/heads/claims-box 2> "$tmp/pub-err" && git -C "$tmp/repo" checkout -q -B box FETCH_HEAD || { PUB_WHY="fetch of claims-box failed: $(head -n 1 "$tmp/pub-err" 2>/dev/null)"; return 1; }
     elif [ "$reach" = 2 ]; then
-      git -C "$tmp/repo" checkout -q --orphan claims 2> "$tmp/pub-err" || { PUB_WHY="no claims branch to publish to: $(grep -v '^[[:space:]]*$' "$tmp/pub-err" 2>/dev/null | head -n 1)"; return 1; }
+      # Never the first branch of a remote, as in publish of bin/bb: GitHub makes that one the repository's default.
+      if heads=$(git -C "$tmp/repo" ls-remote --heads origin 2>/dev/null) && [ -z "$heads" ]; then PUB_WHY="the remote $REMOTE has no branch yet: push the base branch first"; return 1; fi
+      git -C "$tmp/repo" checkout -q --orphan "box-$attempt" 2> "$tmp/pub-err" && git -C "$tmp/repo" rm -rfq --ignore-unmatch . 2> "$tmp/pub-err" || { PUB_WHY="no claims-box branch to publish to: $(grep -v '^[[:space:]]*$' "$tmp/pub-err" 2>/dev/null | head -n 1)"; return 1; }
     else
       PUB_UNREACHED=yes
       PUB_WHY="could not reach the remote $REMOTE: $(grep -v '^[[:space:]]*$' "$tmp/reach-err" 2>/dev/null | head -n 1)"
@@ -279,23 +312,46 @@ publish_rows() {
       sed 's/|/ | /g; s/^/- /' "$1"; } > "$tmp/repo/$rel"
     git -C "$tmp/repo" add "$rel"
     git -C "$tmp/repo" diff --cached --quiet && { ok=0; break; }
-    git -C "$tmp/repo" commit -q -m "uak: tokens $(machine)" || { PUB_WHY="git commit failed"; return 1; }
-    if git -C "$tmp/repo" push -q origin HEAD:refs/heads/claims 2> "$tmp/pub-err"; then ok=0; break; fi
-    PUB_WHY="push to claims failed: $(grep -v '^[[:space:]]*$' "$tmp/pub-err" 2>/dev/null | head -n 1)"
+    # Never signed: with the person's identity, commit.gpgsign would ask for a passphrase from a background hook.
+    git -C "$tmp/repo" commit -q --no-gpg-sign -m "uak: tokens $(machine)" || { PUB_WHY="git commit failed"; return 1; }
+    if git -C "$tmp/repo" push -q origin HEAD:refs/heads/claims-box 2> "$tmp/pub-err"; then ok=0; break; fi
+    PUB_WHY="push to claims-box failed: $(grep -v '^[[:space:]]*$' "$tmp/pub-err" 2>/dev/null | head -n 1)"
     sleep "$attempt"
   done
   return "$ok"
 }
+# The rows a branch holds, into $tmp/FOLDER: only its plain files right under FOLDER with a plain name ending in .md, and
+# their text goes into files made here. Nothing of the branch is unpacked, so a link, a folder or an odd name on it never
+# reaches the disk. Why (review of UAK-443): a branch whose `tokens` was a link to a folder had that folder's files moved
+# into $tmp and deleted with it. A machine's token file on two branches: the newer by the `updated` of its first line, else
+# the one taken last. Of the black box only the names count here (coverage), so its files are made empty.
+plain_rows() { # COMMIT FOLDER
+  local mode= kind= oid= name= to= old= new=
+  git -C "$top" ls-tree "$1" "$2/" > "$tmp/entries" 2>/dev/null || return 0
+  while read -r mode kind oid name; do
+    case "$mode" in 100644|100755) ;; *) continue;; esac
+    name=${name#"$2/"}
+    case "$name" in [!A-Za-z0-9]*|*[!A-Za-z0-9._-]*) continue;; *.md) ;; *) continue;; esac
+    mkdir -p "$tmp/$2"; to="$tmp/$2/$name"
+    if [ "$2" = blackbox ]; then : > "$to"; continue; fi
+    git -C "$top" cat-file blob "$oid" > "$tmp/entry" 2>/dev/null || continue
+    if [ -f "$to" ]; then
+      old=$(sed -n '1s/^# Tokens .* updated \([0-9TZ:-]*\) .*/\1/p' "$to"); new=$(sed -n '1s/^# Tokens .* updated \([0-9TZ:-]*\) .*/\1/p' "$tmp/entry")
+      [ -z "$old" ] || [ -z "$new" ] || ! [[ "$old" > "$new" ]] || continue
+    fi
+    cat "$tmp/entry" > "$to"
+  done < "$tmp/entries"
+}
 team_rows() {
-  local d
+  local d= f=
   git -C "$top" fetch -q "$REMOTE" claims 2>/dev/null || die "no remote claims branch"
-  # Each directory on its own: a pathspec that matches nothing makes git archive fail and print nothing, and a claims
-  # branch with no blackbox/ yet (or no tokens/ on an older one) must not take the others with it. bsdtar (macOS)
-  # exits 0 on empty input, so the failure could not be told by the pipeline's status. Why (UAK-043, CI macos).
-  for d in tokens tasks blackbox; do
-    git -C "$top" cat-file -e "FETCH_HEAD:$d" 2>/dev/null || continue
-    git -C "$top" archive FETCH_HEAD "$d" 2>/dev/null | tar -x -C "$tmp" 2>/dev/null
-  done
+  # tasks/ alone is unpacked whole: hundreds of small files, one process instead of one each.
+  if git -C "$top" cat-file -e FETCH_HEAD:tasks 2>/dev/null; then git -C "$top" archive FETCH_HEAD tasks 2>/dev/null | tar -x -C "$tmp" 2>/dev/null; fi
+  for d in tokens blackbox; do plain_rows FETCH_HEAD "$d"; done
+  # The rows of claims-box (UAK-443) join those an older kit left on claims.
+  if git -C "$top" fetch -q "$REMOTE" refs/heads/claims-box 2> "$tmp/box-err"; then
+    for d in tokens blackbox; do plain_rows FETCH_HEAD "$d"; done
+  elif ! grep -qi "couldn't find remote ref" "$tmp/box-err"; then die "could not read the branch claims-box: $(shown_why "$(head -n 1 "$tmp/box-err")")"; fi
   [ -d "$tmp/tokens" ] || die "no machine has published yet: bash .uak/bin/tokens --publish (the Stop hook does it every 30 min)"
   cat "$tmp"/tokens/*.md | sed -n 's/^- //p' | sed 's/ | /|/g' | fold
   for f in "$tmp"/tasks/*.md; do [ -f "$f" ] && printf '%s %s\n' "$(sed -n 's/^ID: //p' "$f" | head -n 1)" "$(sed -n 's/^Owner: //p' "$f" | head -n 1)"; done > "$tmp/owners"
@@ -443,7 +499,7 @@ else
     fi
     if publish_rows "$tmp/view"; then
       rm -f "$unreached" 2>/dev/null || :
-      [ "$quiet" = yes ] || say "TOKENS: published to claims:tokens/$(machine).md"
+      [ "$quiet" = yes ] || say "TOKENS: published to claims-box:tokens/$(machine).md"
     else
       # The pause is said only when its stamp was written (an unwritable git directory sets none), with the time it
       # ends, to a person only: the hooks have nobody to tell. Why (review of UAK-262): a person was not told.
@@ -456,7 +512,7 @@ else
       [ "$quiet" = yes ] || say "TOKENS: could not publish: $why" >&2
       [ "$quiet" = yes ] || [ -z "$paused" ] || say "TOKENS: the hooks' automatic publish waits until $(utc_time "$paused") ($((pause / 3600)) h after this failure); to try at once: bash .uak/bin/tokens --publish (a success ends the wait)" >&2
       # A silent background failure left a whole machine out of the bill. Why (deus-ex-machina): 1 of 3 Macs published.
-      bash "$here/bb" add friction "tokens publish failed: $why" --fix "tokens --publish must reach claims from every machine; check the remote and the claims branch permissions" --cmd "uak tokens --publish" > /dev/null 2>&1 || true
+      bash "$here/bb" add friction "tokens publish failed: $why" --fix "tokens --publish must reach claims-box from every machine; check the remote and the permissions of the branch claims-box" --cmd "uak tokens --publish" > /dev/null 2>&1 || true
     fi
     [ "$quiet" = no ] || exit 0
   fi

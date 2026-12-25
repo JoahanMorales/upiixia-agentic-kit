@@ -57,6 +57,53 @@ def bash_major(r):
     return int(out) if out.isdigit() else 0
 
 
+# The commands of the last counted run in each directory, by process id, for the case's message when two counts differ.
+PROCESS_NAMES = {}
+
+
+def trace_pids(text):
+    """The process ids of a trace, and the first command each ran. A process writes its xtrace line in two writes (the
+    prefix `+PID `, then the command) and a command that prints many lines (an awk program) in several, so a process
+    that runs at once can leave its `+PID cmd` in the middle of a line, or two prefixes in a row: a count of line
+    starts lost it (UAK-383: 18 and 19 in runs where nothing else differed). A prefix at the start of a line counts;
+    so does one inside a line, after a word character or after another prefix when its id lies within the range of the
+    ids of the run, lowest to highest (a `+500` in the text of a script is not one). The reading is never exact: the
+    case compares the highest of up to three measures (highest_counts)."""
+    names = {}
+    for m in re.finditer(r"(?m)^((?:\++[0-9]+ )+)(.*)$", text):
+        for pid in re.findall(r"\++([0-9]+) ", m.group(1)):
+            names.setdefault(pid, m.group(2)[:80])
+    if names:
+        low, high = min(map(int, names)), max(map(int, names))
+        for m in re.finditer(r"(?<!\+)\++([0-9]+) ((?:(?!(?<!\+)\++[0-9]+ )[^\n])*)", text):
+            if low <= int(m.group(1)) <= high:
+                names.setdefault(m.group(1), m.group(2)[:80])
+    return names
+
+
+def highest_counts(first200, again200, first20, again20, times=3):
+    """The measures (count, names by id) of the two sizes, as the highest of each: a lost prefix only lowers a count and
+    a real growth shows in every measure. Measures again, up to `times` in all, only while the two highest differ."""
+    a, b = [first200], [first20]
+    while max(x[0] for x in a) != max(x[0] for x in b) and len(a) < times:
+        a.append(again200())
+        b.append(again20())
+    return max(a, key=lambda x: x[0]), max(b, key=lambda x: x[0])
+
+
+def shown(here, other):
+    """The commands of the counted run in `here` that the run in `other` has no match for, as names with their counts."""
+    def tally(d):
+        t = {}
+        for cmd in PROCESS_NAMES.get(d, {}).values():
+            word = (cmd.split() or ["?"])[0]
+            t[word] = t.get(word, 0) + 1
+        return t
+    a, b = tally(here), tally(other)
+    left = ["%s x%d" % (w, a[w] - b.get(w, 0)) for w in sorted(a) if a[w] > b.get(w, 0)]
+    return ", ".join(left) or "nothing"
+
+
 def processes(r, cwd, args):
     """Distinct processes of one call, as test_claims_perf counts them (a traced shim per program, distinct $BASHPID),
     called only when this file's bash_major(r) is 4 or more."""
@@ -66,6 +113,9 @@ def processes(r, cwd, args):
     out = r.run([r.bash, "-c", script, "_", trace.as_posix(), shims(r).as_posix(), stdin.as_posix(), "bash"] + args,
                 cwd=cwd, allowed=None)
     pids = set(re.findall(r"(?m)^\++([0-9]+) ", trace.read_text(encoding="utf-8", errors="replace")))
+    names = trace_pids(trace.read_text(encoding="utf-8", errors="replace"))
+    pids |= set(names)
+    PROCESS_NAMES[cwd] = names
     expect(pids, "the trace counted nothing: " + out.stderr[-300:])
     return len(pids), out
 
@@ -146,9 +196,11 @@ def scope_check_is_one_pass_for_200_files(r):
     ok_files = dict(many(200), **{"pkg/__init__.py": "", "e2e/new.spec.ts": "test\n"})
     d, args = scene(r, "one-pass-200", ok_files)
     n200, verdict = scope(r, d, args, count=True)
+    d200, args200 = d, args
     expect(verdict == "SCOPE OK", "200 files in Paths: expected: SCOPE OK, got: " + verdict)
     d, args = scene(r, "one-pass-20", dict(many(20), **{"pkg/__init__.py": "", "e2e/new.spec.ts": "test\n"}))
     n20, verdict = scope(r, d, args, count=True)
+    d20, args20 = d, args
     expect(verdict == "SCOPE OK", "20 files in Paths: expected: SCOPE OK, got: " + verdict)
     d, args = scene(r, "one-pass-200-out", dict(many(200), **{"zz/notes.md": "notes\n"}))
     nout, verdict = scope(r, d, args, count=True)
@@ -156,10 +208,68 @@ def scope_check_is_one_pass_for_200_files(r):
     expect(verdict == want, "a new file outside Paths after 200 in Paths: expected: %r, got: %r" % (want, verdict))
     if n200 is None:
         return "results checked; processes not counted on bash %d (no $BASHPID); Linux and Windows count" % bash_major(r)
+    def again(where, how):
+        count, _ = scope(r, where, how, count=True)
+        return count, PROCESS_NAMES[where]
+    (n200, names200), (n20, names20) = highest_counts((n200, PROCESS_NAMES[d200]), lambda: again(d200, args200),
+                                                      (n20, PROCESS_NAMES[d20]), lambda: again(d20, args20))
+    PROCESS_NAMES[d200], PROCESS_NAMES[d20] = names200, names20
     expect(n200 <= LIMIT_ACCEPT, "scope check of 200 files: expected: at most %d processes, got: %d (20 files: %d)" % (LIMIT_ACCEPT, n200, n20))
+    expect(n200 == n20, "scope check: expected: the same processes for 200 files as for 20, got: %d and %d; only in the "
+           "200: %s; only in the 20: %s" % (n200, n20, shown(d200, d20), shown(d20, d200)))
     expect(n200 == n20, "scope check: expected: the same processes for 200 files as for 20, got: %d and %d" % (n200, n20))
     expect(nout <= LIMIT_REFUSE, "refusal after 200 files: expected: at most %d processes, got: %d" % (LIMIT_REFUSE, nout))
     return "accept: %d processes for 200 files, %d for 20; refusal: %d" % (n200, n20, nout)
+
+
+def the_count_reads_every_process_of_a_trace_with_two_prefixes_on_a_line(r):
+    """UAK-383: a process writes its xtrace line in two writes (`+PID `, then the command), so a command that prints
+    many lines (an awk program) and a process that runs at once can leave `+PID cmd` in the middle of a line, or two
+    prefixes in a row; a count of line starts lost that process and read 18 where 19 ran. Each process id of such a
+    line counts when it lies among the ids of the run; a `+500` in a script's own text does not."""
+    reader = globals().get("trace_pids")
+    expect(reader is not None, "this file reads the processes of a trace with trace_pids")
+    text = ("++10 ++11 tr 'a' 'b'\n+12 : shim\n  # cost: +500 files, i++ 5, x+12 y\n  how:+13 printf '%s' x\n"
+            "+14 cut -f 1 a\n")
+    names = reader(text)
+    expect(sorted(names) == ["10", "11", "12", "13", "14"], "five processes: expected: 10 11 12 13 14, got: %s" % sorted(names))
+    expect(names["12"] == ": shim" and names["13"].startswith("printf"), "names: " + repr(names))
+    return "a prefix after two others or inside a line counts; a number in a script's text does not"
+
+
+def three_measures_keep_the_highest_count_of_each_size(r):
+    """UAK-383, round 2: an interleaved trace can lose a process, never invent one, so a count is measured up to three
+    times and the highest of each size is compared, stopping at once when the first measures agree. Synthetic traces,
+    no gate run: a loss in one of three measures is equal; a growth in all three is different; a loss in all three of
+    one size is different (the remaining noise, about (1/55)^3); a prefix after a word character counts when its id is
+    among the run's, and one outside the range does not."""
+    pick = globals().get("highest_counts")
+    expect(pick is not None, "this file compares the highest count of up to three measures with highest_counts")
+    def feed(counts):
+        queue = [(n, {str(i): "cmd%d" % i for i in range(n)}) for n in counts]
+        calls = []
+        def again():
+            calls.append(1)
+            return queue.pop(0)
+        return queue.pop(0), again, calls
+    def run(counts200, counts20):
+        first200, again200, calls200 = feed(counts200)
+        first20, again20, calls20 = feed(counts20)
+        a, b = pick(first200, again200, first20, again20)
+        return a[0], b[0], len(calls200) + len(calls20)
+    expect(run([19], [19]) == (19, 19, 0), "agreeing first measures: expected: 19, 19 and no more measure, got: %r" % (run([19], [19]),))
+    expect(run([18, 19], [19, 19]) == (19, 19, 2), "a loss in one measure of the 200: expected: 19, 19 after one more of each, got: %r" % (run([18, 19], [19, 19]),))
+    expect(run([19, 19], [18, 19]) == (19, 19, 2), "a loss in one measure of the 20: got: %r" % (run([19, 19], [18, 19]),))
+    expect(run([19, 18, 19], [18, 18, 19]) == (19, 19, 4), "losses in two of three measures: got: %r" % (run([19, 18, 19], [18, 18, 19]),))
+    got = run([25, 25, 25], [19, 19, 19])
+    expect(got == (25, 19, 4), "a growth in all three measures: expected: 25 and 19 after three measures, got: %r" % (got,))
+    got = run([18, 18, 18], [19, 19, 19])
+    expect(got == (18, 19, 4), "a loss in all three measures of one size stays different: got: %r" % (got,))
+    reader = globals().get("trace_pids")
+    expect(reader is not None, "this file reads the processes of a trace with trace_pids")
+    names = reader("+10 a\n+11 b\n+12 c\n  a message:+11 x, word+13 printf y, cost+900 z\n+14 d\n")
+    expect(sorted(names) == ["10", "11", "12", "13", "14"], "a prefix after a word character: expected 10..14, got: %s" % sorted(names))
+    return "highest of up to three measures; word-character prefixes read, out-of-range numbers not"
 
 
 # (name, files written and staged, files staged without the working tree, the expected verdict). The texts are the
@@ -404,7 +514,8 @@ def a_deletion_a_variant_a_mode_change_or_a_duplicate_is_the_humans(r):
     return "refused: " + ", ".join(c[0] for c in cases)
 
 
-TESTS = [scope_check_is_one_pass_for_200_files, the_same_reasons_for_new_and_edited_files_outside_paths,
+TESTS = [scope_check_is_one_pass_for_200_files, the_count_reads_every_process_of_a_trace_with_two_prefixes_on_a_line,
+         three_measures_keep_the_highest_count_of_each_size, the_same_reasons_for_new_and_edited_files_outside_paths,
          a_file_name_is_not_a_paths_pattern, generated_file_is_not_out_of_scope, gate_refuses_a_generated_file_that_differs,
          generated_never_releases_a_human_file, generated_key_is_read_from_the_base, no_key_no_change,
          generated_file_is_checked_against_the_merge_commit, a_deletion_a_variant_a_mode_change_or_a_duplicate_is_the_humans]

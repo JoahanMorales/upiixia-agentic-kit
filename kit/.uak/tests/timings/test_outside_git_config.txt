@@ -1,0 +1,3 @@
+# estimated 2026-12-23 (UAK-491): 31 s on the Jetson; macOS and Windows not measured yet
+ci 40
+windows 180

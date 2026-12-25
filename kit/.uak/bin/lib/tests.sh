@@ -52,29 +52,313 @@ TF_WRONG_RED='ModuleNotFoundError|ImportError|Cannot find module|Module not foun
 TF_RIGHT_RED='AssertionError|assert .*(==|!=| in | is )|Expected:|expected:|Expected value|Received:|to equal|--- FAIL:|AssertionFailedError|assertion failed|FAILED [^ ]+::|XCT(Assert[A-Za-z]*|Unwrap) failed|Test Case '"'"'[^'"'"']+'"'"' failed \(|(Test|Suite) .+ recorded an issue.*: (Expectation failed|Issue recorded|Caught error:|Time limit was exceeded)'
 
 # Findings of a branch against its base, one per line: "FAIL text" or "WARN text".
-#   tf_findings WORKTREE RANGE TMPDIR      (RANGE: origin/main...TIP)
+#   tf_findings WORKTREE RANGE TMPDIR [DIFFS]      (RANGE: origin/main...TIP)
 tf_findings() {
-  local wt=$1 range=$2 tmp=$3 st= f= def= as= sk= under= ctx=
-  git -C "$wt" -c core.quotePath=false diff --no-renames --name-status "$range" 2>/dev/null > "$tmp/tf-ns" || return 0
-  while IFS="$(printf '\t')" read -r st f; do
-    [ -n "$f" ] || continue
-    if printf '%s\n' "$f" | grep -Eq "$TF_PROTECT"; then
-      case "$st" in
-        D) printf 'FAIL %s: an existing test file was deleted\n' "$f"; continue;;
-        A|M) ;;
-        *) continue;;
-      esac
+  # No line is an answer only when the reading came to its end (UAK-489): then TMPDIR/tf-read holds the number of test
+  # files read. A git, grep, awk or temporary file that failed: status 1, and on stderr "UNREAD: what failed" for each.
+  # Names come with -z, as they are. One with a control character is shown as the shell writes it, so a finding is one line.
+  # With DIFFS nothing is judged: the diff of each test file the branch adds or changes goes there (tf_missing_names).
+  # Findings are written by the shell, in one way: a finding that cannot be written (a full disk) is a failure too.
+  local wt=$1 range=$2 tmp=$3 diffs=${4:-} st= f= def= as= sk= under= ctx= show= flat= kind= tool= bad= count=0 nl=$'\n' one=$'\002'
+  local found= text= line= ids= id= hunk= bin= seen=
+  # Plain text, whatever the configuration, the attributes or an external diff tool say (color.ui=always hid every line).
+  local plain="--no-color --no-ext-diff --no-textconv --no-renames --ignore-submodules=none --submodule=short"
+  rm -f "$tmp/tf-read" 2>/dev/null && [ ! -e "$tmp/tf-read" ] || { printf 'UNREAD: %s cannot be removed\n' "$tmp/tf-read" >&2; return 1; }
+  git -C "$wt" -c core.quotePath=false diff $plain --name-status -z "$range" 2>/dev/null > "$tmp/tf-ns" ||
+    { printf 'UNREAD: git could not list the files changed in %s\n' "$range" >&2; return 1; }
+  while IFS= read -r -d '' st; do
+    IFS= read -r -d '' f && [ -n "$f" ] || { printf 'UNREAD: the list of git ends in the middle\n' >&2; bad=1; break; }
+    show=$f flat=${f//$nl/$one}  # grep reads lines: the name is one
+    case "$f" in *[[:cntrl:]]*) show=$(printf '%q' "$f");; esac
+    kind=other
+    printf '%s\n' "$flat" | grep -Eq "$TF_PROTECT" && kind=test || case $? in
+      1) printf '%s\n' "$flat" | grep -Eq "$TF_CONFIG" && kind=config || case $? in 1) ;; *) kind=unread;; esac;;
+      *) kind=unread;;
+    esac
+    case "$kind" in
+      unread) printf 'UNREAD: grep failed on the name %s\n' "$show" >&2; bad=1; continue;;
+      other) continue;;
+      config) [ -z "$diffs" ] || continue; ctx=-U0;;
+      test) case "$f" in *.swift) ctx=-U3;; *) ctx=-U0;; esac
+        case "$st" in
+          D) count=$((count + 1)); [ -z "$diffs" ] || continue
+            printf 'FAIL %s: an existing test file was deleted\n' "$show" || { printf 'UNREAD: a finding on %s could not be written\n' "$show" >&2; bad=1; }
+            continue;;
+          A|M|T) ;;  # T: a file that became a link: its lines are gone
+          *) printf 'UNREAD: git gave the status %s to %s\n' "$st" "$show" >&2; bad=1; continue;;
+        esac;;
+    esac
+    # The diff of the file. One with no hunk is of an empty file, of one that is binary by its content (a NUL in its first
+    # 8000 bytes, as Git tells it: it has no lines), or of one an attribute or a setting calls binary: that one is read as text.
+    tool=git
+    for text in '' --text; do
+      [ -n "$text" ] || [ "$st" != T ] || continue
+      GIT_DIFF_OPTS= git -C "$wt" --literal-pathspecs -c core.quotePath=false diff $plain --full-index \
+        $text "$ctx" "$range" -- "$f" 2>/dev/null > "$tmp/tf-diff" || { tool=; break; }
+      ids= hunk= bin= seen=
+      while IFS= read -r line; do
+        case "$line" in
+          "diff --git "*) seen=1;;
+          "index "*) line=${line#index }; line=${line%% *}; ids="$ids ${line%%..*} ${line#*..}";;
+          "@@ "*) hunk=1; break;;
+        esac
+      done < "$tmp/tf-diff" && [ -n "$seen" ] || { tool=; break; }
+      [ -z "$hunk" ] && [ -z "$text" ] && [ -n "$ids" ] || break
+      for id in $ids; do
+        case "$id" in *[!0]*) ;; *) continue;; esac
+        git -C "$wt" cat-file blob "$id" 2>/dev/null > "$tmp/tf-blob" || { tool=; break 2; }
+        head -c 8000 < "$tmp/tf-blob" > "$tmp/tf-head" 2>/dev/null || { tool=; kind=head; break 2; }
+        ! IFS= read -r -d '' line < "$tmp/tf-head" || bin=1
+      done
+      [ -z "$bin" ] || break
+    done
+    if [ -z "$tool" ]; then
+      [ "$kind" = head ] && tool=head || tool=git
+    elif [ -n "$diffs" ]; then
+      cat "$tmp/tf-diff" >> "$diffs" && { count=$((count + 1)); continue; }
+      tool=cat
+    elif [ "$kind" = test ]; then
       # A language's patterns in that language's files: Swift's in .swift, the shared set (unchanged) everywhere else. Swift
       # reads 3 lines of context to see an `@Test` above a function line; every other file keeps -U0 and no context rule.
       case "$f" in
-        *.swift) def=$TF_SWIFT_DEF as=$TF_SWIFT_ASSERT sk=$TF_SWIFT_SKIP under=$TF_SWIFT_UNDER ctx=-U3;;
-        *) def=$TF_DEF as=$TF_ASSERT sk=$TF_SKIP under='' ctx=-U0;;
+        *.swift) def=$TF_SWIFT_DEF as=$TF_SWIFT_ASSERT sk=$TF_SWIFT_SKIP under=$TF_SWIFT_UNDER;;
+        *) def=$TF_DEF as=$TF_ASSERT sk=$TF_SKIP under='';;
       esac
-      git -C "$wt" -c core.quotePath=false diff --no-renames "$ctx" "$range" -- "$f" 2>/dev/null |
-        TF_F=$f TF_NEW=$st TF_DEF=$def TF_ASSERT=$as TF_SKIP=$sk TF_UNDER=$under TF_MOCKCALL=$TF_MOCKCALL awk '
-          function trim(t) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", t); return substr(t, 1, 90) }
-          BEGIN { def = ENVIRON["TF_DEF"]; as = ENVIRON["TF_ASSERT"]; sk = ENVIRON["TF_SKIP"]; mc = ENVIRON["TF_MOCKCALL"]; un = ENVIRON["TF_UNDER"] }
-          /^(\+\+\+|---) / { next }
+      # LC_ALL=C: every awk counts and matches BYTES. The awk of macOS cuts by bytes and matches by characters in a UTF-8
+      # locale: one byte of a character given to a match ended it there (run 50994234986), and a reader that ends says
+      # nothing of the file. So a reader that ends with an error is itself a finding.
+      tool=awk
+      found=$(LC_ALL=C TF_F=$f TF_SHOW=$show TF_NEW=$st TF_DEF=$def TF_ASSERT=$as TF_SKIP=$sk TF_UNDER=$under TF_MOCKCALL=$TF_MOCKCALL awk '
+          # At most 90 bytes of t, cut between two characters of UTF-8: the byte after the cut is not a continuation byte.
+          function cut(t,   k, c) { k = 90; while (k > 86 && (c = substr(t, k + 1, 1)) >= "\200" && c < "\300") k--; return substr(t, 1, k) }
+          # Without the blanks at both ends; those at the end are looked for in what is shown (a long run of blanks inside
+          # the line cost its square).
+          function trim(t,   c) { sub(/^[[:space:]]+/, "", t); c = cut(t); if (substr(t, length(c) + 1) !~ /[^[:space:]]/) sub(/[[:space:]]+$/, "", c); return c }
+          BEGIN { def = ENVIRON["TF_DEF"]; as = ENVIRON["TF_ASSERT"]; sk = ENVIRON["TF_SKIP"]; mc = ENVIRON["TF_MOCKCALL"]; un = ENVIRON["TF_UNDER"]
+                  nw = (ENVIRON["TF_NEW"] == "A"); if (nw) language(ENVIRON["TF_F"]) }
+          # A file the branch adds: a match wholly inside a string opened and closed on its line is data (a table of a test
+          # of skips), any other is a skip. code(line) gives the line without the text of such strings. It only EXEMPTS: where
+          # it is not sure (a shape it does not follow, a string or a comment still open at the end, a file over one
+          # of the three bounds), the whole file reads as an edited one (whole), the lines above included.
+          # THE BOUNDS, in any language: a line of 2,000 bytes (a pattern may cost the square of a line), and for the added
+          # lines of one file 100,000 lines (each has a fixed cost) and 1,000,000 bytes, ends of line counted. No reader runs on
+          # a file over one of them. With them a file of up to 2 MB costs at most 5 s of CPU (measured: 2.2 s, mawk, on an
+          # ARM board). They are for each file: 20 new files at the bound cost 20 times that (45 s there). There is no bound on
+          # their number, nor on main, which bounds nothing but reads such a file in 0.1 s.
+          # A string that is RUN is not data (first review of UAK-400). runf: something that runs a string in the language of the file
+          # or in a shell; the string may come from another line, so the whole file reads as on main. runl: a
+          # word that may start a process (it cannot skip the test that starts it); that line reads whole.
+          # The run words are WORDS (second review: `(exec)(s)`, `run = exec`, `window.Function(s)` were not seen as calls):
+          # runw, one of them anywhere in the file outside a string and outside a comment (wd: what code() read of a line
+          # without either), whatever stands before or after it, and the whole file reads as an edited one. The list is
+          # closed (amend of 2026-12-22). OUT OF REACH by decision: a real skip hidden behind any other way to run a
+          # string (a pipe into an interpreter, a file that is generated and then run, a name not in the list, a helper of
+          # another module, a name built from pieces for getattr) is not found, as other shapes are not found on main.
+          function language(f) {
+            lg = f; sub(/.*\./, "", lg); re = op = runf = runl = ""; jsx = 0
+            # A simple interpolated expression: no brace, comment or regular expression in it, its strings whole.
+            str = "|\047[^{}()\047\"\\\\]*\047|\"[^{}()\047\"\\\\]*\""
+            brace = "[{]([^{}\047\"`#/]" str ")*[}]"; paren = "[(]([^()\047\"`#/]" str ")*[)]"
+            if (lg ~ /^[cm]?[jt]sx?$/) {
+              # .ts, .mts and .cts have no JSX: there "<" opens type arguments, whose strings are strings.
+              jsx = (lg !~ /^[cm]?ts$/); lg = "js"; far = jsx ? "`|/[*]|<" : "`|/[*]|<[A-Za-z>/!]"; re = "[$]" brace; op = "[$][{]"
+              # A name may be spelled with an escape (\u0065val is eval): a backslash-u in code turns the file.
+              runw = "(^|[^A-Za-z0-9_$])(eval|Function|_compile|vm|Reflect)([^A-Za-z0-9_$]|$)"
+              runf = "[.]constructor|runIn(This|New)?Context|\\\\u"
+              runl = "child_process|exec|spawn|fork"
+            }
+            else if (lg == "py") {
+              far = "\"\"\"|\047\047\047"; re = "[{]([^{}\047\"`#]" str ")*[}]"; op = "[{}]"
+              # `re.compile` holds a listed word too: such a file reads as an edited one (the price of a rule of words).
+              runw = "(^|[^A-Za-z0-9_])(exec|eval|compile|__import__|importlib|runsource|runcode|cProfile|profile|pdb|timeit|builtins|__builtins__)([^A-Za-z0-9_]|$)"
+              runf = "runpy"
+              runl = "subprocess|Popen|pexpect|(^|[^A-Za-z0-9_])os[.](system|popen|exec|spawn)"
+            }
+            else if (lg == "swift") {
+              far = "\"\"\"|/[*]"; re = "\\\\" paren; op = "\\\\[(]"
+              runf = "JSContext|evaluate(Java)?Script|NSExpression"; runl = "Process|NSTask|posix_spawn|(^|[^A-Za-z0-9_])system[[:space:]]*[(]"
+            }
+            else if (lg == "kt" || lg == "java") {
+              far = "\"\"\"|/[*]"; if (lg == "kt") { re = "[$]" brace; op = "[$][{]" }
+              runf = "ScriptEngine|GroovyShell|JShell|[.]eval(uate)?[[:space:]]*[(]"; runl = "Runtime|ProcessBuilder|[.]exec[[:space:]]*[(]"
+            }
+            else if (lg == "go") { far = "`|/[*]"; runl = "exec[.]Command|StartProcess|syscall[.]Exec" }
+            else if (lg ~ /^(sh|bash|bats|zsh)$/) {
+              lg = "sh"; far = "[\047\"`]|<<"; re = "[$]" paren "|[$]" brace; op = "[$][({]|`"
+              runf = "(^|[^A-Za-z0-9_.-])eval([[:space:]\\\\$<>]|$)"
+            }
+            else whole = 1
+            if (re != "") re = "^(" re ")"
+            mk = (lg == "sh") ? "[\047\"`#<\\\\$]" : "[\047\"`/#<\\\\]"  # where code() stops
+          }
+          # A Python coding line (PEP 263; Python reads it in the first two lines) that names anything but UTF-8, ASCII
+          # or Latin-1: the bytes of a string may end elsewhere than this reader thinks (in UTF-7 "+ACI-" is a quote).
+          function coding(t) {
+            if (t !~ /^[ \t\f]*#/ || !match(t, /coding[:=][ \t]*[-_.A-Za-z0-9]*/)) return 0
+            t = tolower(substr(t, RSTART, RLENGTH)); sub(/^coding[:=][ \t]*/, "", t); gsub(/[-_]/, "", t)
+            return t !~ /^(utf8|ascii|usascii|latin1|iso88591)$/
+          }
+          # 2: the line (c: its code, raw: as written, wd: its code without comments) runs a string or may, 1: it starts a
+          # process, 0: neither.
+          function runs(c, raw,   t, w, seen) {
+            if (runf != "" && wd ~ runf) return 2
+            if (runw != "" && wd ~ runw) return 2
+            if (lg == "py") {
+              # Python folds characters outside ASCII in a name (a fullwidth "e" is "e"): one of them in code may spell a run word.
+              if (wd ~ /[^ -~\t]/) return 2
+            }
+            if (lg == "js" && wd ~ /set(Timeout|Interval)/) {
+              # A timer runs a string it is given. Not a run: the call whose first argument is a function written there
+              # (`function`, or an arrow after a name or after parentheses that hold none); any other use of the word is.
+              t = wd; gsub(/set(Timeout|Interval)[[:space:]]*[(][[:space:]]*((async[[:space:]]+)?function([^A-Za-z0-9_$]|$)|(async[[:space:]]*)?[(][^()]*[)][[:space:]]*=>|(async[[:space:]]+)?[A-Za-z_$][A-Za-z0-9_$]*[[:space:]]*=>)/, " ", t)
+              if (t ~ /(^|[^A-Za-z0-9_$])set(Timeout|Interval)([^A-Za-z0-9_$]|$)/) return 2
+            }
+            if (lg == "js" && c ~ /import[[:space:]]*[(]/) {
+              # import() of anything but one plain string, or of a data: address, loads code this reader does not see.
+              t = c; gsub(/import[[:space:]]*[(][[:space:]]*["\047][[:space:]]*["\047][[:space:]]*[)]/, "", t)
+              if (t ~ /import[[:space:]]*[(]/ || raw ~ /data:/) return 2
+            }
+            if (lg == "sh") {
+              # -c, -e and -p (alone or last in a group: -lc, -ne, -pe), --eval and --print hand a string to an interpreter
+              # (bash -c, python3 -c, node -e, node -p, "$PY" -c), with a blank after the flag or glued to the quote, the
+              # variable, the "=", the redirection, the backtick or the backslash that follows, unless the command
+              # that takes the flag is one of the plain tools below. A flag that a line continuation cuts may be any of them.
+              # `set` is plain with options alone, 200 bytes of them at most (they are read again at each flag): its operands
+              # are a command once "$@" runs them. A comment is read here too (`# python3 -c x` turns the file: the safe side).
+              # Out of reach: a run word or flag written with quotes ("eval"), a word cut by a line continuation, perl -E,
+              # bash -ceu and bash -cx (a group whose "c" is not the last letter).
+              t = c; seen = ""
+              while (match(t, /(^|[[:space:]])((-[A-Za-z0-9]*[cep]|--eval|--print)([[:space:]\047"$=<>`\\]|$)|--?[A-Za-z0-9]*\\$)/)) {
+                w = seen substr(t, 1, RSTART - 1); seen = seen substr(t, 1, RSTART + RLENGTH - 2); t = substr(t, RSTART + RLENGTH - 1)
+                sub(/.*[;&|(){}`]/, "", w); sub(/^[[:space:]]*((if|then|else|elif|while|until|do|!)[[:space:]]+)*/, "", w)
+                if (w !~ /^(grep|egrep|fgrep|sed|wc|head|tail|cut|tr|sort|uniq|test|[[]|[[][[]|cmp|ls|echo|printf|mkdir|cp|read)([[:space:]]|$)/ &&
+                    (length(w) > 200 || w !~ /^set([[:space:]]+[-+]([A-Za-z]*o[[:space:]]+[a-z]+|[A-Za-z]+))*[[:space:]]*$/)) return 2
+              }
+            }
+            # A doctest runs what follows the prompt in a docstring.
+            if (lg == "py" && raw ~ />>>/) return 1
+            return (runl != "" && c ~ runl) ? 1 : 0
+          }
+          # In JSX-capable files: is the "<" after t an operator for certain? Only after "]" or a name that is no keyword.
+          # It looks at the last 64 bytes read of the line (o), not at all of it at every "<": a name that fills them, or
+          # blanks that do, cannot be told from a keyword.
+          function operand(o,   t) {
+            t = substr(o, length(o) - 63); sub(/[ \t]+$/, "", t)
+            if (t ~ /[]]$/) return 1
+            if (!match(t, /[A-Za-z0-9_$]+$/) || (RSTART == 1 && length(o) > 64)) return 0
+            return substr(t, RSTART) !~ /^(await|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|new|null|return|super|switch|this|throw|true|try|typeof|var|void|while|with|yield|let|static|implements|interface|package|private|protected|public|as|async|from|get|of|set|type|satisfies|keyof|is|asserts|infer|readonly|declare|abstract|namespace|module)$/
+          }
+          # The code a string interpolates, left to right. In Python doubled braces are text OUTSIDE an expression; inside one
+          # they are two braces. An opener (op) that does not begin a simple expression (re) cannot be placed: whole.
+          function inner(b,   e) {
+            e = ""
+            while (mark && match(b, op)) {
+              b = substr(b, RSTART)
+              if (lg == "py" && b ~ /^([{][{]|[}][}])/) { b = substr(b, 3); continue }
+              if (!match(b, re)) { whole = 1; break }
+              e = e " " substr(b, 1, RLENGTH); b = substr(b, RLENGTH + 1)
+            }
+            return e
+          }
+          # Where the open string (q) ends in t, 0 if not there; cont = 1 when t ends in an escape.
+          function ending(t,   i, b, o) {
+            o = cont = 0
+            while (1) {
+              i = index(t, q); b = esc ? index(t, "\\") : 0
+              if (!b || (i && i < b)) return i ? o + i : 0
+              if (b == length(t)) { cont = 1; return 0 }
+              o += b + 1; t = substr(t, b + 2)
+            }
+          }
+          # The rest of a line that is read as code (after a "/", a name in backticks), unless something in it may stay open.
+          function rest(t) { if (t ~ far || t ~ /\\$/ || (op != "" && t ~ op)) whole = 1; return t }
+          # Shell: is the "#" that begins s, after o (its last byte: z), a comment? 1 yes, 0 no: a part of a word. Text without a quote or a
+          # here-document changes nothing. With one it must stand at the start of the line or after a blank, and not where
+          # a "#" may be text: in arithmetic, in a pattern of ( ).
+          function comment(o, s, z) {
+            if (z !~ /^[[:space:];(&|)<>]?$/) return 0
+            if (s ~ far && (z !~ /^[[:space:]]?$/ || o ~ /[(][(]|[@?*+!][(]|=~/)) whole = 1
+            return 1
+          }
+          # wd: the same line without its comments and without the text of any string, for the run words. It is out from
+          # byte w0 on, taken at each place where the two part, not built byte by byte.
+          function code(s,   out, c, p, b, e, last, here, w0) {
+            sub(/\r$/, "", s); out = wd = ""; here = 0; w0 = 1
+            if (s ~ /\r/ || (lg == "java" && s ~ /\\u/)) whole = 1
+            # JavaScript ends a line at U+2028 and U+2029 too, and reads HTML comment marks.
+            if (lg == "js" && (index(s, "\342\200\250") || index(s, "\342\200\251") || index(s, "<!--") || s ~ /^(.*[*]\/)?[[:space:]]*-->/)) whole = 1
+            # Shell: a line continuation in the middle of a word (glue) joins it to the next line: a "#" there is no comment and
+            # a quote may belong to the "$" before it; one after "$" or "<" may cut a mark in two.
+            if (lg == "sh" && ((glue && s ~ /^[#\047"]/) || s ~ /[$<]\\$/)) whole = 1
+            glue = 0
+            while (!whole) {
+              if (q == "*/") {
+                # Comments nest in Kotlin and Swift: a "/*" before the end, or one that shares its "*" with it ("/*/").
+                p = index(s, q); b = index(s, "/*")
+                if (lg != "js" && b && (!p || b < p)) break
+                b = p ? substr(s, 1, p - 1) : s
+                if (!p) return out s
+                out = out b q; w0 = length(out) + 1; s = substr(s, p + 2); q = ""; continue
+              }
+              if (q != "") {
+                p = ending(s); b = p ? substr(s, 1, p - 1) : s; e = inner(b)
+                if (whole || (!p && !many && !cont)) break
+                wd = wd substr(out, w0) e
+                if (!p) return out s
+                s = substr(s, p + length(q))
+                if (length(q) == 3 && substr(s, 1, 1) == substr(q, 1, 1)) break
+                if (here) b = e
+                out = out b q; wd = wd q; w0 = length(out) + 1; q = ""; continue
+              }
+              if (!match(s, mk)) { wd = wd substr(out, w0) s; return out s }
+              if (RSTART > 1) { out = out substr(s, 1, RSTART - 1); s = substr(s, RSTART) }
+              c = substr(s, 1, 1); last = substr(out, length(out)); mark = many = 0; esc = 1; here = 1
+              if (c == "#" && (lg == "py" || (lg == "sh" && comment(out, s, last)))) { wd = wd substr(out, w0); return out s }
+              if (c == "#" && lg == "swift") {
+                # A run of "#" is read once and passed over whole: asked again at each of them, it cost its square.
+                match(s, /^#+/); if (substr(s, RLENGTH + 1, 1) ~ /["\/]/) break
+                out = out substr(s, 1, RLENGTH); s = substr(s, RLENGTH + 1); continue
+              }
+              if (c == "/" && lg != "py" && lg != "sh") {
+                if (s ~ /^\/\//) { wd = wd substr(out, w0); return out s }
+                if (s ~ /^\/[*]/) { wd = wd substr(out, w0) " "; out = out "/*"; s = substr(s, 3); q = "*/"; continue }
+                if (lg == "js" || lg == "swift") { wd = wd substr(out, w0) s; return out rest(s) }
+              }
+              if (c == "<" && lg == "sh" && s ~ /^<</) break
+              if (c == "<" && lg == "js" && jsx) {
+                # JSX text is not code and its apostrophes are not quotes: "<" may open an element after anything, with
+                # or without a space, so the reading goes on only where "<" is an operator for certain.
+                p = substr(s, 2, 1)
+                if (p == "=" || p == "<") { out = out c p; s = substr(s, 3); continue }
+                if (p !~ /[0-9(+.~\047"`[-]/ && !(p ~ /[ \t]/ && operand(out))) break
+                out = out c; s = substr(s, 2); continue
+              }
+              if (c == "<" && lg == "js" && s ~ /^<[A-Za-z>\/!]/ && (last !~ /[A-Za-z0-9_$]/ || substr(out, length(out) - 7) ~ /(^|[^A-Za-z0-9_$])(return|default|case|yield|await|else|do|in|of)$/)) break
+              if (c == "$" && lg == "sh" && s ~ /^[$][{]/) {
+                # An expansion that holds no quote, and no "#" after a blank, is passed over whole.
+                if (!match(s, /^[$][{]([^{}\047"`\\#]*|[^{}\047"`\\[:space:]]*)[}]/)) break
+                out = out substr(s, 1, RLENGTH); s = substr(s, RLENGTH + 1); continue
+              }
+              if (c == "\\" && lg == "sh") {
+                if (substr(s, 3, 1) == "#") break
+                if (length(s) == 1) glue = (last !~ /[[:space:]]/)
+                out = out substr(s, 1, 2); s = substr(s, 3); continue
+              }
+              if (c == "`" && lg == "sh") break
+              if (c == "`" && (lg == "kt" || lg == "swift")) { wd = wd substr(out, w0) s; return out rest(s) }
+              if (c == "\047" && (lg == "swift" || (lg == "sh" && last == "$"))) break
+              if (c !~ /[\047"`]/ || (c == "`" && lg != "js" && lg != "go")) { out = out c; s = substr(s, 2); continue }
+              q = c
+              if (lg != "js" && lg != "go" && lg != "sh" && (c == "\"" || lg == "py") && substr(s, 1, 3) == (c c c)) { q = c c c; many = 1 }
+              if (c == "`" || lg == "sh") many = 1
+              if ((c == "`" && lg == "go") || (c == "\047" && lg == "sh") || (many && lg == "kt")) esc = 0
+              mark = (re != "" && (lg == "py" ? substr(out, length(out) - 1) ~ /[fFtT][rR]?$/ : (lg == "js" ? c == "`" : c == "\"")))
+              out = out q; s = substr(s, length(q) + 1)
+            }
+            whole = 1
+          }
+          nw && /^@@/ { body = 1 }
+          !(nw && body) && /^(\+\+\+|---) / { next }
           # Swift only (un set): the old side, context and removed lines in order, tells whether a function line sits under
           # an @Test attribute; a hunk starts with nothing above.
           un != "" && /^@@/ { above = 0; next }
@@ -83,41 +367,77 @@ tf_findings() {
                   if (s ~ def || s ~ as || (above && s ~ /(^|[[:space:]])func[[:space:]]/)) { nr++; rem[nr] = n; txt[nr] = s }
                   above = (s ~ un) ? 1 : ((above && s ~ /^[[:space:]]*@/) ? 1 : 0); next }
           /^-/ { s = substr($0, 2); n = s; gsub(/[[:space:]]+/, "", n); if (s ~ def || s ~ as) { nr++; rem[nr] = n; txt[nr] = s }; next }
-          /^\+/ { s = substr($0, 2); n = s; gsub(/[[:space:]]+/, "", n); add[n] = 1
-                  if (s ~ sk && skip == "") skip = s
+          /^\+/ { s = substr($0, 2)
+                  if (nw) {
+                    # No line of a new file is removed (add), and nothing is kept once the file has turned but its first match.
+                    nb += length(s) + 1
+                    if (length(s) > 2000 || ++nl > 100000 || nb > 1000000) whole = 1
+                    if (!whole) line[nl] = s
+                    if (s ~ sk) { nk = nl; if (hit == "") hit = s }
+                  } else { n = s; gsub(/[[:space:]]+/, "", n); add[n] = 1; if (s ~ sk && skip == "") skip = s }
                   if (s ~ as) { na++; if (s ~ mc) nm++ }
                   next }
           END {
-            f = ENVIRON["TF_F"]
+            f = ENVIRON["TF_SHOW"]
+            for (i = 1; nk && !whole && i <= nl; i++) {
+              cv[i] = code(line[i]); n = whole ? 2 : runs(cv[i], line[i])
+              if (n == 2 || (lg == "py" && i <= 2 && coding(line[i]))) whole = 1
+              if (n) cv[i] = line[i]
+            }
+            if (q != "") whole = 1
+            if (whole) skip = hit
+            for (i = 1; !whole && i <= nk && skip == ""; i++) if (cv[i] ~ sk) skip = line[i]
             # A line moved or re-indented is the same line; one edited or gone is an existing check changed.
             for (i = 1; i <= nr; i++) if (!(rem[i] in add)) { lost++; if (first == "") first = txt[i] }
             if (lost) printf "FAIL %s: %d existing test or assertion line(s) changed or removed (%s)\n", f, lost, trim(first)
             if (skip != "") printf "FAIL %s: a skip, only or todo was added (%s)\n", f, trim(skip)
             if (nm >= 2 && nm == na) printf "WARN %s: its new assertions only check that mocks were called; a Fake with state fails for the right reason (skill test-first)\n", f
-          }'
-    elif printf '%s\n' "$f" | grep -Eq "$TF_CONFIG"; then
-      git -C "$wt" -c core.quotePath=false diff --no-renames -U0 "$range" -- "$f" 2>/dev/null |
-        TF_F=$f TF_DESELECT=$TF_DESELECT awk 'BEGIN { d = ENVIRON["TF_DESELECT"] }
+          }' < "$tmp/tf-diff") && count=$((count + 1)) && tool=
+    else
+      tool=awk
+      found=$(LC_ALL=C TF_F=$show TF_DESELECT=$TF_DESELECT awk 'BEGIN { d = ENVIRON["TF_DESELECT"] }
+          function cut(t,   k, c) { k = 90; while (k > 86 && (c = substr(t, k + 1, 1)) >= "\200" && c < "\300") k--; return substr(t, 1, k) }
           /^\+\+\+ / { next }
-          /^\+/ && substr($0, 2) ~ d { s = substr($0, 2); gsub(/^[[:space:]]+/, "", s); printf "FAIL %s: tests taken out of the run (%s)\n", ENVIRON["TF_F"], substr(s, 1, 90); exit }'
+          # The first such line only; the input is read to its end, so that git never writes to a closed pipe.
+          /^\+/ && !found && substr($0, 2) ~ d { s = substr($0, 2); gsub(/^[[:space:]]+/, "", s); found = 1; printf "FAIL %s: tests taken out of the run (%s)\n", ENVIRON["TF_F"], cut(s) }' < "$tmp/tf-diff") && tool=
     fi
-  done < "$tmp/tf-ns"
+    if [ -n "$tool" ]; then
+      printf 'UNREAD: %s failed on %s\n' "$tool" "$show" >&2; bad=1
+      [ "$kind" = config ] && found="this file" || found="this test file"
+      found="FAIL $show: $found could not be read (its reader ended with an error), so nothing in it was checked"
+    fi
+    [ -z "$found" ] || [ -n "$diffs" ] || printf '%s\n' "$found" || { printf 'UNREAD: a finding on %s could not be written\n' "$show" >&2; bad=1; }
+  done < "$tmp/tf-ns" || { printf 'UNREAD: the list of git could not be read back\n' >&2; bad=1; }
+  [ -z "$st" ] || [ -n "$bad" ] || { printf 'UNREAD: the list of git ends in the middle\n' >&2; bad=1; }
+  printf '%s\n' "$count" > "$tmp/tf-read" || { printf 'UNREAD: %s cannot be written\n' "$tmp/tf-read" >&2; bad=1; }
+  [ -z "$bad" ]
 }
 
 # The names a task's `Tests:` line lists that no added line of a test file contains. Names compare as words:
 # "places order when stock is enough" matches places_order_when_stock_is_enough and placesOrderWhenStockIsEnough.
-#   tf_missing_names WORKTREE RANGE "name, name; name"
+#   tf_missing_names WORKTREE RANGE "name, name; name" [TMPDIR]
 tf_missing_names() {
-  local wt=$1 range=$2 names=$3 files=
-  files=$(git -C "$wt" -c core.quotePath=false diff --no-renames --diff-filter=AM --name-only "$range" 2>/dev/null | grep -E "$TF_PROTECT")
-  [ -n "$files" ] || { printf '%s\n' "$names" | tr ',;' '\n\n' | sed 's/^[[:space:]`]*//; s/[[:space:]`]*$//' | grep -v '^$'; return 0; }
-  printf '%s\n' "$files" | while IFS= read -r f; do git -C "$wt" -c core.quotePath=false diff --no-renames -U0 "$range" -- "$f" 2>/dev/null; done |
-    TF_NAMES=$names awk '
+  # Status 1, no name and "UNREAD: what failed" on stderr when the files could not be listed or read (UAK-489).
+  # TF_KNOWN: the answer test_gate already has from its judged call.
+  if [ -z "${4:-}" ] && [ -n "${TF_KNOWN+x}" ]; then [ -z "$TF_KNOWN" ] || printf '%s\n' "$TF_KNOWN"; return 0; fi
+  local wt=$1 range=$2 names=$3 tmp=${4:-} own= none= bad= out=
+  [ -n "$tmp" ] || { tmp=$(mktemp -d 2>/dev/null) && own=$tmp || { printf 'UNREAD: no temporary folder\n' >&2; return 1; }; }
+  if ! : > "$tmp/tm-diff"; then bad="$tmp/tm-diff cannot be written"
+  else tf_findings "$wt" "$range" "$tmp" "$tmp/tm-diff" || bad=said; fi
+  [ -s "$tmp/tm-diff" ] || none=1
+  # With no test file every name is missing, one with no letter or digit too.
+  if [ -z "$bad" ]; then
+    out=$(LC_ALL=C TF_NAMES=$names TF_NONE=$none awk '
       function norm(t) { t = tolower(t); gsub(/[^a-z0-9]+/, "", t); return t }
       BEGIN { n = split(ENVIRON["TF_NAMES"], raw, /[,;]/)
               for (i = 1; i <= n; i++) { s = raw[i]; gsub(/^[[:space:]`]+|[[:space:]`]+$/, "", s); if (s != "") { k++; name[k] = s; key[k] = norm(s) } } }
       /^\+/ && !/^\+\+\+ / { body = body norm(substr($0, 2)) "\n" }
-      END { for (i = 1; i <= k; i++) if (key[i] != "" && index(body, key[i]) == 0) print name[i] }'
+      END { for (i = 1; i <= k; i++) if (ENVIRON["TF_NONE"] != "" || (key[i] != "" && index(body, key[i]) == 0)) print name[i] }' < "$tmp/tm-diff") ||
+      bad="awk failed on the tests the branch adds"
+  fi
+  [ -z "$own" ] || rm -rf "$own"
+  [ -n "$bad" ] || [ -z "$out" ] || printf '%s\n' "$out" || bad="the missing names could not be written"
+  [ -z "$bad" ] || { [ "$bad" = said ] || printf 'UNREAD: %s\n' "$bad" >&2; return 1; }
 }
 
 # Why a red output is or is not a red: prints "right LINE", "wrong LINE" or "unknown".

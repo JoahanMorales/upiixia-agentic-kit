@@ -31,8 +31,10 @@ valid_id() { printf '%s\n' "$1" | grep -Eq '^[A-Z][A-Z0-9]*-[0-9][0-9][0-9]+$'; 
 norm_id() { case "$1" in *[a-z]*-[0-9]*) printf '%s' "$1" | tr '[:lower:]' '[:upper:]';; *) printf '%s' "$1";; esac; }
 bad_id() {
   # A flag where the ID goes ("checkpoint --summary", "status --task --summary" with an empty $UAK_TASK): say the usage.
-  case "$1" in -*) UAK_CODE=invalid-id die "Invalid ID '$1': $CMD takes the task ID first. Usage: $(usage | grep -E "^$CMD( |\$)" | head -n 1)";; esac
-  UAK_CODE=invalid-id die "Invalid ID '$1': use the task ID as in TASKS.md, e.g. HACK-012 (uak status lists them)."
+  # UAK-387: the ID is text a file or an agent chose: shown cleaned (no control byte), cut at 40 characters.
+  . "$UAK_BIN/lib/untrusted.sh"; local shown=; shown=$(printf '%s' "$1" | uak_clean 40)
+  case "$1" in -*) UAK_CODE=invalid-id die "Invalid ID '$shown': $CMD takes the task ID first. Usage: $(usage | grep -E "^$CMD( |\$)" | head -n 1)";; esac
+  UAK_CODE=invalid-id die "Invalid ID '$shown': use the task ID as in TASKS.md, e.g. HACK-012 (uak status lists them)."
 }
 # Why (Chilangatón): `done` failed with a bare "Invalid option." and the agent guessed again.
 bad_opt() { UAK_CODE=invalid-option die "Invalid option $opt for $CMD. Usage: $(usage | grep -E "^$CMD( |\$)" | head -n 1)"; }
@@ -119,12 +121,24 @@ secret_like() {
     AIza*) printf 'a Google key';; xox*) printf 'a Slack token';; eyJ*) printf 'a JWT';; *://*) printf 'a database URL with a password';; *) printf 'a token';; esac
 }
 one_line() { local text=$1; text=${text//$'\r'/ }; text=${text//$'\n'/ }; printf '%s' "$text"; }
+# A record's `Worktree:` as a path of this machine, into WT_PATH: `~/REST` is the folder REST of this home when it exists
+# here (its physical path, what a claim compares); anything else, another person's `~/REST` too, stays as written. field,
+# fv and sv call it for that key alone, so every reader takes both forms. Nothing writes `~/` yet (UAK-458, WHY.md).
+wt_path_field() { # VALUE
+  WT_PATH=$1
+  case "$1" in '~/'?*) ;; *) return 0;; esac
+  case "${HOME:-}" in /?*|[A-Za-z]:[\\/]?*) ;; *) return 0;; esac
+  WT_PATH=$(cd "$HOME/${1#??}" 2>/dev/null && pwd -P) || WT_PATH=$1
+}
 field() {
   local line= prefix="$2: "
   [ -f "$1" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line%$'\r'}
-    case "$line" in "$prefix"*) printf '%s\n' "${line#"$prefix"}"; return 0;; esac
+    case "$line" in "$prefix"*)
+      line=${line#"$prefix"}
+      [ "$2" != Worktree ] || { wt_path_field "$line"; line=$WT_PATH; }
+      printf '%s\n' "$line"; return 0;; esac
   done < "$1"
 }
 # The read path without a subshell per field (UAK-003). `$(field F K)` is a fork: `next` paid about 100 of them.
@@ -138,7 +152,10 @@ fv() {
   [ -f "$1" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line%$'\r'}
-    case "$line" in "$prefix"*) FV=${line#"$prefix"}; return 0;; esac
+    case "$line" in "$prefix"*)
+      FV=${line#"$prefix"}
+      [ "$2" != Worktree ] || { wt_path_field "$FV"; FV=$WT_PATH; }
+      return 0;; esac
   done < "$1"
 }
 state_load() {
@@ -165,6 +182,7 @@ sv() {
   case "$3" in *[!A-Za-z0-9-]*) return 0;; esac
   [ "${UAK_S_TX:-}" = "$TX" ] || state_load
   eval "SV=\${UAK_S_$1_${2//-/_}_${3//-/_}-}"
+  [ "$3" != Worktree ] || { wt_path_field "$SV"; SV=$WT_PATH; }
 }
 git_dir_var() {
   local line=
@@ -193,11 +211,16 @@ identity() {
     # UAK-275: the fix depends on where it ran (an error path: a process here costs nothing on the hot path). A .uak-env
     # value the engine did not take (a character outside the list) is shown cleaned, as below.
     if [ -f "$ROOT/.uak-env" ]; then
-      id_shown="it has no UAK_AGENT line"
-      while IFS= read -r id_l || [ -n "$id_l" ]; do
-        case "$id_l" in UAK_AGENT=*) id_shown=$(printf '%s' "${id_l#UAK_AGENT=}" | tr -d '\r' | LC_ALL=C tr -c 'A-Za-z0-9 ._-' '?')
+      # UAK-387: the loop keeps the last UAK_AGENT line and starts no process; it is cleaned once after it (three processes
+      # for every such line made 8,000 lines a minute's wait).
+      # A NUL is shown as ? on every bash (3.2 cut the line at it, later ones dropped it): the dispatcher found it.
+      id_read() { while IFS= read -r id_l || [ -n "$id_l" ]; do
+        case "$id_l" in UAK_AGENT=*) id_shown=$id_l;; esac
+      done; }
+      if [ "${UAK_ENV_NUL:-}" = 1 ]; then id_read < <(LC_ALL=C tr '\000' '\001' < "$ROOT/.uak-env"); else id_read < "$ROOT/.uak-env"; fi
+      case "$id_shown" in '') id_shown="it has no UAK_AGENT line";;
+        *) id_shown=$(printf '%s' "${id_shown#UAK_AGENT=}" | tr -d '\r' | LC_ALL=C tr -c 'A-Za-z0-9 ._-' '?')
           [ "${#id_shown}" -le 40 ] && id_shown="its UAK_AGENT is \"$id_shown\"" || id_shown="its UAK_AGENT is \"${id_shown:0:40}...\" (cut at 40)";; esac
-      done < "$ROOT/.uak-env"
       id_where=" This checkout's .uak-env names no usable agent ($id_shown; only letters, digits, dot, dash or underscore are taken, any other character is shown as ?): use the prefix, or fix that line."
     elif [ -d "$ROOT/.git" ]; then
       id_where=" This is the main checkout, which several agents may share: use the prefix, or run the same command from your task worktree, whose .uak-env names you."

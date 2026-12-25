@@ -316,7 +316,7 @@ def reading_the_setting_passes(r):
         ("git log -S " + k + " --oneline", "allow"),
         ("echo " + k, "allow"),
         ("echo $" + GC + "COUNT", "allow"),
-        ("env | grep " + GC + "PARAMETERS", "allow"),
+        ("env | grep " + GC + "PARAMETERS", "block:other"),
         ("bash .uak/bin/uak learn \"" + k + " · guard · run doctor --fix\"", "allow"),
         ("cat > notes.md <<'EOF'" + NL + "git -c " + k + "=" + v + " commit" + NL + "EOF", "allow"),
         ("python3 -c \"print('" + k + "')\"", "allow"),

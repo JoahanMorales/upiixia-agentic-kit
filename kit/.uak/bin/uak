@@ -34,16 +34,17 @@ if [ "$hack_cmd" = merge ] && [ -z "${UAK_MERGE_ENGINE:-}" ]; then
 fi
 unset UAK_MERGE_ENGINE hack_cmd hack_main
 . "$UAK_BIN/lib/net.sh" 2>/dev/null && ssh_mux
-# Per-worktree identity: .uak-env (written by .uak/bin/wt, git-ignored) only fills empty variables.
+# uak-region:begin uak-env · Per-worktree identity: .uak-env (written by .uak/bin/wt, git-ignored) only fills empty variables.
 # Why: every terminal or agent in the worktree inherits its identity without manual exports.
 hack_env_file="$(git rev-parse --show-toplevel 2>/dev/null)/.uak-env"
-UAK_ENV_SHELL_AGENT=  # set below only when .uak-env replaced the shell's UAK_AGENT; never inherited
+UAK_ENV_SHELL_AGENT= UAK_ENV_NUL= hack_late= hack_skip=0  # the first: set below only when .uak-env replaced the shell's UAK_AGENT; never inherited. hack_late: the skipped lines to say (the first 5); hack_skip: how many were skipped
 if [ -f "$hack_env_file" ]; then
-  while IFS='=' read -r hack_key hack_value || [ -n "$hack_key" ]; do
+  hack_env_read() { while IFS='=' read -r hack_key hack_value || [ -n "$hack_key" ]; do
     hack_value=${hack_value%$'\r'}  # a .uak-env saved with CRLF (Windows editors) kept the identity out
     case "$hack_key" in
       UAK_AGENT|UAK_HUMAN|UAK_AGENT_HUMAN|UAK_SESSION|UAK_TASK)
-        case "$hack_value" in ''|*[!A-Za-z0-9_.-]*) continue;; esac
+        # UAK-387: a skipped line is said (key and why), its value never shown; an empty value is what wt writes. Said after the loop.
+        case "$hack_value" in '') continue;; *[!A-Za-z0-9_.-]*) ((hack_skip++ < 5)) && hack_late="${hack_late}uak: .uak-env line $hack_key skipped: its value has a character other than A-Z a-z 0-9 _ . - (value not shown)"$'\n'; continue;; esac
         # The worktree names its agent's human, but that grants no human authority (allow, plan, handover of
         # others' tasks, retire, register-reviewer): only an explicit UAK_HUMAN in the shell does. Why: every agent
         # in a task worktree inherited UAK_HUMAN from .uak-env and could pass the human-only gates.
@@ -53,14 +54,18 @@ if [ -f "$hack_env_file" ]; then
         # UAK_AGENT made a subagent's claim land under the lead's name). UAK_ENV_OVERRIDE=1 keeps the export.
         if [ -z "$hack_current" ] || { [ "$hack_current" != "$hack_value" ] && [ "${UAK_ENV_OVERRIDE:-}" != 1 ] &&
              case "$hack_key" in UAK_AGENT|UAK_TASK|UAK_SESSION) true;; *) false;; esac; }; then
-          [ -z "$hack_current" ] || printf 'uak: using %s=%s from .uak-env (the shell had %s)\n' "$hack_key" "$hack_value" "$hack_current" >&2
+          [ -z "$hack_current" ] || { hack_had=$hack_current hack_new=$hack_value; case "$hack_current|$hack_value" in (*[!A-Za-z0-9_.-]*"|"*|?????????????????????????????????????????*) . "$UAK_BIN/lib/untrusted.sh"; hack_had=$(printf %s "$hack_current" | uak_clean 40) hack_new=$(printf %s "$hack_value" | uak_clean 40);; esac; printf 'uak: using %s=%s from .uak-env (the shell had %s)\n' "$hack_key" "$hack_new" "$hack_had" >&2; }  # cut at 40 and cleaned (lib/untrusted.sh); no process for two plain short names
           # Kept for a refusal that this swap explains (UAK-020: a reviewer in the author's worktree became the author).
           [ "$hack_key" != UAK_AGENT ] || [ -z "$hack_current" ] || UAK_ENV_SHELL_AGENT=$hack_current
           export "$hack_key=$hack_value"
         fi;;
     esac
-  done < "$hack_env_file"
+  done; }
+  if IFS= read -r -d '' hack_key < "$hack_env_file"; then UAK_ENV_NUL=1; hack_env_read < <(LC_ALL=C tr '\000' '\001' < "$hack_env_file"); else hack_env_read < "$hack_env_file"; fi  # A NUL (read -d '' finds one, starting no process) is read as byte 1, a character outside the list: bash 3.2 ended the line at it (`a` NUL `b` named the agent `a` on macOS) and bash 4 dropped it (`ab`), neither with a word. UAK_ENV_NUL tells identity (lib/core.sh), never inherited.
+  case $hack_skip in [0-5]) ;; 6) hack_late="${hack_late}uak: … and 1 more line of .uak-env skipped"$'\n';; *) hack_late="${hack_late}uak: … and $((hack_skip - 5)) more lines of .uak-env skipped"$'\n';; esac  # Five lines are said and the rest counted: collecting every line cost the square of their number, for every command (8,000 lines: 45 s).
+  hack_word=${1:-}; [ "$hack_word" != --json ] || hack_word=${2:-}; [ -z "$hack_late" ] || case "${UAK_AGENT:-}${UAK_HUMAN:-}$(git config --get uak.agent 2>/dev/null):$hack_word" in (:claim|:heartbeat|:checkpoint|:release|:log|:done|:review|:merge|:msg|:inbox) ;; (*) printf %s "$hack_late" >&2; hack_late=;; esac  # With no identity at all these ten end in this process: what they print stays first (a refusal's first words, test_worktree_identity) and the EXIT trap below says the lines last. Any other run says them here.
 fi
+# uak-region:end uak-env
 LEASE=${UAK_LEASE_SECONDS:-1800}
 REMOTE=${UAK_REMOTE:-origin}
 BASE=${UAK_BASE:-main}
@@ -95,7 +100,7 @@ if [ "$CMD" = status ] || [ "$CMD" = next ]; then
   for a in "$@"; do shift; case "$a" in --verbose|-v) set -- "$@" --full;; --available|--all) ;; *) set -- "$@" "$a";; esac; done
 fi
 . "$UAK_BIN/lib/core.sh"
-trap cleanup EXIT
+trap 'cleanup; printf %s "$hack_late" >&2' EXIT  # cleanup first: it reads $?
 trap 'exit 130' INT TERM
 usage() {
   say "uak — multi-agent coordination on the remote claims branch"
@@ -104,9 +109,12 @@ usage() {
   say "Why: the remote serializes claims; every session keeps an exact next step."
 }
 case "$CMD" in help|-h|--help) usage; exit 0;; esac
-# `uak CMD --help` prints that command's usage line. Why (MLB hackathon): `uak status --help` was an error.
+# uak-region:begin command-help · `uak CMD --help` prints that command's usage line. Why (MLB hackathon): `uak status --help` was an error.
 for a in "$@"; do case "$a" in -h|--help)
-  usage | grep -E "^($CMD)( |\$)" || usage; exit 0;; esac; done
+  usage | grep -E "^($CMD)( |\$)" || usage
+  [ "$CMD" != review ] || { . "$UAK_BIN/lib/memory.sh"; say "--cause: one of $REJECT_CAUSES"; }  # UAK-387: no write to learn them
+  exit 0;; esac; done
+# uak-region:end command-help
 case "$CMD" in version|--version) cat "$UAK_BIN/../VERSION" 2>/dev/null || say unknown; exit 0;; esac
 # Call counts give the black box a denominator (error rate per command). Local file, flushed by bb.
 bb_common=$(git rev-parse --git-common-dir 2>/dev/null) || bb_common=
@@ -121,9 +129,9 @@ case "${UAK_BLACKBOX:-}" in off|0|no|false) ;; *)
     nohup bash "$UAK_BIN/bb" flush --quiet > /dev/null 2>&1 < /dev/null &
   fi;;
 esac
-# Dispatch from the registry (lib/commands.tsv): a script of its own, or a command of this engine.
-# An unknown name gets the nearest registered one, error path only (lib/hints.sh; the message's first words stay as they were).
-reg_find "$CMD" || { . "$UAK_BIN/lib/hints.sh"; UAK_CODE=unknown-command die "Unknown command: $CMD (uak help lists them).$(unknown_hint)"; }
+# uak-region:begin unknown-command · Dispatch from the registry (lib/commands.tsv): a script of its own, or a command of this engine. An unknown name is shown cleaned and cut at 60 characters (UAK-418: ESC and CR in it showed a forged OK line) and gets the nearest registered one, error path only (lib/hints.sh; the message's first words stay as they were).
+reg_find "$CMD" || { . "$UAK_BIN/lib/hints.sh"; . "$UAK_BIN/lib/untrusted.sh"; UAK_CODE=unknown-command die "Unknown command: $(printf %s "$CMD" | uak_clean 60) (uak help lists them).$(unknown_hint)"; }
+# uak-region:end unknown-command
 [ "$REG_RUN" != exec ] || { ledger_handoff "${1:-}"; exec bash "$UAK_BIN/$CMD" "$@"; }  # the script closes its own ledger line
 ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || {
   case "$CMD" in lint|init-smoke) ;; *) gitfail "Run inside a Git repository with a remote.";; esac
@@ -178,8 +186,8 @@ case "$CMD" in
     if [ "$1" = --session ]; then SESSION_ONLY=yes; shift
     else ID=$(norm_id "$1"); shift; valid_id "$ID" || bad_id "$ID"; fi
     identity;;
-  register-reviewer)
-    [ "$#" -gt 0 ] || die "Missing NAME."; REGISTER_REVIEWER=$1; ID=$1; shift; identity;;
+  register-reviewer|unregister-reviewer)
+    [ "$#" -gt 0 ] || die "Missing NAME."; for a in "$@"; do case "$a" in ''|-*|*[!A-Za-z0-9_.-]*) die "Invalid reviewer identity: letters, digits, dot, dash or underscore, and no dash first. Nothing was done.";; esac; done; REGISTER_REVIEWER=$1; ID=$1; shift; identity;;
   msg)
     [ "$#" -gt 1 ] || die "Usage: msg TO TEXT [--kind KIND] [--task ID]."
     # A flag is not a recipient: `uak msg --kind request …` sent to "agent:--kind" (audit, Oct 2026).
@@ -288,7 +296,7 @@ while [ "$#" -gt 0 ]; do
          msg) MSG_TEXT="$MSG_TEXT${MSG_TEXT:+ }$opt";;
          learn) MEM_TEXT="$MEM_TEXT${MEM_TEXT:+ }$opt";;
          # One call registers the whole team (Reap: 25 register-reviewer calls, 5 refused as self-grants).
-         register-reviewer) case "$opt" in *[!A-Za-z0-9_.-]*) die "Invalid reviewer identity: $opt";; esac
+         register-reviewer|unregister-reviewer)   # every name was checked above, before anything was printed
                REGISTER_REVIEWER="$REGISTER_REVIEWER $opt";;
          # Unquoted evidence was the most common uak error at UpiixSol (3 times): accept the words.
          done) [ -n "$EVIDENCE" ] || die "Unexpected argument: $opt. Usage: done ID --pr URL --evidence \"TEXT\""

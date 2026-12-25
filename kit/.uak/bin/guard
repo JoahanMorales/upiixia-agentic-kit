@@ -26,13 +26,14 @@ mode() { mode_var; printf '%s' "$m"; }
 # The reasons for a push to the base or the claims branch, said by the text filter and by the pre-push hook alike.
 push_base_msg() {
   # Only the words depend on the backlog; every caller blocks whatever they are. Before the first task (no `## ID `
-  # heading without `<` in .uak/TASKS.md, the test pre-commit uses) there is no task to merge, so the words name the
-  # person's way. Why (UAK-265): right after the install the kit's first push was refused with "uak merge ID", and one
-  # project's setup commit landed 69 minutes later. Run only on a refusal, so its processes cost nothing on a pass.
+  # heading in .uak/TASKS.md whose title is more than the template's one <placeholder>; UAK-388: `Support <video> tags`
+  # is a task; pre-commit holds the same pattern) there is no task to merge, so the words name the person's way.
+  # Why (UAK-265): right after the install the kit's first push was refused with "uak merge ID", and one project's
+  # setup commit landed 69 minutes later. Run only on a refusal, so its processes cost nothing on a pass.
   local top f way
   way="from their own bash terminal (UAK_DIRECT_MAIN=1 git push origin $1) or with \"Publish the kit to main\" on the setup page (bash .uak/bin/uak start --wizard)"
   if top=$(git rev-parse --show-toplevel 2>/dev/null) && f=$top/.uak/TASKS.md && [ -f "$f" ] && [ -r "$f" ]; then
-    if grep -E '^## [A-Z][A-Z0-9]*-[0-9]{3,} ' "$f" | grep -qv '<'; then
+    if LC_ALL=C grep -E '^## [A-Z][A-Z0-9]*-[0-9]{3,} ' "$f" | LC_ALL=C grep -Eqv '^## [A-Z][A-Z0-9]*-[0-9]{3,} +((·|—|–|-|:) *)?<[^<>]*>[[:space:]]*$'; then
       printf 'a push to %s skips the merge gate. Push your feat/ branch; bash .uak/bin/uak merge ID lands it on %s.' "$1" "$1"
     else
       printf 'a push to %s skips the merge gate. This project has no task yet (.uak/TASKS.md), so nothing can land through the gate: until it has one, a person pushes to %s (the kit'"'"'s setup first) %s. An agent does not push to %s.' "$1" "$1" "$way" "$1"
@@ -2649,6 +2650,58 @@ UAK_SEGMENTS
   [ -z "$hw" ] || ask_human "$hw Run it only if the human asked for exactly this."
   return 0
 }
+# UAK-376: a command that names a credential place of a home folder is refused, unless the whole command has a form that
+# is proven harmless; and one that gives .env as the file it commits or sends. The rule, what passes and what it does
+# not reach: lib/guard_credential_paths.sh, read only for a command the first check below does not clear (amend of
+# 2026-12-18: bash parsed the rule on every guard call). That file missing, unreadable or broken refuses such a command.
+# The first check: the rule refuses only when the first part of a place (.ssh, .aws, .netrc, …: the first part of each
+# entry of gr_list, taken from the list here) stands in the text in any letter case. So a command is cleared only when
+# its text holds none of them: no word, program, character or length is looked at. gr_fp, the first parts found, is all
+# the rule looks for. An entry is KIND:PATH:LABEL (d a folder, f a file, p /proc/…/environ, e .env).
+# It errs toward the rule (`# don't` and, on the next line, `cat ~/.n\etrc` was cleared once: the apostrophe made
+# check_bash's reading take the rest as quoted). The texts it looks in: check_bash's reading (quotes and backslashes
+# read), the text as sent, that text and the one the rules read (GR_CMD) with every ' " and backslash deleted, and, when
+# it holds $" or a backslash and a new line, the text with those deleted too, as the shell joins the halves. A text that
+# holds $' is never cleared (its escapes spell any letter): every first part goes to the rule.
+# Cost: nothing for a command with no quote and no backslash; else a few ${x//…} up to SHORT characters and one or two
+# processes past it (always on bash 3.2, where ${x//…} costs matches x length).
+guard_rule_credential_paths() {
+  local v=${ctw-$GR_RAW} e p gr_fp= gr_nc= gr_lib gr_all= gr_sq=
+  local gr_list="d:.ssh:SSH_keys d:.aws:AWS_credentials d:.config/gcloud:Google_Cloud_credentials d:.config/gh:the_GitHub_CLI's_token f:.docker/config.json:Docker_registry_logins f:.kube/config:Kubernetes_credentials f:.npmrc:an_npm_token f:.pypirc:a_PyPI_token f:.netrc:logins_of_hosts f:.git-credentials:git's_stored_passwords_and_tokens f:.claude/.credentials.json:Claude_Code's_login f:.bash_history:a_shell_history f:.zsh_history:a_shell_history f:.zhistory:a_shell_history f:.sh_history:a_shell_history f:.local/share/fish/fish_history:a_shell_history f:.cargo/credentials.toml:a_Cargo_token d:.azure:Azure_credentials f:.vault-token:a_Vault_token d:.config/op:the_1Password_CLI's_configuration d:.gnupg:GnuPG_private_keys p:environ:the_environment_of_a_process e:.env:the_project's_secrets"
+  [ "$v" = "$GR_RAW" ] || v=$v$NL$GR_RAW
+  gr_sq=$GR_RAW
+  [ "$GR_CMD" = "$GR_RAW" ] || gr_sq=$gr_sq$NL$GR_CMD
+  case $gr_sq in *[\"\'\\]*)
+    if [ "${#gr_sq}" -le "$SHORT" ]; then gr_sq=${gr_sq//[\"\'\\]/}   # kit-lint: ok (at most SHORT chars)
+    else gr_sq=$(printf '%s' "$gr_sq" | LC_ALL=C tr -d "\\\\\"'") || return 1   # (a rule that fails refuses)
+    fi
+    v=$v$NL$gr_sq
+    case $GR_RAW in *'\\n'*|*'$"'*)
+      if [ "${#GR_RAW}" -le "$SHORT" ]; then
+        p='\\n' e='$"'
+        gr_sq=${GR_RAW//"$p"/}; gr_sq=${gr_sq//"$e"/}; gr_sq=${gr_sq//[\"\'\\]/}   # kit-lint: ok (at most SHORT chars)
+      else gr_sq=$(printf '%s' "$GR_RAW" | LC_ALL=C sed -e 's/\\\\n//g' -e 's/[$]"//g' -e "s/[\"'\\\\]//g") || return 1
+      fi
+      v=$v$NL$gr_sq;;
+    esac;;
+  esac
+  case $GR_RAW in *"\$'"*) gr_all=1;; esac
+  shopt -q nocasematch && gr_nc=1
+  [ -n "$gr_nc" ] || shopt -s nocasematch
+  for e in $gr_list; do
+    p=${e#*:}; p=${p%%[:/]*}
+    case " $gr_fp " in *" $p "*) continue;; esac
+    if [ -n "$gr_all" ]; then gr_fp="$gr_fp $p"; continue; fi
+    case $v in *"$p"*) gr_fp="$gr_fp $p";; esac
+  done
+  [ -n "$gr_nc" ] || shopt -u nocasematch
+  [ -n "$gr_fp" ] || return 0
+  gr_lib=$here/lib/guard_credential_paths.sh
+  [ -r "$gr_lib" ] || gr_lib=$(dirname "$0")/lib/guard_credential_paths.sh
+  { [ -r "$gr_lib" ] && . "$gr_lib" && declare -F gr_credential_paths_full >/dev/null; } 2>/dev/null ||
+    block "the guard cannot load .uak/bin/lib/guard_credential_paths.sh (its rule for credential files: the file is missing, unreadable or broken), so it refuses this command instead of letting it through unread. Nothing ran. Restore the kit's files: run the kit's installer again with install.sh --update."
+  gr_credential_paths_full
+}
 # UAK-375: a rule added after v7.0 is a function of its own, guard_rule_NAME (after check_bash), that check_bash runs
 # through guard_rules after its own rules and before its question. Why (v70-final.md): check_bash held every rule
 # inline, so UAK-325, 326 and 327 waited for each other. A rule reads GR_CMD (the command as the .env rules read it:
@@ -2679,7 +2732,28 @@ guard_rules() {
       gr_s="$gr_k $gr_s"
     done
   } >/dev/null 2>&1
-  for gr_p in $gr_n; do "$gr_p"; done
+  # UAK-376 (amend, review of UAK-375): a rule that fails refuses the command, naming the rule; it never lets it through
+  # unchecked. Failing is: a status other than 0 (a verdict is block, which exits, or gr_ask, which returns 0); a
+  # program or function it calls that does not exist (status 127, seen by the ERR trap that set -E carries into the
+  # rule and its helpers, wherever the call stands but in a condition: `if f`, `f ||`, `! f`); and an end of the guard
+  # that is not block's exit 2 (an unbound variable under set -u, an exit), seen by the EXIT trap. Builtins only: no
+  # process. With no rule failing the guard answers as before. The EXIT trap of the block hooks-beat (UAK-440, its text
+  # in hb_trap) runs first in this one, and is set again when the rules end; the ERR trap is gone then.
+  GR_FAILWHY="failed, so the guard refuses this command instead of letting it through unchecked. Nothing ran. Run it again; if it is refused again, tell the human: the rule needs a fix in .uak/bin/guard (kit authors: a rule passes with status 0, refuses with block, asks with gr_ask)."
+  GR_RUN= GR_MISS=
+  trap 'gr_x=$?; eval "${hb_trap:-}"; [ -z "${GR_RUN:-}" ] || [ "$gr_x" = 2 ] || { gr_y=$GR_RUN; GR_RUN=; set +E; trap - ERR; block "the guard'"'"'s rule $gr_y ended the guard (status $gr_x: a variable it reads is not set, or it exited) and $GR_FAILWHY"; }' EXIT
+  trap '[ "$?" != 127 ] || GR_MISS=1' ERR
+  set -E
+  for gr_p in $gr_n; do
+    GR_RUN=$gr_p GR_MISS=
+    "$gr_p"; gr_c=$?
+    GR_RUN=
+    [ "$gr_c" = 0 ] && [ -z "$GR_MISS" ] && continue
+    set +E; trap - ERR; trap "${hb_trap:--}" EXIT
+    [ -z "$GR_MISS" ] || block "the guard's rule $gr_p called a program or function that does not exist (status 127) and $GR_FAILWHY"
+    block "the guard's rule $gr_p returned status $gr_c, which is not a verdict, and $GR_FAILWHY"
+  done
+  set +E; trap - ERR; trap "${hb_trap:--}" EXIT
 }
 # The words of every segment of GR_CMD (split as the rules of check_bash split it) as shell_words reads them, at
 # check_bash's levels (3 for a command that runs code), one segment a line, in GR_WORDS. Read on a rule's first call
@@ -2703,7 +2777,29 @@ gr_words() {
   GR_WORDS=${GR_WORDS%"$NL"}
 }
 # A rule's question: joined to check_bash's own (one question names every reason), refused where the harness cannot ask.
-gr_ask() { dyn="${dyn:+$dyn Also: }$*"; }
+gr_ask() {
+  # UAK-376 (amend, review of UAK-375): the question is a JSON string in Claude Code's answer (ask_human writes it as it
+  # is), so there the text is escaped as JSON: a quote, a backslash, a newline or another control character in it can
+  # neither end the reason nor add a key. A harness that cannot ask shows it as given. Plain text is unchanged.
+  local gr_t="$*" gr_e= gr_c gr_h gr_pe='[\\"[:cntrl:]]' gr_tab=$'\t' gr_cr=$'\r'
+  if [ "$GUARD_HARNESS" = claude ]; then
+    while :; do
+      gr_c=${gr_t%%$gr_pe*}; gr_e=$gr_e$gr_c; gr_t=${gr_t#"$gr_c"}
+      [ -n "$gr_t" ] || break
+      gr_c=${gr_t:0:1}; gr_t=${gr_t:1}
+      case $gr_c in
+        \\) gr_e=$gr_e'\\';;
+        \") gr_e=$gr_e'\"';;
+        "$NL") gr_e=$gr_e'\n';;
+        "$gr_tab") gr_e=$gr_e'\t';;
+        "$gr_cr") gr_e=$gr_e'\r';;
+        *) printf -v gr_h '\\u%04x' "'$gr_c"; gr_e=$gr_e$gr_h;;
+      esac
+    done
+    gr_t=$gr_e
+  fi
+  dyn="${dyn:+$dyn Also: }$gr_t"
+}
 strip_prose() {
   awk 'BEGIN { q = sprintf("%c", 39); re = "\"[^\"]*\"|" q "[^" q "]*" q }
   {
@@ -2715,6 +2811,824 @@ strip_prose() {
       out = out substr(s, 1, RSTART - 1) (n >= 3 && !sub_ ? "\"\"" : t); s = substr(s, RSTART + RLENGTH)
     }
     print out s }' <<< "$1"
+}
+# UAK-377: a command that prints the whole environment, or the value of a variable whose name says it is a secret,
+# is refused, with the way out. Why (follow-up 15, review of UAK-254, seen 2026-12-15 on main 0349420e1): env,
+# printenv, set, export -p and cat /proc/self/environ were allowed, so a key exported in the agent's shell reached the
+# transcript in one line; kit/AGENTS.md §1.5 says secrets are never printed.
+# Refused, read through gr_words (so e''nv, \env, $'\x65nv', /usr/bin/env, a pipe, a redirection, $( ), a here-document
+# fed to a shell and bash -c '…' count): env with no command to run (after its options and NAME=VALUE; env -i prints
+# nothing else) and printenv with no variable named, behind command, sudo, nice, timeout, xargs, busybox, a shell's
+# -c and the like; export, declare, typeset and readonly with no variable named (unless they list functions: -f, -F),
+# and set alone; compgen -v, -e, -A variable or -A export with no prefix; a word that names /proc/…/environ (a glob
+# too) or the word environ in a command that names /proc; ps with the BSD option e (or -E). A redirection (2>&1,
+# 2>/dev/null, 1>x, &>x, >|x, <>x, {fd}>x, <<<x, before the command word too) and a comment are no operand. A
+# here-document's body (<<EOF, <<'EOF', <<"EOF", <<\EOF, <<-EOF, << EOF alike; << inside quotes is none) is read as
+# shell lines when the command, outside every body, names as a word of its own a shell or what runs shell lines (review
+# of round 4: who receives a body is not guessed): sh, bash, zsh, dash, ksh, mksh, ash, fish, csh, tcsh or $SHELL, bare
+# or as the last part of a path (/bin/sh, /usr/bin/env bash), source, eval, or . as a command word followed by a word.
+# A word quoted whole counts ('bash' <<EOF), and so does a quoted shell with options only (ssh host 'bash -s'
+# <<EOF); a shell's name in a quoted text of other words never does (git commit -m "bash fix" -m "$(cat <<'EOF' …)");
+# the inside of $( ), backticks and <( ) is command text, in double quotes too (eval "$(cat <<EOF …)", bash -c
+# "$(cat <<EOF …)").
+# Then every body of the command is read as shell, after the command without them, so that a refusal found only in a
+# body says why it was read so, and how to keep a body that is only text: a command of its own without that word. Each
+# part is read once (review of round 5: the whole command read again, the awk's output cut by a pattern, took seconds
+# on a long command), and only a part that may give a word read here (it holds env, set, ps, export, declare,
+# typeset, readonly, compgen or proc with its quotes and backslashes taken out and a TAB read as a t, or a $'
+# or a glob): any other part holds none of them.
+# Else no body is read as shell (cat, tee, git: a file or a message written; python3, node, ruby, perl, php: code, read
+# below). Read by one awk on the payload's command, quotes kept (so a message is no command): code of python, node,
+# deno, bun, ruby, perl, php or awk (a here-document's body counts as its code, and so does one in $( ) or backticks of
+# its -c, -e, -r, --eval or -p: python3 -c "$(cat <<'EOF' …)" is read as python3 - <<'EOF' is; the substitution's own
+# text, $( or the backtick, cat <<EOF and the closing ) or backtick, is shell, cut before the code is read for every
+# language: review of round 5, a backtick left in node's code opened a template literal that emptied the dump) with
+# the whole environment (os.environ, os.environb, process.env, process["env"], ENV, %ENV, $_ENV, ENVIRON,
+# Deno.env.toObject(), Deno.env, getenv() with no name), read with the quotes of the shell taken out and the text of
+# its strings emptied (review of round 3: raise KeyError('X not in os.environ') is no output of it), but what a string
+# interpolates kept (f"{os.environ}", `${…}`, "#{ENV.to_h}", a variable or {…} in perl or php); comments skipped (#
+# or // and /* */ as the language has them); code with a string or a /* left open, or over 16384 characters, is read
+# as written. The rule, in one sentence:
+# the whole environment is refused when it reaches an output (it is inside the arguments of a call that prints,
+# writes, raises or exits, directly or through a variable that holds it, it is looped over in code that prints, or it
+# is in a program whose value the interpreter prints: node -p, irb), or a call that sends it (fetch, requests.post,
+# urlopen, a socket's send), and passes when it is only passed on (env=os.environ, {env: process.env}), tested ("A" in
+# os.environ) or measured (len, Object.keys(…).length); its names alone (sorted(os.environ), Object.keys(process.env))
+# are refused with their own sentence, as compgen -v; env or printenv alone run from code (os.system("env"),
+# subprocess.run(["env"]), backticks, %x( ), qx( )) is refused too. echo, printf, printenv or declare -p of a variable
+# whose name says it holds a secret, with its output neither piped into a program nor redirected to a file (echo
+# "$TOKEN" | gh auth login --with-token passes; ${#NAME} and ${NAME:+…} print no value). A secret's name, split at _,
+# where the case changes and between letters and digits: a word is KEY or TOKEN (or a plural) right after API, AUTH,
+# ACCESS, SECRET, PRIVATE, SESSION, REFRESH, BEARER, ID, CLIENT, MASTER, SIGNING, ENCRYPTION, DEPLOY, APP, BOT,
+# WEBHOOK, SSH, GPG, PGP, JWT, OAUTH, CSRF, XSRF or LICENSE, in one word (APIKEY, AUTHTOKEN); or a word holds SECRET, PASSWORD or
+# PASSWD (CLIENTSECRET, DBPASSWORD), except as English words hold SECRET (secretary, secretariat, secrete, secretion,
+# secretive, secretly: the collisions of /usr/share/dict; PASSWORD and PASSWD have none but passwords); or a word is
+# KEY, TOKEN or a plural, unless it is a number (review of round 3): right before or right after MAX, MIN, NUM, COUNT,
+# TOTAL, LIMIT or PER (MAX_TOKEN, TOKEN_LIMIT, TOKENS_PER_MINUTE), or KEYS or TOKENS in a name whose first word is MAX,
+# MIN, NUM or TOTAL (MAX_OUTPUT_TOKENS), and no word of the name is one of the prefixes listed above
+# (RATE_LIMIT_API_KEY, NUM_AUTH_TOKEN, SLACK_BOT_TOKEN_MAX are refused; N counts nothing: N8N_API_KEY). MONKEY,
+# HOTKEY, KEYBOARD_LAYOUT and TOKENIZERS_PARALLELISM pass. A secret name that holds no secret (TOKEN_URL) is refused
+# too: its way out is the human.
+# Not read: a script or a program that prints its environment (python3 app.py), a script piped to an interpreter (cat
+# x.py | python3), ENV in upper case on a file system that ignores case, a variable read by a name held in another
+# (${!x}), a secret printed by cat <<< or a here-document, the here-document of ssh with no command (ssh host <<EOF: the
+# remote login shell reads it), the text of a command made by another command and piped to a shell (echo env | bash,
+# printf 'env\n' | sh), code made by a command when it runs (python3 -c "$(echo 'import os;print(…)')", python3 -c
+# "$(<file)"), the environment of a container (docker inspect, docker exec, kubectl exec … sh -c), cd /proc/self in one
+# command and a read of environ in the next, env -S '' (an empty string to split), an operand that expands to nothing
+# (env $EMPTY, env "$@", env $(true)); in code, an import under another name (import os as o), a destructured or rest
+# copy (const {...r} = process.env), a printer, sender or runner given as a value (map(print, …)) or after a pipe, a
+# sender not in the list (a socket's write is read as a write), env run from code as a list with options
+# (subprocess.run(["env", "-0"])) or through a variable, a secret printed by its name, a wrapper (bash -c "python3 -c
+# …"), echo "$(printenv TOKEN)" and sh -c 'echo $TOKEN'; perl system 'env' (single quotes); a pipe or another dump
+# inside a string run from code (os.system("env | grep KEY"), os.system("set"), ("export -p"), ("cat
+# /proc/self/environ")); a sender or printer not in the lists (.end(JSON.stringify(process.env)), navigator.sendBeacon,
+# sendmail); a quote inside a regular expression or a comment of code the reader does not know (it may hide what
+# follows, up to the next quote); a one-word secret name with a prefix not listed (DBKEY, GITHUBTOKEN, MYAPIKEY) or
+# PASS; a counting word next to KEY or TOKEN in a name with no listed prefix (GITHUB_TOKEN_MAX passes); a dump split by
+# a continuation line inside a body (en\ and v on the next line); ${SHELL:-bash} <<EOF; a glob as the shell's name
+# (/bin/b?sh <<EOF); newgrp; parallel <<EOF; while read l; do $l; done <<EOF; a tool's own shell escape in its input
+# (sqlite3 .shell, psql \!, gdb shell, expect). Refused though harmless: a -c string of code of fewer than three
+# words that passes a variable named env (python3 -c 'print(env)', check_bash's segments split it at the parenthesis:
+# the shell sentence); sudo bash <<EOF and the like are refused
+# before this rule, as every sudo; a here-document's body of text with a line env, set, export or printenv in a command
+# that names a shell, source or eval as a plain argument or in another of its commands (cat bash <<EOF, echo sh <<EOF,
+# grep -r bash . <<EOF, cat 'bash' <<EOF, python3 script.py --shell bash <<EOF, echo hi | bash on the line before cat
+# <<EOF), or as a quoted argument of one word (git commit -m "bash" -F - <<EOF, -m 'fish', ls "/usr/bin/bash" <<EOF).
+# Cost: nothing but a case for a command whose words (ctw: check_bash's reading, quotes, backslashes and $'…' read)
+# hold none of the words below; gr_words (builtins up to SHORT) when one names a dump (env, set or ps as a word,
+# printenv, environ, export, declare, typeset, readonly, compgen), read again on the command without its redirections
+# when it holds < or > (builtins up to SHORT, one awk past it or with a here-document; gr_words once more on the
+# bodies that may give a word read here when that awk found a shell's word; its parts cut by the length it wrote);
+# one awk when they hold a
+# secret's word (KEY, TOKEN, SECRET, PASSW) with echo, print or declare, or env (not in venv or .venv) or ENV with a
+# language's name.
+guard_rule_environment_dump() {
+  local t=${ctw-$GR_RAW} f= x= seg w c o ign ao rest way em ct af IFS=$' \t\n' gw hk= hw= hl=
+  local wb='[!A-Za-z0-9_.-]' we='[!A-Za-z0-9_-]'
+  case "$t" in
+    *printenv*|*environ*|*export*|*declare*|*typeset*|*readonly*|*compgen*) f=1;;
+    env|env$we*|*$wb'env'|*$wb'env'$we*|*\\[nt]'env'|*\\[nt]'env'$we*) f=1;;
+    set|set$we*|*$wb'set'|*$wb'set'$we*|*\\[nt]'set'|*\\[nt]'set'$we*) f=1;;
+    ps|ps$we*|*$wb'ps'|*$wb'ps'$we*|*\\[nt]'ps'|*\\[nt]'ps'$we*) f=1;;
+  esac
+  case "$t" in
+    *[Kk][Ee][Yy]*|*[Tt][Oo][Kk][Ee][Nn]*|*[Ss][Ee][Cc][Rr][Ee][Tt]*|*[Pp][Aa][Ss][Ss][Ww]*)
+      case "$t" in *printenv*|*declare*|*typeset*|*'$'*echo*|*'$'*print*|*echo*'$'*|*print*'$'*) x=1;; esac;;
+  esac
+  case "$t" in
+    *environ*|*ENV*|*process.env*|*Bun.env*|*Deno.env*|*getenv*|*printenv*|*[!A-Za-z.]env*)   # not .venv, venv
+      case "$t" in *py*|*node*|*deno*|*bun*|*ruby*|*irb*|*perl*|*php*|*awk*) x=1;; esac;;
+  esac
+  [ -n "$f$x" ] || return 0
+  # An awk's answer is used only when it ended well and the answer has the shape it writes; anything else (an awk
+  # missing or failing, an answer cut short or read another way on another bash) is refused (round 7: run
+  # 50253634437, a fail-open on macOS).
+  af="the guard could not read this command (its awk failed or stopped short), so the command is refused instead of let through. Check that awk works (awk 'BEGIN { print 1 }') and run the command again."
+  way='Secrets are never printed (AGENTS.md §1.5). To know whether a variable is set without printing its value: [ -n "${NAME:-}" ] && echo set; a variable whose name holds none of KEY, TOKEN, SECRET, PASSWORD and PASSWD can be read by its name: printenv HOME.'
+  em="env with no command to run, or printenv with no variable named, writes every exported variable with its value to its output: the screen, a file, the next program of a pipe or, inside \$( ) or backticks, the command around it (a variable that holds it, an argument), none of which the guard reads, so a key or token exported in this shell can be shown. $way"
+  if [ -n "$f" ]; then
+    # A redirection is cut out of the words before they are read (review of round 1: 2>&1, 2>/dev/null and 1>x were
+    # read as the command env runs or the name given): its descriptor (digits or {name}), its operator and its target
+    # (up to a blank or a character that ends a word: env 2>&1|grep A; quoted, to its quote) become a blank, and the
+    # target is read at the end as a word of : (cat > env reads no env; the /proc check still reads it), the word of a
+    # here-string as a segment of its own (a shell may run it).
+    # Its own words then (GR_CMD, GR_WREAD and GR_WORDS local: a rule before or after this one keeps its reading).
+    case "$GR_CMD" in
+      *[\<\>]*)
+        local P_RD='[<>]' P_NB=$'[! \t]' P_RS=$'[ \t;|&()<>\n"\'`]' P_HS='<<<' P_HD='<<' lb='{' rp rx q1 rc rr=$GR_CMD rd= tg= ua= md=N
+        if [ "${#rr}" -gt "$SHORT" ]; then ua=1; else rx=${rr//"$P_HS"/}; case "$rx" in *"$P_HD"*) ua=1;; esac; fi
+        if [ -n "$ua" ]; then
+          # A here-document (not a here-string alone) in a command read as text (aspt: check_bash's text before it
+          # dropped bodies and prose): that text is read, so that every form of the delimiter is read alike (review of
+          # round 3), and its prose dropped below (P).
+          case " $rr" in *[!\<]'<<'[!\<]*)
+            if [ -n "${aspt-}" ]; then rr=$aspt; md=P; fi;;
+          esac
+          rd=$(printf '%s%s' "$md" "$rr" | awk 'BEGIN { RS = "\001"; ORS = ""; q = sprintf("%c", 39); D = sprintf("%c", 34)
+              stop = " \t;&|()<>\n" q D "`"; SHL = "^(sh|bash|zsh|dash|ksh|mksh|ash|fish|csh|tcsh|[$][{]?(SHELL|BASH)[}]?)$"
+              KW = "^(then|do|else|elif|if|while|until|time|command|builtin|[{]|!)$"
+              RE = D "[^" D "]*" D "|" q "[^" q "]*" q; QB = "[" sprintf("%c%c", 92, 92) q D "]"
+              TRG = "env|set|ps|export|declare|readonly|compgen|proc" }
+            # A line ends at a newline, or at \n as the payload wrote it.
+            function br(j) { return C[j] == "\n" ? 1 : (C[j] == "\\" && C[j + 1] == "n") ? 2 : 0 }
+            # A word as the shell reads it (quotes and backslashes read; its last 256 characters; bl: it holds a blank).
+            function ch(c) { if (c == " " || c == "\t" || c == "\n") bl = 1; if (cl < 256) { cw = cw c; cl++ } else cw = substr(cw, 2) c; inw = 1 }
+            # A word ends: is it a shell (sh … tcsh, $SHELL, bare or the last part of a path, or a quoted shell with options
+            # only: bash -s), source, eval, or . (as a command word) followed by a word? Then every body is shell.
+            function word(   w, k, j) {
+              if (inw && !shf) {
+                w = cw
+                if (pdot) shw = "."
+                else if (w == "." && cmd) pdot = 1
+                else if (bl) {
+                  k = split(w, WW, /[ \t\n]+/); j = (WW[1] == "") ? 2 : 1; w = WW[j]; sub(/.*\//, "", w)
+                  if (w ~ SHL) { for (j++; j <= k; j++) if (WW[j] !~ /^(-|$)/) break; if (j > k) shw = w }
+                } else { sub(/.*\//, "", w); if (w ~ SHL || w == "source" || w == "eval") shw = w }
+                shf = (shw != "")
+              }
+              if (inw && !(cw ~ KW || (!cq && cw ~ /^[A-Za-z_][A-Za-z0-9_]*=/))) cmd = 0
+              cw = ""; cl = 0; cq = 0; inw = 0; bl = 0
+            }
+            function segend() { word(); cmd = 1; pdot = 0 }
+            # A word from i (quotes and backslashes read): the delimiter of a here-document, or a target.
+            function dword(   t, tl, c2) {
+              t = ""; tl = 0
+              while (i <= n && !br(i) && !index(" \t;&|()<>`", C[i])) {
+                if (C[i] == q || C[i] == D) {
+                  for (c2 = C[i++]; i <= n && C[i] != c2; i++) if (tl < 256) { t = t C[i]; tl++ }
+                  i++; continue
+                }
+                if (C[i] == "\\") i++
+                if (tl < 256) { t = t C[i]; tl++ }
+                i++
+              }
+              return t
+            }
+            # At the end of a line, from j: the bodies of its here-documents, each to the line that ends it (DA, DB).
+            function bodies(j,   h, t, tl) {
+              for (h = hd0 + 1; h <= hn; h++) {
+                DA[++nd] = j
+                while (j <= n) {
+                  t = j; while (j <= n && !br(j)) j++
+                  tl = substr(S, t, j - t); j += br(j)
+                  if (HT[h]) sub(/^[ \t]+/, "", tl)   # tabs of the payload are read as blanks
+                  if (tl == HQ[h]) break
+                }
+                DB[nd] = j
+              }
+              hd0 = hn; return j
+            }
+            # Quoted prose of 3 words or more dropped, as strip_prose does (a double-quoted span with $( or a backtick stays).
+            function prose(s,   o, t, nw) {
+              o = ""
+              while (match(s, RE)) {
+                t = substr(s, RSTART, RLENGTH); nw = split(t, WW, /[[:space:]]+/)
+                if (nw >= 3 && !(substr(t, 1, 1) == D && (index(t, "$(") || index(t, "`")))) t = D D
+                o = o substr(s, 1, RSTART - 1) t; s = substr(s, RSTART + RLENGTH)
+              }
+              return o s
+            }
+            # A line without its redirections: its text to O, each target to T (as a word of :; the word of a
+            # here-string as a segment of its own).
+            function cut(x,   n, i, c, h, hd, s, j, k) {
+              n = split(x, C, ""); i = 1
+              while (i <= n) {
+                c = C[i]
+                if (c != "<" && c != ">") { O[++m] = c; i++; continue }
+                if (m && O[m] == "}") {
+                  j = m - 1; while (j > 0 && O[j] ~ /[A-Za-z0-9_]/) j--
+                  if (j > 0 && j < m - 1 && O[j] == "{") m = j - 1
+                } else while (m && O[m] ~ /[0-9]/) m--
+                h = (c == "<" && C[i + 1] == "<" && C[i + 2] == "<"); hd = (!h && c == "<" && C[i + 1] == "<")
+                if (h) i += 3
+                else if ((c == "<" && C[i + 1] ~ /[<>&]/) || (c == ">" && C[i + 1] ~ /[>&|]/)) i += 2
+                else i++
+                if (hd && C[i] == "-") i++
+                while (i <= n && (C[i] == " " || C[i] == "\t")) i++
+                s = i
+                if (C[i] == q || C[i] == D) {
+                  for (k = i + 1; k <= n && C[k] != C[i]; k++) ;
+                  i = (k > n) ? n + 1 : k + 1
+                } else while (i <= n && !index(stop, C[i]) && !(hd && br(i))) i++
+                O[++m] = " "; T[++t] = ";" (h ? "" : ": ") substr(x, s, i - s)
+              }
+            }
+            function emit(x,   k, c) {
+              m = 0; t = 0; cut(md == "N" ? x : prose(x)); c = m
+              for (k = 1; k <= m; k++) print O[k]
+              for (k = 1; k <= t; k++) { print T[k]; c += length(T[k]) }
+              return c
+            }
+            # A body that may give a word the rule reads (its quotes and backslashes taken out, a TAB read as a t:
+            # it holds env, set, ps, export, declare, readonly, compgen or proc (typeset holds set); one with $ and a
+            # quote, or a glob, always) is read as shell; any other holds none (review of round 5: cost). The line too.
+            function dmp(x) {
+              if (index(x, "$" q) || x ~ /[*?[]/) return 1
+              gsub(QB, "", x); gsub(/\t/, "t", x); return (x ~ TRG)
+            }
+            { md = substr($0, 1, 1); S = substr($0, 2)
+              # The words outside every body (the inside of $( ), backticks and <( ) in double quotes too), the
+              # here-documents (their delimiters, quotes read) and their bodies.
+              n = split(S, C, ""); st = 0; dp = 0; PD[0] = 0; hn = 0; hd0 = 0; nd = 0; cw = ""; cl = 0; cq = 0; inw = 0; bl = 0
+              shf = 0; shw = ""; cmd = 1; pdot = 0; i = 1
+              while (i <= n) {
+                c = C[i]
+                if (st == 1) { if (c == q) st = 0; else ch(c); i++; continue }
+                if (st == 3) { if (c == "\\") { ch(C[i + 1]); i += 2; continue } if (c == q) st = 0; else ch(c); i++; continue }
+                if (st == 2) {
+                  if (c == D) { st = 0; i++; continue }
+                  if (c == "\\") { ch(C[i + 1]); i += 2; continue }
+                  if ((c == "$" || c == "<") && C[i + 1] == "(") { segend(); SK[++dp] = 2; BT[dp] = 0; PD[dp] = 0; st = 0; i += 2; continue }
+                  if (c == "`") { segend(); SK[++dp] = 2; BT[dp] = 1; st = 0; i++; continue }
+                  ch(c); i++; continue
+                }
+                if ((l = br(i))) { segend(); i = bodies(i + l); continue }
+                if (c == " " || c == "\t") { word(); i++; continue }
+                if (c == "\\") { ch(C[i + 1]); i += 2; continue }
+                if (c == q || c == D) { st = (c == q) ? 1 : 2; inw = 1; cq = 1; i++; continue }
+                if (c == "$" && (C[i + 1] == q || C[i + 1] == D)) { st = (C[i + 1] == q) ? 3 : 2; inw = 1; cq = 1; i += 2; continue }
+                if ((c == "<" || c == ">") && C[i + 1] == "(") { if (pdot) { shf = 1; shw = "." } segend(); PD[dp]++; i += 2; continue }
+                if (c == "(") { segend(); PD[dp]++; i++; continue }
+                if (c == ")") { segend(); if (dp && !BT[dp] && --PD[dp] < 0) st = SK[dp--]; i++; continue }
+                if (c == "`") { segend(); if (dp && BT[dp]) st = SK[dp--]; i++; continue }
+                if (c == ";" || c == "|" || (c == "&" && C[i + 1] != ">")) { segend(); i++; continue }
+                if (c == "<" || c == ">" || c == "&") {
+                  if (!cq && cw ~ /^([0-9]+|[{][A-Za-z_][A-Za-z0-9_]*[}])$/) { cw = ""; cl = 0; inw = 0 } else word()
+                  if (c == "<" && C[i + 1] == "<" && C[i + 2] == "<") { i += 3; continue }   # a here-string: its word is a word
+                  if (c == "<" && C[i + 1] == "<") {
+                    i += 2; ht = (C[i] == "-"); if (ht) i++
+                    while (C[i] == " " || C[i] == "\t") i++
+                    HQ[++hn] = dword(); HT[hn] = ht
+                    continue
+                  }
+                  for (i++; C[i] == "<" || C[i] == ">" || C[i] == "&" || C[i] == "|"; i++) ;
+                  while (C[i] == " " || C[i] == "\t") i++
+                  dword(); continue
+                }
+                ch(c); i++
+              }
+              segend()
+              # The command without its bodies and its redirections (its prose dropped first, as check_bash reads it);
+              # when a word made the bodies shell, after \001, that word, \001 and the bodies that may name a dump (the
+              # command too only if it may); then \001 and the length of the command (the shell cuts by it: review of
+              # round 5).
+              o = S
+              if (nd) { o = ""; a = 1; for (k = 1; k <= nd; k++) { o = o substr(S, a, DA[k] - a); a = DB[k] } o = o substr(S, a) }
+              a = emit(dmp(o) ? o : "")
+              if (shf) { for (k = 1; k <= nd; k++) if (dmp(x = substr(S, DA[k], DB[k] - DA[k]))) bd = bd x; printf "%c%s%c", 1, shw, 1; emit(bd) }
+              printf "%c%d", 1, a }
+            END { print "." }' 2>/dev/null) || rd=
+          # Its shape: the command, \001 and its length (digits, no leading 0, at most 9 of them, within the text), a
+          # dot; the bodies only as \001 WORD \001 BODIES before that \001.
+          case "$rd" in *"$P_SOH"*.) rd=${rd%.};; *) rd=;; esac
+          # Cut by the length the awk wrote (${rd#*X} and ${rd%%X*} try every prefix: quadratic, review of round 5).
+          rx=${rd##*"$P_SOH"}; rd=${rd%"$P_SOH"*}
+          case "$rx" in *[!0-9]*|0?*|??????????*) rx=;; esac
+          [ -n "$rx" ] && [ "$rx" -le "${#rd}" ] || block "$af"
+          hk=${rd:$rx}; rd=${rd:0:$rx}
+          case "$hk" in '') ;; "$P_SOH"*"$P_SOH"*) hk=${hk#?}; hw=${hk%%"$P_SOH"*}; hk=${hk:${#hw}+1};; *) block "$af";; esac
+        else
+          while :; do
+            case "$rr" in *[\<\>]*) ;; *) break;; esac
+            rp=${rr%%$P_RD*}; rr=${rr#"$rp"}
+            case "$rp" in
+              *'}') rx=${rp##*"$lb"}; case "$rx" in ?*'}') case "${rx%?}" in *[!A-Za-z0-9_]*) ;; *) rp=${rp%"$lb$rx"};; esac;; esac;;
+              *[0-9]) rx=${rp##*[!0-9]}; rp=${rp%"$rx"};;
+            esac
+            rc=': '
+            case "$rr" in
+              '<<<'*) rr=${rr#???}; rc=;;
+              '<<'*|'<>'*|'<&'*|'>>'*|'>|'*|'>&'*) rr=${rr#??};;
+              *) rr=${rr#?};;
+            esac
+            rx=${rr%%$P_NB*}; rr=${rr#"$rx"}
+            case "$rr" in
+              [\"\']*) q1=${rr%"${rr#?}"}; rx=${rr#?}; case "$rx" in *"$q1"*) rx=$q1${rx%%"$q1"*}$q1;; *) rx=$rr;; esac;;
+              *) rx=${rr%%$P_RS*};;
+            esac
+            rr=${rr#"$rx"}; rd="$rd$rp "; tg="$tg;$rc$rx"
+          done
+          rd=$rd$rr$tg
+        fi
+        local GR_CMD=$rd GR_WREAD= GR_WORDS=;;
+    esac
+    # Read without the bodies, then (hk) the bodies that may give a word read here as shell lines (each part once:
+    # review of round 5), the line kept (hl) for the /proc test: a refusal in a body says why it was read so.
+    while :; do
+    gr_words
+    while IFS= read -r seg; do
+      read -r -a gw <<< "$seg"   # the words, as they are: no glob is expanded
+      set -- ${gw[@]+"${gw[@]}"}
+      for w do
+        case "$w" in
+          */proc/*|/*[*?[]*/*)
+            case environ in ${w##*/}) block "this command reads /proc/PID/environ, the environment a process was started with: every variable with its value. $way";; esac;;
+          environ)
+            case "$GR_CMD$hk$hl" in */proc*) block "this command reads /proc/PID/environ, the environment a process was started with: every variable with its value. $way";; esac;;
+        esac
+      done
+      # A word that begins with # is a comment: it and the words after it are no operand (env # all prints all).
+      gw=()
+      for w do case "$w" in '#'*) break;; esac; gw[${#gw[@]}]=$w; done
+      set -- ${gw[@]+"${gw[@]}"}
+      # The prefix: NAME=VALUE, and the programs and words that run the command after them.
+      while [ $# -gt 0 ]; do
+        w=${1##*/}
+        case "$1" in [A-Za-z_]*=*) case "${1%%=*}" in *[!A-Za-z0-9_]*) break;; esac; shift; continue;; esac
+        case "$w" in
+          env)
+            shift; ign=
+            while [ $# -gt 0 ]; do
+              case "$1" in
+                # -S runs the command its text holds (a message of 3 words or more is dropped from the words).
+                -|--ignore-environment|--split-string*) ign=1;;
+                --help|--version) set --; ign=1; break;;
+                --unset|--chdir) [ $# -lt 2 ] || shift;;
+                --*) ;;
+                -?*)
+                  o=${1#-}
+                  while [ -n "$o" ]; do
+                    case "$o" in i*) ign=1;; S*) ign=1; break;; [uCP]*) [ -n "${o#?}" ] || [ $# -lt 2 ] || shift; break;; esac
+                    o=${o#?}
+                  done;;
+                [A-Za-z_]*=*) ;;
+                *) break;;
+              esac
+              shift
+            done
+            [ $# -gt 0 ] || [ -n "$ign" ] || block "$em"
+            continue;;
+          command|builtin)
+            shift
+            [ "${1-}" != -p ] || shift;;   # command -v NAME runs nothing: -v is then read as the command
+          exec|nohup|time|nice|sudo|doas|timeout|stdbuf|xargs|busybox|eval|'then'|'do'|'else'|'if'|'elif'|'while'|'until'|'{'|'!'|sh|bash|zsh|dash|ksh|mksh)   # kit-lint: ok (words read, not run; quoted so the region reader opens no block)
+            case "$w" in
+              nice) ao=' -n ';; sudo) ao=' -u -g -C -D -h -p -U -r -t -R ';; doas) ao=' -u -C ';; timeout) ao=' -s -k ';;
+              xargs) ao=' -I -L -P -d -E -a -n -s ';; stdbuf) ao=' -i -o -e ';; exec) ao=' -a ';; time) ao=' -f -o ';;
+              sh|bash|zsh|dash|ksh|mksh) ao=' -o -O ';; *) ao=;;
+            esac
+            shift
+            while [ $# -gt 0 ]; do
+              case "$1" in -?*) ;; *) break;; esac
+              case "$ao" in *" $1 "*) [ $# -lt 2 ] || shift;; esac
+              shift
+            done
+            [ "$w" != timeout ] || [ $# -eq 0 ] || shift;;
+          *) break;;
+        esac
+      done
+      [ $# -gt 0 ] || continue
+      c=${1##*/}; shift
+      case "$c" in
+        printenv)
+          o=
+          for w do case "$w" in -?*) case "$w" in --help|--version) o=1;; esac;; *) o=1;; esac; done
+          [ -n "$o" ] || block "$em";;
+        export|declare|typeset|readonly|set)
+          o=
+          for w do case "$w" in -*[fF]*|[!+-]*) o=1;; esac; done
+          [ "$c" != set ] || [ $# -eq 0 ] || o=1
+          [ -n "$o" ] || block "set with no argument, and export, declare, typeset or readonly with no variable named (export -p, declare -p, declare -x, typeset -x), write the shell's variables with their values to their output (the screen, a file, the next program of a pipe or, inside \$( ) or backticks, the command around it), the exported ones too, so a key or token in this shell can be shown. $way";;
+        compgen)
+          o= ao=
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              -A) [ $# -lt 2 ] || { shift; case "$1" in variable|export) ao=1;; esac; };;
+              -[WGFCXPSo]) [ $# -lt 2 ] || shift;;
+              -*[ve]*) ao=1;;
+              -*) ;;
+              *) o=1;;
+            esac
+            shift
+          done
+          [ -z "$ao" ] || [ -n "$o" ] || block "compgen -v, -e, -A variable or -A export with no prefix lists the name of every variable of this shell, which tells which keys and tokens it holds. $way";;
+        ps)
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              -[oOpuUgGtCqk]|--format|--sort|--pid|--ppid|--user|--group) [ $# -lt 2 ] || shift;;
+              -*E*) block "ps with the option e (or -E) shows the environment of each process: every variable with its value. $way";;
+              -*|*[!A-Za-z]*) ;;
+              *e*) block "ps with the option e (or -E) shows the environment of each process: every variable with its value. $way";;
+            esac
+            shift
+          done;;
+      esac
+    done <<< "$GR_WORDS"
+    [ -n "$hk" ] || break
+    hl=$GR_CMD GR_CMD=$hk GR_WREAD= GR_WORDS= hk=
+    hk="This was read in a here-document's body, which was read as shell lines: the command names a shell or a command that runs shell lines ($hw) as a word of its own outside every body (unquoted, or quoted alone or with options only as in 'bash -s'; inside \$( ), backticks and <( ) too), so that body may be run as shell. If a body is only text, give the here-document a command of its own without that word, or write the word inside a quoted text that is no command (-m \"bash fix\")."
+    em="${em%"$way"}$hk $way" way="$hk $way" hk=
+    done
+  fi
+  [ -n "$x" ] || return 0
+  # One awk on the payload's command: its segments (split outside quotes; a pipe marks the one before it), their
+  # words (quotes and backslashes read, the first 256 characters), whether a word expands a secret-named variable
+  # outside single quotes, the redirection of the output, and the here-documents' bodies (read as their command's code).
+  rest=$(printf '%s' "$GR_RAW" | awk 'BEGIN { RS = "\001"; q = sprintf("%c", 39); b = sprintf("%c", 92); D = sprintf("%c", 34)
+      NLc = sprintf("%c", 10); TB = sprintf("%c", 9); PRE = "(^|[^A-Za-z0-9_$])"; CNT = "^(MAX|MIN|NUM|COUNT|TOTAL|LIMIT|PER)$"
+      PW = "API|AUTH|ACCESS|SECRET|PRIVATE|SESSION|REFRESH|BEARER|ID|CLIENT|MASTER|SIGNING|ENCRYPTION|DEPLOY|APP|BOT|WEBHOOK|SSH|GPG|PGP|JWT|OAUTH|CSRF|XSRF|LICENSE"
+      PFX = "^(" PW ")(KEY|TOKEN)S?$"; PW = "^(" PW ")$"
+      # env or printenv alone (a path, options), a quoted string of code (the payload may keep its quotes escaped).
+      SE = "([^" q D " \t]*/)?(env|printenv)([ \t]+-[-A-Za-z0-9]*)*[ \t]*"; STR = "(" b b ")?[" q D "]" SE "(" b b ")?[" q D "]"
+      SN = "fetch|urlopen|Request|post|post_form|request|send|sendall|sendto|sendmsg|ajax|curl_setopt|(requests|httpx|axios|got|ky|session|client)[.](get|put|patch|delete|head)" }
+    # A secret name (review of round 2), split at _, where the case changes (authToken, APIKey) and between letters and
+    # digits (S3KEY): a word is a listed prefix and KEY or TOKEN (or a plural) in one (APIKEY, AUTHTOKEN), or holds
+    # SECRET, PASSWORD or PASSWD (CLIENTSECRET), but not as the English words of a word list hold SECRET (secretary,
+    # secrete, secretion, secretive, secretly); or a word is KEY, TOKEN or a plural, unless it is a number (review of
+    # round 3): right before or right after MAX, MIN, NUM, COUNT, TOTAL, LIMIT or PER, or a plural in a name whose
+    # first word is MAX, MIN, NUM or TOTAL (MAX_OUTPUT_TOKENS), and no word of the name is a listed prefix (RATE_LIMIT_
+    # API_KEY, SLACK_BOT_TOKEN_MAX). MONKEY, KEYBOARD_LAYOUT, HOTKEY are none.
+    function secret(nm,   s, i, a, z, y, w, k, v, nb, f1) {
+      s = ""; a = ""
+      for (i = 1; i <= length(nm); i++) {
+        z = substr(nm, i, 1); y = substr(nm, i + 1, 1)
+        if ((a ~ /[a-z0-9]/ && z ~ /[A-Z]/) || (a ~ /[A-Z]/ && z ~ /[A-Z]/ && y ~ /[a-z]/) ||
+            (a ~ /[A-Za-z]/ && z ~ /[0-9]/) || (a ~ /[0-9]/ && z ~ /[A-Za-z]/)) s = s "_"
+        s = s z; a = z
+      }
+      k = split(toupper(s), w, "_"); nb = 0; f1 = ""
+      for (i = 1; i <= k; i++) {
+        v = w[i]
+        if (f1 == "") f1 = v
+        if (v ~ PFX || v ~ /PASSWORD|PASSWD/ || (v ~ /SECRET/ && v !~ /SECRET(AR|ING|ION|IVE|LY|E[DS]?$)/)) return 1
+        if (v ~ PW) nb = 1
+      }
+      for (i = 1; i <= k; i++)
+        if (w[i] ~ /^(KEY|TOKEN)S?$/ && (nb || !((i > 1 && w[i - 1] ~ CNT) || (i < k && w[i + 1] ~ CNT) ||
+            (w[i] ~ /S$/ && f1 ~ /^(MAX|MIN|NUM|TOTAL)$/)))) return 1
+      return 0
+    }
+    # The whole environment in code reaches an output (review of round 1): B, the names that hold it (first those of
+    # the language, then each variable given it whole); F, what may follow it with it still whole (not [ or .NAME: one item).
+    function whole(s) { return s ~ ("(^|[^A-Za-z0-9_$.:%@]|[.][.][.])(" B ")(" F ")") }
+    # The text of the arguments of a call from its ( at i, or (par 0) of a statement to its ; or line end: parentheses,
+    # brackets and braces counted, quotes skipped (an unclosed one runs to the end).
+    function args(i, par,   d, s, c, st) {
+      d = 0; s = ""; st = i
+      for (; i <= PN; i++) {
+        c = P[i]
+        if (s != "") { if (c == b) i++; else if (c == s) s = ""; continue }
+        if (c == q || c == D || c == "`") s = c
+        else if (c == "(" || c == "[" || c == "{") d++
+        else if (c == ")" || c == "]" || c == "}") { if (--d < par) break }
+        else if (!par && !d && (c == ";" || c == NLc)) break
+      }
+      return substr(PT, st, i - st + 1)
+    }
+    # Each match of re in PT (the program) as its end, in M[1..]: their number.
+    function ends(re,   o, n, t) {
+      o = 0; n = 0; t = PT
+      while (match(t, re)) { o += RSTART + RLENGTH - 1; M[++n] = o; t = substr(PT, o + 1) }
+      return n
+    }
+    # What code of language L (py, js, rb, pl, php, awk) does with the whole environment (review of round 1 and 2):
+    # 5 runs env or printenv alone (os.system("env"), subprocess.run(["env"]), backticks); 4 sends it in the arguments
+    # of a call that sends (fetch, requests.post); 2 loops over it in code that prints; 1 has it in the arguments of a
+    # call that prints, writes, raises or exits, or (pr) anywhere in a program whose value the interpreter prints; 3
+    # one of these with its names only (sorted(os.environ), Object.keys(process.env)). Passed on (env=os.environ),
+    # tested ("A" in os.environ) or measured (len) it is none. cd: the code as the interpreter reads it, its strings
+    # emptied after the test of 5 (which reads a string: os.system("env")); "" (a segment over 16384 characters):
+    # read as written.
+    function dumps(p, cd, L, pr,   a, j, re, r, NM) {
+      F = "[^[A-Za-z0-9_.]|$"; PL = ""; PX = ""; NM = ""; LG = L
+      if (L == "py") {
+        B = "os[.]environb?" (index(p, "import environ") ? "|environ" : ""); F = "[^[A-Za-z0-9_.]|[.](items|values|copy|__repr__|__str__)[(]|$"
+        PR = "print|pprint|pp|write|writelines|write_text|write_bytes|dump|echo|secho|debug|info|warning|warn|error|critical|exception|log"
+        PX = "exit|quit"; PL = "raise|assert"; NM = "(sorted|list|set|tuple|frozenset)[(][ \t]*(" B ")[ \t]*[)]|(" B ")[.]keys[(][ \t]*[)]"
+      } else if (L == "js") {
+        B = "process[.]env|process[[][ \t]*(" b b ")?[" q D "]env(" b b ")?[" q D "][ \t]*[]]|Bun[.]env|Deno[.]env[.]toObject[(][)]|Deno[.]env"; F = "[^[A-Za-z0-9_$.?]|[?][^.]|$"
+        PR = "log|info|warn|error|debug|table|dir|dirxml|trace|write|writeFile|writeFileSync|appendFile|appendFileSync|print|alert"
+        PL = "throw"; NM = "Object[.](keys|getOwnPropertyNames)[(][ \t]*(" B ")[ \t]*[)]"
+      } else if (L == "rb") {
+        B = "ENV"; PR = "puts|p|pp|print|printf|warn|write|syswrite|display|abort|log|info|debug|error"; PL = "puts|p|pp|print|printf|warn|abort|raise|fail"
+        PX = "raise|fail|exit"; NM = "(" B ")[.]keys"
+        F = "[^[A-Za-z0-9_.]|[.](to_h|to_a|to_s|inspect|each|values|map|collect|select|filter|reject|sort|min_by|max_by|group_by|partition|reduce|inject|sum|flat_map|find_all|entries|dup|clone)|$"
+      } else if (L == "pl") { B = "%ENV"; F = "[^A-Za-z0-9_]|$"; PR = "print|printf|say|warn|die|croak|confess"; PL = PR; NM = "keys[ \t(]*(" B ")"
+      } else if (L == "php") {
+        B = "getenv[(][ \t]*[)]|[$]_ENV"; F = "[^[A-Za-z0-9_]|$"; PL = "echo|print|die|exit|throw"; NM = "array_keys[(][ \t]*(" B ")[ \t]*[)]"
+        PR = "echo|print|print_r|var_dump|var_export|printf|vprintf|fprintf|fwrite|fputs|file_put_contents|error_log|die|exit"
+      } else { B = "ENVIRON"; F = "[^[A-Za-z0-9_]|$"; PR = "print|printf"; PL = PR }
+      # The payload keeps \n and \t as written: lines and blanks of the code.
+      gsub(b b "n", NLc, p); gsub(b b "t", TB, p)
+      # env or printenv alone as the command a call runs (a string, or a list of one), in backticks, %x( ) or qx( ).
+      re = PRE "(system|popen|run|call|check_call|check_output|Popen|getoutput|getstatusoutput|spawn[A-Za-z]*|exec[A-Za-z]*|shell_exec|passthru|proc_open|capture2e?|capture3|popen2e?|popen3)[ \t]*[(][ \t]*(" STR "[ \t]*([)]|,[ \t]*[^[ \t])|[[][ \t]*" STR "[ \t]*[]])"
+      if (L ~ /^(rb|pl|php)$/) re = re "|`[ \t]*" SE "`|(%x|qx)[({[][ \t]*" SE "[]})]"
+      if (p ~ re) return 5
+      if (cd != "") {
+        gsub(b b "n", NLc, cd); gsub(b b "t", TB, cd)
+        if (L == "js") gsub("process[[][ \t]*[" q D "]env[" q D "][ \t]*[]]", "process.env", cd)
+        p = blank(cd, L)
+      }
+      # Tested or measured: "NAME" in it, len() of it, Object.keys() of it .length: read as 0.
+      if (L == "py") gsub("len[(][ \t]*(" B ")[ \t]*[)]", "0", p)
+      if (L == "js") gsub("Object[.]keys[(][ \t]*(" B ")[ \t]*[)][.]length", "0", p)
+      if (L == "py" || L == "js") gsub("[" q D "][A-Za-z0-9_]*(" b b ")?[" q D "][ \t]+(not[ \t]+)?in[ \t]+(" B ")", "0", p)
+      # Its names only: read as UAKENVNAMES (and measured, as 0).
+      if (NM != "") { gsub(NM, "UAKENVNAMES", p); gsub("len[(][ \t]*UAKENVNAMES[ \t]*[)]", "0", p) }
+      # Passed on: env=, env: or environment= (a word of its own) followed by it, dict( of it, {** or {... of it.
+      re = "(^|[^A-Za-z0-9_$])(env|environment)[ \t]*[=:][ \t]*(dict[(][ \t]*|[{][ \t]*([*][*]|[.][.][.])[ \t]*)?(" B ")"
+      a = ""
+      while (match(p, re)) {
+        j = (substr(p, RSTART, 1) ~ /[A-Za-z0-9_$]/) ? RSTART - 1 : RSTART
+        a = a substr(p, 1, j) "env=0"; p = substr(p, RSTART + RLENGTH)
+      }
+      p = a p
+      PT = p; PN = split(p, P, "")
+      if ((r = found(pr))) return r
+      B = "UAKENVNAMES"
+      return (index(p, B) && found(pr)) ? 3 : 0
+    }
+    # found: what dumps returns for the names in B (4, 2, 1 or 0), read on the program PT.
+    function found(pr,   n, j, nm, lp) {
+      if (pr && whole(PT)) return 1
+      # A variable given it whole (at the start of a statement: not env= inside a call) holds it too; a chain (f = e
+      # after e = os.environ) is read in the same pass, in order.
+      n = ends("(^|[;\n{" q D "])[ \t]*((const|let|var|my|our|local)[ \t]+)?[$%@]?[A-Za-z_][A-Za-z0-9_]*[ \t]*=[^=>~]")
+      for (j = 1; j <= n; j++) {
+        nm = substr(PT, 1, M[j] - 2); sub(/[ \t]*$/, "", nm)
+        if (!match(nm, /[$%@]?[A-Za-z_][A-Za-z0-9_]*$/) || !whole(args(M[j], 0))) continue
+        nm = substr(nm, RSTART); gsub(/[$]/, "[$]", nm)
+        if (!index("|" B "|", "|" nm "|")) B = B "|" nm
+      }
+      # Looped over, in code that prints anything.
+      if (LG == "py") lp = "for[ \t][^:;\n]*[ \t]in[ \t(]+(" B ")(" F ")|map[(][^;\n]*(" B ")(" F ")"
+      else if (LG == "js") lp = "for[ \t]*[(][^)]*[ \t](in|of)[ \t]+[^;)]*(" B ")(" F ")|(" B ")[)]*[.](forEach|map|filter|reduce|flatMap|find|some|every|sort)[(]"
+      else if (LG == "rb") lp = "for[ \t][^;\n]*[ \t]in[ \t]+(" B ")(" F ")|(" B ")([.][A-Za-z_]+[?!]?)*[.](each|map|collect|select|filter|reject|sort_by|min_by|max_by|group_by|partition|reduce|inject|sum|flat_map|find_all)"
+      else if (LG == "pl") lp = "(keys|values|each|map|grep|sort|for|foreach)[^;{]*(" B ")(" F ")"
+      else if (LG == "php") lp = "(foreach|array_map|array_walk)[ \t]*[(][^;]*(" B ")(" F ")"
+      else lp = "[ \t(]in[ \t]+(" B ")(" F ")"
+      if (PT ~ lp && PT ~ (PRE "(" PR ")([^A-Za-z0-9_]|$)")) return 2
+      # Inside the arguments of a call that sends, then of one that prints, writes, raises or exits (with its
+      # parentheses, or the rest of a statement without).
+      n = ends(PRE "(" SN ")[ \t]*[(]")
+      for (j = 1; j <= n; j++) if (whole(args(M[j], 1))) return 4
+      n = ends(PRE "(" PR (PX != "" ? "|" PX : "") ")[ \t]*[(]")
+      for (j = 1; j <= n; j++) if (whole(args(M[j], 1))) return 1
+      if (PL == "") return 0
+      n = ends(PRE "(" PL ")[ \t]+[^ \t=(]")
+      for (j = 1; j <= n; j++) if (whole(args(M[j], 0))) return 1
+      return 0
+    }
+    function add(c) { if (wl < 256) { w = w c; wl++ } inw = 1 }
+    function endword() {
+      if (inw) {
+        if (rt == 1) { if (w !~ /^\/dev\/(stdout|stderr|tty|fd\/[12])$/) redir = 1 }
+        else if (rt == 3) hd = w
+        else if (!rt) { W[++k] = w; S[k] = ws }
+        rt = 0
+      }
+      w = ""; wl = 0; ws = 0; inw = 0
+    }
+    function brk(j) { return C[j] == NLc ? 1 : (C[j] == b && C[j + 1] == "n") ? 2 : 0 }
+    function judge(piped, e,   j, c, p, r, pr, t) {
+      j = 1
+      while (j <= k) {
+        c = W[j]; sub(/.*\//, "", c)
+        if (W[j] ~ /^[A-Za-z_][A-Za-z0-9_]*=/) { j++; continue }
+        if (c !~ /^(command|builtin|exec|nohup|time|nice|sudo|doas|env|timeout|stdbuf|xargs|busybox|eval|then|do|else|if|elif|while|until|\{|!)$/) break
+        j++
+        while (j <= k && (W[j] ~ /^-/ || W[j] ~ /^[0-9.]+[smhd]?$/)) j++
+      }
+      if (j > k) return
+      c = W[j]; sub(/.*\//, "", c)
+      # Each language by its own words: an awk program that matches /ENV/ reads no environment. -p (node, bun, deno)
+      # and irb print the value of the program.
+      p = substr($0, s0, e - s0); r = ""; pr = (c == "irb")
+      if (c ~ /^(python[0-9.]*|py)$/) r = "py"
+      else if (c ~ /^(node|nodejs|deno|bun)$/) r = "js"
+      else if (c ~ /^(ruby|irb)$/) r = "rb"
+      else if (c == "perl") r = "pl"
+      else if (c == "php") r = "php"
+      else if (c ~ /^(awk|gawk|mawk|nawk)$/) r = "awk"
+      if (r == "js") for (t = j + 1; t <= k; t++) if (W[t] ~ /^(-[A-Za-z]*p[A-Za-z]*|--print)$/) pr = 1
+      if (r != "" && p ~ /env|ENV/ && (t = dumps(p, code(e), r, pr))) { out = (t == 5) ? "runs" : (t == 4) ? "send" : (t == 3) ? "names" : (t == 2) ? "loop" : "code"; return }
+      if (piped || redir) return
+      if (c ~ /^(echo|printf|print)$/) { for (j++; j <= k; j++) if (S[j]) { out = "secret"; return } }
+      if (c == "printenv") { for (j++; j <= k; j++) if (W[j] !~ /^-/ && secret(W[j])) { out = "secret"; return } }
+      if (c ~ /^(declare|typeset)$/) {
+        p = 0
+        for (j++; j <= k; j++) {
+          if (W[j] ~ /^-[A-Za-z]*p/) p = 1
+          else if (p && W[j] !~ /^[-+]/ && secret(W[j])) { out = "secret"; return }
+        }
+      }
+    }
+    # The code of the segment that ends at e as its interpreter reads it: its words with the quotes of the shell read,
+    # and its here-document body as written (python3 - <<EOF, python3 -c "$(cat <<EOF …)" alike); "" past 16384
+    # characters (then read as written).
+    function code(e) {
+      if (e - s0 > 16384) return ""
+      if (HBS > s0 && HBE <= SBE)
+        return unq(substr($0, s0, SBS - s0)) substr($0, HBS, HBE - HBS) unq(substr($0, SBE, e - SBE))
+      if (HBS > s0 && HBS < e) return unq(substr($0, s0, HBS - s0)) substr($0, HBS, HBE - HBS) unq(substr($0, HBE, e - HBE))
+      return unq(substr($0, s0, e - s0))
+    }
+    # The quotes of the shell taken out of s (single, double, dollar-single, a backslash); \n and \t (lines and tabs
+    # of the payload) stay. A quote that opens is a new line: the code in it starts a statement (const e = …).
+    function unq(s,   m, i, c, o, a, st) {
+      m = split(s, U, ""); o = ""; a = 1; st = 0
+      for (i = 1; i <= m; i++) {
+        c = U[i]
+        if (st == 1) { if (c == q) { o = o substr(s, a, i - a); a = i + 1; st = 0 } continue }
+        if (st == 3) {
+          if (c == b && (U[i + 1] == q || U[i + 1] == b)) { o = o substr(s, a, i - a); a = i + 1; i++ }
+          else if (c == b) i++
+          else if (c == q) { o = o substr(s, a, i - a); a = i + 1; st = 0 }
+          continue
+        }
+        if (st == 2) {
+          if (c == b && U[i + 1] ~ /[$`"\\]/) { o = o substr(s, a, i - a); a = i + 1; i++ }
+          else if (c == D) { o = o substr(s, a, i - a); a = i + 1; st = 0 }
+          continue
+        }
+        if (c == b && U[i + 1] !~ /[nt]/) { o = o substr(s, a, i - a); a = i + 1; i++ }
+        else if (c == b) i++
+        else if (c == q || c == D) { o = o substr(s, a, i - a) NLc; a = i + 1; st = (c == q) ? 1 : 2 }
+        else if (c == "$" && (U[i + 1] == q || U[i + 1] == D)) { o = o substr(s, a, i - a) NLc; a = i + 2; st = (U[i + 1] == q) ? 3 : 2; i++ }
+      }
+      return o substr(s, a)
+    }
+    # The code with the text of its strings taken out (review of round 3: a message that names os.environ is no
+    # output of it): a string in single or double quotes (a JavaScript template too; in python a triple-quoted one
+    # closed on its line) becomes empty, but what it interpolates stays: the {…} of an f-string (not {{), the ${…} of
+    # a template, the #{…} of ruby, a variable or a {…} in a double-quoted string of perl or php. A comment is kept as
+    # written, its quotes not read (/* */ too in js and php); a triple-quoted string over lines is kept as written. A
+    # string left open is read as written (all of it).
+    function blank(s, L,   m, i, j, c, o, a, f, kp, e, tq) {
+      m = split(s, X, ""); o = ""; a = 1; i = 1
+      while (i <= m) {
+        c = X[i]
+        if (c == "/" && X[i + 1] == "*" && L ~ /^(js|php)$/) {
+          for (i += 2; i < m && !(X[i] == "*" && X[i + 1] == "/"); i++) ;
+          i += 2; continue
+        }
+        if ((c == "#" && L != "js" && !(i > 1 && X[i - 1] == "$")) || (c == "/" && X[i + 1] == "/" && L ~ /^(js|php)$/)) {
+          while (i <= m && X[i] != NLc) i++
+          continue
+        }
+        if (!((c == q && L != "awk") || c == D || (c == "`" && L == "js"))) { i++; continue }
+        f = 0
+        if (L == "py") {
+          for (j = i - 1; j >= 1 && X[j] ~ /[rRbBuUfF]/; j--) if (X[j] ~ /[fF]/) f = 1
+          if (j >= 1 && X[j] ~ /[A-Za-z0-9_]/) f = 0
+        } else f = ((L == "js" && c == "`") || (c == D && L ~ /^(rb|pl|php)$/))
+        tq = (L == "py" && X[i + 1] == c && X[i + 2] == c)
+        j = tq ? i + 3 : i + 1; kp = ""
+        while (j <= m) {
+          if (X[j] == b) { j += 2; continue }
+          if (X[j] == c && (!tq || (X[j + 1] == c && X[j + 2] == c))) break
+          if (tq && X[j] == NLc) tq = 2
+          e = 0
+          if (f && L == "py" && X[j] == "{") { if (X[j + 1] == "{") { j += 2; continue } e = shut(j, m) }
+          else if (f && L == "js" && X[j] == "$" && X[j + 1] == "{") e = shut(j + 1, m)
+          else if (f && L == "rb" && X[j] == "#" && X[j + 1] == "{") e = shut(j + 1, m)
+          else if (f && L ~ /^(pl|php)$/ && X[j] == "{") e = shut(j, m)
+          else if (f && L ~ /^(pl|php)$/ && X[j] ~ /[$%@]/ && X[j + 1] ~ /[A-Za-z_]/) { e = j + 1; while (X[e + 1] ~ /[A-Za-z0-9_]/) e++ }
+          if (e) { kp = kp substr(s, j, e - j + 1); j = e }
+          j++
+        }
+        if (j > m) return s
+        e = (tq ? j + 2 : j)
+        if (tq != 2) o = o substr(s, a, i - a) c kp c
+        else o = o substr(s, a, e - a + 1)
+        a = e + 1; i = e + 1
+      }
+      return o substr(s, a)
+    }
+    # The } that closes the { at j (m when none).
+    function shut(j, m,   d) {
+      for (d = 0; j <= m; j++) {
+        if (X[j] == "{") d++
+        else if (X[j] == "}" && --d == 0) return j
+      }
+      return m
+    }
+    function endseg(piped, e) { endword(); if (k) judge(piped, e); k = 0; redir = 0; rt = 0 }
+    function body(j,   t, s) {
+      HBS = j
+      while (j <= n) {
+        s = j
+        while (j <= n && !brk(j)) j++
+        t = substr($0, s, j - s)
+        if (hdt) while (substr(t, 1, 1) == TB || substr(t, 1, 2) == b "t") t = substr(t, (substr(t, 1, 1) == TB) ? 2 : 3)
+        j += brk(j)
+        if (t == hd) break
+      }
+      hd = ""; HBE = j; return j
+    }
+    # $( or a backtick at j that holds a here-document, in a segment that names an interpreter (python3 -c "$(cat
+    # <<EOF): read from its << in the segment, its body the code of that argument, to the ) or ` that closes it (sp:
+    # the state to resume then).
+    function hsub(j,   t, v, o) {
+      for (t = 1; t <= k; t++) { v = W[t]; sub(/.*\//, "", v); if (v ~ /^(python[0-9.]*|py|node|nodejs|deno|bun|ruby|irb|perl|php)$/) break }
+      if (t > k) return 0
+      t = (C[j] == "`") ? "`" : ")"; o = j
+      for (j += (t == ")") ? 2 : 1; j <= n && C[j] != ")" && C[j] != "`"; j++)
+        if (C[j] == "<" && C[j + 1] == "<") { endword(); sp = st + 1; sc = t; st = 0; i = j; SBS = o; return 1 }
+      return 0
+    }
+    function dollar(j,   nm) {
+      inw = 1; j++
+      if (C[j] == "{") {
+        j++; add("$"); add("{")
+        nm = ""; while (j <= n && C[j] ~ /[A-Za-z0-9_]/) { nm = nm C[j]; add(C[j]); j++ }
+        if (secret(nm) && !(C[j] == "+" || (C[j] == ":" && C[j + 1] == "+"))) ws = 1
+        return j
+      }
+      add("$"); nm = ""
+      while (j <= n && C[j] ~ /[A-Za-z0-9_]/) { nm = nm C[j]; add(C[j]); j++ }
+      if (secret(nm)) ws = 1
+      return j
+    }
+    { n = split($0, C, ""); st = 0; k = 0; w = ""; wl = 0; inw = 0; ws = 0; rt = 0; redir = 0; hd = ""; out = ""; s0 = 1; i = 1; sp = 0
+      while (i <= n && out == "") {
+        c = C[i]
+        if (st == 1) { if (c == q) st = 0; else add(c); i++; continue }
+        if (st == 3) { if (c == b && i < n) { add(C[i + 1]); i += 2; continue } if (c == q) st = 0; else add(c); i++; continue }
+        if (st == 2) {
+          if (c == D) { st = 0; i++; continue }
+          if (c == b && i < n) { x = C[i + 1]; if (x != "$" && x != "`" && x != D && x != b) add(b); add(x); i += 2; continue }
+          if (((c == "$" && C[i + 1] == "(") || c == "`") && hsub(i)) continue
+          if (c == "$") { i = dollar(i); continue }
+          add(c); i++; continue
+        }
+        if ((l = brk(i))) {
+          endword(); i += l
+          if (hd != "") i = body(i)
+          if (!sp) { endseg(0, i); s0 = i }
+          continue
+        }
+        if (c == " " || c == TB || (c == b && C[i + 1] == "t")) { endword(); i += (c == b) ? 2 : 1; continue }
+        if (c == b) { if (i < n) add(C[i + 1]); i += 2; continue }
+        if (c == q) { st = 1; inw = 1; i++; continue }
+        if (c == D) { st = 2; inw = 1; i++; continue }
+        if (c == "$" && (C[i + 1] == q || C[i + 1] == D)) { st = (C[i + 1] == q) ? 3 : 2; inw = 1; i += 2; continue }
+        if (((c == "$" && C[i + 1] == "(") || c == "`") && hsub(i)) continue
+        if (c == "$") { i = dollar(i); continue }
+        if (c == "#" && !inw) { while (i <= n && !brk(i)) i++; continue }
+        if (sp && (index(";()`|", c) || (c == "&" && C[i + 1] != ">"))) { endword(); if (c == sc) { st = sp - 1; sp = 0; SBE = i + 1 } i++; continue }
+        if (c == ";" || c == "(" || c == ")" || c == "`") { endseg(0, i); i++; s0 = i; continue }
+        if (c == "|") { endseg(C[i + 1] != "|", i); i += (C[i + 1] == "|" || C[i + 1] == "&") ? 2 : 1; s0 = i; continue }
+        if (c == "&" && C[i + 1] != ">") { endseg(0, i); i += (C[i + 1] == "&") ? 2 : 1; s0 = i; continue }
+        if (c == ">" || c == "&") {
+          fd = 1
+          if (c == ">" && inw && w ~ /^[0-9]+$/) { fd = w + 0; w = ""; wl = 0; inw = 0 } else endword()
+          i += (c == "&") ? 2 : 1
+          if (C[i] == ">" || C[i] == "|") i++
+          if (c == ">" && C[i] == "&" && C[i + 1] ~ /[0-9-]/) {
+            i++; tg = ""
+            while (i <= n && C[i] ~ /[0-9-]/) { tg = tg C[i]; i++ }
+            if (fd == 1 && tg != "1" && tg != "2") redir = 1
+            continue
+          }
+          if (c == ">" && C[i] == "&") i++
+          rt = (fd == 1) ? 1 : 2; continue
+        }
+        if (c == "<") {
+          endword()
+          if (C[i + 1] == "<") { i += 2; hdt = 0; if (C[i] == "-") { hdt = 1; i++ } rt = 3; continue }
+          i++; if (C[i] == "&" || C[i] == ">") i++
+          rt = 2; continue
+        }
+        add(c); i++
+      }
+      if (out == "") endseg(0, i)
+      print out "." }' 2>/dev/null) || rest=
+  case "$rest" in
+    .|code.|loop.|names.|send.|runs.|secret.) ;;
+    *) block "$af";;
+  esac
+  ct="Passing it on (env=os.environ, {env: process.env}), testing a name in it (\"HOME\" in os.environ) or measuring it (len) passes; to print one variable, name it (os.environ[\"HOME\"], process.env.HOME, ENV[\"HOME\"]). $way"
+  case "$rest" in
+    code.) block "this command runs code that sends the whole environment to an output: os.environ, process.env, ENV, %ENV, \$_ENV, ENVIRON, Deno.env.toObject() or getenv() with no name inside the arguments of a call that prints, writes, raises or exits (print, console.log, puts, echo, print_r, a write to stdout, stderr or a file, raise, assert, throw, exit, die), directly or through a variable that holds it, or in a program whose value the interpreter prints (node -p, irb): every variable with its value. $ct";;
+    loop.) block "this command runs code that loops over the whole environment (for k in os.environ, ENV.each, for (k in ENVIRON), foreach (getenv() as ...)) in code that prints: the name of every variable, and its value when the loop prints it. $ct";;
+    names.) block "this command runs code that prints the name of every variable (sorted(os.environ), list(os.environ), os.environ.keys(), Object.keys(process.env), ENV.keys, keys %ENV, array_keys(getenv())), which tells which keys and tokens this shell holds, as compgen -v does. $ct";;
+    send.) block "this command runs code that sends the whole environment over the network: os.environ, process.env, ENV, %ENV, \$_ENV or getenv() inside the arguments of a call that sends (fetch, axios, requests, httpx, urlopen, http.request, a socket's send): every variable with its value would leave this machine. $ct";;
+    runs.) block "this command runs code that runs env or printenv with no command to run (os.system, subprocess, exec, execSync, system, backticks, %x( ), qx( )), which writes every exported variable with its value to the program's output. To run a command with a changed environment, name the command (subprocess.run([\"env\", \"FOO=1\", \"make\"])). $way";;
+    secret.) block "this command would print the value of a variable whose name says it holds a secret: a word of it (the name split at _, where the case changes and between letters and digits) is API, AUTH, ACCESS, SECRET, PRIVATE, SESSION, REFRESH, BEARER, ID, CLIENT, MASTER, SIGNING, ENCRYPTION, DEPLOY, APP, BOT, WEBHOOK, SSH, GPG, PGP, JWT, OAUTH, CSRF, XSRF or LICENSE followed by KEY, KEYS, TOKEN or TOKENS in one word (APIKEY, AUTHTOKEN), or holds SECRET, PASSWORD or PASSWD (CLIENTSECRET, DBPASSWORD), or is KEY, KEYS, TOKEN or TOKENS that is not a number (a number: right before or right after MAX, MIN, NUM, COUNT, TOTAL, LIMIT or PER, as in MAX_TOKEN and TOKEN_LIMIT, or KEYS and TOKENS in a name whose first word is MAX, MIN, NUM or TOTAL, as in MAX_OUTPUT_TOKENS, when no word of the name is one of the prefixes above); with echo, printf, printenv or declare -p. To pass it to a program, pipe it (echo \"\$GITHUB_TOKEN\" | gh auth login --with-token) or write it to a file. If it holds no secret (TOKEN_URL, PASSWORD_STORE_DIR), ask the human to read it for you. To know whether it is set without printing its value: [ -n \"\${NAME:-}\" ] && echo set. Secrets are never printed (AGENTS.md §1.5).";;
+  esac
+  return 0
 }
 
 check_prompt() {
@@ -3132,12 +4046,25 @@ json_field() {
 # A backslash in an expanded pattern escapes the next character, as in a literal one.
 P_ESC='[\\"]' P_QQ='\\"' P_BB='\\\\' Q='"' B='\' P_SOH=$'\001'
 json_field_var() { # $1 key, $2 JSON → JF
-  local s=$2 k="\"$1\"" t pre
+  local s=$2 k="\"$1\"" t pre o=
   JF=
   # Bash 3.2 (macOS): its pattern operations are slow and a process is cheap there; awk reads it.
-  [ "${BASH_VERSINFO[0]}" -ge 4 ] || { JF=$(printf '%s' "$s" | json_field "$1"); return 0; }
-  if [ "${#s}" -gt 4096 ]; then JF=$(printf '%s' "$s" | json_field "$1"); return 0; fi
-  case "$s" in *$P_SOH*) JF=$(printf '%s' "$s" | json_field "$1"); return 0;; esac
+  [ "${BASH_VERSINFO[0]}" -ge 4 ] || o=1
+  [ "${#s}" -le 4096 ] || o=1
+  case "$s" in *$P_SOH*) o=1;; esac
+  if [ -n "$o" ]; then
+    [ "$1" = command ] || { JF=$(printf '%s' "$s" | json_field "$1"); return 0; }
+    # The command is read only from an awk that ended well and wrote its whole line (json_field prints the value and
+    # a newline; for a payload with no such key nothing, and it exits 0); else refused under every bash. Why (amend
+    # of UAK-377, run 50253634437): an empty command is allowed, so a failing awk let every command through, on bash
+    # 3.2 always and on any bash past 4096 bytes (main let git push --force through with 5,000 characters of comment).
+    o=$(printf '%s' "$s" | json_field "$1" && printf .)
+    case "$o" in
+      *"$NL".) JF=${o%"$NL".}; return 0;;
+      .) case "$s" in *"$k"*) ;; *) return 0;; esac;;
+    esac
+    block "the guard could not read this command (the awk that reads the hook's payload failed or wrote no whole line), so the command is refused instead of let through. Check that awk works (awk 'BEGIN { print 1 }') and run the command again."
+  fi
   case "$s" in *"$k"*) ;; *) return 0;; esac
   s=${s#*"$k"}
   # As sub(/^[[:space:]]*:[[:space:]]*"/): all of it or nothing.
@@ -3207,14 +4134,67 @@ agents_lock() {
   [ $? != 2 ] || block "the subagent lock cannot be written in $1 (three tries): check that folder's space and permissions."
   block "another subagent launch is being counted; try again in a few seconds."
 }
+# UAK-355: the text of KEY directly inside the payload's own `tool_input`, on stdout; nothing when it is absent or null.
+# Why: json_field takes the first "model" of the whole payload, which can be the parent session's or a nested object's.
+# Status 1 = not read whole (cut, malformed, a value that is no plain text): check_agent then counts the launch as strong.
+# One awk, linear: the records are the pieces between quotes, so a string is one record unless it holds escaped quotes.
+tool_input_field() { # $1 key, $2 hook JSON
+  printf '%s' "$2" | awk -v want="$1" '
+    BEGIN { RS = "\""; ws = "[ \t\r\n]*" }
+    str {                                  # inside a string: it goes on after an odd run of backslashes
+      if (!more) text = $0
+      n = 0; len = length($0)
+      while (n < len && substr($0, len - n, 1) == "\\") n++
+      more = n % 2
+      if (more) next
+      str = 0; plain = !index(text, "\\")
+      if (val && own && d == 2 && key == want) { if (plain) out = text; else bad = 1 }
+      next
+    }
+    {                                      # between two strings
+      s = $0; iskey = 0
+      if (NR > 1) {                        # what follows a string: a key has its colon, a value ends there
+        if (!val && kind[d] == "{") {
+          if (s ~ ("^" ws ":")) iskey = 1; else bad = 1
+        } else if (s !~ ("^" ws "[]},]")) bad = 1
+      }
+      val = 0
+      if (iskey) {
+        key = text
+        if (!plain && (d == 1 || (d == 2 && own))) bad = 1
+        sub("^" ws ":" ws, "", s)
+        val = (s == "")
+        if (!val && own && d == 2 && key == want) { if (s ~ ("^null" ws "[},]")) out = ""; else bad = 1 }
+        if (d == 1 && key == "tool_input" && s !~ /^[{]/ && s !~ ("^null" ws "[},]")) bad = 1
+      }
+      gsub(/[^][{}:]/, "", s); len = length(s)
+      for (i = 1; i <= len; i++) {
+        c = substr(s, i, 1)
+        if (c == "{" || c == "[") {
+          if (d == 0 && (c == "[" || done)) bad = 1
+          if (d == 1) { own = (key == "tool_input"); if (own) out = "" }
+          kind[++d] = c
+        } else if (kind[d] != (c == "}" ? "{" : "[")) bad = 1   # a colon left here follows no key: bad too
+        else if (--d == 0) done = 1
+      }
+      str = 1
+    }
+    END { if (bad || !done || d) exit 1; print out }'
+}
 check_agent() {
   input=$1 gd=$(git rev-parse --git-dir 2>/dev/null || printf '%s' "${TMPDIR:-/tmp}")
   now=${UAK_NOW:-$(date +%s)}
-  type=$(printf '%s' "$input" | json_field subagent_type); [ -n "$type" ] || type=$(printf '%s' "$input" | json_field agent_type)
-  # Claude Code puts the chosen model in tool_input; Codex/Cursor start events carry the PARENT's model, so ignore it.
-  case "$input" in *'"tool_name"'*) model=$(printf '%s' "$input" | json_field model);; *) model=;; esac
+  # Claude Code puts the chosen model in tool_input; a model outside it, and any model of a Codex/Cursor start event, is
+  # the PARENT's: never the subagent's.
+  type= unread=
+  model=$(tool_input_field model "$input") || unread=1
+  case "$input" in *'"tool_name"'*) type=$(tool_input_field subagent_type "$input");; *) model=;; esac
+  [ -n "$type" ] || type=$(printf '%s' "$input" | json_field subagent_type)
+  [ -n "$type" ] || type=$(printf '%s' "$input" | json_field agent_type)
   sid=$(printf '%s' "$input" | json_field session_id); sid=${sid:-default}
   tier=$(tier_of "$model" "$type")
+  # A failed reading never skips the budget: the model may be the part that was lost.
+  [ -z "$unread" ] || { tier=strong; unread=" The hook input of this launch could not be read whole, so it counts as strong."; }
   # `uak pace` scales both caps with plan usage: surge 2x, conserve 1/2, critical 1 and no strong model.
   set -- $(bash "$here/pace" --caps 2>/dev/null)
   level=${1:-unknown} max=${2:-} opus_max=${3:-}
@@ -3254,7 +4234,7 @@ check_agent() {
   if [ "$tier" = strong ] && [ "${UAK_ALLOW_OPUS:-}" != 1 ]; then
     used=$(awk -v s="$sid" '$2 == s && ($3 == "strong" || $3 == "opus")' "$log" | awk 'END {print NR+0}')
     [ "$used" -lt "$opus_max" ] ||
-      block "Opus subagent budget (strong tier: Opus, Astra, GPT-5.6 Sol) for this session is spent ($used/$opus_max$why). Use the advisor at a checkpoint, a fast scout to read, or a balanced reviewer. A human can raise Opus-Subagents-Per-Session or set UAK_ALLOW_OPUS=1."
+      block "Opus subagent budget (strong tier: Opus, Astra, GPT-5.6 Sol) for this session is spent ($used/$opus_max$why).$unread Use the advisor at a checkpoint, a fast scout to read, or a balanced reviewer. A human can raise Opus-Subagents-Per-Session or set UAK_ALLOW_OPUS=1."
   fi
   printf '%s %s %s %s\n' "$now" "$sid" "$tier" "${type:-unknown}" >> "$log"
   printf '%s %s %s\n' "$now" "$tier" "${type:-unknown}" >> "$act"
@@ -3292,7 +4272,7 @@ shell_tool() { # tool names of the shell in each harness' PreToolUse/BeforeTool 
 # write that fails is silent. A subagent launch that reaches the
 # subagent lock records nothing (agents_lock sets its own EXIT trap): that session's prompt and bash calls record it.
 case "${1:-}" in bash|agent|prompt)
-  hb_d=${CLAUDE_PROJECT_DIR:-$PWD} hb_g= hb_l= hb_n=0
+  hb_d=${CLAUDE_PROJECT_DIR:-$PWD} hb_g= hb_l= hb_n=0 hb_trap=
   while [ "$hb_n" -lt 64 ]; do
     if [ -d "$hb_d/.git" ]; then hb_g=$hb_d/.git; break; fi
     if [ -f "$hb_d/.git" ]; then
@@ -3310,7 +4290,9 @@ case "${1:-}" in bash|agent|prompt)
     hb_n=$((hb_n + 1))
   done
   # The id: the first "session_id" key of the payload's first 4 KB (where Claude Code puts it), its string value whole.
-  [ -z "$hb_g" ] || trap '
+  # The trap's text is kept in hb_trap (UAK-376): while the guard's rules run, guard_rules holds an EXIT trap of its own
+  # (a rule that fails refuses), runs this text in it, and sets this trap again when the rules end.
+  [ -z "$hb_g" ] || hb_trap='
     hb_s=${input:-}; hb_s=${hb_s:0:4096}
     case "$hb_s" in *"\"session_id\""*) hb_s=${hb_s#*"\"session_id\""};; *) hb_s=;; esac
     hb_s=${hb_s#"${hb_s%%[![:space:]]*}"}
@@ -3328,7 +4310,8 @@ case "${1:-}" in bash|agent|prompt)
         [ "${#hb_l[@]}" -le 256 ] ||
           find "$hb_g/." ! -name . -prune -type f -name "uak-hooks-seen.*" -mtime +30 -exec rm -f {} + > /dev/null 2>&1
       fi
-    fi' EXIT;;
+    fi'
+  [ -z "$hb_trap" ] || trap "$hb_trap" EXIT;;
 esac
 # uak-region:end hooks-beat
 case "${1:-}" in

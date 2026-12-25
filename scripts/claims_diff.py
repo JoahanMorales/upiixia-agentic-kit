@@ -104,6 +104,10 @@ def normalize(text, base, shas=None):
     # UAK-452, the one deliberate difference of the tick: the line it records in DECISIONS.md for an abandoned task and the
     # scheduler's `info` message to `human` about it, written once per task and cause. Exactly those two shapes; any other
     # line still differs. The receipt file `deadlines/abandoned-*` is left out in compare().
+    # UAK-456, the one deliberate difference of every write: where the identity runs, two lines in meta/agents/NAME.md
+    # (`Machine: N`, `Machine-Seen: T`). Exactly those two shapes; test_identity_one_machine.py holds that they are
+    # written on a person's machine and not on a CI runner, so leaving them out here hides nothing.
+    text = re.sub(r"(?m)^Machine(?:-Seen)?: [0-9]+\n", "", text)
     text = re.sub(r"(?m)^- [0-9]+ \| deadline abandoned/[A-Z][A-Z0-9]*-[0-9]+\.(?:lease|rejected)/[0-9]+ \| ABANDONED \| [^\n]*\n", "", text)
     return re.sub(r"(?m)^- [0-9]+ \| [0-9]+ \| scheduler \| human \| info \| ([A-Z][A-Z0-9]*-[0-9]+) \| \1 \(P[01]\) is abandoned: [^\n]*\n", "", text)
 
@@ -175,6 +179,10 @@ def scenario(r):
     step("msg request", 1, "msg", "HACK-001", "src/one/a.txt · add a line · the spec asks for it", "--kind", "request")
     step("inbox", 0, "inbox")
     step("inbox --ack", 0, "inbox", "--ack")
+    # UAK-442: the ack above is agent-1's first ever, written to claims by both engines; this one, seconds after that
+    # mark, is the one the new engine keeps on the machine until agent-1's next write (inbox_mark_pending).
+    step("msg request again", 1, "msg", "HACK-001", "src/one/a.txt · add a second line · the spec asks for two", "--kind", "request")
+    step("inbox --ack again", 0, "inbox", "--ack")
     step("log", 1, "log", "HACK-002", "a progress note")
     step("log BLOCKED", 1, "log", "HACK-002", "--state", "BLOCKED", "fixture error: exit 1")
     step("status with a BLOCKED task", 0, "status")
@@ -217,10 +225,19 @@ def scenario(r):
 REVIEWER_STEP = "next of the reviewer"
 
 
+# UAK-359, a deliberate difference: the claim of a task that names no tests says so, where the old engine spoke as if the
+# tests were there. Exactly this line, with the task's own ID three times, is read as the old one; any other text of it differs.
+NO_TESTS = re.compile(r"(?m)^TEST FIRST: ([A-Z][A-Z0-9]*-[0-9]+) names no tests and done warns if you skip the red\. Write one test that fails on "
+                      r"its assertion, then run bash \.uak/bin/uak red \1\. If nothing can fail first, explain why with done \1 \.\.\. --no-red \"why\"\.$")
+NO_TESTS_OLD = (r"TEST FIRST: the stub (signature, wrong value), then bash .uak/bin/uak red \1: it must fail on its assertion; then implement "
+                r"until Verify is green. Never change an existing test to pass: done refuses it (skill test-first).")
+
+
 def compare(old, new):
     problems = []
     expect(len(old) == len(new), "the scenario ran %d steps on the old engine and %d on the new" % (len(old), len(new)))
     for (label, rc_o, out_o, tree_o), (_, rc_n, out_n, tree_n) in zip(old, new):
+        out_n = NO_TESTS.sub(NO_TESTS_OLD, out_n)
         if rc_o != rc_n:
             problems.append("%s: exit %d before, %d now" % (label, rc_o, rc_n))
         if label == REVIEWER_STEP:
@@ -230,6 +247,22 @@ def compare(old, new):
                 problems.append("%s: the old engine no longer offers the reviewer a task to claim: the scenario lost its point" % label)
             if "| AVAILABLE |" in out_n or "wt new" in out_n or "Nothing to review right now" not in out_n:
                 problems.append("%s: a registered reviewer must get 'Nothing to review right now' and no task to claim, got:\n%s" % (label, out_n[:600]))
+        elif label == "digest":
+            # UAK-453, a deliberate difference: under its title the new digest lists what waits on a person or a lead (here the
+            # task its owner asks to merge, with the command and the way out when the answer is that a human decides; the line
+            # never says "is approved": amend 2026-12-22). Those lines must be there; every other line is compared as before.
+            lines = out_n.splitlines()
+            waiting = ["Waiting on a person or a lead:",
+                       "HACK-001 (REVIEW): its owner agent-1 asks to merge it: bash .uak/bin/uak merge HACK-001 \u00b7 if it answers MERGE_HUMAN, "
+                       "a human decides: if its pull request is fine, merge it on the forge, then an agent asks to record it: "
+                       "bash .uak/bin/uak integrate HACK-001 \u00b7 if it answers that a human records it: "
+                       "UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate HACK-001 --reason \"TEXT\""]
+            if lines[1:3] != waiting:
+                problems.append("%s: under its title the digest must list the task to merge with its merge command and the way out, got:\n%s" % (label, out_n[:900]))
+            elif out_o.splitlines() != lines[:1] + lines[3:]:
+                import difflib
+                d = "\n".join(difflib.unified_diff(out_o.splitlines(), lines[:1] + lines[3:], "before", "now without the waiting section", lineterm=""))
+                problems.append("%s: stdout differs\n%s" % (label, d[:1500]))
         elif out_o != out_n:
             import difflib
             d = "\n".join(difflib.unified_diff(out_o.splitlines(), out_n.splitlines(), "before", "now", lineterm=""))
@@ -248,6 +281,68 @@ def compare(old, new):
     return problems
 
 
+def inbox_mark_pending(old, new):
+    """UAK-442, the one deliberate difference of `inbox --ack`: the new engine keeps the read mark on the machine when
+    claims already holds a mark of the identity written within the last 20 minutes, and publishes it inside the
+    identity's next write. An ack it writes at once (the first ever of an identity, the scenario's "inbox --ack") is
+    the old engine's commit, byte for byte, and gets nothing here. From an ack it keeps ("inbox --ack again", seconds
+    later) up to agent-1's next write ("checkpoint") the new claims tree lacks what the old engine committed at once.
+    Returns (new steps, problems): on exactly those steps, and only where the difference is exactly the designed one,
+    the new tree is given the old engine's bytes (inbox/read/agent-1.md when the new tree still holds what claims
+    held before that ack, a mark or none; claims/HACK-001.md when it differs in its Thread-Read line alone, the old
+    engine's being the mark's number and the new one's the number from before the ack; STATE.md on the ack's own step
+    when it differs in its Updated line alone, the commit the new engine did not make). Any other difference stays for
+    compare(). A problem is reported when the next write does not bring the read file, equal on both engines (a carry
+    that never happens is not hidden), and when no ack of the scenario stayed on the machine (the local path was not
+    compared)."""
+    mark, claim, state, ack, carrier = "inbox/read/agent-1.md", "claims/HACK-001.md", "STATE.md", "inbox --ack", "checkpoint"
+
+    def one_line(a, b, shape_a, shape_b):
+        """The texts differ in exactly one line, which matches shape_a before and shape_b now; the old line, else None."""
+        la, lb = a.splitlines(), b.splitlines()
+        if len(la) != len(lb):
+            return None
+        diff = [(x, y) for x, y in zip(la, lb) if x != y]
+        if len(diff) != 1 or not re.fullmatch(shape_a, diff[0][0]) or not re.fullmatch(shape_b, diff[0][1]):
+            return None
+        return diff[0][0]
+
+    def thread_read(tree):
+        found = re.search(r"(?m)^Thread-Read: ([0-9]+)$", tree.get(claim, ""))
+        return found.group(1) if found else "0"
+
+    out, problems, pending, carried, kept, first, before = [], [], False, False, 0, None, {}
+    for step_o, step_n in zip(old, new):
+        label, tree_o = step_o[0], step_o[3]
+        tree_n = step_n[3]
+        if pending and label == carrier:
+            pending, carried = False, True
+            if mark not in tree_n or tree_n[mark] != tree_o.get(mark):
+                problems.append("%s: the write after %s did not bring %s equal on both engines (before: %r, now: %r)"
+                                % (label, first, mark, tree_o.get(mark), tree_n.get(mark)))
+        if not pending and label.startswith(ack) and mark in tree_o and tree_n.get(mark) != tree_o[mark]:
+            pending, first, kept = True, label, kept + 1   # this ack stayed on the machine; `before`: the step before it
+        if pending:
+            tree = dict(tree_n)
+            last = re.search(r"(?m)^Last: ([0-9]+)$", tree_o.get(mark, ""))
+            if last and tree.get(mark) == before.get(mark):
+                tree[mark] = tree_o[mark]
+                if claim in tree and claim in tree_o and one_line(tree_o[claim], tree[claim], "Thread-Read: " + last.group(1), "Thread-Read: " + thread_read(before)):
+                    tree[claim] = tree_o[claim]
+                if label == first and state in tree and state in tree_o and one_line(tree_o[state], tree[state], "Updated: [0-9]+", "Updated: [0-9]+"):
+                    tree[state] = tree_o[state]
+            step_n = (step_n[0], step_n[1], step_n[2], tree)
+        else:
+            before = tree_o
+        out.append(step_n)
+    out.extend(new[len(out):])
+    if kept and not carried:
+        problems.append("%s: the scenario has no write of agent-1 (%s) after it: the carry of the read mark was not compared" % (first, carrier))
+    if not kept:
+        problems.append("no %s of the scenario stayed on the machine: the mark kept there and its carry were not compared" % ack)
+    return out, problems
+
+
 def run(keep=False):
     """Both engines through the scenario; returns (steps, problems)."""
     tmp = Path(tempfile.mkdtemp(prefix="uak-claims-diff-")).resolve()
@@ -259,7 +354,8 @@ def run(keep=False):
         for name, package in (("o", old_kit), ("n", (ROOT / "kit").resolve())):
             (tmp / name).mkdir()
             results[name] = scenario(Runner(package, tmp / name, bash, git))
-        return len(results["n"]), compare(results["o"], results["n"])
+        adjusted, pending = inbox_mark_pending(results["o"], results["n"])
+        return len(results["n"]), pending + compare(results["o"], adjusted)
     finally:
         if keep:
             print("kept: " + str(tmp))

@@ -358,7 +358,9 @@ if not os.path.isfile(PROJ):
     sys.exit(0)
 try:
     with open(PROJ, "rb") as fh:
-        raw = fh.read()
+        raw = fh.read(131073)
+    if len(raw) > 131072:  # UAK-481: the kit-rules check below says the file is larger than doctor reads; once is enough
+        sys.exit(0)
     text = raw.decode("utf-8-sig")
 except OSError as exc:
     say("W", PROJ + " cannot be read (" + str(exc.strerror) + "): Claude Code reads no settings from it")
@@ -425,7 +427,10 @@ if [ -n "$py38" ] && [ -n "$mode_ok" ]; then
   kh=${UAK_KIT_HOME:-$(git config --get uak.kitHome 2>/dev/null)}; kh=${kh:-$HOME/.uak-kit}
   kq='<kit folder>'
   if [ -f "$kh/install.sh" ]; then
-    case "$kh" in *[!\ -~]*|*[\"\$\`\\]*) ;; *\ *) kq="\"$kh\"";; *) kq=$kh;; esac
+    # The command must run when it is pasted (UAK-481): ./ before a relative folder (`bash -x/install.sh` reads options),
+    # quotes around what the shell would read otherwise, and <kit folder> for what double quotes do not hold.
+    case "$kh" in /*|[A-Za-z]:*) ;; *) kh=./$kh;; esac
+    case "$kh" in *[!\ -~]*|*[\"\$\`\\!]*) ;; *[!A-Za-z0-9_./:@%+=,~-]*) kq="\"$kh\"";; *) kq=$kh;; esac
   fi
   sres=$("$py38" -I -c "$settings_py" "$mode" "bash $kq/install.sh --mode $mode --update ." "$py38" 2>/dev/null)
   while IFS= read -r sl; do
@@ -434,6 +439,11 @@ if [ -n "$py38" ] && [ -n "$mode_ok" ]; then
 $sres
 EOF
 fi
+# uak-region:begin cursor-attribution
+if [ -d .cursor ]; then
+  warn "With Attribution on, Cursor can add a co-author line to local agent commits. The kit refuses those commits. Ask the human to turn off commit trailers in their Cursor client (in the editor, Settings > Source Control > Attribution)."
+fi
+# uak-region:end cursor-attribution
 # The design chain: skills and steps that run on Python 3.8+, and capture screens with Playwright. Why (v6.7.0, 2026-11-21):
 # "design pick fails on python 3.9 … design shoot needs playwright not preinstalled". A project without the chain hears nothing.
 if [ -f .uak/bin/design ] && [ -f .uak/bin/lib/design_round.py ] && { [ -d .claude/skills/product-ui ] || [ -d .claude/skills/frontend-design ]; }; then
@@ -555,6 +565,304 @@ hs=; for h in .claude/settings.json .codex/config.toml .cursor/hooks.json .gemin
 [ ! -e "$top_d/.codex/config.toml" ] || ok "Codex: trust this project once so .codex/config.toml and hooks load (/hooks to review)"
 ok "$(bash "$here_d/pace" 2>/dev/null | cut -c 1-160)"
 ok "$(bash "$here_d/bb" status 2>/dev/null)"
+
+# uak-region:begin kit-rules
+# UAK-343. Why (2026-12-15, adoption of a team's project): the team's own .claude/settings.json was kept without the guard
+# and nothing said so; agents ran with no PreToolUse guard. And the team's AGENTS.md, kept as it was, never named
+# .uak/AGENTS.kit.md, so Codex, Cursor and Gemini read none of the kit's rules.
+# Round 2 (review of 2026-12-18): the word guard anywhere in a PreToolUse command passed: a Write matcher, "echo guard",
+# a half merge (only the Agent|Task entry) and "disableAllHooks": true were all silent, and one way out (settings_merge.py)
+# never adds hooks. Silence now means all of: .claude/settings.json is one JSON object (strict grammar; read only when it
+# is a regular file of 128 KB at most, so never a pipe; a leading BOM is skipped, as the settings check above does and
+# test_doctor_stability holds), "disableAllHooks" is absent or false, and one PreToolUse entry whose matcher covers Bash
+# runs this project's .uak/bin/guard with the kit's arguments.
+#   Round 4 (macOS job, run 50342984475): the cap was 1 MB, and one string of 1 MB took 24.2 s on macOS's awk (0.26 s on
+#   mawk): its substr or index seems to cost the length of the string. The reader's speed depends on how an awk keeps
+#   strings, which nobody here can measure, so the cap is 131072 bytes (128 KB; a real settings file is a few KB): a
+#   quadratic cost then is 1/64 of that of 1 MB. A larger file gets a line of its own that says so, never a read.
+#   Matchers read: "Bash", a |-list of plain names that holds Bash ("Bash|PowerShell", as the kit ships it), and "*" (the
+#   kit's own PostToolUse tick uses it for every tool). Not read, so the FAIL (its line says what is read): an absent or
+#   empty matcher and any other regex; the kit ships none of them and its docs say nothing of them.
+#   Commands read: an optional `bash`, the guard's path (.uak/bin/guard or ./.uak/bin/guard, the same after
+#   $CLAUDE_PROJECT_DIR or ${CLAUDE_PROJECT_DIR}, quoted or not, or an absolute path to this project's guard or to a
+#   byte-identical copy; backslashes only inside quotes, where bash keeps them), then exactly `bash claude`. Anything else a
+#   shell reads (; & | < > ( ) ` # globs, a $ other than CLAUDE_PROJECT_DIR, a backslash outside quotes) is not read.
+#   A key twice in one object is not read either (Claude Code would take the last one; doctor does not guess which).
+#   .claude/settings.local.json is not counted: nothing in the kit says Claude Code reads hooks there (bin/wt writes env).
+# awk, not Python: no Python run is added to doctor (test_doctor_stability caps them at 8), and the check works where no
+# Python is. The way out named is one that, followed as written, leaves this check silent: the .uak-new when its hooks
+# block runs the guard; the adoption's proposal when its settings part applies to the file as it is now and the result
+# runs the guard (git apply on a copy, outside any repository, as bin/start checks it: nothing of the project runs); else
+# the template's entries when the template itself runs the guard; else (the kit's own files damaged) the kit's installer.
+# test_adopt_kit_rules runs the lines between the kr-check marks as they are.
+# kr-check:begin
+kr_awk='# kr_json: one settings file; prints BAD, or OBJ, then DIS (hooks disabled) and, for each hook of a PreToolUse entry
+# whose matcher covers Bash that runs [bash] GUARD bash claude: P (the project guard), or A, a tab and an absolute path.
+function fail() { bad = 1; p = n + 1; return 0 }
+function ws(   c) { while (p <= n) { c = substr(s, p, 1); if (c == " " || c == "\t" || c == "\n" || c == "\r") p++; else return } }
+function hex4(t,   i, v, d) {
+  v = 0
+  for (i = 1; i <= 4; i++) { d = index("0123456789abcdef", tolower(substr(t, i, 1))); if (!d) return -1; v = v * 16 + d - 1 }
+  return v
+}
+# Text is gathered in pieces of about 512 bytes, then joined two by two: linear, where adding one character or one
+# line at a time to a growing string copies it each time (a 1 MB string or a file of 1 MB of lines took minutes).
+function put(t) { B = B t; if (length(B) > 512) { PC[++M] = B; B = "" } }
+function take(   i, k) {
+  if (B != "") PC[++M] = B
+  B = ""
+  while (M > 1) { k = 0; for (i = 1; i <= M; i += 2) PC[++k] = (i < M) ? PC[i] PC[i + 1] : PC[i]; M = k }
+  k = M ? PC[1] : ""; M = 0
+  return k
+}
+function byte(b) { return substr(hi, b - 127, 1) }
+function utf8(v) {
+  if (v < 32) return "\002"
+  if (v < 128) return sprintf("%c", v)
+  if (v >= 55296 && v < 57344) return "\003"
+  if (v < 2048) return byte(192 + int(v / 64)) byte(128 + v % 64)
+  if (v < 65536) return byte(224 + int(v / 4096)) byte(128 + int(v / 64) % 64) byte(128 + v % 64)
+  return byte(240 + int(v / 262144)) byte(128 + int(v / 4096) % 64) byte(128 + int(v / 64) % 64) byte(128 + v % 64)
+}
+function str(   c, b, v, w) {
+  p++; b = p; take()
+  while (p <= n) {
+    c = substr(s, p, 1)
+    if (c == "\"") { put(substr(s, b, p - b)); p++; sv = take(); return 1 }
+    if (index(CTL, c)) return fail()
+    if (c == "\\") {
+      put(substr(s, b, p - b))
+      c = substr(s, p + 1, 1); p += 2
+      if (c == "\"" || c == "\\" || c == "/") put(c)
+      else if (c == "t") put(" ")
+      else if (c == "n" || c == "r" || c == "b" || c == "f") put("\002")
+      else if (c == "u") {
+        v = hex4(substr(s, p, 4))
+        if (v < 0) return fail()
+        p += 4
+        if (v >= 55296 && v < 56320 && substr(s, p, 2) == "\\u") {
+          w = hex4(substr(s, p + 2, 4))
+          if (w >= 56320 && w < 57344) { v = 65536 + (v - 55296) * 1024 + w - 56320; p += 6 }
+        }
+        put(utf8(v))
+      }
+      else return fail()
+      b = p
+    } else p++
+  }
+  return fail()
+}
+function idx(t) { return substr(t, 1, 1) == "\001" && substr(t, 2) ~ /^[0-9]+$/ }
+function note(path, k,   q, m) {
+  if (path == "" && k == "disableAllHooks") dis = (vt != "f")
+  if (index(path, PRE) != 1) return
+  m = split(substr(path, length(PRE) + 1), q, SUBSEP)
+  if (m == 1 && idx(q[1]) && k == "matcher") mt[q[1]] = (vt == "s") ? sv : "\001"
+  if (m == 3 && idx(q[1]) && q[2] == "hooks" && idx(q[3])) {
+    if (k == "type") ty[q[1], q[3]] = (vt == "s") ? sv : "\001"
+    if (k == "command") cm[q[1], q[3]] = (vt == "s") ? sv : "\001"
+  }
+}
+function value(path, depth,   c, k, i) {
+  ws()
+  if (p > n || depth > 200) return fail()
+  c = substr(s, p, 1)
+  if (c == "{") {
+    p++; ws()
+    if (substr(s, p, 1) == "}") { p++; vt = "o"; return 1 }
+    while (1) {
+      ws()
+      if (substr(s, p, 1) != "\"" || !str()) return fail()
+      k = sv
+      if ((path, k) in seen) return fail()
+      seen[path, k] = 1
+      ws()
+      if (substr(s, p, 1) != ":") return fail()
+      p++
+      if (!value(path SUBSEP k, depth + 1)) return 0
+      note(path, k)
+      ws(); c = substr(s, p, 1); p++
+      if (c == "}") { vt = "o"; return 1 }
+      if (c != ",") return fail()
+    }
+  }
+  if (c == "[") {
+    p++; ws(); i = 0
+    if (substr(s, p, 1) == "]") { p++; vt = "a"; return 1 }
+    while (1) {
+      if (!value(path SUBSEP "\001" i, depth + 1)) return 0
+      i++
+      ws(); c = substr(s, p, 1); p++
+      if (c == "]") { vt = "a"; return 1 }
+      if (c != ",") return fail()
+    }
+  }
+  if (c == "\"") { if (!str()) return 0; vt = "s"; return 1 }
+  if (substr(s, p, 4) == "true") { p += 4; vt = "t"; return 1 }
+  if (substr(s, p, 5) == "false") { p += 5; vt = "f"; return 1 }
+  if (substr(s, p, 4) == "null") { p += 4; vt = "n"; return 1 }
+  if (match(substr(s, p, 400), /^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?/)) { p += RLENGTH; vt = "d"; return 1 }
+  return fail()
+}
+function proj(cmd, i) {
+  if (substr(cmd, i, 21) == "${CLAUDE_PROJECT_DIR}") return 21
+  if (substr(cmd, i, 19) == "$CLAUDE_PROJECT_DIR" && substr(cmd, i + 19, 1) !~ /[A-Za-z0-9_]/) return 19
+  return 0
+}
+function lex(cmd,   i, m, c, w, j, nw) {
+  nw = 0; i = 1; m = length(cmd)
+  while (i <= m) {
+    if (substr(cmd, i, 1) == " ") { i++; continue }
+    w = ""
+    while (i <= m && (c = substr(cmd, i, 1)) != " ") {
+      if (c == sq) {
+        j = index(substr(cmd, i + 1), sq)
+        if (!j) return -1
+        w = w substr(cmd, i + 1, j - 1); i += j + 1
+      } else if (c == "\"") {
+        i++
+        while (i <= m && (c = substr(cmd, i, 1)) != "\"") {
+          if (c == "\\" && i < m && index("\"\\$`", substr(cmd, i + 1, 1))) { w = w substr(cmd, i + 1, 1); i += 2 }
+          else if (c == "`") return -1
+          else if (c == "$") { j = proj(cmd, i); if (!j) return -1; w = w "\004"; i += j }
+          else { w = w c; i++ }
+        }
+        if (i > m) return -1
+        i++
+      } else if (c == "$") { j = proj(cmd, i); if (!j) return -1; w = w "\004"; i += j }
+      else if (index(SPECIAL, c)) return -1
+      else { w = w c; i++ }
+    }
+    W[++nw] = w
+  }
+  return nw
+}
+BEGIN { for (i = 1; i < 32; i++) CTL = CTL sprintf("%c", i); SPECIAL = ";&|<>()`#*?[]{}~!\\\002\n\r"
+        PRE = SUBSEP "hooks" SUBSEP "PreToolUse" SUBSEP; LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz" }
+{ put($0 "\n") }
+END {
+  s = take()
+  if (substr(s, 1, 3) == bom) s = substr(s, 4)
+  n = length(s); p = 1; bad = 0; dis = 0
+  if (!value("", 0)) bad = 1
+  ws()
+  if (bad || p <= n || vt != "o") { print "BAD"; exit }
+  print "OBJ"
+  if (dis) print "DIS"
+  for (h in cm) {
+    split(h, q, SUBSEP)
+    if (!(q[1] in mt) || ty[h] != "command") continue
+    t = mt[q[1]]
+    if (t != "*" && !(t ~ /^[A-Za-z0-9_]+([|][A-Za-z0-9_]+)*$/ && index("|" t "|", "|Bash|"))) continue
+    nw = lex(cm[h]); f = (nw > 0 && W[1] == "bash") ? 2 : 1
+    if (nw - f != 2 || W[f + 1] != "bash" || W[f + 2] != "claude") continue
+    g = W[f]; x = g; gsub(/\\/, "/", x)
+    if (substr(x, 1, 1) == "\004") { if (substr(x, 2) == "/.uak/bin/guard") print "P" }
+    else if (index(x, "\004")) continue
+    else if (x == ".uak/bin/guard" || x == "./.uak/bin/guard") print "P"
+    else if ((substr(x, 1, 1) == "/" || (substr(x, 2, 2) == ":/" && index(LETTERS, substr(x, 1, 1)))) && length(x) >= 15 && substr(x, length(x) - 14) == "/.uak/bin/guard") print "A\t" g
+  }
+}'
+# A \u escape becomes UTF-8 bytes taken from this table (awk's %c above 127 is not the same byte on every awk), so a
+# path written with \u00e9 names the file whose name holds that letter (the CI runners' temp folder is Jos\u00e9 P\u00e9rez).
+printf -v kr_bom '\357\273\277'
+printf -v kr_hi '\200\201\202\203\204\205\206\207\210\211\212\213\214\215\216\217\220\221\222\223\224\225\226\227\230\231\232\233\234\235\236\237'
+printf -v kr_hi '%s\240\241\242\243\244\245\246\247\250\251\252\253\254\255\256\257\260\261\262\263\264\265\266\267\270\271\272\273\274\275\276\277' "$kr_hi"
+printf -v kr_hi '%s\300\301\302\303\304\305\306\307\310\311\312\313\314\315\316\317\320\321\322\323\324\325\326\327\330\331\332\333\334\335\336\337' "$kr_hi"
+printf -v kr_hi '%s\340\341\342\343\344\345\346\347\350\351\352\353\354\355\356\357\360\361\362\363\364\365\366\367\370\371\372\373\374\375\376\377' "$kr_hi"
+kr_state() { # kr_state FILE: bad (no JSON object doctor reads), big (over 131072 bytes, not read), stop (awk failed), else none or wired, after dis- when disabled
+  kr_w=none kr_d=
+  if [ ! -f "$1" ]; then echo bad; return 0; fi
+  if [ "$(wc -c < "$1")" -gt 131072 ]; then echo big; return 0; fi
+  kr_o=$(awk -v sq="'" -v bom="$kr_bom" -v hi="$kr_hi" "$kr_awk" "$1" 2>/dev/null) || { echo stop; return 0; }
+  case "$kr_o" in BAD) echo bad; return 0;; OBJ|OBJ"
+"*) ;; *) echo stop; return 0;; esac
+  while IFS= read -r kr_l; do
+    case "$kr_l" in
+      DIS) kr_d=dis-;;
+      P) [ ! -f .uak/bin/guard ] || kr_w=wired;;
+      A"	"*) kr_p=${kr_l#A?}
+         if [ -f "$kr_p" ] && [ -f .uak/bin/guard ] && { [ "$kr_p" -ef .uak/bin/guard ] || cmp -s "$kr_p" .uak/bin/guard; }; then kr_w=wired; fi;;
+    esac
+  done <<KREOF
+$kr_o
+KREOF
+  echo "$kr_d$kr_w"
+}
+kr_damaged() { # no entries to name: the kit's guard itself is missing, or else its template does not run it
+  if [ -f .uak/bin/guard ]; then echo damaged; else echo noguard; fi
+}
+kr_verdict() { # kr_verdict MODE PATCHED SETTINGS: ok, or which line doctor prints
+  if [ -e "$3" ] || [ -L "$3" ]; then kr_s=$(kr_state "$3"); else kr_s=missing; fi
+  [ "$kr_s" != stop ] || { echo stopped; return 0; }
+  case "$(kr_state ".uak/settings/settings.$1.json")" in wired) kr_tok=yes;; *) kr_tok=;; esac
+  case "$kr_s" in
+    wired) echo ok;;
+    dis-wired) echo disabled;;
+    missing) if [ -n "$kr_tok" ]; then echo missing; else kr_damaged; fi;;
+    bad) if [ -n "$kr_tok" ]; then echo json; else kr_damaged; fi;;
+    big) if [ -n "$kr_tok" ]; then echo big; else kr_damaged; fi;;
+    dis-none) if [ -n "$kr_tok" ]; then echo both; else kr_damaged; fi;;
+    none)
+      case "$(kr_state "$3.uak-new")" in
+        wired|dis-wired) echo "nohook new";;
+        *) if [ -n "$2" ] && [ "$(kr_state "$2")" = wired ]; then echo "nohook patch"
+           elif [ -n "$kr_tok" ]; then echo "nohook add"
+           else kr_damaged; fi;;
+      esac;;
+    *) echo stopped;;
+  esac
+}
+# kr-check:end
+if [ -d .claude ]; then
+  kr_mode=${mode:-}; case "$kr_mode" in sprint|marathon) ;; *) kr_mode=marathon;; esac
+  kr_ck= kr_pt= kr_pp=.uak/adopt/proposed.patch
+  if [ -f "$kr_pp" ] && [ ! -L "$kr_pp" ] && [ -f .claude/settings.json ] && [ ! -L .claude/settings.json ] &&
+     [ "$(wc -c < "$kr_pp" | tr -d ' ')" -le 2097152 ] && grep -qx '+++ b/\.claude/settings\.json' "$kr_pp" &&
+     kr_ck=$(mktemp -d "${TMPDIR:-/tmp}/uak-doctor.XXXXXX" 2>/dev/null); then
+    # The project's end-of-line setting, read from its config only (no filter, hook or attribute runs), as bin/start does.
+    case "$(git config --get core.autocrlf 2>/dev/null)" in true|True|TRUE|yes|on|1) kr_eol=true;; input|Input|INPUT) kr_eol=input;; *) kr_eol=false;; esac
+    mkdir -p "$kr_ck/.claude" && cp .claude/settings.json "$kr_ck/.claude/settings.json" &&
+      (cd "$kr_ck" && GIT_CEILING_DIRECTORIES=$kr_ck GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+         git -c core.fsmonitor= -c core.autocrlf=$kr_eol apply --include=.claude/settings.json --whitespace=nowarn "$root/$kr_pp") >/dev/null 2>&1 &&
+      kr_pt=$kr_ck/.claude/settings.json
+  fi
+  kr_v=$(kr_verdict "$kr_mode" "$kr_pt" .claude/settings.json)
+  [ -z "$kr_ck" ] || rm -rf "$kr_ck"
+  # The installer's command, runnable as printed: the kit clone that installed this checkout (uak.kitHome, as doctor's
+  # settings check above reads it) when its path needs no quoting but a space's, else <kit folder>; --mode for a plain
+  # install (install.sh exits 2 without it), none for an adopted project (.uak/ADOPTED: its --update reads its own).
+  kr_kh=${UAK_KIT_HOME:-$(git config --get uak.kitHome 2>/dev/null)}; kr_kh=${kr_kh:-$HOME/.uak-kit}; kr_kq='<kit folder>'
+  if [ -f "$kr_kh/install.sh" ]; then
+    case "$kr_kh" in /*|[A-Za-z]:*) ;; *) kr_kh=./$kr_kh;; esac  # bash would read -x/install.sh as options (UAK-481)
+    case "$kr_kh" in *[!A-Za-z0-9_./:@%+=,\ -]*) ;; *\ *) kr_kq="\"$kr_kh\"";; *) kr_kq=$kr_kh;; esac
+  fi
+  if [ -f .uak/ADOPTED ] && [ ! -L .uak/ADOPTED ]; then kr_cmd="bash $kr_kq/install.sh --update ."
+  elif [ "$kr_mode" = "${mode:-}" ]; then kr_cmd="bash $kr_kq/install.sh --mode $kr_mode --update ."
+  else kr_cmd="bash $kr_kq/install.sh --mode <sprint or marathon> --update ."; fi
+  case "$kr_v" in
+    ok) ;;
+      "nohook new") bad "the guard is not wired in .claude/settings.json: no PreToolUse hook entry whose matcher doctor reads as covering shell commands (Bash, a list such as Bash|PowerShell, or *) runs .uak/bin/guard as the kit wires it, so agents' shell commands may run unchecked. Put the \"hooks\" block of .claude/settings.json.uak-new in .claude/settings.json (your own hooks can stay beside the kit's)";;
+      "nohook patch") bad "the guard is not wired in .claude/settings.json: no PreToolUse hook entry whose matcher doctor reads as covering shell commands (Bash, a list such as Bash|PowerShell, or *) runs .uak/bin/guard as the kit wires it, so agents' shell commands may run unchecked. Apply that part of the adoption's proposal: git apply --include=.claude/settings.json .uak/adopt/proposed.patch";;
+      "nohook add") bad "the guard is not wired in .claude/settings.json: no PreToolUse hook entry whose matcher doctor reads as covering shell commands (Bash, a list such as Bash|PowerShell, or *) runs .uak/bin/guard as the kit wires it, so agents' shell commands may run unchecked. Add the PreToolUse hook entries of .uak/settings/settings.$kr_mode.json (the ones whose command runs .uak/bin/guard) to .claude/settings.json";;
+      missing) bad "the guard is not wired in .claude/settings.json: the file does not exist, so agents' shell commands may run unchecked. Restore it: tr -d '\\r' < .uak/settings/settings.$kr_mode.json > .claude/settings.json";;
+      json) bad "the guard is not wired in .claude/settings.json: doctor cannot read it as one JSON object, so agents' shell commands may run unchecked. Make it valid JSON (${py38:-python3} -m json.tool .claude/settings.json names the error) holding the PreToolUse hook entries of .uak/settings/settings.$kr_mode.json (the ones whose command runs .uak/bin/guard)";;
+      big) bad "the guard is not wired in .claude/settings.json: the file is larger than 128 KB (131072 bytes), more than doctor reads, so agents' shell commands may run unchecked. Make it valid JSON of 131072 bytes at most holding the PreToolUse hook entries of .uak/settings/settings.$kr_mode.json (the ones whose command runs .uak/bin/guard)";;
+      disabled) bad "the guard is not wired in .claude/settings.json: it sets \"disableAllHooks\", so Claude Code runs none of its hooks and agents' shell commands are not checked. Remove \"disableAllHooks\" from .claude/settings.json";;
+      both) bad "the guard is not wired in .claude/settings.json: it sets \"disableAllHooks\" and no PreToolUse hook entry whose matcher doctor reads as covering shell commands (Bash, a list such as Bash|PowerShell, or *) runs .uak/bin/guard as the kit wires it, so agents' shell commands may run unchecked. Remove \"disableAllHooks\" from .claude/settings.json and add the PreToolUse hook entries of .uak/settings/settings.$kr_mode.json (the ones whose command runs .uak/bin/guard)";;
+      damaged) bad "the guard is not wired in .claude/settings.json: the kit's .uak/settings/settings.$kr_mode.json, whose entries doctor would name, is missing or does not run .uak/bin/guard either, so agents' shell commands may run unchecked. Restore the kit's files with the installer of the kit clone you installed from, in this folder: $kr_cmd; then run doctor again";;
+      noguard) bad "the guard is not wired in .claude/settings.json: the kit's .uak/bin/guard is missing or is not a file, so agents' shell commands may run unchecked. Restore the kit's files with the installer of the kit clone you installed from, in this folder: $kr_cmd; then run doctor again";;
+      *) bad "doctor's check that .claude/settings.json runs the guard stopped before its end, so agents' shell commands may run unchecked. Run doctor again; if this line stays, compare .claude/settings.json with .uak/settings/settings.$kr_mode.json";;
+  esac
+fi
+if [ -f .uak/ADOPTED ] && [ ! -L .uak/ADOPTED ] && [ -f .uak/AGENTS.kit.md ]; then
+  if [ ! -f AGENTS.md ]; then
+    warn "AGENTS.md is missing: Codex, Cursor and Gemini read none of the kit's rules (.uak/AGENTS.kit.md). Create AGENTS.md with this line: The UPIIXIA Agentic Kit is installed here: read and follow .uak/AGENTS.kit.md (its rules for every agent)."
+  elif ! grep -qF '.uak/AGENTS.kit.md' AGENTS.md && [ "$(tr -d '\r' < AGENTS.md | cksum)" != "$(tr -d '\r' < .uak/AGENTS.kit.md | cksum)" ]; then
+    warn "AGENTS.md does not name .uak/AGENTS.kit.md: Codex, Cursor and Gemini read none of the kit's rules. Add this line to AGENTS.md: The UPIIXIA Agentic Kit is installed here: read and follow .uak/AGENTS.kit.md (its rules for every agent)."
+  fi
+fi
+# uak-region:end kit-rules
 
 printf '\nDOCTOR %s · fails=%s warnings=%s\n' "$([ "$fails" -eq 0 ] && printf PASS || printf FAIL)" "$fails" "$warns"
 [ "$fails" -eq 0 ]

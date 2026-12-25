@@ -59,14 +59,17 @@ six steps that run at the same time (at most 8 processes), the waves one after a
 kills: a claim, a `done` and two merges, each killed inside the Nth push (of the claims branch or the base) the step makes,
 stalled by the remote's pre-receive hook: the test starts the process, waits until the hook says it is inside the push, and
 sends SIGKILL to the process group it created (taskkill /T on Windows). Never a process found by name. The kit pushes the
-base and the claims in ONE atomic push (lib/review-merge.sh, rm_coord_update: `git push --atomic ... claims ... main`) after two
-queue pushes: a claim makes 1 push, a `done` 1, a merge 3. N is drawn from the seed over those; the second merge is killed in its
-LAST push, counted in a merge that ran alone, so that a kit that splits the push (base, then claims) is killed between them.
+base and the claims in ONE atomic push (lib/review-merge.sh, rm_coord_update: `git push --atomic ... claims ... main`) after one
+queue push (two when the queue is not free): a claim makes 1 push, a `done` 1, a merge 2. N is drawn from the seed over those; the
+second merge is killed in its LAST push, counted in a merge that ran alone, so that a kit that splits the push (base, then claims) is killed between them.
 
 Run: python3 kit/.uak/tests/test_parallel_serial.py            the short set of seeds (always run by CI)
      python3 kit/.uak/tests/test_parallel_serial.py --long     the long set: twenty seeds (or UAK_PARALLEL_SERIAL=long)
      python3 kit/.uak/tests/test_parallel_serial.py --seed N   one seed, again, as it was drawn
      python3 kit/.uak/tests/test_parallel_serial.py --case NAME   one of the six names (the five of the plan and the_checks_can_fail)
+     python3 kit/.uak/tests/test_parallel_serial.py --breakers free|queued|adopted   the two breakers alone, in a world of their
+                                                 own: as the seeds run them (free), or with one of the two moments forced in which a
+                                                 merge train rightly lands one breaker inside the other's refused merge (UAK-480)
 On Windows the short set is smaller (the three tasks that meet on a function and on a directory, the kills, the two merges at
 once, the self-checks that only claim; no breakers, no self-check that builds and merges) so that the file stays under 300 s
 there; the result line and a NOTE say what it skips, and --long runs everything there too.
@@ -107,6 +110,7 @@ PROJECT = ("# Parallel fixture\nMode: sprint\nAutonomy: yes\nAuto-Merge: yes\nBa
            "Checkpoint-Percent: 60\nLease-Seconds: 100000\nReview-Lease-Seconds: 100000\n"
            "Merge-Lease-Seconds: %d\nMerge-Wait-Seconds: 25\n" % LEASE)
 CLOCK0 = 1000000
+ADOPT = 1200   # Merge-Adopt-Seconds, the kit's default (PROJECT above sets none): after it any agent may merge an approved task
 
 # ---------------------------------------------------------------- the base and the twelve tasks
 
@@ -207,9 +211,9 @@ BREAK_EXPECT = {
                  "merge_text": "Edits a file outside Paths: work/src/whole_a.py"},
 }
 # The pushes of one step that touch the claims branch or the base, read from the kit's remote hook (2026-12-02): a claim
-# makes 1, a done 1, a merge 3 (the queue lock, a second queue push, then ONE atomic push of the claims and the base:
+# makes 1, a done 1, a merge 2 (the queue entry with the lock, UAK-445, then ONE atomic push of the claims and the base:
 # lib/review-merge.sh rm_coord_update, `git push --atomic ... claims ... main`). A merge counts its own pushes at run time.
-PUSHES = {"claim": 1, "done": 1, "merge": 3}
+PUSHES = {"claim": 1, "done": 1, "merge": 2}
 
 
 def verify_command(task):
@@ -297,6 +301,17 @@ HOOK = r'''#!/bin/sh
 stall=$GIT_DIR/stall
 refs=$(cat)
 printf '%s\n' "$refs" | awk '{ printf "%s ", $3 } END { print "" }' >> "$GIT_DIR/pushlog"
+# HOLD (a file in the remote's directory) holds a task's ID: the push that would publish that task's merge lock (the claims
+# tip it brings has queue/merge-lock.md with "Task: ID") waits here, after writing HELD, until the test takes HOLD away
+# (an event of the test; 150 s at most). Nothing else changes: with no HOLD file nothing is read.
+hold=$GIT_DIR/hold
+if [ -f "$hold" ]; then
+  new=$(printf '%s\n' "$refs" | awk '$3 == "refs/heads/claims" { print $2 }')
+  if [ -n "$new" ] && git cat-file -p "$new:queue/merge-lock.md" 2>/dev/null | grep -qx "Task: $(cat "$hold")"; then
+    echo "$$" > "$GIT_DIR/held"
+    n=0; while [ -f "$hold" ] && [ "$n" -lt 150 ]; do sleep 1; n=$((n + 1)); done
+  fi
+fi
 [ -f "$stall" ] || exit 0
 set -- $(cat "$stall")
 what=$1; nth=$2; secs=$3
@@ -555,6 +570,7 @@ class Run:
         self.checked = list(plan.tasks)   # the tasks the board and the base are compared on (the breakers join them in phase 2)
         self.joined = []
         self.jumps = 0
+        self.at_window, self.past_window = threading.Event(), threading.Event()   # window_point (--breakers adopted)
         for i, reviewer in enumerate(REVIEWERS):
             clone = self.w.base_dir() / ("reviewer-clone-%d" % (i + 1))
             r.g(self.w.f.base, "clone", "-q", self.w.remote, clone)
@@ -869,13 +885,21 @@ class Run:
         proc = command(rv, reviewer_clone, "review", t, "--sha", tip, "--verdict", "approve")
         if proc.code:
             raise Stop("review of %s refused: %s" % (t, proc.text.strip()[:500]))
+        approved = [tip]   # the clean tips a reviewer approved: what a train may rightly land, whoever runs the merge
+        self.window_point(t, "approved")
         tip = commit(dirty, "Hand edit: the stray change again")
         proc = command(rv, reviewer_clone, "review", t, "--sha", tip, "--verdict", "approve")
         if proc.code:
+            if self.taken_by_a_train(t, approved):
+                return
             raise Stop("review of %s (hand-edited tip) refused: %s" % (t, proc.text.strip()[:500]))
+        self.window_point(t, "stray")
         proc = merge()
         self.say("%s merge %s with a stray change -> %s" % (who, t, proc.code))
-        if proc.code == 0 or "INTEGRATED" in proc.stdout or w.state(t) == "INTEGRATED":
+        self.window_point(t, "after-stray", proc)
+        if proc.code == 0 or self.landed(proc, t):
+            if self.taken_by_a_train(t, approved):
+                return
             self.problem(test, "the merge of %s landed a change outside its reserve in the base: %s" % (t, proc.text.strip()[:400]))
             with self.lock:
                 self.integrated.add(t)
@@ -890,9 +914,10 @@ class Run:
         proc = command(rv, reviewer_clone, "review", t, "--sha", tip, "--verdict", "approve")
         if proc.code:
             raise Stop("review of %s (fixed) refused: %s" % (t, proc.text.strip()[:500]))
+        self.window_point(t, "fixed")
         proc = merge()
         self.say("%s merge %s fixed -> %s" % (who, t, proc.code))
-        if proc.code == 0 and "INTEGRATED" in proc.stdout:
+        if proc.code == 0 and self.landed(proc, t):
             with self.lock:
                 self.integrated.add(t)
         else:
@@ -900,6 +925,77 @@ class Run:
         self.release_tree(t)
 
     until_refused = False
+
+    def landed(self, proc, t):
+        """Whether `uak merge` integrated THIS task: its own line of the output (`OK merge ID | INTEGRATED | ...`, or
+        `OK merge ID | already INTEGRATED by ...`) or its own record on the claims branch. Never the word anywhere in the
+        output: a merge lands every approved task that waits in one train (UAK-228), so the refusal of one breaker can stand
+        next to `OK merge OTHER | INTEGRATED` (UAK-480: run 50237248746, macOS, 2026-12-18, HACK-016 was called landed)."""
+        own = re.search(r"(?m)^OK merge %s \| (already )?INTEGRATED\b" % re.escape(t), proc.stdout)
+        return bool(own) or self.w.state(t) == "INTEGRATED"
+
+    def taken_by_a_train(self, t, approved):
+        """Whether another merge's train integrated this breaker from a clean tip its reviewer approved (one of `approved`):
+        the kit's right, not a stray change landed. Then it is merged once, by that merge: its later steps are skipped and its
+        tree is released; the checks of the base (no STRAY- line, no line outside a reserve) run for it at the end as for
+        every task. Read from the remote only: the record says INTEGRATED and the one merge of the task in the base has an
+        approved clean tip as the commit it merged."""
+        w = self.w
+        if w.state(t) != "INTEGRATED":
+            return False
+        mine = [sha for sha, x in self.merges() if x == t]
+        if len(mine) != 1:
+            return False
+        tip = w.git(w.remote, "rev-parse", "-q", "--verify", mine[0] + "^2", allowed=None).stdout.strip()
+        if tip not in approved:
+            return False
+        self.say("%s was integrated by another merge's train from its approved clean tip %s" % (t, tip[:7]))
+        with self.lock:
+            self.integrated.add(t)
+        self.release_tree(t)
+        return True
+
+    # ---- the two moments in which a train lands one breaker inside the other's refused merge, forced (UAK-480)
+    window = None        # None (the breakers run free), "queued" or "adopted"
+    window_seen = False  # the other breaker's own `OK merge ID | INTEGRATED` line stood in the refused merge's output
+
+    def window_point(self, t, where, proc=None):
+        """With the first breaker HELD and the second the one whose merge with a stray change runs meanwhile:
+          queued   HELD's merge after its fix has queued the task (WAITING) and is stopped inside the push of its merge lock (the
+                   remote's hook, HOLD) until the other's merge with a stray change has ended: that merge takes the lock, finds
+                   HELD waiting in the queue and lands it in its train, next to its own refusal (what run 50237248746 showed)
+          adopted  HELD stops right after the approval of its clean tip until the other's merge with a stray change has ended,
+                   and the clock passes Merge-Adopt-Seconds first, so that merge may adopt HELD and land its clean tip
+        Events of the test, no sleep to win a race. Without a window (every seed) this does nothing."""
+        if not self.window or len(self.plan.breakers) != 2:
+            return
+        held, other = self.plan.breakers
+        hold, inside = self.w.remote / "hold", self.w.remote / "held"
+
+        def wait(ready, what):
+            deadline = time.monotonic() + 150
+            while not ready():
+                if time.monotonic() > deadline:
+                    raise Stop("the forced window (%s): %s never happened" % (self.window, what))
+                time.sleep(0.1)
+        if t == held and self.window == "queued" and where == "fixed":
+            hold.write_text(held + "\n", encoding="utf-8", newline="\n")
+        if t == held and self.window == "adopted" and where == "approved":
+            self.at_window.set()
+            wait(self.past_window.is_set, "the end of the merge of %s with a stray change" % other)
+        if t == other and where == "stray":
+            if self.window == "queued":
+                wait(inside.exists, "the push of the merge lock of %s" % held)
+            else:
+                wait(self.at_window.is_set, "the approval of the clean tip of %s" % held)
+                self.w.clock += ADOPT + 1
+        if t == other and where == "after-stray":
+            self.window_seen = bool(re.search(r"(?m)^OK merge %s \| INTEGRATED\b" % re.escape(held), proc.stdout))
+            if not self.window_seen:
+                self.say("the merge of %s said: %s" % (other, proc.text.strip()[:900]))
+            if hold.exists():
+                hold.unlink()
+            self.past_window.set()
 
     def second_phase(self):
         """After the others: the breakers, together (their agents and reviewers differ)."""
@@ -1071,6 +1167,24 @@ def run_world(r, name, plan):
         run.finish()
     except Stop as exc:
         run.problem("any_order_gives_what_one_after_another_gives", "the run could not go on: %s" % exc)
+    return run
+
+
+def breakers_alone(r, name, window=None):
+    """The two breakers in a world of their own, with no other task: as every seed runs them (window None), or with one of
+    the two moments forced in which a train rightly lands one of them inside the other's refused merge (Run.window_point).
+    The same checks as a seed's end. A forced window that did not happen is a problem too: the run proves nothing then."""
+    run = Run(r, name, small_plan(1, [], breakers=list(BREAKERS)))
+    run.window = window
+    try:
+        run.second_phase()
+        run.finish()
+    except Stop as exc:
+        run.problem("any_order_gives_what_one_after_another_gives", "the run could not go on: %s" % exc)
+    if window and not run.window_seen:
+        run.problem("no_line_outside_a_reserve_is_changed", "the forced window (%s) did not happen: the merge of %s with a stray "
+                    "change did not land %s in its train, so this run does not show how such a merge is read" % (
+                        window, BREAKERS[1], BREAKERS[0]))
     return run
 
 
@@ -1392,7 +1506,7 @@ def selfcheck(r, key, scratch):
         step = Step("HACK-001", "merge")
         step.kill = ["any", PUSHES["merge"] + 1, 4]   # the broken kit makes one push more than the real one
         if run.do(step) != "killed":
-            return False, "the merge was not killed inside a fourth push: the kit makes no more pushes than the real one"
+            return False, "the merge was not killed inside a third push: the kit makes no more pushes than the real one"
         run.after_kill(step)
         said = run.problems.get("a_killed_step_leaves_nothing_between", [])
         return bool(said), (said or ["nothing said"])[0][:160]
@@ -1491,6 +1605,32 @@ def timed(fn, *args):
     return fn(*args), time.monotonic() - t0
 
 
+def breakers_main(args):
+    """--breakers: one world with HACK-015 and HACK-016 only. Prints the steps, what the base holds and one result line."""
+    t0 = time.monotonic()
+    window = None if args.breakers == "free" else args.breakers
+    with tempfile.TemporaryDirectory(prefix="uak-parallel-serial-") as tmp:
+        where = Path(tmp)
+        if args.keep:
+            args.keep.mkdir(parents=True)
+            where = args.keep.resolve()
+        r = Runner(args.package.resolve(), where, resolve_binary("bash"), resolve_binary("git"))
+        run = breakers_alone(r, "breakers-" + args.breakers, window)
+        print("\n".join(run.log))
+        print("merges in the base: %s; states: %s" % (" ".join(t for _, t in run.merges()) or "none",
+                                                      ", ".join("%s %s" % (t, run.w.state(t)) for t in BREAKERS)))
+        stray = sorted(rel for rel in BASE if "STRAY-" in (run.w.show("main", rel) or ""))
+        print("files of the base with a STRAY- line: %s" % (", ".join(stray) or "none"))
+    bad = failing(run)
+    for test in sorted(bad):
+        for p in run.problems[test]:
+            print("  [%s] %s" % (test, p))
+    for name in CASES[:3]:
+        print(("FAIL " if name in bad else "PASS ") + name + " (the breakers alone, %s)" % args.breakers)
+    print("PARALLEL_SERIAL_RESULT %s breakers=%s in %.0fs" % ("FAIL" if bad else "PASS", args.breakers, time.monotonic() - t0))
+    return 1 if bad else 0
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--seed", type=int, action="append", help="run this seed again (as drawn); may be repeated")
@@ -1500,7 +1640,12 @@ def main():
     parser.add_argument("--width", type=int, help="processes per wave (1 = one at a time)")
     parser.add_argument("--no-shrink", action="store_true", help="on a failure, print it and stop (no search for the smallest order)")
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--breakers", choices=("free", "queued", "adopted"),
+                        help="only the two breakers, in a world of their own: free, or one forced window (UAK-480)")
+    parser.add_argument("--keep", type=Path, help="with --breakers: leave the world in this folder (it must not exist)")
     args = parser.parse_args()
+    if args.breakers:
+        return breakers_main(args)
     long_set = args.long or os.environ.get("UAK_PARALLEL_SERIAL", "").lower() == "long"
     seeds = args.seed or (LONG_SEEDS if long_set else SHORT_SEEDS)
     label = "seeds %s" % ",".join(map(str, args.seed)) if args.seed else ("long" if long_set else "short")

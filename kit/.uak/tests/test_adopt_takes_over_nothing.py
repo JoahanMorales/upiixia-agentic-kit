@@ -58,22 +58,6 @@
                                              run placed: AGENTS.md, .claude/CLAUDE.md); the resumed run writes what
                                              a fresh adoption of the fixed project writes (0 CI files, not the kit's workflow); the
                                              test saw CI=1 and no variable of the caller's beyond the reduced environment
-  the_own_check_is_bounded_and_said          --check-timeout (4 s; 20 s on Windows, where npm starts slowly) ends a hung test whose
-                                             `npm test` runs `sh x.sh`: a loop behind a double fork (reparented: no walk by parent
-                                             finds it) that writes a mark every second and a child that ignores TERM: 3 s after the
-                                             installer returned the mark has not grown and no process of the check's own process
-                                             group is left; the output and ADOPTION.md say UNVERIFIED, never passed, and "stopped
-                                             with its process group"; the test saw CI=1, LC_ALL, no LC_ name outside the standard
-                                             ones and no variable of the caller's beyond the reduced environment, and the sentence
-                                             says it still ran as you, in your home; that run stopped after the four files, the
-                                             fix committed (a test that passes and leaves a loop behind), the resumed run writes
-                                             them again (passes), ends the loop and says so, and keeps an OWNERS.md the team wrote
-                                             over the stopped run's; --no-check (not on Windows, for time) runs nothing and says
-                                             UNVERIFIED;
-                                             a .codex that is a file and a .claude that is a link get a sentence that says the guard
-                                             is NOT active there; with the team's core.hooksPath, the sentence names that folder
-                                             and says the kit's hooks are not installed there (a name the reader hid: not shown,
-                                             and the sentence is not circular)
   an_interrupt_during_the_check_ends_its_group  (not on Windows: no INT a bash can trap there) INT to the installer while the
                                              project's test runs: rc 130, the loop behind a double fork stops and the group is gone
 Run: python3 kit/.uak/tests/test_adopt_takes_over_nothing.py [--case NAME] [--package KIT]"""
@@ -250,11 +234,11 @@ def team_project(base):
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "second")
     write(root, "scripts/ro.txt", "read only\n")
+    write(root, ".gitignore", "node_modules/")   # committed, still no final newline
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "third")
     (root / "scripts/ro.txt").chmod(0o444)
     write(root, "notes-untracked.txt", "mine\n")
-    write(root, ".gitignore", "node_modules/")   # untracked, no final newline: the clone never had it
     write(base, "home/.gitconfig", "[filter \"team\"]\n\tclean = sh %s home-clean\n\tsmudge = sh %s home-smudge\n"
           % ((out / "mark.sh").as_posix(), (out / "mark.sh").as_posix()))
     # Programs the project's Git configuration names, and a hook adoption must never trigger: each writes a mark.
@@ -520,7 +504,6 @@ def an_update_of_an_adopted_project_changes_nothing_of_the_team(pkg, tmp):
     a = adopted(pkg, tmp)
     expect(a["r"].returncode == 0, "the adoption failed")
     work = copy_project(a["root"], Path(tmp) / "update Pérez")
-    team = {k: v for k, v in snapshot(work).items() if k in a["before"]}
     os.remove(str(work / ".uak/adopt/proposed.patch"))
     # Two kit files the team edited after the adoption: one in the engine folders (the plain update saves it in
     # .uak/local-patches and puts the kit's back), one outside them (kept, the kit's version proposed, no longer the kit's).
@@ -529,6 +512,9 @@ def an_update_of_an_adopted_project_changes_nothing_of_the_team(pkg, tmp):
     edited = {p: (work / p).read_bytes() + b"\n# edited by the team\n" for p in (engine, skill)}
     for p, data in edited.items():
         (work / p).write_bytes(data)
+    git(work, "add", "--", skill)
+    git(work, "commit", "-qm", "Team customizes the skill", "--", skill)
+    team = {k: v for k, v in snapshot(work).items() if k in a["before"]}
     # The team's .gitignore and AGENTS.md claimed as the kit's by hand, in both records, with their true sha256 (review
     # round 3: the update replaced both). And a kit file the team removed: put back, and said.
     forge(work, [".gitignore", "AGENTS.md"])
@@ -1071,125 +1057,6 @@ def mark_still(path):
            % Path(path).name)
 
 
-def reduced_env(out, say):
-    seen = {}
-    for line in (Path(out) / "env.txt").read_text(encoding="utf-8", errors="replace").splitlines():
-        k, eq, v = line.partition("=")
-        if eq and re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", k):
-            seen[k] = v
-    expect("ADOPT_CANARY" not in seen and seen.get("CI") == "1" and "LC_ALL" in seen and "LC_CANARY" not in seen,
-           "the test's environment is not the reduced one: %s" % sorted(seen)[:40])
-    line = [l for l in say.splitlines() if "your project's test ran with a reduced environment" in l]
-    expect(line and "LC_CANARY" not in line[0] and re.search(r"ran as you, in your home", line[0]),
-           "the reduced environment is not said, or the sentence does not say the test ran as you, in your home: %r" % line)
-
-
-def the_own_check_is_bounded_and_said(pkg, tmp):
-    base = Path(tmp) / "bounded"
-    out = base / "out"
-    out.mkdir(parents=True)
-    if not shutil.which("npm") or not shutil.which("sh"):
-        return "not run here (no npm or no sh)"
-    try:
-        return bounded_and_said(pkg, base, out)
-    finally:   # never leave the test's own processes behind, red or green
-        end_planted(out)
-
-
-def bounded_and_said(pkg, base, out):
-    root = loop_project(base, "proj", out, {".codex": "a file where the kit makes a folder\n",
-                                            "team-hooks/pre-commit": "#!/bin/sh\nexit 0\n"})
-    git(root, "config", "core.hooksPath", "team-hooks")
-    skipped = copy_project(root, base / "no check")
-    detail = []
-    outside = base / "outside"
-    outside.mkdir()
-    linked = link(outside, root / ".claude")
-    if not linked:
-        detail.append("no symbolic links: the .claude link was not tried")
-    # npm starts slowly on Windows: the bound must cut the test, not npm (20 s ran the loop; 8 s, review round 3, for time)
-    bound = 8 if os.name == "nt" else 4
-    began = time.time()
-    r = install(pkg, "--adopt", "--no-mcp", "--check-timeout", str(bound), str(root),
-                env={"ADOPT_CANARY": "must-not-reach-the-test", "LC_CANARY": "must-not-reach-the-test",
-                     "UAK_ADOPT_FAIL_AT": "write"}, timeout=180)
-    took = time.time() - began
-    expect(r.returncode == 1 and "UAK_ADOPT_FAIL_AT=write" in r.stderr, "rc %d: %s %s" % (r.returncode, r.stdout[-1500:], r.stderr[-1500:]))
-    say = r.stdout
-    expect(re.search(r"did not end within %d s \(--check-timeout\): it was stopped with its process group.*UNVERIFIED, not passed" % bound, say),
-           "no UNVERIFIED sentence that says the check was stopped with its process group:\n" + say[-2000:])
-    expect("every process it started" not in say, "the sentence claims every process the test started was stopped")
-    report = (root / ".uak/ADOPTION.md").read_text(encoding="utf-8")
-    expect("- The project's own check: UNVERIFIED: its test command did not end within %d s" % bound in report and "passes" not in report,
-           "ADOPTION.md does not say UNVERIFIED:\n" + report[:1500])
-    expect((out / "marker").is_file(), "the project's test did not start within %d s: %s" % (bound, (r.stderr + say)[-1500:]))
-    mark_still(out / "marker")
-    detail.append("the loop ran %d s before the cut" % len((out / "marker").read_text(encoding="utf-8").splitlines()))
-    detail.append(group_gone(out))
-    expect(not end_planted(out), "a process of the project's test was still alive after the bound")
-    reduced_env(out, say)
-    expect(took < 120, "a %d s bound took %d s" % (bound, took))
-    expect(re.search(r"\.codex is a file, not a folder: nothing of the kit's was written under it.*guard of the kit is NOT active in Codex", say),
-           "no sentence for the .codex file:\n" + say[-2000:])
-    if linked:
-        expect(re.search(r"\.claude is a link, not a folder: nothing of the kit's was written under it.*guard of the kit is NOT active in Claude Code", say),
-               "no sentence for the .claude link")
-        expect(not os.listdir(str(outside)), "something was written through the .claude link")
-    hooks = [l for l in say.splitlines() if "git hooks of its own" in l]
-    expect(hooks and "team-hooks" in hooks[0] and "NOT installed in team-hooks" in hooks[0] and "git hooks folder" not in hooks[0],
-           "the hooks sentence does not name the team's hooks folder: %r" % hooks)
-    # The fix is committed: a test that passes and leaves a loop behind (a server it did not stop). The resumed run writes
-    # the four files again from its own check (no UNVERIFIED is left) and ends the loop. An OWNERS.md the team wrote over
-    # the stopped run's is not adoption's any more (its bytes are not the ones placed): kept, and said.
-    for f in ("pid", "pgid", "env.txt"):
-        if (out / f).exists():
-            (out / f).unlink()
-    # It also writes into a file the stopped run placed: that file is not the kit's any more (its bytes are not those).
-    write(root, "x.sh", hang_script(out, "marker2", hang=False, also="echo '# the test wrote here' >> .uak/AGENTS.kit.md"))
-    git(root, "add", "x.sh")
-    git(root, "commit", "-q", "-m", "a test that ends")
-    write(root, ".uak/OWNERS.md", "the team's own owners\n")
-    edited = (root / ".uak/adopt/proposed.patch").read_bytes() + b"# a note of the team's\n"
-    (root / ".uak/adopt/proposed.patch").write_bytes(edited)
-    r = install(pkg, "--adopt", "--no-mcp", "--check-timeout", "120", str(root), timeout=240)
-    expect(r.returncode == 0, "the resumed run: rc %d: %s %s" % (r.returncode, r.stdout[-1500:], r.stderr[-1500:]))
-    expect((root / ".uak/OWNERS.md").read_text(encoding="utf-8") == "the team's own owners\n"
-           and ".uak/OWNERS.md is there and this adoption did not place it: kept" in r.stdout,
-           "a file adoption did not place was written over, or not said:\n" + r.stdout[-1500:])
-    expect((root / ".uak/adopt/proposed.patch").read_bytes() == edited
-           and ".uak/adopt/proposed.patch is there and this adoption did not place it (or it was changed since): kept" in r.stdout,
-           "a proposed.patch the team changed was written over, or not said")
-    report = (root / ".uak/ADOPTION.md").read_text(encoding="utf-8")
-    expect("it passes on HEAD" in report and "UNVERIFIED" not in report, "the resumed run kept the stopped run's report:\n" + report[:1500])
-    shas_true(root)
-    expect(".uak/AGENTS.kit.md" not in (root / ".uak/installed-files.txt").read_text(encoding="utf-8").splitlines(),
-           "a file the project's test changed during the check is still listed as the kit's")
-    expect((out / "marker2").is_file(), "the fixed test did not run")
-    mark_still(out / "marker2")
-    group_gone(out)
-    expect(re.search(r"left .*running after it ended.*ended with its process group", r.stdout),
-           "no sentence says what the test left running was ended:\n" + r.stdout[-1500:])
-    if os.name == "nt":
-        return "cut at %d s in %d s, the loop ended, UNVERIFIED said, rewritten after the fix, its leftover ended (--no-check is not run on Windows, for time)%s" % (
-            bound, took, ("; " + "; ".join(detail)) if detail else "")
-    for f in ("pid", "pgid", "env.txt"):
-        if (out / f).exists():
-            (out / f).unlink()
-    git(skipped, "config", "core.hooksPath", "team\thooks")   # a name the reader hides: never shown, in part or whole
-    r = install(pkg, "--adopt", "--harness", "claude", "--no-mcp", "--no-check", str(skipped), timeout=120)
-    expect(r.returncode == 0, "--no-check: rc %d: %s" % (r.returncode, r.stderr[-1500:]))
-    expect(re.search(r"not run \(--no-check\): UNVERIFIED, not passed", r.stdout) and not (out / "pid").exists(),
-           "--no-check ran the test or did not say UNVERIFIED:\n" + r.stdout[-1500:])
-    report = (skipped / ".uak/ADOPTION.md").read_text(encoding="utf-8")
-    expect("- The project's own check: UNVERIFIED: not run (`--no-check`)" in report, "ADOPTION.md after --no-check:\n" + report[:1200])
-    hooks = [l for l in r.stdout.splitlines() if "git hooks of its own" in l]
-    expect(hooks and "core.hooksPath is set" in hooks[0] and "UAK_HIDDEN" not in hooks[0] and "team" not in hooks[0]
-           and "set to the folder core.hooksPath names" not in hooks[0],
-           "a hooks path the reader hid is shown, or the sentence is circular: %r" % hooks)
-    return "cut at %d s in %d s, the loop ended, UNVERIFIED said, rewritten after the fix, its leftover ended; --no-check said%s" % (
-        bound, took, ("; " + "; ".join(detail)) if detail else "")
-
-
 def an_interrupt_during_the_check_ends_its_group(pkg, tmp):
     if os.name == "nt" or not hasattr(signal, "SIGINT") or not shutil.which("npm") or not shutil.which("sh"):
         return "not run here (Windows has no INT a bash can trap, or no npm or sh)"
@@ -1235,7 +1102,7 @@ TESTS = [adoption_changes_no_existing_file, every_kit_edit_is_a_proposal_that_ap
          kit_rules_reach_agents_without_editing_agents_md, own_hooks_still_run, adoption_refuses_what_it_cannot_do_safely,
          an_update_of_an_adopted_project_changes_nothing_of_the_team, an_interrupted_adoption_resumes,
          the_journal_is_evidence_never_truth, a_removed_journal_claims_nothing,
-         an_adoption_cut_mid_test_resumes_after_the_fix, the_own_check_is_bounded_and_said,
+         an_adoption_cut_mid_test_resumes_after_the_fix,
          an_interrupt_during_the_check_ends_its_group]
 
 

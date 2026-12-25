@@ -27,13 +27,15 @@ msg_related() {
 }
 msg_append() {
   # $1 to, $2 kind, $3 task, $4 text
-  local n=
+  local n= body=$4
+  . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" || return 1
+  body=$(one_line "${body//|//}" | uak_clean 0) || return 1
   mkdir -p "$TX/inbox"
   [ -f "$TX/$MSG_LOG" ] || printf '%s\n' '# Agent messages' '' \
     'Append-only; use bash .uak/bin/uak msg / inbox. Format: - N | epoch | from | to | kind | task | text' '' > "$TX/$MSG_LOG"
   n=$(grep -c '^- [0-9]' "$TX/$MSG_LOG" || true); n=$((n + 1))
   printf -- '- %s | %s | %s | %s | %s | %s | %s\n' "$n" "$NOW" "${AGENT:-scheduler}" "$1" "$2" "${3:--}" \
-    "$(one_line "$4" | tr '|' '/')" >> "$TX/$MSG_LOG"
+    "$body" >> "$TX/$MSG_LOG"
   MSG_SENT="${MSG_SENT}${MSG_SENT:+, }#$n→$1"
 }
 # The same, from a given sender (the scheduler re-offers reviews in someone else's tick).
@@ -176,9 +178,12 @@ msg_pick_reviewer() {
 # Why (MLB hackathon, v5 week): median 55 min and p90 11 h from the review request to the verdict; 22 messages
 # were humans or agents asking around "who can review X?".
 msg_reoffer_reviews() {
-  local c= id= tip= owner= last= offer= lt= lto= who= n= offered= pr= lk= lu= age= note= seen_t= reviewer=
+  local c= id= tip= owner= last= offer= lt= lto= who= n= offered= pr= lk= lu= age= note= seen_t= reviewer= live= window=
   offer=$(coord_config Review-Offer-Seconds 900 2>/dev/null); case "$offer" in ''|*[!0-9]*) offer=900;; esac
   [ "$offer" -gt 0 ] && [ -f "$TX/$MSG_LOG" ] || return 0
+  # UAK-454: keep reviewers seen within 2.5 offer intervals (2,250 s by default).
+  # Only the activity cutoff changes. An unanswered offer still lapses after one interval.
+  window=$((10#$offer * 5 / 2))
   # One pass over the log for every task's review offers, and presence computed once. Why (audit, Oct 2026): 30 REVIEW
   # tasks on a 5,000-line log took 2 s per tick and 19 s when offers lapsed, inside the push transaction.
   awk -F' [|] ' '/^- [0-9]/ && $5 == "review" { print $6 "|" substr($1, 3) "|" $2 "|" $4 "|" $7 }' "$TX/$MSG_LOG" > "$TXROOT/review-offers"
@@ -207,13 +212,35 @@ msg_reoffer_reviews() {
     elif msg_away "$who"; then note="$who closed its session"
     elif [ "$seen_t" -le "$lt" ]; then note="$who has not been seen since the offer $((age / 60)) min ago"
     else note="$who did not start it in $((age / 60)) min"; fi
-    MSG_PICK_EXCLUDE=$offered
-    if [ "$n" -ge 3 ]; then reviewer=; else reviewer=$(msg_pick_reviewer "$owner" "$id"); fi
-    MSG_PICK_EXCLUDE=
+    if [ "$n" -ge 3 ]; then
+      reviewer=; note="nobody started it"
+    else
+      # UAK-454: a stale reviewer cost another whole window. Filter the picker's presence once per pass,
+      # keeping the full history for the note above and the usual eligibility and ranking in msg_pick_reviewer.
+      if [ -z "$live" ]; then
+        live="$TXROOT/seen-live"
+        awk -v now="$NOW" -v window="$window" '$1 != "S" || now - $3 <= window' "$MSG_SEEN_CACHE" > "$live"
+      fi
+      reviewer=$(MSG_SEEN_CACHE="$live" MSG_PICK_EXCLUDE="$offered" msg_pick_reviewer "$owner" "$id")
+      # A recent agent may already have had the offer or be ineligible. Keep an explicit decline,
+      # and report inactivity only when no other agent appeared in the filtered presence data.
+      if [ -z "$reviewer" ] && [ "${MSG_DECLINED:-}" != "$id $who" ]; then
+        if awk -v owner="$owner" '
+          $1 == "H" { human[$2] = 1 }
+          $1 == "S" && $2 != owner && $2 != "scheduler" && $2 != "github" { seen[$2] = 1 }
+          END { for (agent in seen) if (!(agent in human)) exit 0; exit 1 }
+        ' "$live"; then
+          note="nobody started it"
+        else
+          note="no agent seen in $((window / 60)) min"
+          [ "$((window % 60))" -eq 0 ] || note="$note $((window % 60)) s"
+        fi
+      fi
+    fi
     if [ -n "$reviewer" ]; then
       msg_append_as scheduler "agent:$reviewer" review "$id" "$id ready for review (reassigned: $note): $pr (SHA $tip). /uak-review $id. Not free? Leave it: it moves to another agent in $((offer / 60)) min."
     else
-      msg_append_as scheduler all review "$id" "$id ready for review (offered to ${offered% }; nobody started it): $pr (SHA $tip). First free agent: /uak-review $id"
+      msg_append_as scheduler all review "$id" "$id ready for review (offered to ${offered% }; $note): $pr (SHA $tip). First free agent: /uak-review $id"
     fi
   done
   MSG_SEEN_CACHE=
@@ -255,10 +282,74 @@ msg_owned() {
     [ "$(field "$c" Owner)" != "$AGENT" ] || field "$c" ID
   done | tr '\n' ' '
 }
+# msg_mark_local (UAK-442): the read mark this machine keeps for $AGENT, <common git dir>/uak-inbox-read/$AGENT, shared
+# by the clone's worktrees, never in a work tree and never pushed as a file. `uak inbox --ack` writes it
+# (msg_inbox_run); the identity's next write to claims publishes it (msg_ack_mutate carry, from mutate). Lines:
+# "Agent: NAME", "Last: N", "Updated: EPOCH" and one "Thread: ID N" per claim whose thread was read up to N; any
+# other line is skipped. Sets MSG_MARK_FILE (empty: no place for a mark), MSG_MARK_LAST (0: none), MSG_MARK_AT,
+# MSG_MARK_THREADS (" ID:N ID:N ") and MSG_MARK_BAD=yes for a file whose numbers cannot be true. A mark is believed
+# only whole: a number beyond the newest message of the log in $TX, another identity's name (two names that differ
+# in case are one file on macOS and Windows) or a number that is not one leave no mark at all, so a damaged file
+# shows messages again and never hides one. Fails only when there is no place for a mark.
+# Bounds (amend 2026-12-22, point 3; a 1 MB file took 19 s to read and a folder at the path got one stray file per
+# ack): a folder at the path, a file over 64 KB or a line over 200 characters is no mark either, said in one line on
+# stderr, once per command (a marker in the command's temp folder: msg_select runs in subshells). The size is asked
+# before the file is opened and no more than 201 characters of a line are ever read.
+# Why (2026-12-16, 31 agents on one claims branch): 70 of 1,309 claims commits were `uak: inbox`.
+msg_mark_local() {
+  local line= v= id= top= who= why=
+  [ "${MSG_MARK_HOLD:-}" != yes ] || return 0   # msg_select read it already for this call
+  MSG_MARK_FILE= MSG_MARK_LAST=0 MSG_MARK_AT=0 MSG_MARK_THREADS=' ' MSG_MARK_BAD=no
+  case "${AGENT:-}" in ''|.*|*[!A-Za-z0-9_.-]*) return 1;; esac
+  cache_dir 2>/dev/null || return 1
+  MSG_MARK_FILE=${CACHE_DIR%/*}/uak-inbox-read/$AGENT
+  if [ -d "$MSG_MARK_FILE" ]; then why='is a folder'
+  elif [ ! -f "$MSG_MARK_FILE" ]; then return 0
+  else
+    { v=$(wc -c < "$MSG_MARK_FILE"); } 2>/dev/null || v=
+    case "$v" in *[!0-9\ ]*|'') v=;; *) v=$((v + 0));; esac   # BSD wc pads its number with spaces
+    case "$v" in '') why='cannot be read';; ????????*) why='is over 64 KB';; *) [ "$v" -le 65536 ] || why='is over 64 KB';; esac
+  fi
+  [ -n "$why" ] || { while IFS= read -r -n 201 line || [ -n "$line" ]; do
+    [ "${#line}" -le 200 ] || { why='has a line over 200 characters'; break; }
+    line=${line%$'\r'}
+    case "$line" in
+      "Agent: "*) who=${line#Agent: };;
+      "Last: "*|"Updated: "*)
+        v=${line#*: }
+        case "$v" in ''|*[!0-9]*|????????????*) MSG_MARK_BAD=yes;; esac
+        [ "$MSG_MARK_BAD" = yes ] || case "$line" in L*) MSG_MARK_LAST=$((10#$v));; *) MSG_MARK_AT=$((10#$v));; esac;;
+      "Thread: "*)
+        v=${line#Thread: }; id=${v%% *}; v=${v#* }
+        case "$id:$v" in *[!A-Za-z0-9-]*:*|:*|*:|*:*[!0-9]*|*:????????????*) MSG_MARK_BAD=yes;; *) MSG_MARK_THREADS="$MSG_MARK_THREADS$id:$((10#$v)) ";; esac;;
+    esac
+  done < "$MSG_MARK_FILE"; } 2>/dev/null
+  if [ -n "$why" ]; then
+    MSG_MARK_BAD=yes MSG_MARK_LAST=0 MSG_MARK_AT=0 MSG_MARK_THREADS=' '
+    if [ -d "${TXROOT:-}" ] && [ ! -f "$TXROOT/mark-said" ]; then
+      { : > "$TXROOT/mark-said"; } 2>/dev/null || :
+      say "NOTE: the inbox read mark of this machine, $MSG_MARK_FILE, $why: it counts as no mark (messages already read may be shown again)." >&2
+    fi
+    return 0
+  fi
+  [ "$who" = "$AGENT" ] && [ "$MSG_MARK_LAST" -gt 0 ] || MSG_MARK_BAD=yes
+  if [ "$MSG_MARK_BAD" = no ]; then
+    # No mark is ahead of the log it was read from: the highest number it names against the newest message.
+    top=0; [ ! -f "${TX:-}/$MSG_LOG" ] || top=$(awk -F' [|] ' '/^- [0-9]/ { n = substr($1, 3) + 0; if (n > m) m = n } END { print m + 0 }' "$TX/$MSG_LOG" 2>/dev/null)
+    case "$top" in ''|*[!0-9]*) top=0;; esac
+    [ "$MSG_MARK_LAST" -le "$top" ] || MSG_MARK_BAD=yes
+    for v in $MSG_MARK_THREADS; do [ "${v##*:}" -le "$top" ] || MSG_MARK_BAD=yes; done
+  fi
+  [ "$MSG_MARK_BAD" = no ] || { MSG_MARK_LAST=0 MSG_MARK_AT=0 MSG_MARK_THREADS=' '; }
+  return 0
+}
+# The newer of the mark on claims and the mark of this machine.
 msg_last_read() {
   local v=
   v=$(field "$TX/inbox/read/$AGENT.md" Last)
   case "$v" in ''|*[!0-9]*) v=0;; esac
+  msg_mark_local || :
+  [ "${MSG_MARK_LAST:-0}" -le "$v" ] || v=$MSG_MARK_LAST
   printf '%s' "$v"
 }
 msg_select() {
@@ -271,15 +362,20 @@ msg_select() {
   # endpoint (#127, #129) arrived minutes apart and a consumer had to ask which shape was final.
   # A new identity (no read pointer yet) starts with the last 6 h, plus anything addressed to it by name.
   # Why (MLB hackathon): 5 identities joined mid-event and each got up to 22 unread "all" messages, 60 h old.
+  # UAK-442: the mark kept on this machine is read once here (msg_last_read below reuses it).
+  local MSG_MARK_HOLD=no; msg_mark_local || :; MSG_MARK_HOLD=yes
   local since=0; [ -f "$TX/inbox/read/$AGENT.md" ] || since=$((NOW - ${UAK_INBOX_FRESH_SECONDS:-21600}))
   # The thread of a task an identity just took (claim, handover): its messages since the claim's Thread-Read, even
   # older than the inbox pointer, for one day. Why (audit, Oct 2026): a request "sent to its task, so whoever takes
   # it over reads it" never reached the next owner, whose pointer was already past it.
-  local tread=' ' c= tr=
+  local tread=' ' c= tr= lt=
   for c in "$TX"/claims/*.md; do
     [ -f "$c" ] && [ "$(field "$c" Owner)" = "$AGENT" ] || continue
     tr=$(field "$c" Thread-Read); case "$tr" in ''|*[!0-9]*) continue;; esac
-    tread="$tread$(field "$c" ID):$tr "
+    c=$(field "$c" ID)
+    # The thread mark this machine keeps for that claim, when newer (the ack that is not on claims yet).
+    case "${MSG_MARK_THREADS:- }" in *" $c:"*) lt=${MSG_MARK_THREADS##*" $c:"}; lt=${lt%% *}; [ "$lt" -le "$tr" ] || tr=$lt;; esac
+    tread="$tread$c:$tr "
   done
   awk -F' [|] ' -v me="$AGENT" -v owned=" $(msg_owned) " -v last="$(msg_last_read)" -v mode="$1" -v now="$NOW" -v since="$since" -v tread="$tread" '
     FNR == NR { if ($0 ~ /^- [0-9]/ && $5 == "contract" && $6 != "-") latest[$3 "|" $6 "|" $4] = substr($1, 3) + 0; next }
@@ -429,21 +525,113 @@ msg_offer_after_merge() { # TIP
   tip=${tip%"${tip#???????}"}
   msg_append "agent:$who" review "$ID" "The work of $ID was merged without a review at $tip (recorded by $AGENT on $BASE). Review it after the merge: bash .uak/bin/uak review $ID --start prints the diff, then --sha $tip --verdict approve or reject (nothing moves back). /uak-review $ID"
 }
+# msg_ack_mutate: the only writer of the read mark on claims, inbox/read/NAME.md (UAK-442). Two callers:
+#   (no argument)  `uak inbox --ack` when the mark must reach claims now (msg_inbox_run: none of this identity there
+#                  yet, the one there written more than 20 minutes ago, this identity away there, or no place for a
+#                  mark on this machine): MSG_ACK_UPTO, now. An ack that moves no number writes nothing.
+#   carry          from mutate, after a mutation that changed the clone: the mark of this machine goes into this
+#                  commit. A thread mark goes to the claim it names while this identity owns it (it was the owner when
+#                  it read that thread). The file stays (the push may be refused) until a later write finds nothing
+#                  newer in it; a mark that cannot be true is removed before it can come true.
+# The mark only goes forward, field by field: the higher Last and the later Updated of the two. Why (the fourth review):
+# two clones of one name read in turns; the carry of the first wrote its higher Last with its older Updated over the
+# second's, the owner looked offline and a sibling took its live claim 6 minutes after an ack. An Updated more than 5
+# minutes ahead of this command's clock is no time (not taken from this machine; on claims it is replaced, as main
+# does); one less ahead on this machine counts as now, so `uak away` in the same commit still ends the session.
 msg_ack_mutate() {
-  local current= c= tr=
-  current=$(msg_last_read)
-  for c in "$TX"/claims/*.md; do
-    [ -f "$c" ] && [ "$(field "$c" Owner)" = "$AGENT" ] || continue
-    tr=$(field "$c" Thread-Read); case "$tr" in ''|*[!0-9]*) continue;; esac
-    [ "$tr" -ge "$MSG_ACK_UPTO" ] || put "$c" Thread-Read "$MSG_ACK_UPTO"
-  done
-  [ "$MSG_ACK_UPTO" -gt "$current" ] || return 0
-  mkdir -p "$TX/inbox/read"
-  printf 'Agent: %s\nLast: %s\nUpdated: %s\n' "$AGENT" "$MSG_ACK_UPTO" "$NOW" > "$TX/inbox/read/$AGENT.md"
+  local mark="$TX/inbox/read/$AGENT.md" last= at= old= was= c= tr= t= moved=no
+  if [ "${1:-}" = carry ]; then
+    msg_mark_local && [ -n "$MSG_MARK_FILE" ] && [ -f "$MSG_MARK_FILE" ] || return 0
+    if [ "$MSG_MARK_BAD" = yes ]; then
+      # Unreadable lines are left for the next ack to rewrite; numbers ahead of the log go now.
+      ! grep -q '^Last: [0-9][0-9]*$' "$MSG_MARK_FILE" 2>/dev/null || rm -f "$MSG_MARK_FILE" 2>/dev/null || :
+      return 0
+    fi
+    last=$MSG_MARK_LAST at=$MSG_MARK_AT
+    [ "$at" -le $((NOW + 300)) ] || at=0
+    [ "$at" -le "$NOW" ] || at=$NOW
+    for t in $MSG_MARK_THREADS; do
+      c="$TX/claims/${t%%:*}.md"
+      [ -f "$c" ] && [ "$(field "$c" Owner)" = "$AGENT" ] || continue
+      tr=$(field "$c" Thread-Read); case "$tr" in ''|*[!0-9]*) continue;; esac
+      [ "$tr" -ge "${t##*:}" ] || { put "$c" Thread-Read "${t##*:}"; moved=yes; }
+    done
+  else
+    last=$MSG_ACK_UPTO at=$NOW
+    for c in "$TX"/claims/*.md; do
+      [ -f "$c" ] && [ "$(field "$c" Owner)" = "$AGENT" ] || continue
+      tr=$(field "$c" Thread-Read); case "$tr" in ''|*[!0-9]*) continue;; esac
+      [ "$tr" -ge "$last" ] || { put "$c" Thread-Read "$last"; moved=yes; }
+    done
+  fi
+  old=$(field "$mark" Last); case "$old" in ''|*[!0-9]*|????????????*) old=0;; *) old=$((10#$old));; esac
+  was=$(field "$mark" Updated); case "$was" in ''|*[!0-9]*|????????????*) was=0;; *) was=$((10#$was));; esac
+  [ "$was" -le $((NOW + 300)) ] || was=0
+  # An ack compares with the number on claims, not this machine's: --all with nothing unread publishes a newer mark
+  # kept here, and writes nothing when claims has it.
+  [ "${1:-}" = carry ] || [ "$last" -gt "$old" ] || [ "$moved" = yes ] || return 0
+  [ "$last" -ge "$old" ] || last=$old
+  [ "$at" -ge "$was" ] || at=$was
+  [ "$at" -gt 0 ] || at=$NOW
+  # A carry never brings back an identity that said `uak away` (the clone as this command left it: one that records
+  # presence, such as heartbeat, did bring it back): Updated stays as claims has it. Why (the fifth review): two
+  # machines of one name, clocks 45 s apart; a kept mark went past Session-Ended and held the claim for an hour.
+  [ "${1:-}" != carry ] || [ "$at" -eq "$was" ] || ! msg_away "$AGENT" || at=$was
+  if [ "$last" -ne "$old" ] || [ "$at" -ne "$was" ]; then
+    mkdir -p "$TX/inbox/read"
+    printf 'Agent: %s\nLast: %s\nUpdated: %s\n' "$AGENT" "$last" "$at" > "$mark"
+    moved=yes
+  fi
+  [ "${1:-}" != carry ] || [ "$moved" = yes ] || rm -f "$MSG_MARK_FILE" 2>/dev/null || :   # a folder that cannot be written keeps it: older, never read first
 }
 msg_inbox_run() {
-  local out= count=
-  ATTEMPT=read; fresh_state   # "read" does not clash with the --ack transaction try-N
+  local out= count= ref= age= c= tr= lt= new= threads= changed=no current= hb= root= ok= nl= at= line= publish=yes
+  # Amend of 2026-12-22 (after the first review): the mark on claims is also how OTHERS see this identity (presence,
+  # the handover of a claim after 1 h offline, the pointer another clone of the identity reads). An ack is written to
+  # claims when the mark there is older than this many seconds; an agent that reads all day costs three commits an hour.
+  # Also when claims says it is away (msg_away), whatever the age: a sibling takes the claim of an identity that is away
+  # at once (handover_mutate), and an ack is how a session that comes back shows itself (after the second review).
+  local MSG_MARK_PUBLISH_SECONDS=1200
+  ATTEMPT=read   # "read" does not clash with a transaction's try-N
+  # UAK-442: a read. The fetch runs where its failure can be caught (fresh_state exits on it): a silent probe in a
+  # subshell (UAK_PROBE keeps its error out of the black box and of --json) that hands back, on one stream, what
+  # fresh_state set; a probe that moved to the temp dir inside .git (a sandbox) and then failed removes that dir.
+  # With no remote in reach the inbox is answered from the claims this clone fetched last, and says so; any other
+  # failure is fresh_state's own, said by itself in a second run. An --ack acknowledges nothing there (amend after the
+  # third review: a mark kept offline was never published by the next ack, which found nothing unread, and a sibling
+  # took a live claim 210 s after it): it shows the messages and fails with fresh_state's words and exit code.
+  root=${TXROOT:-}
+  hb=$( ( UAK_PROBE=1; ok=no
+          trap '[ "$ok" = yes ] || [ "${TXROOT:-}" = "$root" ] || rm -rf "${TXROOT:-}"' EXIT
+          fresh_state; ok=yes
+          printf 'UAK-INBOX-TX\n%s\n%s\n%s\n%s\n%s\nend\n' "${TX:-}" "${HAS_REMOTE:-}" "${TXROOT:-}" "${TMP_BASE:-}" "${UAK_TMP_FALLBACK:-}" ) 2>&1 )
+  nl=$'\n'
+  case "$hb" in
+    *"UAK-INBOX-TX$nl"*"${nl}end")
+      [ -z "${hb%%UAK-INBOX-TX*}" ] || printf '%s' "${hb%%UAK-INBOX-TX*}" >&2
+      hb=${hb#*"UAK-INBOX-TX$nl"}
+      TX=${hb%%"$nl"*}; hb=${hb#*"$nl"}; HAS_REMOTE=${hb%%"$nl"*}; hb=${hb#*"$nl"}
+      TXROOT=${hb%%"$nl"*}; hb=${hb#*"$nl"}; TMP_BASE=${hb%%"$nl"*}; hb=${hb#*"$nl"}
+      [ "$hb" = end ] || UAK_TMP_FALLBACK=${hb%"${nl}end"};;
+    *)
+      [ -d "${TXROOT:-}" ] || init_temp
+      case "$hb" in *"Remote unreachable"*) ref=$(git -C "$ROOT" rev-parse -q --verify "refs/remotes/$REMOTE/claims^{commit}" 2>/dev/null) || ref=;; esac
+      if [ -n "$ref" ] && rm -rf "$TXROOT/try-read" && mkdir -p "$TXROOT/try-read" &&
+         git -C "$ROOT" archive --format=tar "$ref" 2>/dev/null | (cd "$TXROOT/try-read" && tar -xf -) 2>/dev/null &&
+         [ -f "$TXROOT/try-read/$MSG_LOG" ]; then
+        TX="$TXROOT/try-read"; HAS_REMOTE=yes
+        age=$(git -C "$ROOT" log -1 --format=%ct "$ref" 2>/dev/null); case "$age" in ''|*[!0-9]*) age=$NOW;; esac
+        age=$(( (NOW - age) / 60 )); [ "$age" -ge 0 ] || age=0
+        say "NOTE: the remote is unreachable: this inbox is this clone's last fetch of claims (its newest commit is $age min old). Newer messages are not here; nothing was sent." >&2
+        if [ "$MSG_ACK" = yes ]; then
+          [ "$MSG_MODE" != peek ] || MSG_MODE=unread
+          out=$(msg_select "$MSG_MODE"); say "INBOX, from the last fetch"; say "${out:-  no messages}"
+          UAK_CODE=remote-unreachable gitfail "${hb#*GIT_ERROR: }${nl}These messages are NOT marked as read: run uak inbox --ack again when the remote answers."
+        fi
+      else
+        rm -rf "$TXROOT/try-read"; fresh_state
+      fi;;
+  esac
   case "$MSG_MODE" in
     task:*) out=$(msg_select "$MSG_MODE"); say "INBOX ${MSG_MODE#task:} (full thread)"; say "${out:-  no messages}"; return 0;;
     human) out=$(msg_select human); say "INBOX humans"; say "${out:-  no messages}"; return 0;;
@@ -484,7 +672,43 @@ msg_inbox_run() {
     return 0
   fi
   MSG_ACK_UPTO=$(printf '%s\n' "$out" | sed -n 's/^#\([0-9][0-9]*\) .*/\1/p' | sort -n | tail -n 1)
-  QUIET=yes; transaction; QUIET=no
+  # UAK-442: where the mark goes, the whole rule. It stays on this machine (msg_mark_local) and reaches claims with this
+  # identity's next write, no commit and no push, only when claims, read in this same command, holds a mark of this
+  # identity written at most MSG_MARK_PUBLISH_SECONDS ago by the kit's clock (an Updated that is no number, or ahead of
+  # the clock, counts as old) and does not say the identity is away. Otherwise (or when no mark can be kept here) it
+  # goes to claims as it used to, in one transaction. With no mark there, its other clones would take it for a new
+  # identity.
+  if [ -f "$TX/inbox/read/$AGENT.md" ]; then
+    { while IFS= read -r -n 201 line || [ -n "$line" ]; do
+      line=${line%$'\r'}
+      case "$line" in "Updated: "*) at=${line#Updated: };; esac
+    done < "$TX/inbox/read/$AGENT.md"; } 2>/dev/null
+    case "$at" in ''|*[!0-9]*|????????????*) ;; *) at=$((10#$at)); [ "$at" -gt "$NOW" ] || [ $((NOW - at)) -gt "$MSG_MARK_PUBLISH_SECONDS" ] || msg_away "$AGENT" || publish=no;; esac
+  fi
+  # The local mark: per claim of this identity, its thread is read up to the same number. Written whole beside the file,
+  # then one mv.
+  if [ "$publish" = no ] && msg_mark_local && [ ! -d "$MSG_MARK_FILE" ] && mkdir -p "${MSG_MARK_FILE%/*}" 2>/dev/null; then
+    new=$MSG_MARK_LAST threads=
+    [ "$MSG_ACK_UPTO" -le "$new" ] || { new=$MSG_ACK_UPTO; changed=yes; }
+    for c in "$TX"/claims/*.md; do
+      [ -f "$c" ] && [ "$(field "$c" Owner)" = "$AGENT" ] || continue
+      tr=$(field "$c" Thread-Read); case "$tr" in ''|*[!0-9]*) continue;; esac
+      c=$(field "$c" ID); case "$c" in ''|*[!A-Za-z0-9-]*) continue;; esac
+      lt=0; case "$MSG_MARK_THREADS" in *" $c:"*) lt=${MSG_MARK_THREADS##*" $c:"}; lt=${lt%% *};; esac
+      [ "$lt" -gt "$tr" ] || lt=0
+      [ "$lt" -ge "$MSG_ACK_UPTO" ] || [ "$tr" -ge "$MSG_ACK_UPTO" ] || { lt=$MSG_ACK_UPTO; changed=yes; }
+      [ "$lt" -eq 0 ] || threads="${threads}Thread: $c $lt$nl"
+    done
+    current=$(field "$TX/inbox/read/$AGENT.md" Last); case "$current" in ''|*[!0-9]*) current=0;; esac
+    [ "$new" -gt "$current" ] || [ -n "$threads" ] || changed=no
+    if [ "$changed" = yes ]; then
+      if { printf 'Agent: %s\nLast: %s\nUpdated: %s\n%s' "$AGENT" "$new" "$NOW" "$threads" > "$MSG_MARK_FILE.$$"; } 2>/dev/null &&
+         mv -f "$MSG_MARK_FILE.$$" "$MSG_MARK_FILE" 2>/dev/null; then :
+      else rm -f "$MSG_MARK_FILE.$$" 2>/dev/null; QUIET=yes; transaction; QUIET=no; fi
+    fi
+  else
+    QUIET=yes; transaction; QUIET=no
+  fi
   say "INBOX_ACK up to #$MSG_ACK_UPTO"
 }
 # msg_contract_where: a contract that cites a commit not yet on $REMOTE/$BASE gets where to read it, appended to

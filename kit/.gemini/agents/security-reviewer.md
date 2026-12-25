@@ -25,3 +25,11 @@ Check each item and cite `file:line`:
 7. Limits: rate limiting, payload size, timeouts.
 8. The relevant items of `.uak/docs/SECURITY.md` §Launch checklist (IDOR, enumeration, cookies, CORS, idempotency, transactions, log redaction).
 Return 10 lines or fewer: `RISK: HIGH|MEDIUM|LOW|NONE`, then per finding `severity · file:line · vector · fix`. On HIGH, the main agent records `uak review ID --sha SHA --verdict reject --cause security --note "file:line · vector · fix"`.
+
+## Process limits
+
+A review job left running on 2026-12-07 froze the maintainer's machine (follow-up 119).
+
+- Set a time limit for every command.
+- Never execute generated, fuzzed or mutated commands. Pass the string as data to `bash .uak/bin/guard check "$command"` instead.
+- Before reporting, list the processes you started and stop only those still running, including servers. Leave nothing running when your turn ends.

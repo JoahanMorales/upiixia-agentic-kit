@@ -1,4 +1,4 @@
-# measured 2026-12-04 47387403032
-# That run (13 cases): Linux 73 s, macOS 189 s, Windows 514 s (one case failed on a CRLF warning, fixed since); each times 1.25.
-ci 237
-windows 643
+# measured 2026-12-24 51486123684
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 36.0 s (51455774648), macos 89.3 s (51486123684), windows 228.8 s (51486123684)
+ci 112
+windows 286

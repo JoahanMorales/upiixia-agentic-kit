@@ -935,11 +935,20 @@ def main(argv):
         if holder is None:
             print("The folder ~/%s could not be made: check that your home folder is writable, then run this command "
                   "again." % RESULT_FOLDER)
+        elif holder[0] < 0:
+            print("The folder ~/%s/%s was left by a run that ended and could not be taken over safely: delete it, then run "
+                  "this command again." % (RESULT_FOLDER, LOCK_NAME))
         else:
             who = ("process %d, started %s" % (holder[0], time.strftime("%H:%M:%S", time.localtime(holder[1])))
                    if holder[0] > 0 else "it is starting")
             print("Another run of this command is going on (%s): let it finish, then run this command again; if no "
                   "other run is going on, delete the folder ~/%s/%s first." % (who, RESULT_FOLDER, LOCK_NAME))
+        return 4
+    if not restore_user_config(proof, lock):
+        # The lock stays, with the copy an earlier run may have left in it: this process ends, so the next run takes it.
+        print("Your Codex config.toml could not be put right, or no copy of it could be kept, so nothing was started: "
+              "check that the file and your home folder can be written and that the disk has room, then run this command "
+              "again.")
         return 4
     try:
         return run_locked(proof, module, name, args, folder)
@@ -1005,22 +1014,169 @@ def run_locked(proof, module, name, args, folder):
     return 0 if result["result"] == "pass" else 1
 
 
-def restore_user_config(proof):
+def restore_user_config(proof, lock=None):
     """Put the person's Codex config.toml back as it was before the run (Codex saves --trust and hook trust there):
     through the path, same bytes, same mode, a symlink stays one (put_back). Honest in every state: unchanged, restored,
-    restore-failed, or codex-still-running when a process of the run could not be stopped (it could write after)."""
-    before = proof.user_config_before
+    restore-failed, left-changed-by-another, or codex-still-running when a process of the run could not be stopped (it
+    could write after).
+
+    The file is put back only when all that differs is what the run wrote: the trust entries of a throwaway folder, and
+    whatever was written while the runner was stopping a command (blank lines do not count). Anything else is another
+    program's or the person's: the file is left as it is and the block says so. A ~/.codex that the run made and that is
+    empty at the end is removed.
+
+    With LOCK, the folder of the lock just taken, it is the start of a run instead: what a killed run left is put right
+    (its trust entries; its whole file, link and mode when nothing else changed since), said in one line without any of
+    the file's text, and a copy of config.toml is kept in LOCK, whole on the disk before anything may change the file.
+    True when that worked; False: nothing may be started."""
+    import base64
+
+    def without_entries(data):
+        """(DATA without the trust tables of throwaway folders, how many there were). A table that holds anything more
+        than its trust, one inside a multi-line string, and a folder of the person's own with a like name are kept."""
+        text = (data or b"").decode("latin-1")  # one character a byte: what is not touched comes back the same
+        strings = [m.span() for m in re.finditer(r"""\"{3}(?:\\.|[^\\])*?\"{3}|'{3}.*?'{3}|"(?:\\.|[^"\\\n])*"|'[^'\n]*'|#[^\n]*""",
+                                                 text, re.S) if "\n" in m.group(0)]
+        lines, out, count, n, at = text.split("\n"), [], 0, 0, 0
+        while n < len(lines):
+            end = n + 1
+            head = re.match(r"""\s*\[\s*(?:projects|hooks\s*\.\s*state)\s*\.\s*("(?:[^"\\]|\\.)*"|'[^']*')\s*\]\s*(?:#.*)?$""",
+                            lines[n])
+            key = head.group(1)[1:-1] if head else ""
+            if head and head.group(1)[0] == '"':
+                key = re.sub(r"\\(.)", r"\1", key)
+            named = re.match(r"(.*[/\\]uak-codex-proof-([A-Za-z0-9_]+))(?:[/\\:]|$)", key)
+            if (named and not any(a <= at < b for a, b in strings)
+                    and (re.fullmatch(r"[a-z0-9_]{8}", named.group(2))  # what mkdtemp makes
+                         or not os.path.lexists(named.group(1).encode("latin-1")))):
+                while end < len(lines) and re.match(r"""\s*(trust_level|trusted_hash|enabled)\s*=\s*("[^"]*"|'[^']*'|true|false)\s*$""",
+                                                    lines[end]):
+                    end += 1
+                rest = end
+                while rest < len(lines) and (not lines[rest].strip() or lines[rest].lstrip().startswith("#")):
+                    rest += 1
+                if rest == len(lines) or lines[rest].lstrip().startswith("["):
+                    count += 1
+                    if out and not out[-1].strip():
+                        out.pop()  # the blank line written before the table
+                    at += sum(len(x) + 1 for x in lines[n:end])
+                    n = end
+                    continue
+            out.append(lines[n])
+            at += len(lines[n]) + 1
+            n += 1
+        return "\n".join(out).encode("latin-1"), count
+
+    def own_lines(state):
+        return tuple(x.rstrip() for x in without_entries(state.data)[0].split(b"\n") if x.strip())
+
+    def keep(state, path, writing):
+        """The copy, replaced in one step: STATE of PATH; WRITING while the file itself is being written."""
+        part, link = lock / "config-part", state.link
+        with os.fdopen(os.open(str(part), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+            f.write(json.dumps({"path": str(path), "kind": state.kind, "link": link, "mode": state.mode, "writing": writing,
+                                "data": None if state.data is None else base64.b64encode(state.data).decode("ascii"),
+                                "made_folder": proof.made_folder}).encode("ascii"))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(str(part), str(lock / "config-before"))
+
+    def empty_folder_goes(path):
+        try:
+            os.rmdir(str(Path(path).parent))  # refuses a folder that holds anything
+        except OSError:
+            pass
+
+    def killed_run(copy, path):
+        """Put PATH right after a killed run; COPY is what that run kept of it, or None. True when it is right."""
+        now, before = FileState(path), None
+        if copy:
+            before = FileState.__new__(FileState)
+            before.kind, before.link, before.mode = copy["kind"], copy["link"], copy["mode"]
+            before.data = None if copy["data"] is None else base64.b64decode(copy["data"])
+            proof.made_folder = copy["made_folder"]
+        cleaned, count = without_entries(now.data)
+        # Cut while it was being written: what is there is the beginning of what was to be there.
+        cut = bool(copy and copy["writing"] and (before.data or b"").startswith(now.data or b""))
+        want = before if before and (cut or (count and own_lines(now) == own_lines(before))) else now
+        if (count or cut) and want.data is not None:
+            if want is now:
+                want = FileState(path)
+            want.data = without_entries(want.data)[0]
+        if (count or cut) and not FileState(path).same(want):
+            keep(want, path, True)
+            try:
+                put_back(path, want)
+            except OSError:
+                pass
+            after = FileState(path)
+            if not after.same(want):
+                if copy is None and after.same(now):  # not touched: the person may change its mode before the next run
+                    os.remove(str(lock / "config-before"))
+                return False
+            print("An earlier run of this command was killed before it cleaned up: what it had changed in your Codex "
+                  "config.toml was undone (its trust entry is gone).")
+        if proof.made_folder:
+            empty_folder_goes(path)
+        return True
+
+    if lock is not None:
+        lock, proof.made_folder = Path(lock), False
+        try:
+            older = lock_holder(lock, "owner-before", float("inf"))
+            if not (older and older[0] > 0):  # a run past LOCK_STALE that still lives puts its own changes back
+                copy = None
+                try:
+                    copy = json.loads((lock / "config-before").read_text(encoding="ascii"))
+                except (OSError, ValueError):
+                    pass
+                if not isinstance(copy, dict) or set(copy) != {"path", "kind", "link", "mode", "writing", "data", "made_folder"}:
+                    copy = None  # not one that this version keeps
+                if copy and copy["path"] != str(proof.user_config) and not killed_run(copy, copy["path"]):
+                    return False
+                if not killed_run(copy if copy and copy["path"] == str(proof.user_config) else None, proof.user_config):
+                    return False
+            proof.made_folder = not os.path.lexists(str(proof.user_config.parent))
+            before = FileState(proof.user_config)
+            keep(before, proof.user_config, False)
+        except OSError:
+            return False
+        proof.lock, proof.run_wrote, stop = lock, {own_lines(before)}, proof.stop_tree
+
+        def watched(proc):
+            """Proof.stop_tree, and what the stopped processes wrote to config.toml while they were being stopped."""
+            seen = own_lines(FileState(proof.user_config))
+            had = stop(proc)
+            if had and seen in proof.run_wrote:
+                proof.run_wrote.add(own_lines(FileState(proof.user_config)))
+            return had
+        proof.stop_tree = watched
+        return True
+
+    before, lock = proof.user_config_before, getattr(proof, "lock", None)
     proof.fact("codex_processes", "still-running" if proof.survivors else "none-left")
     proof.fact("commands_stopped_by_runner", proof.stopped)
-    changed = not FileState(proof.user_config).same(before)
-    if changed:
+    now = FileState(proof.user_config)
+    changed = not now.same(before)
+    known = getattr(proof, "run_wrote", set()) | {own_lines(before)}
+    left = changed and (now.data == before.data or own_lines(now) not in known)
+    if changed and not left:
         try:
+            if lock is not None:
+                keep(before, proof.user_config, True)
             put_back(proof.user_config, before)
         except OSError:
             pass
     ok = FileState(proof.user_config).same(before)
-    state = ("codex-still-running" if proof.survivors else "restore-failed" if not ok else
-             "restored" if changed else "unchanged")
+    if getattr(proof, "made_folder", False):
+        empty_folder_goes(proof.user_config)
+    if ok and lock is not None:
+        try:
+            os.remove(str(lock / "config-before"))  # done: a later edit must never be taken for a write cut short
+        except OSError:
+            pass
+    state = ("codex-still-running" if proof.survivors else "left-changed-by-another" if left else
+             "restore-failed" if not ok else "restored" if changed else "unchanged")
     proof.fact("codex_config", state)
     proof.record("codex_config_unchanged", "pass" if state in ("restored", "unchanged") else "fail", state)
     if proof.survivors:
@@ -1029,10 +1185,15 @@ def restore_user_config(proof):
         proof.hint("A process this run started could not be stopped (process group %s): stop it in Terminal with "
                    "kill -9 -%s (or quit codex in Activity Monitor), then open ~/.codex/config.toml and delete any "
                    "[projects] entry whose folder name starts with uak-codex-proof." % (groups, groups.split()[0]))
+    elif left:
+        proof.hint("Your Codex config.toml holds a change that is not this run's trust entry (another program or you "
+                   "changed it meanwhile), so it was left as it is: if it has a [projects] entry whose folder name starts "
+                   "with uak-codex-proof, delete that entry, or the next run of this command removes it.")
     elif not ok:
         proof.hint("Codex changed your config.toml during the run and it could not be put back exactly: open it and "
                    "delete the [projects] entry whose folder name starts with uak-codex-proof (and check that it is "
                    "still the file or link it was).")
+    return ok
 
 
 # ---------------------------------------------------------------- one run at a time
@@ -1067,49 +1228,107 @@ def pid_alive(pid):
     return True
 
 
-def lock_holder(lock):
-    """(pid, started) of the live run that holds LOCK, or None when the lock is stale (module docstring)."""
+def lock_holder(lock, name="owner", limit=LOCK_STALE, born_of=None):
+    """(pid, started) of the live run that holds LOCK, or None when the lock is stale (module docstring): also when its
+    start time is before 1970 or over a minute ahead, or when its process id is used again by another program (its
+    birth mark, the third word of the owner file, is not that process's; none is kept on Windows: there such an id reads
+    as a live run). With BORN_OF, that process's birth mark instead, "" when it cannot be had."""
+    def born(pid):
+        try:  # Linux: the start in ticks since boot, which a change of the clock does not move
+            with open("/proc/%d/stat" % pid, "rb") as f:
+                return f.read().rsplit(b")", 1)[1].split()[19].decode("ascii")
+        except (OSError, IndexError):
+            pass
+        if os.name == "nt":
+            return ""
+        try:
+            done = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], env=dict(os.environ, LC_ALL="C", TZ="UTC0"),
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        return "-".join(done.stdout.decode("ascii", "replace").split())
+    if born_of is not None:
+        return born(born_of)
+    now = time.time()
     try:
-        words = (lock / "owner").read_text(encoding="ascii").split()
+        words = (lock / name).read_text(encoding="ascii").split()
         pid, started = int(words[0]), int(words[1])
     except (OSError, ValueError, IndexError):
         try:
             made = lock.stat().st_mtime
         except OSError:
             return None
-        return (0, int(made)) if time.time() - made < 60 else None  # being made right now, or left half-made
-    if time.time() - started > LOCK_STALE or not pid_alive(pid):
+        return (0, int(made)) if -60 <= now - made < 60 else None  # being made right now, or left half-made
+    try:
+        if not 0 <= started <= now + 60 or now - started > limit or not pid_alive(pid):
+            return None
+    except OverflowError:  # no process has such a number
         return None
-    return pid, started
+    mark = born(pid) if len(words) > 2 else ""
+    return None if mark and mark != words[2] else (pid, started)
 
 
 def take_lock(folder):
-    """(lock, None) when this run holds the lock now; (None, (pid, started)) when a live run holds it; (None, None) when
-    the folder cannot be made."""
-    lock = Path(folder) / LOCK_NAME
+    """(lock, None) when this run holds the lock now; (None, (pid, started)) when a live run holds it; (None, (-1, 0)) when
+    it is stale and cannot be taken over safely; (None, None) when the folder cannot be made.
+
+    Looking at the lock and taking it is one step for every other run: it is done under a lock of the system's own, which
+    ends with the process that holds it however it ends (flock on the folder; on Windows a file that only one process can
+    make and that goes when it is closed). A stale lock is taken over in place, by replacing its owner file, so what the
+    killed run kept in it stays. Where the system gives no such lock (some network disks), a free lock is still taken with
+    mkdir and a stale one is left alone."""
+    folder = Path(folder)
+    lock = folder / LOCK_NAME
     try:
-        Path(folder).mkdir(parents=True, exist_ok=True)
+        folder.mkdir(parents=True, exist_ok=True)
     except OSError:
         return None, None
-    for attempt in range(3):
+    guard, deadline = None, time.monotonic() + 10
+    while guard is None:
+        try:
+            if os.name == "nt":
+                guard = os.open(str(folder / ".lock-guard"), os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_TEMPORARY)
+            else:
+                import fcntl
+                fd = os.open(str(folder), os.O_RDONLY)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    guard = fd
+                finally:
+                    if guard is None:
+                        os.close(fd)
+        except OSError as exc:
+            busy = isinstance(exc, (FileExistsError, PermissionError) if os.name == "nt" else BlockingIOError)
+            if not busy or time.monotonic() >= deadline:
+                break
+            time.sleep(0.01)
+    made = False
+    try:
         try:
             os.mkdir(str(lock))  # atomic: of two runs only one makes it
+            made = True
         except FileExistsError:
             holder = lock_holder(lock)
-            if holder is not None:
-                return None, holder
-            aside = Path(folder) / (".lock-stale-%d-%d" % (os.getpid(), attempt))
+            if holder is not None or guard is None:
+                return None, holder or (-1, 0)
             try:
-                os.rename(str(lock), str(aside))  # of two runs only one moves the stale lock away
+                (lock / "owner-before").write_bytes((lock / "owner").read_bytes())
             except OSError:
-                continue
-            remove_tree(aside)
-            continue
+                pass  # it has none
         except OSError:
             return None, None
-        (lock / "owner").write_text("%d %d\n" % (os.getpid(), int(time.time())), encoding="ascii")
+        try:
+            (lock / "owner-part").write_text("%d %d %s\n" % (os.getpid(), int(time.time()), lock_holder(lock, born_of=os.getpid())),
+                                             encoding="ascii")
+            os.replace(str(lock / "owner-part"), str(lock / "owner"))
+        except OSError:
+            if made:
+                remove_tree(lock)
+            return None, None if made else (-1, 0)
         return lock, None
-    return None, lock_holder(lock) or (0, int(time.time()))
+    finally:
+        if guard is not None:
+            os.close(guard)
 
 
 def release_lock(lock):

@@ -1,0 +1,6 @@
+# measured 2026-12-25 51754303674
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 69.4 s (51754303674), macos 95.2 s (51754303674), windows 84.5 s (51721707851)
+# estimate 2026-12-23
+# UAK-490: new file; Linux: local seconds x 1.25; Windows: 53 s in run 51490184192 plus two cases of about 9 s, x 1.25
+ci 119
+windows 106

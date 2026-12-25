@@ -22,8 +22,14 @@ test_brief() { # [next]: only where the gate is on (next keeps its 15-line budge
   case "$t" in bug*|Bug*|fix*) [ "$policy" = no ] || policy=yes;; esac
   [ "$policy" != no ] || return 0
   [ "${1:-}" != next ] || [ "$policy" = yes ] || return 0
-  names=$(rm_task_value Tests); case "$names" in -|none|None) names=;; esac
-  say "TEST FIRST: ${names:+write the tests $names (their names are the spec), }the stub (signature, wrong value), then bash .uak/bin/uak red $ID: it must fail on its assertion; then implement until Verify is green. Never change an existing test to pass: done refuses it (skill test-first)."
+  names=$(rm_task_value Tests)
+  case "$names" in ''|-|none|None)
+    local rule="done warns if you skip the red"
+    case "$policy" in yes|required) rule="done requires a red";; esac
+    say "TEST FIRST: $ID names no tests and $rule. Write one test that fails on its assertion, then run bash .uak/bin/uak red $ID. If nothing can fail first, explain why with done $ID ... --no-red \"why\"."
+    return 0;;
+  esac
+  say "TEST FIRST: write the tests $names (their names are the spec), the stub (signature, wrong value), then bash .uak/bin/uak red $ID: it must fail on its assertion; then implement until Verify is green. Never change an existing test to pass: done refuses it (skill test-first)."
 }
 # A task that writes where screens live (UI-Paths in PROJECT.md) ships with what someone saw: screenshots at 1280 and
 # 390 wide and the design critic's verdict on this commit, in <worktree>/.uak-shots/ID/ (git-ignored). Why
@@ -50,6 +56,8 @@ ui_gate() {
     done
     if [ -z "$UI_WIDTHS" ] || [ "$(printf '%s\n' $UI_WIDTHS | wc -l)" -gt 6 ]; then
       UI_WIDTHS="1280 390"
+      # UI-Widths comes from the project's base. Only its display is cleaned, after validation.
+      raw=$( . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" && printf '%s' "$raw" | uak_clean 80 ) || raw='[value not shown]'
       UI_WIDTHS_ERR="UI-Widths in .uak/PROJECT.md is \"$raw\": it must be 1 to 6 widths in px, whole numbers from 200 to 4000, comma-separated (default: 1280, 390; an iPhone-only app: 390)."
       return 1
     fi
@@ -74,7 +82,12 @@ ui_gate() {
     fi
     missing="$missing $f.png"
   done
-  if [ -n "$UI_WIDTHS_SET" ]; then shotwords="at ${UI_WIDTHS// / and } px wide (the widths of UI-Widths in .uak/PROJECT.md)"
+  if [ -n "$UI_WIDTHS_SET" ]; then
+    case "$UI_WIDTHS" in
+      *' '*) shotwords=${UI_WIDTHS% *}; shotwords="${shotwords// /, } and ${UI_WIDTHS##* }";;
+      *) shotwords=$UI_WIDTHS;;
+    esac
+    shotwords="at $shotwords px wide (the widths of UI-Widths in .uak/PROJECT.md)"
   else shotwords="at 1280x720 and 390x844"; fi
   [ -s "$d/critic.txt" ] || missing="$missing critic.txt"
   [ -z "$missing" ] || UAK_CODE=ui-shots-missing conflict "$ID writes UI ($ui): it ships with what was seen. Missing in .uak-shots/$ID/:$missing. Capture the screens it changed $shotwords there (skill webapp-testing), then run the design-critic subagent on them: it writes critic.txt. design-critic not in your Agent tool list? Give any subagent the prompt file .claude/agents/design-critic.md, writing the same critic.txt (VERDICT: SHIP|FIX <sha7> on line 1). No visible change? done $ID ... --no-ui \"why\"."
@@ -85,17 +98,57 @@ ui_gate() {
 }
 # A critique of commit A holds at commit B when A..B touches no UI path (the paths that make done ask for shots).
 # Why (private sprint, v6.4.0): "critic.txt is about another commit" x3 in one night after docs and test commits.
-# $1 tip, $2 worktree, $3 critic.txt; uses $TXROOT/ui-paths from ui_gate.
+# Nor does what a merge of the base brought (UAK-451: the critic's commit against the tip counted other tasks' screens).
+# A changed file counts when the tip differs both from origin/BASE and from the merge base of the two (the base may have
+# moved on since the merge), or when the task had already changed it at A (so dropping that change for the base's content
+# counts too). Without origin/BASE or a merge base, every changed file counts.
+# UAK-482: the base is the remote's own ref (a local branch or a tag may be called origin/main too), and the names are read
+# with -z and compared whole: one name that Git quotes made every critique stale. When the name or the value of UI-Paths
+# holds a character normalize_paths treats specially, its reading of both sides must say "outside" too: a critique asked
+# again is the cheap mistake. "Outside" is as normalize_paths reads the value: an entry it misreads is misread for every name
+# alike. A name with a new line is judged by its first line.
+# $1 tip, $2 worktree, $3 critic.txt; uses $TXROOT/ui-paths and $ui (the value of UI-Paths) from ui_gate, its caller.
 critic_covers_tip() {
-  local tok= full= files=
+  local tok= full= files= mb= seen= f= odd= all= base="refs/remotes/${REMOTE:-origin}/$BASE"
+  local names="diff --no-renames --name-only -z"
+  # One name a line: NUL ends the line and a new line in a name is \033. The characters normalize_paths reads as syntax or
+  # trims (tab, VT, FF, CR, space # ( ) * , : ? [ \ ] ` { }) become control characters, in the UI paths too.
+  local from='\011\013\014\015\040\043\050\051\052\054\072\077\133\134\135\140\173\175'
+  local to='\002\004\005\006\007\010\016\017\020\021\022\023\024\025\026\027\030\031'
+  case "${ui:-}" in *[\#\(\)\*,:\?\[\\\]\{\}]*|*$'\t'*) all=1;; esac
   for tok in $(sed -n 's/^VERDICT: [A-Z]* *\([0-9a-f][0-9a-f]*\).*/\1/p' "$3" | head -n 1); do
     [ "${#tok}" -ge 7 ] || continue
     full=$(git -C "$2" rev-parse -q --verify "$tok^{commit}" 2>/dev/null) || continue
     git -C "$2" merge-base --is-ancestor "$full" "$1" 2>/dev/null || continue
-    files=$(git -C "$2" diff --name-only "$full" "$1" 2>/dev/null) || continue
+    git -C "$2" $names "$full" "$1" -- > "$TXROOT/ui-now.z" 2>/dev/null || continue
+    # A name that already holds one of those control characters could be taken for another one: stale, as Git quotes it.
+    odd=$(LC_ALL=C tr -dc '\001-\010\016-\037\177' < "$TXROOT/ui-now.z") && [ -z "$odd" ] || continue
+    files=$(LC_ALL=C tr "\n\000$from" "\033\n$to" < "$TXROOT/ui-now.z") || continue
+    if mb=$(git -C "$2" merge-base "$1" "$base" 2>/dev/null) && seen=$(git -C "$2" merge-base "$full" "$base" 2>/dev/null) &&
+      git -C "$2" $names "$mb" "$1" -- > "$TXROOT/ui-own.z" 2>/dev/null &&
+      git -C "$2" $names "$base" "$1" -- > "$TXROOT/ui-vs-base.z" 2>/dev/null &&
+      git -C "$2" $names "$seen" "$full" -- > "$TXROOT/ui-seen.z" 2>/dev/null; then
+      for f in ui-own ui-vs-base ui-seen; do LC_ALL=C tr "\n\000$from" "\033\n$to" < "$TXROOT/$f.z" > "$TXROOT/$f" || continue 2; done
+      files=$(printf '%s\n' "$files" | awk 'f == 1 { own[$0] = 1; next } f == 2 { vs[$0] = 1; next } f == 3 { seen[$0] = 1; next }
+        ($0 in seen) || (($0 in own) && ($0 in vs))' f=1 "$TXROOT/ui-own" f=2 "$TXROOT/ui-vs-base" f=3 "$TXROOT/ui-seen" f=4 -) || continue
+    fi
     [ -n "$files" ] || return 0
     normalize_paths "$files" > "$TXROOT/ui-changed" 2>/dev/null || continue
-    overlaps "$TXROOT/ui-changed" "$TXROOT/ui-paths" || return 0
+    cut -f 1 "$TXROOT/ui-paths" > "$TXROOT/ui-parsed" && LC_ALL=C tr "$from" "$to" < "$TXROOT/ui-parsed" > "$TXROOT/ui-whole" || continue
+    # The names normalize_paths reads as written (a space alone, \007, is no reason), added to the same two lists. One that
+    # Git quotes for more than a quote or a letter (tab, CR, a backslash) is stale.
+    odd=$(printf '%s\n' "$files" | awk -v all="$all" '{ special = /[\002-\006\010-\031]/ }
+      special && /[\002-\006\025\033]/ { exit 2 }
+      (special || all) && !/^\033/ { sub(/\033.*/, "/\033"); print }') || continue
+    if [ -n "$odd" ]; then
+      odd=$(printf '%s\n' "$odd" | LC_ALL=C tr "$to" "$from") && normalize_paths "$odd" > "$TXROOT/ui-odd" 2>/dev/null &&
+        cut -f 1 "$TXROOT/ui-odd" >> "$TXROOT/ui-changed" && cat "$TXROOT/ui-parsed" >> "$TXROOT/ui-whole" || continue
+    fi
+    # Inside a UI path, or a parent of one (a submodule); a failing awk (2) is no "outside".
+    awk 'f == 1 { ui[++n] = $0; next }
+      { p = $0; cutat = index(p, "\033"); if (cutat) p = substr(p, 1, cutat - 1)
+        for (i = 1; i <= n; i++) if (p == "." || ui[i] == "." || p == ui[i] || index(p, ui[i] "/") == 1 || (!cutat && index(ui[i], p "/") == 1)) { hit = 1; exit } }
+      END { exit hit }' f=1 "$TXROOT/ui-whole" f=2 "$TXROOT/ui-changed" && return 0
   done
   return 1
 }
@@ -103,15 +156,53 @@ critic_covers_tip() {
 # optimize toward green; stuck on red they edit the assertion, add a skip or delete the test, and a test written after
 # the code passes by construction. Each rule is a check here, not a line of prose (lib/tests.sh).
 test_gate() { # $1 tip, $2 worktree
-  local range= findings= policy= f= names= missing= red= sha= reason= ttype=
+  local range= findings= policy= f= names= missing= red= sha= reason= ttype= fails= warns= allowed= count= why=
   [ -d "$2" ] || return 0
-  range="origin/$BASE...$1"
-  tf_findings "$2" "$range" "$TXROOT" > "$TXROOT/tf-findings" 2>/dev/null
-  if grep -q '^FAIL' "$TXROOT/tf-findings"; then
-    if [ -f "$TX/backlog/TEST-CHANGES.md" ] && grep -q "^- $ID |" "$TX/backlog/TEST-CHANGES.md"; then
-      EVIDENCE="$EVIDENCE · existing tests changed with a human's approval ($(grep -m 1 "^- $ID |" "$TX/backlog/TEST-CHANGES.md" | cut -d '|' -f 3 | tr -d ' '))"
+  range="refs/remotes/${REMOTE:-origin}/$BASE...$1"  # the full ref: a tag may be called origin/main too (UAK-482)
+  # Silence is an answer only from a reading that came to its end (UAK-489): `why` is what kept it from that. A human's
+  # `allow --tests` allows a change that was read, so it is looked at after.
+  if ! tf_findings "$2" "$range" "$TXROOT" > "$TXROOT/tf-findings" 2> "$TXROOT/tf-err"; then why="the reading failed"
+  else
+    IFS= read -r count 2>/dev/null < "$TXROOT/tf-read"
+    case "$count" in ''|*[!0-9]*) why="the reading left no count of files";; esac
+  fi
+  [ -n "$why" ] || fails=$(grep '^FAIL' "$TXROOT/tf-findings") || [ $? -eq 1 ] || why="grep failed on the findings"
+  [ -n "$why" ] || warns=$(grep '^WARN' "$TXROOT/tf-findings") || [ $? -eq 1 ] || why="grep failed on the findings"
+  if [ -z "$why" ] && [ -n "$fails" ] && [ -f "$TX/backlog/TEST-CHANGES.md" ]; then
+    allowed=$(grep "^- $ID |" "$TX/backlog/TEST-CHANGES.md") || [ $? -eq 1 ] || why="grep failed on TEST-CHANGES.md"
+  fi
+  # rm_task_value answers with the same silence for an awk that failed and for a task that names no test, so the backlog is
+  # asked here first, by its status.
+  if [ -f "${BACKLOG:-}" ] && typeset -f task_field >/dev/null 2>&1; then
+    names=$(task_field Tests) || why=${why:-"awk failed on the Tests: line of $ID"}
+  fi
+  [ -n "$names" ] || [ -n "$why" ] || names=$(rm_task_value Tests)
+  case "$names" in ''|-|none|None) names=;; esac
+  if [ -z "$why" ] && [ -n "$names" ] && { [ -z "$fails" ] || [ -n "$allowed" ]; }; then
+    missing=$(tf_missing_names "$2" "$range" "$names" "$TXROOT" 2> "$TXROOT/tf-err") || why="the reading failed"
+  fi
+  if [ -n "$why" ]; then
+    while IFS= read -r f; do case "$f" in 'UNREAD: '*) why=${f#UNREAD: }; break;; esac; done < "$TXROOT/tf-err"
+    UAK_CODE=tests-unread conflict "The test files of $ID could not be checked ($why), so done does not say that they only grew. Nothing was written. Run it again; if it fails again: git fetch, and look at git, grep and awk on this machine."
+  fi
+  # What was read is said here once. The lines under the refusal's text are in no region of this file (its text starts at
+  # column 0), so they stay as they were and find nothing more to read: no finding, and the names in TF_KNOWN.
+  local TF_KNOWN="$missing"
+  if [ -n "$warns" ] && { [ -z "$fails" ] || [ -n "$allowed" ]; }; then
+    findings=$(printf '%s\n' "$warns" | head -n 3 | sed 's/^WARN /WARN: /') && [ -n "$findings" ] || findings=$warns
+    printf '%s\n' "$findings" >&2
+    : > "$TXROOT/tf-findings"
+  fi
+  # Refused here, on what was read: the lines below read the Tests: line again, and an empty answer there passes.
+  if [ -n "$missing" ]; then
+    missing=$(printf '%s\n' "$missing" | head -n 5 | tr '\n' ',' | sed 's/,$//; s/,/, /g')
+    UAK_CODE=tests-missing conflict "$ID names tests the branch does not add: $missing. They are the task's spec: write each one (its name in the test), see it fail (uak red $ID), then implement."
+  fi
+  if [ -n "$fails" ]; then
+    if [ -n "$allowed" ]; then
+      EVIDENCE="$EVIDENCE · existing tests changed with a human's approval ($(printf '%s\n' "$allowed" | head -n 1 | cut -d '|' -f 3 | tr -d ' '))"
     else
-      findings=$(grep '^FAIL' "$TXROOT/tf-findings" | head -n 4 | sed 's/^FAIL /  /')
+      findings=$(printf '%s\n' "$fails" | head -n 4 | sed 's/^FAIL /  /')
       UAK_CODE=tests-weakened conflict "Tests only grow on $ID: an existing test is a spec, not a suggestion.
 $findings
 Restore them and fix the code. If a test is wrong, do not change it: uak msg human \"$ID · file:test · why it is wrong\"; a human allows it with UAK_HUMAN=NAME bash .uak/bin/uak allow $ID --tests --reason TEXT."
@@ -301,6 +392,8 @@ integrate_approved_ancestor() { # TIP; sets INT_SHA, RM_PROOF, APPROVED_BY; fail
 # human `Role: human`). Why (review of UAK-114): UAK_AGENT=agent-1 UAK_HUMAN=agent-1 passed the plain check.
 integrate_human_only() {
   [ -n "$HUMAN" ] && [ "$AGENT" = "$HUMAN" ] || return 1
+  # land checks this before touching the forge. Validate without writing a role to claims.
+  coord_mark_human --check-only
   case "$HUMAN" in *[!A-Za-z0-9_.-]*) return 1;; esac
   [ ! -f "$TX/meta/agents/$HUMAN.md" ] || [ "$(coord_read "$TX/meta/agents/$HUMAN.md" Role)" = human ] || return 1
   [ -z "${UAK_AGENT:-}" ]
@@ -331,7 +424,7 @@ integrate_unreviewed_record() {
   say "NOTE integrate $ID: the code reached $BASE without a review (recorded Unreviewed: yes)"
 }
 integrate_mutate() {
-  local st= outside=no approval=none owner= unreviewed=no rsha= mrec= deps= d= open= seen= one= were='it was' hline= word=no INT_DEC=
+  local st= outside=no approval=none owner= unreviewed=no rsha= mrec= deps= d= open= seen= one= were='it was' hline= word=no why= INT_DEC=
   hline="UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID --reason \"…\""
   # Why (UpiixSol): a human merged on GitHub while the owner agent was offline; the task sat in REVIEW and
   # blocked its dependents for hours. The proof is verifiable: an agent records it when the merged tip has a valid
@@ -339,6 +432,25 @@ integrate_mutate() {
   [ ! -f "$RECORD" ] || st=$(field "$RECORD" State)
   if [ "$st" = INTEGRATED ]; then
     say "OK integrate $ID | already INTEGRATED ($(field "$RECORD" Merge-Commit | cut -c 1-7)); nothing to do"; MUTATE_NOOP=yes; return 0
+  fi
+  # The reason, once (UAK-419): line breaks and blanks around it go, the kit's cleaner takes the control and hidden
+  # characters, and 300 characters are kept (it says how many it cut). One with nothing a person can see is no reason.
+  # Before: spaces passed as one, and any byte and any length went to the claims branch. A retry of the transaction finds it done.
+  if [ "${INT_REASON_READ:-}" != yes ]; then
+    if [ -n "$WHY_TEXT" ]; then
+      why=$( . "$UAK_BIN/lib/untrusted.sh" && one_line "$WHY_TEXT" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr -d '\n' | uak_clean 300 ) ||
+        conflict "the reason of integrate $ID could not be cleaned on this machine (its awk), so nothing was recorded."
+      # What is left without the blanks (ASCII and U+00A0, U+1680, U+2000-200A, U+202F, U+205F, U+3000) and, when the person
+      # wrote no question mark, without the ? the cleaner put for what nobody sees.
+      seen=${why// /}
+      for one in 302\\240 341\\232\\200 342\\200\\20{0,1,2,3,4,5,6,7} 342\\200\\21{0,1,2} 342\\200\\257 342\\201\\237 343\\200\\200; do
+        one=$(printf "\\$one"); seen=${seen//"$one"/}
+      done; one=
+      case "$WHY_TEXT" in *'?'*) ;; *) seen=${seen//\?/};; esac
+      [ -n "$seen" ] || why=
+      WHY_TEXT=$why seen=
+    fi
+    INT_REASON_READ=yes
   fi
   case "$st" in
     REVIEW) ;;
@@ -396,7 +508,7 @@ integrate_mutate() {
       [ -z "${INT_WHY:-}" ] || [ "${INT_APPROVED:-}" = yes ] || INT_WHY=${INT_WHY%" (squash merge: pass --integrated COMMIT)"}
       hline=" (or $BASE changed it again; merge it with uak merge or record it as a human)"
       case "$RM_REASON" in *"$hline") RM_REASON="${RM_REASON%"$hline"}, or $BASE changed it again after it landed$(
-        [ "$st" != REVIEW ] || { if [ "${INT_APPROVED:-}" = yes ]; then printf '. Changed again: uak integrate %s --integrated COMMIT, with COMMIT replaced by the commit of %s that merged it (git log --oneline %s -- %s lists it after a git fetch); any identity runs it and the record credits the reviewer of the tip' "$ID" "$BASE" "$REMOTE/$BASE" "${RM_REASON%% is not on *}"
+        [ "$st" != REVIEW ] || { if [ "${INT_APPROVED:-}" = yes ]; then printf '. Changed again: uak integrate %s --integrated COMMIT, with COMMIT replaced by the commit of %s that merged it (git log --oneline --first-parent %s -- %s lists it after a git fetch); any identity runs it and the record credits the reviewer of the tip' "$ID" "$BASE" "$REMOTE/$BASE" "${RM_REASON%% is not on *}"
           else printf '. Changed again: the tip has no valid approval, so it needs a review first (uak review %s by a reviewer other than its author) or a human'"'"'s decision (Merged outside uak in .uak/docs/PROTOCOL.md says what a human'"'"'s record means)' "$ID"; fi
           printf '. Not landed: uak merge lands it once approved'; })";; esac
       conflict "${INT_WHY:+$INT_WHY. }${INT_WHY:+Not on $BASE either: }$RM_REASON"; }
@@ -963,6 +1075,79 @@ done_ahead_notify() { # $1 the handed-in commit, $2 the worktree of $ID
     msg_append "agent:$ow" request "$cid" "$ID was handed in again at $1$after; $cid stands on its earlier commit $(short7 "$cur"). Take it in, a merge and no rewrite: git fetch origin $br && git merge --no-edit $1, then push (uak next says it until it is merged in).$gone"
   done
 }
+# UAK-450: what the merge gate would refuse in the commit handed in, said and recorded before a reviewer spends a round;
+# it refuses nothing. Why (autopsy, 2026-12-16): 12 merges of one project went to the human after an approval, 8 of them for a
+# red product smoke, and an approved task never landed on a base that had moved. $1 the tip, $2 the worktree. Read when
+# every refusal of the hand-in is behind and origin/BASE was just fetched (the drift check). Two answers:
+# - Product-Check: with a product smoke in the tip, `pass` when the stamp of `smoke --affected` (UAK-449) is the tip,
+#   else `none` and one line. The stamp is one for the machine (the last pass), so another commit in it is named.
+# - Base-Conflict: the paths that conflict when the tip and the base are merged in memory (git merge-tree, no checkout is
+#   touched), and one line. A conflict that is only in files the gate regenerates (`Generated:`) or in rows and list entries it joins is not
+#   one it refuses, so it is not announced. Git older than 2.38 cannot do it: said once for this clone.
+# DONE_GATE_NOTE is what the review request adds.
+done_gate_preview() {
+  local tip=$1 wt=$2 cd= sha= said= base= rc=0 p= paths= n=0 left=no build= un= nl=$'\n'
+  DONE_GATE_NOTE=
+  [ -d "$wt" ] || return 0
+  cd=$(cd "$wt" && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P) || cd=
+  if git -C "$wt" cat-file -e "$tip:.uak/bin/smoke-project" 2>/dev/null; then
+    [ -z "$cd" ] || [ ! -f "$cd/uak-out/smoke-affected" ] || IFS= read -r sha < "$cd/uak-out/smoke-affected" || :
+    sha=${sha%$'\r'}
+    if [ "$sha" = "$tip" ]; then put "$RECORD" Product-Check pass; DONE_GATE_NOTE=" · Product-Check: pass"
+    else
+      put "$RECORD" Product-Check none; DONE_GATE_NOTE=" · Product-Check: none"
+      said="The gate runs the product smoke (lint, types, tests) on this commit and it has not passed here: bash .uak/bin/smoke --affected"
+      case "$sha" in ''|*[!0-9a-f]*) ;; *) said="$said (the last pass recorded on this machine is of $(short7 "$sha"))";; esac
+    fi
+  else fv "$RECORD" Product-Check; [ -z "$FV" ] || put "$RECORD" Product-Check ""; fi
+  [ "$REMOTE" = origin ] || git -C "$wt" fetch -q "$REMOTE" "$BASE" 2>/dev/null || :
+  if base=$(git -C "$wt" rev-parse -q --verify "refs/remotes/$REMOTE/$BASE^{commit}" 2>/dev/null) &&
+     ! git -C "$wt" merge-base --is-ancestor "$base" "$tip" 2>/dev/null; then
+    # The gate's merge, made as the gate makes it (review of 9238f0367): in a clone of its own (here one that shares the
+    # objects and writes no file but .gitattributes), so the attributes are the base's, never the branch's, the folder's
+    # or .git/info's; the base first, then the tip. What the gate would resolve alone is asked to its own function.
+    build="$TXROOT/preview-build"; un="$TXROOT/preview-unmerged"; rm -rf "$build"
+    if ! printf '%s' "$(git merge-tree -h 2>&1)" | grep -e --write-tree > /dev/null; then rc=129
+    elif [ -z "$cd" ] || ! git clone -q -s -n "$cd" "$build" > /dev/null 2>&1 ||
+         { git -C "$build" ls-tree -r --name-only "$base" 2>/dev/null | grep -E '(^"?|/)\.gitattributes"?$' > /dev/null &&
+           ! git -C "$build" checkout -q "$base" -- ':(glob)**/.gitattributes' > /dev/null 2>&1; }; then rc=128
+    else git -C "$build" merge-tree --write-tree --no-messages -z "$base" "$tip" > "$un.z" 2>/dev/null || rc=$?; fi
+    case "$rc" in
+      0) ;;
+      1)
+        # The first record is the tree, then one for each unmerged entry: MODE ID STAGE<TAB>PATH.
+        tr '\n\000' '\001\n' < "$un.z" | sed 1d > "$un"
+        if ! ( tr '\001\n' '\n\000' < "$un" | { git -C "$build" read-tree --empty && git -C "$build" update-index -z --index-info; } &&
+               RM_BUILD=$build RM_BASE_TIP=$base RM_REVIEWED_TIP=$tip && rm_row_conflict ) > /dev/null 2>&1 < /dev/null; then
+          left=yes
+          while IFS= read -r p; do
+            n=$((n + 1)); [ "$n" -gt 8 ] || [ -z "$p" ] || paths="$paths${paths:+, }$p"
+          done <<< "$(cut -f 2- "$un" | uniq)"
+        fi
+        if [ "$left" = yes ]; then
+          paths=${paths:-a file git does not name}
+          [ "$n" -le 8 ] || paths="$paths and $((n - 8)) more"
+          paths=$( . "$UAK_BIN/lib/untrusted.sh" && printf '%s' "$paths" | uak_clean 0 ) || paths="$n file(s), their names not shown"
+          said="$said${said:+$nl}CONFLICT: this commit conflicts with $REMOTE/$BASE in $paths: merge $REMOTE/$BASE into the branch first: the gate will refuse it"
+        else paths=; fi;;
+      129)
+        # Said once, and a retry of this same command says it again: the first attempt's output is not shown.
+        if [ "${DONE_GATE_OLD:-}" = said ] || [ -z "$cd" ] || [ ! -f "$cd/uak-out/merge-preview-old-git" ]; then
+          DONE_GATE_OLD=said
+          [ -z "$cd" ] || { mkdir -p "$cd/uak-out" && : > "$cd/uak-out/merge-preview-old-git"; } 2>/dev/null || :
+          said="$said${said:+$nl}Not checked here: whether a branch conflicts with $REMOTE/$BASE. The check needs git 2.38 or later (this is $(git --version 2>/dev/null)); the gate still makes the merge. Said once in this clone."
+        fi;;
+      *) said="$said${said:+$nl}Not checked: whether this commit conflicts with $REMOTE/$BASE (the trial merge ended with $rc).";;
+    esac
+  fi
+  if [ -n "$paths" ]; then put "$RECORD" Base-Conflict "$paths"; DONE_GATE_NOTE="$DONE_GATE_NOTE · Base-Conflict: $paths"
+  else fv "$RECORD" Base-Conflict; [ -z "$FV" ] || put "$RECORD" Base-Conflict ""; fi
+  # DONE_HINT outlives a retry of the transaction: a line already there is not added again.
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    case "$nl$DONE_HINT$nl" in *"$nl$p$nl"*) ;; *) DONE_HINT="${DONE_HINT}${DONE_HINT:+$nl}$p";; esac
+  done <<< "$said"
+}
 done_mutate() {
   require_owner; STATE=REVIEW
   fv "$RECORD" State; DONE_PREV_STATE=$FV # what a refusal below leaves (the region check judges extend on it)
@@ -1131,6 +1316,7 @@ done_mutate() {
       reviewer=$(msg_pick_reviewer "$AGENT" "$ID")
       [ -z "$reviewer" ] || [ "$reviewer" != "$(msg_last_rejecter "$AGENT" "$ID")" ] || why_r="you rejected the previous SHA"
     fi
+    done_gate_preview "$tip" "$task_worktree"; note_r="$note_r$DONE_GATE_NOTE"
     if [ -n "$reviewer" ]; then
       msg_append "agent:$reviewer" review "$ID" "$ID ready for review ($why_r): $DONE_REF (SHA $tip)$note_r. /uak-review $ID; if you can't, reply and any free agent takes it (uak next shows it)."
     else

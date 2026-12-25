@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
+# uak-region:begin usage
 # UPIIXIA Agentic Kit installer.
 #   bash install.sh --wizard [TARGET] [--no-open]   local visual setup, before installation choices
 #   ... --mode M [--wizard|--terminal] TARGET        answer the end-of-install question (browser or terminal) beforehand
 #   bash install.sh --mode sprint|marathon [--stack fastapi-react|nextjs|django|go|expo|python-data|ai-agent|spring-boot|none]
-#                   [--harness claude,codex,cursor,gemini] [--skills ai,tdd,taste] [--no-blackbox] [--no-mcp|--mcp] [--solo] [--with-tests] [--update] TARGET
+#                   [--harness claude,codex,cursor,gemini] [--skills ai,tdd,taste] [--no-blackbox] [--no-mcp|--mcp] [--solo] [--with-tests] [--update [--no-check]] TARGET
 # Never overwrites your files: if AGENTS.md, CLAUDE.md, settings.json… already exist and differ,
 # the kit's version is written as <file>.uak-new for you to merge. A file that is an earlier kit version nobody
 # edited (its hash is in .uak/settings/known-files.txt) is simply updated.
 # --update replaces only the engine (.uak/bin, docs, modes, templates, settings, stacks) and keeps PROJECT.md, TASKS.md and OWNERS.md.
+# It stops with exit 1 when it cannot save an edited kit file under .uak/local-patches/: nothing was replaced then.
+# It ends with the new kit's checks on the project (Kit smoke, Kit syntax, Design lint: they read, change nothing and call no network);
+# --no-check skips them. With --adopt and no --update, --no-check is the adoption's: it skips the project's own check.
 # A light install (UAK-127): the kit's own protocol tests (.uak/tests, 111 files) stay in the kit's repository (--with-tests
 # installs them) and the skill library is not copied: only the skills the mode, stack and --skills ask for are placed, and
 # `uak skill add NAME` brings one more. --update removes the kit's test and library files it recognizes by hash; yours stay.
@@ -18,6 +22,7 @@
 # --no-mcp leaves out the optional MCP server config (.mcp.json, .cursor/mcp.json and the uak blocks of
 # .codex/config.toml and .gemini/settings.json): agents use the uak CLI through Bash, which works the same. An --update
 # keeps that choice (no MCP config in the project = none); --mcp adds the server back.
+# uak-region:end usage
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # A path in a command we print is single-quoted (a ' inside becomes '\''): pasted, it is one word whatever the folder is
@@ -38,6 +43,167 @@ run_wizard() { # TARGET [--no-open]: replaces this process on success
   done
   return 2
 }
+# uak-region:begin update-preview
+# The checks that end an --update (UAK-462). The new engine is in place: what would the project's CI say of it? Seen
+# (2026-12-16): a project updated from 5.4.2 to 5.8.0 and its main went red at once (DESIGN_LINT_FAIL 8 finding(s) in 5
+# file(s)); another failed 21 times in one evening at "Kit syntax". Three steps run in the project, from the engine just
+# placed, each for at most 300 s: the syntax list and the secret scan of .uak/bin/smoke ("Kit smoke"), the Kit syntax step of
+# .github/workflows/uak.yml, and design-lint. The project's own product command (.uak/bin/smoke-project) is never run here:
+# it can write into the project, use the network and take minutes. The steps only read: what they write goes to a
+# temporary folder, removed at the end and when the installer is stopped. Nothing is committed or reverted and the
+# update's exit code does not change. The two lists below are the kit's own (test_update_preview compares them).
+# The block stands before the block `adopt`, which calls it too, and uses nothing defined after it.
+# No network call: the secret scan reads the exceptions recorded on the claims branch of the project's remote when it has
+# a finding (`git fetch URL refs/heads/claims`: an ssh or https call to the team's forge, a passphrase prompt on the
+# terminal). Here it is given `--decisions /dev/null`, its own option for "the decisions are in this file": no fetch, no
+# exception read, on every system. So a finding a human already allowed on claims is listed here although the project's
+# CI (the same scan after a checkout, with the fetch) passes it: the output says so wherever the scan found something.
+uc_say() { printf '%s\n' "$*"; }
+# Git Bash: no process group is asked for (`set -m` and a kill of a group are not the same thing for a native git.exe
+# there): the step's shell alone is stopped, and a program it started ends by itself.
+uc_grp=yes; case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) uc_grp=;; esac
+uc_kill() { # uc_kill PID [SIGNAL]: signal (TERM) a step and every program it started (its process group), or its shell alone where there is no group
+  # Never a group named by an empty word, 0 or 1: `kill -- -1` is every process of the user, `-0` the installer's own group.
+  case "$1" in ''|0|1|*[!0-9]*) return 0;; esac
+  if [ -n "$uc_grp" ]; then kill -s "${2:-TERM}" -- "-$1" 2>/dev/null || kill -s "${2:-TERM}" "$1" 2>/dev/null || true
+  else kill -s "${2:-TERM}" "$1" 2>/dev/null || true; fi
+}
+uc_alive() { # uc_alive PID: the step, or a program of its group, still runs
+  case "$1" in ''|0|1|*[!0-9]*) return 1;; esac
+  if [ -n "$uc_grp" ]; then kill -0 -- "-$1" 2>/dev/null || kill -0 "$1" 2>/dev/null
+  else kill -0 "$1" 2>/dev/null; fi
+}
+uc_end() { # uc_end PID: TERM, at most 10 s for it to end, then KILL (status 1): a program that ignores TERM keeps nobody for ever
+  uc_kill "$1"; _e=0
+  while uc_alive "$1" && [ "$_e" -lt 10 ]; do sleep 1; _e=$((_e + 1)); done
+  ! uc_alive "$1" || { uc_kill "$1" KILL; return 1; }
+}
+uc_stop() { # uc_stop STATUS: the installer is stopped while a step runs: the step too, and nothing of it stays; it ends with the signal's status
+  # Between two lines that make something and keep its name (uc_hold), the stop is only written down: uc_go, right after, obeys it.
+  [ -z "$uc_hold" ] || { uc_sig=$1; return 0; }
+  uc_kill "$uc_dog"
+  uc_end "$uc_pid" || printf '%s\n' "install.sh: a check of the update did not end within 10 s of the stop and was killed" >&2
+  rm -rf "$uc_tmp"
+  exit "${1:-143}"
+}
+uc_go() { uc_hold=; [ -z "$uc_sig" ] || uc_stop "$uc_sig"; } # the names are kept: a stop that came meanwhile is obeyed now
+# A program of an update runs in a SESSION of its own (Python's os.setsid: macOS has no `setsid` program), for two reasons.
+# (1) Every bash opens /dev/tty when it starts. On macOS that open, from the installer's session, holds the terminal until
+# the session ends, and the program that ends the session (the installer, or the wizard that takes its place) then waits
+# in the kernel until its last output is read: for ever if nobody reads, KILL or not (test_install_choice, 2026-12-22). In
+# another session /dev/tty does not open. (2) A process with no controlling terminal is never stopped for writing to one
+# (`stty tostop`). A session is a process group too: a bound or a stop ends all of it.
+# With no Python there is no session: a step gets a group from `set -m` and lib/adopt.sh none, and (1) can happen again on
+# macOS. Git Bash: neither.
+uc_py=
+uc_python() { # set uc_py to a Python that can make a session, or to nothing
+  [ -z "$uc_py" ] && [ -n "$uc_grp" ] || return 0
+  for uc_py in python3 python ''; do
+    [ -n "$uc_py" ] || return 0
+    ! "$uc_py" -I -c 'import os, sys; sys.exit(not hasattr(os, "setsid"))' > /dev/null 2>&1 || return 0
+  done
+}
+uc_own() { # uc_own COMMAND [ARG...]: only in a background subshell or a $( ), which it replaces: COMMAND, in a session of its own when uc_py is set
+  # INT and QUIT, which a shell without job control ignores in a background command, and the two signals Python ignores, are default again.
+  [ -z "$uc_py" ] || exec "$uc_py" -I -c 'if 1:
+    import os, signal, sys
+    for name in ("SIGINT", "SIGQUIT", "SIGPIPE", "SIGXFSZ"):
+        if hasattr(signal, name): signal.signal(getattr(signal, name), signal.SIG_DFL)
+    try: os.setsid()
+    except OSError: pass
+    os.execvp(sys.argv[1], sys.argv[1:])' "$@"
+  exec "$@"
+}
+uc_step() { # uc_step NAME BY-HAND SCRIPT [ARG]: run it in the project, bounded; say what a failure shows
+  : > "$uc_tmp/out"; rm -f "$uc_tmp/late"
+  # The step is a process group of its own, so the bound and a stop end it with what it started (a scan's git, a sleep), not
+  # its shell alone: a session (uc_own), or `set -m` where there is no Python (a group leader cannot make a session: never both).
+  [ -z "$uc_grp" ] || [ -n "$uc_py" ] || set -m
+  # GIT_OPTIONAL_LOCKS=0: a `git status` of a step never refreshes .git/index. PYTHONDONTWRITEBYTECODE=1: a Python a step runs never leaves __pycache__ in the project. No step needs either today (kept: the steps are the engine's, and change).
+  uc_hold=yes
+  (cd "$uc_dir" && TMPDIR="$uc_tmp/t" TMP="$uc_tmp/t" TEMP="$uc_tmp/t" GIT_OPTIONAL_LOCKS=0 PYTHONDONTWRITEBYTECODE=1 uc_own bash "$3" ${4:+"$4"}) > "$uc_tmp/out" 2>&1 < /dev/null &
+  uc_pid=$!
+  # No `timeout` on macOS: a second process counts the seconds and stops the step when they are over. `set -m`: its group is its own too (its `sleep`); it starts no bash.
+  [ -z "$uc_grp" ] || set -m
+  (_i=0; while [ "$_i" -lt "$uc_n" ] && kill -0 "$uc_pid" 2>/dev/null; do sleep 1; _i=$((_i + 1)); done
+   if kill -0 "$uc_pid" 2>/dev/null; then : > "$uc_tmp/late"; uc_end "$uc_pid" || true; fi) > /dev/null 2>&1 < /dev/null &
+  uc_dog=$!
+  [ -z "$uc_grp" ] || set +m
+  uc_go
+  wait "$uc_pid" 2>/dev/null && uc_rc=0 || uc_rc=$?
+  uc_pid=
+  uc_kill "$uc_dog"; wait "$uc_dog" 2>/dev/null || true; uc_dog=
+  if [ -e "$uc_tmp/late" ]; then
+    uc_late=yes
+    uc_say "UPDATE CHECK: $1 did not end in $uc_n s and was stopped, so it is not known whether the project's CI would fail there. By hand: $2"
+  elif [ "$uc_rc" != 0 ]; then
+    uc_failed=yes
+    uc_say "UPDATE CHECK: the project's CI would fail at $1"
+    tr -d '\r' < "$uc_tmp/out" | grep -v '^[[:space:]]*$' > "$uc_tmp/lines" || true
+    sed -n '1,5p' "$uc_tmp/lines" > "$uc_tmp/first"
+    # A line as shown: no control byte reaches the terminal raw, and at most 300 characters of it (the cut is said).
+    while IFS= read -r _l; do
+      _c=; [ "${#_l}" -le 300 ] || { _l=${_l:0:300}; _c=" [cut at 300 characters]"; }
+      uc_say "    $(printf '%s' "$_l" | tr '\001-\037\177' '?')$_c"
+    done < "$uc_tmp/first"
+    _n=$(wc -l < "$uc_tmp/lines" | tr -d ' ')
+    if [ "$_n" -eq 0 ]; then uc_say "    (it printed nothing and ended with exit code $uc_rc: $2)"
+    elif [ "$_n" -eq 6 ]; then uc_say "    (1 more line: $2)"
+    elif [ "$_n" -gt 6 ]; then uc_say "    ($((_n - 5)) more lines: $2)"; fi
+    ! grep -q '^SECRET_SCAN_FAILED' "$uc_tmp/lines" ||
+      uc_say "    (the update makes no network call, so the exceptions recorded on the claims branch were not read: a finding a human already allowed there is listed too, and the project's CI does not fail on that one)"
+  else
+    uc_ok="${uc_ok:+$uc_ok, }$1"
+  fi
+}
+update_check() { # update_check DIR
+  uc_dir=$1
+  # At most 6 digits: a longer number is one the shell cannot count to (`[ 0 -lt 99999999999999999999 ]` is an error, and
+  # every step was "stopped" before it ran).
+  uc_n=${UAK_UPDATE_CHECK_SECONDS:-300}
+  case "$uc_n" in ''|*[!0-9]*|0*|???????*) uc_n=300;; esac
+  uc_pid=; uc_dog=; uc_failed=; uc_late=; uc_ok=; uc_sig=; uc_hold=yes
+  trap 'uc_stop 143' TERM; trap 'uc_stop 130' INT; trap 'uc_stop 129' HUP
+  uc_python
+  uc_tmp=$(mktemp -d "${TMPDIR:-/tmp}/uak-update-check.XXXXXX") && mkdir "$uc_tmp/t" || {
+    uc_go; trap - INT TERM HUP
+    uc_say "UPDATE CHECK: not run (no temporary folder could be made). By hand: bash .uak/bin/smoke && bash .uak/bin/design-lint"; return 0; }
+  uc_go
+  cat > "$uc_tmp/smoke.sh" <<'UAK_UPDATE_CHECK'
+  set -eu
+  for script in .uak/bin/uak .uak/bin/uak-coordination .uak/bin/guard .uak/bin/doctor .uak/bin/graph .uak/bin/loop .uak/bin/board .uak/bin/stats .uak/bin/up .uak/bin/demo .uak/bin/policy .uak/bin/secret-scan .uak/bin/wt .uak/bin/q .uak/bin/hook .uak/bin/tokens .uak/bin/map .uak/bin/cap .uak/bin/clock .uak/bin/skill .uak/bin/lib/*.sh .githooks/pre-commit; do
+    [ ! -f "$script" ] || bash -n "$script"
+  done
+  bash .uak/bin/secret-scan --tracked --decisions /dev/null
+UAK_UPDATE_CHECK
+  cat > "$uc_tmp/syntax.sh" <<'UAK_UPDATE_CHECK'
+  set -e
+  for f in .uak/bin/* .uak/bin/lib/*.sh; do
+    [ -f "$f" ] || continue
+    case "$f" in *.sh) bash -n "$f"; continue;; esac
+    if head -n 1 "$f" | grep -qE '^#!.*(bash|/sh|[[:space:]]sh)([[:space:]]|$)'; then bash -n "$f"; fi
+  done
+  # python3 can be the Windows Store alias (it exits 49): try python too.
+  for py in python3 python; do "$py" -c 'import sys' 2>/dev/null && break; done
+  "$py" -c 'import ast, sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' .uak/bin/uak-mcp
+UAK_UPDATE_CHECK
+  uc_step "Kit smoke" "bash .uak/bin/smoke" "$uc_tmp/smoke.sh"
+  uc_step "Kit syntax" "the step Kit syntax of .github/workflows/uak.yml" "$uc_tmp/syntax.sh"
+  uc_step "Design lint" "bash .uak/bin/design-lint" .uak/bin/design-lint
+  rm -rf "$uc_tmp"
+  trap - INT TERM HUP
+  if [ -n "$uc_failed" ]; then
+    uc_say "  These are the new kit's checks on this project as the update left it (nothing was committed or reverted): fix them in the same pull request as the update."
+  elif [ -z "$uc_late" ]; then
+    uc_say "UPDATE CHECK: PASS ($uc_ok)"
+  fi
+  uc_say "  The product smoke was not run (it runs this project's own command, which can write files and take minutes). To run it: bash .uak/bin/smoke"
+}
+update_checks() { # update_checks DIR on|off: the end of every --update, plain or of an adopted project
+  if [ "$2" = on ]; then update_check "$1"
+  else uc_say "UPDATE CHECK: not run (--no-check). By hand, before the update is committed: bash .uak/bin/smoke && bash .uak/bin/design-lint"; fi
+}
+# uak-region:end update-preview
 # uak-region:begin adopt
 # Adoption (UAK-335): `--adopt` installs marathon into a project that already exists and changes no file that was there;
 # lib/adopt.sh does it in a clone of HEAD and copies back only new files. `--update` of a project with .uak/ADOPTED goes the
@@ -56,6 +222,83 @@ done
 if [ -z "$adopt_go" ] && [ -n "$adopt_up" ] && [ -z "${UAK_ADOPT_INNER:-}" ] && [ -n "$adopt_tg" ] && [ -f "$adopt_tg/.uak/ADOPTED" ] && [ ! -L "$adopt_tg/.uak/ADOPTED" ]; then
   adopt_go=yes; set -- --adopt "$@"
 fi
+# An update of an adopted project ends with the same checks as a plain one (UAK-462), so there lib/adopt.sh is called, not
+# exec'd: its exit code is the installer's, and a failed or refused update gets no check. `--no-check` is the installer's
+# option in an update (skip those checks) and is not handed on: inside lib/adopt.sh the same word means "skip the project's
+# own check", which belongs to an adoption. It runs in the background so that a stop reaches it at once (a shell runs its
+# trap only after a foreground command ends): TERM and INT are passed on as TERM (a Ctrl-C of the terminal reaches the
+# installer's group, not lib/adopt.sh's, which ends the same way on both), HUP as HUP. A first adoption, and --help, are lib/adopt.sh's alone, as before.
+# After the signal passed on, lib/adopt.sh has 10 s to end as it chooses to. Then it and every program it started (its
+# process group: it is launched in a session of its own, see below; its shell alone on Git Bash) get KILL, one line says
+# so, and the installer ends with the status of the signal it was stopped by: a child that ignores TERM keeps nobody.
+if [ -n "$adopt_go" ] && [ -n "$adopt_up" ]; then
+  adopt_nc= adopt_skip=
+  for a in "$@"; do
+    shift
+    if [ -n "$adopt_skip" ]; then adopt_skip=; set -- "$@" "$a"; continue; fi
+    case "$a" in
+      --no-check) adopt_nc=yes; continue;;
+      -h|--help) adopt_up=;;
+      --mode|--stack|--skills|--harness|--pilot) adopt_skip=yes;;
+    esac
+    set -- "$@" "$a"
+  done
+fi
+if [ -n "$adopt_go" ] && [ -n "$adopt_up" ]; then
+  adopt_pid= adopt_sig= adopt_i=0
+  trap 'adopt_sig=143; [ -z "$adopt_pid" ] || kill -TERM "$adopt_pid" 2>/dev/null || true' TERM
+  trap 'adopt_sig=130; [ -z "$adopt_pid" ] || kill -TERM "$adopt_pid" 2>/dev/null || true' INT
+  trap 'adopt_sig=129; [ -z "$adopt_pid" ] || kill -HUP "$adopt_pid" 2>/dev/null || true' HUP
+  # In a session of its own (uc_own): its process group is killed whole, and no terminal stops it. Under `set -m` it was a
+  # BACKGROUND group of the terminal: with `stty tostop` its first line stopped it (SIGTTOU, state T) and this wait never
+  # ended (seen 2026-12-22). Ignoring TTOU in it is not enough: bash 3.2 (macOS) keeps that for itself and gives the
+  # programs it starts the default again (seen: one of them stopped at its first line). With no Python (lib/adopt.sh then
+  # refuses at once) and on Git Bash it is a plain background command of the installer's own group, which writes as the
+  # installer does; a stop then ends its shell alone.
+  uc_python
+  # A stop that came since the traps were set: nothing is launched.
+  [ -z "$adopt_sig" ] || { printf '%s\n' "install.sh: stopped before the update of the adopted project began: nothing was updated" >&2; exit "$adopt_sig"; }
+  uc_own bash "$kit/.uak/bin/lib/adopt.sh" "$@" <&0 &
+  adopt_pid=$!
+  # A stop that came between the launch and the line above found no pid to pass it on to: passed on now, and no wait without a bound.
+  case "$adopt_sig" in '') ;; 129) kill -HUP "$adopt_pid" 2>/dev/null || true;; *) kill -TERM "$adopt_pid" 2>/dev/null || true;; esac
+  adopt_rc=0; [ -n "$adopt_sig" ] || wait "$adopt_pid" || adopt_rc=$?
+  # `wait` also returns when one of the traps above ran: wait again until lib/adopt.sh has ended, for its own exit code;
+  # once a stop was passed on, for at most 10 s (counted here, a second at a time: bash 3.2 has no wait with a bound)
+  while kill -0 "$adopt_pid" 2>/dev/null; do
+    if [ -z "$adopt_sig" ]; then adopt_rc=0; wait "$adopt_pid" || adopt_rc=$?; continue; fi
+    if [ "$adopt_i" -ge 10 ]; then
+      uc_kill "$adopt_pid" KILL; wait "$adopt_pid" 2>/dev/null || true
+      printf '%s\n' "install.sh: the update of the adopted project did not end within 10 s of the stop and was killed (lib/adopt.sh and what it started); nothing was checked" >&2
+      exit "$adopt_sig"
+    fi
+    sleep 1; adopt_i=$((adopt_i + 1))
+    # once more, a second later: a process just launched is still a copy of this shell, or Python, and can miss the first
+    [ "$adopt_i" != 1 ] || kill -TERM "$adopt_pid" 2>/dev/null || true
+  done
+  # its own exit code after a stop (127: it was read above already)
+  if [ -n "$adopt_sig" ]; then adopt_w=0; wait "$adopt_pid" 2>/dev/null || adopt_w=$?; [ "$adopt_w" = 127 ] || adopt_rc=$adopt_w; fi
+  # ended by the TERM passed on, before it could choose a code: the status is that of the signal the installer got
+  [ -z "$adopt_sig" ] || [ "$adopt_rc" != 143 ] || adopt_rc=$adopt_sig
+  # lib/adopt.sh ended on the stop, but a program it had started can be left (a HUP ends a shell at once, its children
+  # live on): what is left of its process group gets TERM now and, if it is still there 10 s after the stop, KILL.
+  if [ -n "$adopt_sig" ] && [ -n "$uc_grp" ] && uc_alive "$adopt_pid"; then
+    uc_kill "$adopt_pid"
+    while uc_alive "$adopt_pid" && [ "$adopt_i" -lt 10 ]; do sleep 1; adopt_i=$((adopt_i + 1)); done
+    if uc_alive "$adopt_pid"; then
+      uc_kill "$adopt_pid" KILL
+      printf '%s\n' "install.sh: programs that the update of the adopted project had started were still running 10 s after the stop and were killed" >&2
+    fi
+  fi
+  trap - INT TERM HUP
+  [ "$adopt_rc" = 0 ] || exit "$adopt_rc"
+  if [ -n "$adopt_tg" ] && [ -f "$adopt_tg/.uak/ADOPTED" ] && adopt_dir=$(cd "$adopt_tg" 2>/dev/null && pwd); then
+    update_checks "$adopt_dir" "$([ -n "$adopt_nc" ] && printf off || printf on)"
+  else
+    uc_say "UPDATE CHECK: not run (the project's folder could not be told from the arguments). By hand, in the project, before the update is committed: bash .uak/bin/smoke && bash .uak/bin/design-lint"
+  fi
+  exit 0
+fi
 [ -z "$adopt_go" ] || exec bash "$kit/.uak/bin/lib/adopt.sh" "$@"
 # uak-region:end adopt
 # `--wizard` first and no --mode: the wizard before installing (opt-in; CI, --update and existing commands never launch
@@ -66,7 +309,7 @@ if [ "${1:-}" = --wizard ] && [ "$wizard_first" = yes ]; then
   shift
   run_wizard "$@" || { printf '%s\n' 'Visual setup needs Python 3.8+. Install Python or use install.sh --mode sprint|marathon TARGET.' >&2; exit 2; }
 fi
-mode= stack=none extra= update=no target= blackbox=on mcp=on mcp_flag= harness=claude,codex,cursor,gemini solo=no with_tests=no choice= no_open=
+mode= stack=none extra= update=no target= blackbox=on mcp=on mcp_flag= harness=claude,codex,cursor,gemini solo=no with_tests=no choice= no_open= check=on
 while [ "$#" -gt 0 ]; do
   # An option missing its value (the last argument) said nothing: `shift 2` failed under set -e (audit, Oct 2026).
   case "$1" in --mode|--stack|--skills|--harness)
@@ -76,6 +319,7 @@ while [ "$#" -gt 0 ]; do
     --stack) stack=${2:-}; shift 2;;
     --skills) extra=${2:-}; shift 2;;
     --update) update=yes; shift;;
+    --no-check) check=off; shift;;
     --no-blackbox) blackbox=off; shift;;
     --no-mcp) mcp=off; mcp_flag=off; shift;;
     --mcp) mcp=on; mcp_flag=on; shift;;
@@ -85,7 +329,10 @@ while [ "$#" -gt 0 ]; do
     --terminal) case "$choice" in browser) printf '%s\n' '--wizard and --terminal answer the same question: use one' >&2; exit 2;; esac; choice=terminal; shift;;
     --no-open) no_open=--no-open; shift;;
     --harness) harness=${2:-}; shift 2;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0;;
+# uak-region:begin help-flag
+    # The header, by its marks and not by line numbers: a line added to it is printed too. [:] keeps this line from being a mark itself.
+    -h|--help) awk '/^# uak-region[:]end usage/ { exit } on { print } /^# uak-region[:]begin usage/ { on = 1 }' "$0"; exit 0;;
+# uak-region:end help-flag
     -*) printf 'Unknown option: %s\n' "$1" >&2; exit 2;;
     *) target=$1; shift;;
   esac
@@ -94,6 +341,7 @@ case "$mode" in sprint|marathon) ;; *) printf '%s\n' 'Missing --mode sprint|mara
   '  sprint   = hackathon, demo day or prototype with a deadline: speed, auto-merge after review, a stunning frontend' \
   '  marathon = real product with users after launch: specs, security reviews, human merges, CI' >&2; exit 2;; esac
 [ -n "$target" ] || { printf '%s\n' 'Missing TARGET (root of a Git repository)' >&2; exit 2; }
+[ "$check" = on ] || [ "$update" = yes ] || { printf '%s\n' '--no-check skips the checks that end an --update: a first install runs none (use it with --update)' >&2; exit 2; }
 target=$(cd "$target" && pwd)
 git -C "$target" rev-parse --show-toplevel >/dev/null 2>&1 || { printf '%s\n' "$target is not a Git repository (git init first)" >&2; exit 2; }
 # The kit lives at the repository root: hooks, the MCP alias and core.hooksPath all resolve .uak from there. Why
@@ -225,8 +473,8 @@ mkdir -p "$target/.uak"
 # The project's own smoke adapter lives in .uak/bin but is project data: an --update keeps it.
 # Why (MLB hackathon): an update deleted .uak/bin/smoke-project and its provenance; the team restored them by hand.
 keep=$(mktemp -d)
-ext_tmp=
-trap 'rm -rf "$keep" "$ext_tmp"' EXIT
+ext_tmp= mode_probe=
+trap 'rm -rf "$keep" "$ext_tmp" "$mode_probe"' EXIT
 # The files this install places or changes, for setup's "Publish the kit to main": ownership is what the installer
 # wrote, never a directory prefix (a person's own file under .github/ or .uak/ is not the kit's). Why (UI-005 review):
 # publishing by prefix pushed .github/private-note.txt. A snapshot of the kit's paths now, another at the end.
@@ -245,7 +493,7 @@ for f in smoke-project .smoke-project.provenance; do [ ! -f "$target/.uak/bin/$f
 # A file that differs from that version and from the new one is named and saved whole under .uak/local-patches/, a link or a
 # file the team added too, and when the clone has the shipped file its change is saved as a patch; a kit file the team deleted
 # is named (the update puts it back). A CRLF copy of an unedited file is not a change; neither is a change of the mode bit
-# alone (the install sets the modes itself). Nothing is replaced unsaved: when the update cannot tell (no manifest and no tag,
+# alone (the install sets the modes itself): how many there are of each is said in one line (UAK-402, same_text). Nothing is replaced unsaved: when the update cannot tell (no manifest and no tag,
 # a damaged manifest, a name or file git cannot read), it saves the six folders whole first (review of UAK-259: the update said
 # "copy it now" and replaced them in the same run). When a save fails, the update stops before it removes anything.
 parts="bin docs modes templates settings stacks"
@@ -274,6 +522,41 @@ hashlist() { # hashlist DIR PART...: "<blob hash> <path from DIR>" per file as i
 }
 clean() { printf '%s' "$1" | tr '\001-\037\177' '?'; }   # a name as shown: a control byte (ESC…) never reaches the terminal raw
 lfhash() { tr -d '\r' < "$1" | git hash-object --no-filters --stdin 2>/dev/null; }
+same_text() { # same_text: what local_patches passes over, said: files with the kit's text and other line endings (in $keep/crlf) or another executable bit
+  local n=0 cr_n=0 kept=
+  cr_n=$(wc -l < "$keep/crlf" | tr -d ' ')
+  case "$cr_n" in 0) ;;
+    1) say "  = 1 file in the kit's folders differs from the kit's in carriage returns alone (CRLF line endings): nothing to save, its text is the kit's and an update writes the kit's own line endings.";;
+    *) say "  = $cr_n files in the kit's folders differ from the kit's in carriage returns alone (CRLF line endings): nothing to save, their text is the kit's and an update writes the kit's own line endings.";;
+  esac
+  # The owner's executable bit, against what an install gives: the new kit's own, and one on every file of bin/ itself. Not
+  # on Git Bash, which makes modes up, nor on a disk that never shows the bit (FAT, some mounts) or shows it on every file: a
+  # file of our own beside them is given the bit and loses it, and both must be seen.
+  [ -n "$uc_grp" ] || return 0
+  mode_probe=$(mktemp "$target/.uak/.mode-probe.XXXXXX" 2>/dev/null) || { mode_probe=; return 0; }
+  chmod u+x "$mode_probe" 2>/dev/null || true
+  [ -z "$(find "$mode_probe" -perm -100 -print 2>/dev/null)" ] || kept=yes
+  chmod u-x "$mode_probe" 2>/dev/null || true
+  [ -z "$(find "$mode_probe" -perm -100 -print 2>/dev/null)" ] || kept=
+  rm -f "$mode_probe"; mode_probe=
+  [ -n "$kept" ] || return 0
+  # shellcheck disable=SC2086
+  (cd "$target/.uak" && find $parts -type f -perm -100 -print 2>/dev/null) > "$keep/x.here" || true
+  # shellcheck disable=SC2086
+  (cd "$kit/.uak" && find $parts -type f -perm -100 -print 2>/dev/null) > "$keep/x.kit" || true
+  n=$(awk 'FILENAME == ARGV[1] { s[substr($0, 42)] = substr($0, 1, 40); next }
+           FILENAME == ARGV[2] { k[substr($0, 42)] = substr($0, 1, 40); next }
+           FILENAME == ARGV[3] { want[$0] = 1; next }
+           FILENAME == ARGV[4] { has[$0] = 1; next }
+           $1 != "L" { p = substr($0, 42); h = substr($0, 1, 40)
+             if (!(p in k) || (h != s[p] && h != k[p])) next
+             if (((p in want) || p ~ /^bin\/[^\/.][^\/]*$/) != (p in has)) n++ }
+           END { print n + 0 }' "$keep/shipped" "$keep/kitnew" "$keep/x.kit" "$keep/x.here" "$keep/now") || n=0
+  case "$n" in 0) ;;
+    1) say "  = 1 file in the kit's folders differs from the kit's in its executable bit alone (this project or the new kit changed it): nothing to save, its content is the kit's and an update sets that bit itself.";;
+    *) say "  = $n files in the kit's folders differ from the kit's in their executable bit alone (this project or the new kit changed it): nothing to save, their content is the kit's and an update sets that bit itself.";;
+  esac
+}
 local_patches() {
   _ver=; [ ! -f "$target/.uak/VERSION" ] || _ver=$(tr -d '\r\n ' < "$target/.uak/VERSION" 2>/dev/null) || _ver=
   case "$_ver" in ''|*[!A-Za-z0-9._-]*) _ver=;; esac
@@ -321,7 +604,7 @@ local_patches() {
            else print "A " f " - " h " " p }
          END { for (p in s) if (!(p in seen) && (p in k)) print "D k - - " p }' "$keep/shipped" "$keep/kitnew" "$keep/now" > "$keep/cand"
   fi
-  : > "$keep/named"; : > "$keep/deleted"; : > "$keep/maybe"
+  : > "$keep/named"; : > "$keep/deleted"; : > "$keep/maybe"; : > "$keep/crlf"
   while IFS=' ' read -r _k _f _exp _h _rel; do
     case "$_rel" in settings/known-files.txt|bin/smoke-project.example) continue;; esac   # regenerated; put from the stack below
     case "$_k" in
@@ -329,8 +612,10 @@ local_patches() {
       D) printf '%s\n' "$_rel" >> "$keep/deleted"; continue;;
     esac
     _lf=$(lfhash "$target/.uak/$_rel") || _lf=
-    [ "$_k" != C ] || [ "$_lf" != "$_exp" ] || continue                        # the shipped file with CRLF line endings
-    if [ "$_f" = k ] && [ -n "$_lf" ] && [ "$(lfhash "$kit/.uak/$_rel")" = "$_lf" ]; then continue; fi   # already the new version
+    if [ "$_k" = C ] && [ "$_lf" = "$_exp" ]; then printf '%s\n' "$_rel" >> "$keep/crlf"; continue; fi   # the shipped file with CRLF line endings
+    if [ "$_f" = k ] && [ -n "$_lf" ] && [ "$(lfhash "$kit/.uak/$_rel")" = "$_lf" ]; then   # already the new version
+      [ "$_lf" = "$_h" ] || printf '%s\n' "$_rel" >> "$keep/crlf"; continue                 # with a CR of its own (a kit checked out with CRLF has them, not this file)
+    fi
     if [ "$_k" = A ] && [ -n "$_whole" ]; then continue; fi                     # not listed by a damaged manifest: in the whole copy
     printf '%s %s %s %s %s %s\n' "$_k" "$_f" "$_exp" "$_h" "${_lf:--}" "$_rel" >> "$keep/maybe"
   done < "$keep/cand"
@@ -355,6 +640,7 @@ local_patches() {
            if (out != "" && !(out in done)) { done[out] = 1; print out } }' "$keep/now" "$keep/deleted" | LC_ALL=C sort > "$keep/deleted2"
     mv "$keep/deleted2" "$keep/deleted"
   fi
+  [ -n "$_whole" ] || same_text   # when it cannot tell, the folders are saved whole, these files too
   [ -n "$_whole" ] || [ -s "$keep/named" ] || [ -s "$keep/deleted" ] || return 0
   _day=$(date +%Y-%m-%d); _name="${_ver:-unknown}-$_day"; _i=1
   while [ -e "$target/.uak/local-patches/$_name" ] || [ -e "$target/.uak/local-patches/$_name.patch" ]; do _i=$((_i + 1)); _name="${_ver:-unknown}-$_day-$_i"; done
@@ -473,9 +759,59 @@ chmod +x "$target"/.uak/bin/* 2>/dev/null || true
 say "  + .uak/ (engine, modes, templates, docs$([ "$with_tests" = yes ] && printf ', tests'))"
 [ -f "$target/.uak/PROJECT.md" ] || { cp "$kit/.uak/templates/PROJECT.$mode.md" "$target/.uak/PROJECT.md"; say "  + .uak/PROJECT.md"; }
 [ -f "$target/.uak/OWNERS.md" ] || { cp "$kit/.uak/templates/OWNERS.template.md" "$target/.uak/OWNERS.md"; say "  + .uak/OWNERS.md"; }
-if [ "$blackbox" = off ] && grep -q '^Blackbox: on' "$target/.uak/PROJECT.md"; then
-  sed 's/^Blackbox: on$/Blackbox: off/' "$target/.uak/PROJECT.md" > "$target/.uak/PROJECT.md.tmp" && mv "$target/.uak/PROJECT.md.tmp" "$target/.uak/PROJECT.md"
-fi
+# Is the black box off in this project? Asked of the installed bin/bb, so there is one rule. UAK_BLACKBOX is one person's
+# own switch and is left out: the project's setting is what everybody gets. In a session of its own, as the steps of an
+# update's checks are (uc_own says why): no bash of an update has the installer's terminal.
+box_is_off() {
+  local said=
+  uc_python
+  said=$(cd "$target" && UAK_BLACKBOX= uc_own bash .uak/bin/bb status 2>/dev/null < /dev/null) || true
+  case "$said" in "BB: off "*) return 0;; esac
+  return 1
+}
+# --no-blackbox: the value of the line bin/bb reads (found by its reader, uak_cfg_scan: the first `Blackbox:`, bold,
+# bullets, backticks and CRLF allowed, all of the line is the value) becomes off; with no such line one is added at the end. The
+# file is the person's: every other byte stays, and one that cannot be changed safely (read-only, a link, NUL bytes as
+# in UTF-16) is left alone. Why (UAK-472): only the exact line `Blackbox: on` was changed, and the box stayed on.
+box_turn_off() {
+  local f="$target/.uak/PROJECT.md"
+  [ -f "$f" ] && [ ! -L "$f" ] || return 1
+  LC_ALL=C tr -d '\000' < "$f" | cmp -s - "$f" || return 1
+  . "$kit/.uak/bin/lib/config.sh"
+  (
+    LC_ALL=C; cr=$'\r' nl=$'\n' line= end= first= found=no add= in=0 out=0
+    while :; do
+      if IFS= read -r line; then end=$nl; else [ -n "$line" ] || break; end=; fi
+      in=$((in + ${#line} + ${#end}))
+      [ -n "$first" ] || { first=lf; case "$line" in *"$cr") first=crlf;; esac; }
+      CFG=$nl   # the reader leaves it so when the line is not the setting
+      case "$found:$line" in no:*Blackbox:*) uak_cfg_scan Blackbox <<< "$line";; esac
+      case "$CFG" in "$nl") ;; *)
+        found=yes; mark=${line%%Blackbox:*}; rest=${line#*Blackbox:}; key="${mark}Blackbox:"; off=off
+        case "$mark:$rest" in *'**:**'*) key="$key**"; rest=${rest#??};; esac
+        gap=${rest%%[! ]*}; rest=${rest#"$gap"}; tail=${rest##*[! $cr]}
+        case "$rest" in '`'*) off='`off`';; esac
+        line="$key${gap:- }$off$tail";;
+      esac
+      printf '%s%s' "$line" "$end" || exit 1
+      out=$((out + ${#line} + ${#end}))
+    done
+    [ "$first" != crlf ] || nl="$cr$nl"
+    [ "$found" = yes ] || { [ -n "$end" ] || [ -z "$first" ] || add=$nl; add="${add}Blackbox: off$nl"; }
+    printf '%s' "$add" || exit 1
+    # All of the file was read, and all of the new text is there (in bytes).
+    [ "$(wc -c < "$f")" -eq "$in" ] && [ "$(wc -c < "$keep/project-off")" -eq $((out + ${#add})) ]
+  ) < "$f" > "$keep/project-off" || return 1
+  uak_cfg_var "$keep/project-off" Blackbox
+  [ "$CFG" = off ] || return 1
+  # Written beside it, compared, and moved over it: a full disk cannot leave half of the person's file (it did: the write
+  # errors above were ignored). cp -p keeps its mode; rm first, so that a link left with that name is not written through.
+  if { rm -f "$f.uak-tmp" && cp -p "$f" "$f.uak-tmp" && cat "$keep/project-off" > "$f.uak-tmp" &&
+       cmp -s "$keep/project-off" "$f.uak-tmp" && mv -f "$f.uak-tmp" "$f"; } 2>/dev/null; then return 0; fi
+  rm -f "$f.uak-tmp" 2>/dev/null || true
+  return 1
+}
+if [ "$blackbox" = off ]; then box_is_off || box_turn_off || true; fi
 if [ "$solo" = yes ] && grep -q '^Review-Mode: gh$' "$target/.uak/PROJECT.md"; then
   sed 's/^Review-Mode: gh$/Review-Mode: claims/' "$target/.uak/PROJECT.md" > "$target/.uak/PROJECT.md.tmp" && mv "$target/.uak/PROJECT.md.tmp" "$target/.uak/PROJECT.md"
   say "  + .uak/PROJECT.md: Review-Mode: claims (--solo: agents review each other on claims; GitHub never lets you approve your own PR)"
@@ -527,7 +863,10 @@ case ",$extra," in *,taste,*|*,design-taste-frontend,*) skills="$skills design-t
 case ",$extra," in *,tdd,*) case " $skills " in *" test-driven-development "*) ;; *) skills="$skills test-driven-development";; esac;; esac
 case "$stack" in fastapi-react|nextjs|expo) skills="$skills vercel-react-best-practices"; case " $skills " in *" product-ui "*) ;; *) skills="$skills frontend-design product-ui landing-story";; esac;; esac
 [ "$stack" != ai-agent ] || case " $skills " in *" mcp-builder "*) ;; *) skills="$skills mcp-builder";; esac
+# uak-region:begin kit-skills
 for s in $skills; do putdir "$kit/.uak/skills/$s" "$target/.claude/skills/$s"; done
+# uak-region:end kit-skills
+# uak-region:begin ext-fetch
 # External skills (settings/external-skills.tsv: name, repo URL, commit, subfolder, tree SHA): fetched with git only,
 # the tree SHA checked, never shipped in the kit (MotionSites' examples and media may not be redistributed, its LICENSE
 # section 2). Any failure (offline, no git, a refused fetch, a tree that is not the pinned one) installs nothing, says
@@ -546,8 +885,45 @@ ext_fetch() { # ext_fetch NAME URL COMMIT SUB TREE: prints the reason on failure
   fi
   [ -d "$ext_tmp" ] || { printf 'no temp dir'; return 1; }
   ( cd "$ext_tmp" && "$g" init -q fetch ) >/dev/null 2>&1 || { printf 'git init failed'; return 1; }
-  ( cd "$ext_tmp/fetch" && GIT_TERMINAL_PROMPT=0 "$g" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch -q --depth 1 "$2" "$3" ) >/dev/null 2>&1 \
-    || { printf 'could not fetch %s at %s (offline or refused)' "$2" "$(printf %.7s "$3")"; return 1; }
+  # The fetch has UAK_EXTERNAL_SKILLS_SECONDS (whole seconds; 60 when it is anything else): git's low-speed limit cuts a
+  # transfer that stalls, not a connection that is never answered, and an install waited on one for ever (UAK-476). git stays
+  # in the foreground, so a Ctrl-C or a closed terminal ends it as any command; it writes its PID and its parent's (this
+  # subshell's) first. macOS has no `timeout`: a watchdog looks at both, and ends git past the limit, or when the installer
+  # alone was ended. While this subshell waits for git, that PID is git's. git's helper (git-remote-https) would stay up to
+  # 30 s more after it: it is killed first, where `ps` shows it.
+  local lim=${UAK_EXTERNAL_SKILLS_SECONDS:-60} pidf=$ext_tmp/pid late=$ext_tmp/late rc=0 dog=
+  case "$lim" in ''|*[!0-9]*|???????*) lim=60;; esac
+  lim=$((10#$lim)); [ "$lim" -gt 0 ] || lim=60
+  # Both have the file open from here on (git's sh writes to 4, the watchdog reads from 3): an installer that is ended in the
+  # first moment takes the folder away before the watchdog's first look. The watchdog closes it once it has the PID, this
+  # subshell when git is back, before the folder is removed (Git Bash).
+  {
+  ( set +e; t0=$SECONDS p='' sub='' gone=''
+    while sleep 0.3 3<&- || sleep 1 3<&-; do
+      # an installer that was ended takes its folder away; its PID can stay a while (nobody has waited for it)
+      [ -d "$ext_tmp" ] && kill -0 "$$" || gone=yes
+      # after that look: a git that starts with no folder ends by itself, one that had it has written its PID
+      [ -n "$sub" ] || { read -r p sub <&3 && exec 3<&-; }
+      if [ -z "$gone" ]; then
+        [ -e "$pidf" ] || continue   # git is back and this ends now, or the folder is on its way out: the next look tells
+        [ $((SECONDS - t0)) -gt "$lim" ] || continue   # past it, not at it: SECONDS counts whole seconds
+        : > "$late"
+      fi
+      [ -n "$sub" ] && kill -0 "$sub" || exit 0
+      kill -KILL $({ ps -A -o pid= -o ppid= || ps -e; } | awk -v p="$p" '{ a = $1; b = $2; if (a !~ /^[0-9]+$/) { a = $2; b = $3 } up[a] = b }
+        END { do { n = 0; for (a in up) if (!(a in d) && (up[a] == p || (up[a] in d))) { d[a] = 1; n = 1 } } while (n); for (a in d) print a }')
+      kill -TERM "$p"; sleep 1
+      # this subshell takes the file away, then ends the watchdog, as soon as git is back
+      if [ -n "$gone" ] || [ -e "$pidf" ]; then kill -0 "$sub" && kill -KILL "$p"; fi
+      exit 0
+    done ) >/dev/null 2>&1 </dev/null 4>&- &
+  dog=$!; exec 3<&-
+  GIT_TERMINAL_PROMPT=0 sh -c 'echo "$$ $PPID" >&4 || exit 1; exec "$@" 4>&-' _ \
+    "$g" -C "$ext_tmp/fetch" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch -q --depth 1 "$2" "$3" >/dev/null 2>&1
+  } 4>"$pidf" 3<"$pidf" || rc=$?
+  rm -f "$pidf"; { kill "$dog"; wait "$dog"; } 2>/dev/null || true
+  [ "$rc" = 0 ] || [ ! -e "$late" ] || { printf 'the fetch did not end within %s s (the network, or the remote, did not answer)' "$lim"; return 1; }
+  [ "$rc" = 0 ] || { printf 'could not fetch %s at %s (offline or refused)' "$2" "$(printf %.7s "$3")"; return 1; }
   got=$(cd "$ext_tmp/fetch" && "$g" rev-parse "$3:$4" 2>/dev/null) || got=
   [ "$got" = "$5" ] || { printf 'tree %s is not the pinned %s' "${got:-missing}" "$5"; return 1; }
   mkdir -p "$ext_tmp/out"
@@ -558,6 +934,7 @@ ext_fetch() { # ext_fetch NAME URL COMMIT SUB TREE: prints the reason on failure
     rm -rf "$target/$base/$1"; mkdir -p "$target/$base/$1" && cp -R "$ext_tmp/out/$4/." "$target/$base/$1/" || { printf 'could not copy into %s' "$base"; return 1; }
   done
 }
+# uak-region:end ext-fetch
 ext_tsv=${UAK_EXTERNAL_SKILLS_TSV:-$kit/.uak/settings/external-skills.tsv}
 if [ "${UAK_EXTERNAL_SKILLS:-on}" != off ] && [ -f "$ext_tsv" ] && case " $skills " in *" landing-story "*) true;; *) false;; esac; then
   while IFS="$(printf '\t')" read -r en eu ec es et || [ -n "$en" ]; do
@@ -569,10 +946,12 @@ if [ "${UAK_EXTERNAL_SKILLS:-on}" != off ] && [ -f "$ext_tsv" ] && case " $skill
     rm -rf "$ext_tmp"; ext_tmp=
   done < "$ext_tsv"
 fi
+# uak-region:begin stack-skills
 if [ "$stack" != none ]; then
   putdir "$kit/.uak/stacks/$stack/skills" "$target/.claude/skills"
   [ ! -f "$kit/.uak/stacks/$stack/smoke-project.example" ] || put "$kit/.uak/stacks/$stack/smoke-project.example" "$target/.uak/bin/smoke-project.example"
 fi
+# uak-region:end stack-skills
 # Each harness's own directory only for the harnesses the team uses (--harness; all four by default). .claude/
 # stays in every install: the skills and the /uak-* phase scripts there are read by every harness.
 if has cursor; then
@@ -631,6 +1010,7 @@ EOF2
 fi
 # Phase skills and Gemini commands follow .claude/commands: the other mode's script (uak-spec in sprint, uak-demo in
 # marathon) is not installed for any harness.
+# uak-region:begin phase-skills
 for f in "$kit/.claude/commands/"uak-*.md; do
   n=$(basename "$f" .md)
   if [ -f "$target/.claude/commands/$n.md" ]; then
@@ -640,22 +1020,27 @@ for f in "$kit/.claude/commands/"uak-*.md; do
     rm -rf "$target/.agents/skills/$n" "$target/.gemini/commands/$n.toml"
   fi
 done
+# uak-region:end phase-skills
 # The pre-commit secret scanner lives in .uak/githooks (engine, refreshed by --update). An older install's
 # .githooks/pre-commit that is the kit's own is removed; a changed one stays and keeps working until you move it.
 # Why: an --update removed a pre-commit the team had extended (it still called secret-scan) with everything they added.
 # pre-push (UAK-124) sits next to it under the same rules: an agent's push to the base or claims branch is refused.
 # Every hook of kit/.githooks is copied, so a new one (commit-msg, UAK-247) reaches projects with no change here.
 mkdir -p "$target/.uak/githooks"
+# uak-region:begin githooks-copy
 for h in "$kit/.githooks"/*; do
   [ -f "$h" ] || continue
   cp "$h" "$target/.uak/githooks/"; chmod +x "$target/.uak/githooks/${h##*/}" 2>/dev/null || true
 done
+# uak-region:end githooks-copy
 hooks_path=.uak/githooks
 if [ -f "$target/.githooks/pre-commit" ]; then
   if { cmp -s "$kit/.githooks/pre-commit" "$target/.githooks/pre-commit" || known "$target/.githooks/pre-commit"; } &&
      [ -z "$(ls -A "$target/.githooks" 2>/dev/null | grep -v '^pre-commit$')" ]; then
     rm -rf "$target/.githooks"; say "  > .githooks moved to .uak/githooks"
-  else hooks_path=.githooks; say "  ~ .githooks has your own hooks: kept (core.hooksPath stays .githooks). To refuse an agent's push to the base or claims branch: call 'bash .uak/githooks/pre-push \"\$@\"' from your pre-push"; fi
+# uak-region:begin githooks-kept
+  else hooks_path=.githooks; say "  ~ .githooks has your own hooks: kept (core.hooksPath stays .githooks). To refuse an agent's push to the base or claims branch: call 'bash .uak/githooks/pre-push \"\$@\"' from your pre-push. To refuse a commit message that names an AI tool as co-author: call 'bash .uak/githooks/commit-msg \"\$1\"' from your commit-msg"; fi
+# uak-region:end githooks-kept
 fi
 put "$kit/.github/pull_request_template.md" "$target/.github/pull_request_template.md"
 put "$kit/.github/workflows/uak.yml" "$target/.github/workflows/uak.yml"
@@ -699,7 +1084,9 @@ case "$cur_hooks" in .githooks|.githooks/)
 [ -z "$own_hooks" ] || cur_hooks="${cur_hooks:-.git/hooks} (with hooks of its own: $(basename "$own_hooks"))"
 case "$cur_hooks" in
   ''|.githooks|.githooks/|.uak/githooks|.uak/githooks/) git -C "$target" config core.hooksPath "$hooks_path";;
-  *) say "  ~ core.hooksPath is $cur_hooks (another hook manager): kept. Add the secret scan to its pre-commit: bash .uak/githooks/pre-commit; and, to refuse an agent's push to the base or claims branch, call 'bash .uak/githooks/pre-push \"\$@\"' from its pre-push (it reads git's stdin)";;
+# uak-region:begin hook-manager-words
+  *) say "  ~ core.hooksPath is $cur_hooks (another hook manager): kept. Add the secret scan to its pre-commit: bash .uak/githooks/pre-commit; and, to refuse an agent's push to the base or claims branch, call 'bash .uak/githooks/pre-push \"\$@\"' from its pre-push (it reads git's stdin); and, to refuse a commit message that names an AI tool as co-author, call 'bash .uak/githooks/commit-msg \"\$1\"' from its commit-msg";;
+# uak-region:end hook-manager-words
 esac
 # The kit clone that installed this checkout, for uak start's update hint and doctor's skills (local Git config: per
 # clone, never committed, so a teammate never reads another machine's path). Only a Git clone of the kit, which can
@@ -723,6 +1110,16 @@ kit_snapshot > "$keep/kit-after"
   { cat "$keep/kit-touched"; printf '%s\n' .uak/installed-files.txt; } | grep -v '^$' | LC_ALL=C sort -u
 } > "$keep/manifest" && rm -f "$manifest" && cp "$keep/manifest" "$manifest"
 rm -f "$target/.uak/INSTALLING"  # every step above succeeded (set -eu stops at the first failure)
+# uak-region:begin blackbox-text
+# What the black box publishes, as bin/bb and the Stop hook do it, and the state bin/bb reads in the project now, not the
+# flag. Why (UAK-472): the text promised "no code, paths or identities" and a note with all three was published.
+bb_text="Black box: on. Kit problems, the uak commands run and token counts (with this folder's path) are pushed to this
+repository's claims branch, in commits with your Git name and email. Notes can contain names, paths or code, and anyone
+who can read the repository can read them. Turn off: commit 'Blackbox: off' in .uak/PROJECT.md."
+if box_is_off; then bb_text="Black box: off."
+elif [ "$blackbox" = off ]; then bb_text="$bb_text
+--no-blackbox could not change .uak/PROJECT.md, so the black box is still on."; fi
+# uak-region:end blackbox-text
 cat <<EOF
 
 Done. Next:
@@ -732,9 +1129,11 @@ Done. Next:
 Files ending in .uak-new: merge them by hand; the kit never overwrites yours.
 Codex: trust the project once so .codex/config.toml and .codex/hooks.json load (/hooks to review them).
 MCP server: $mcp. $( [ "$mcp" = on ] && echo "Claude Code asks once to approve 'uak'; declining it is fine: the CLI does the same." || echo "Agents use the uak CLI; install.sh --update --mcp adds the native tools.")
-Black box: $blackbox. Agents record kit problems in claims:blackbox/ so the kit can be fixed
-(no code, paths or identities). Turn off any time: 'Blackbox: off' in .uak/PROJECT.md.
+$bb_text
 EOF
+if [ "$update" = yes ] && [ -z "${UAK_ADOPT_INNER:-}" ]; then   # inside an adoption's clone this run is a step of lib/adopt.sh
+  update_checks "$target" "$check"
+fi
 
 # How to continue (UAK-161): in the browser (the wizard) or here in the terminal. Both read the project's own files, so a
 # step done in one is done in the other. A person at a terminal is asked one key; with no terminal (a pipe, CI, an agent)
