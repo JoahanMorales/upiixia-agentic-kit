@@ -64,7 +64,7 @@ def make(r, repo, message, author=None, committer=None, *flags):
 
 
 def named(out, sha, role):
-    """The line of the refusal that names this commit for this role."""
+    """The line of the refusal that names this commit for this role (a tool that is both is named as the author)."""
     rows = [l for l in text(out).splitlines() if l.startswith("  %s " % sha) and "%s %s" % (role, WHY) in l]
     return rows[0] if rows else ""
 
@@ -141,71 +141,102 @@ def a_commit_the_base_has_is_not_judged(r):
     return "a branch, a merge of main and a range"
 
 
+def history(r, repo, tip):
+    """Each commit above main, oldest first: tree, number of parents, author, committer, their dates, message."""
+    out = r.g(repo, "log", "--reverse", "--topo-order", "--format=%T|%p|%an <%ae>|%cn <%ce>|%at|%ct|%B%x00", "main.." + tip).stdout
+    rows = [c.strip("\n").split("|", 6) for c in out.split("\0") if c.strip()]
+    return [[c[0], len(c[1].split())] + c[2:] for c in rows]
+
+
+def corrected(r, repo, remote, branch, cwd=None):
+    """The way out of a refused push, run as printed: the names are the person's and nothing else moved; the check it names
+    prints nothing; the push goes. Returns the refusal, the history before and after."""
+    before, old = history(r, repo, branch), head(r, repo, branch)
+    said = text(push(r, repo, "origin", branch))
+    lines = [l.strip() for l in said.splitlines()]
+    fix = [l for l in lines if "git filter-branch " in l]
+    check = [l[len("Check it: "):].split("    ")[0] for l in lines if l.startswith("Check it: git diff ")]
+    expect(len(fix) == 1 and len(check) == 1, "one command and its check are said: " + said)
+    expect("rebase" not in said and "--amend" not in said and "delete the line" not in said and "without the line" not in said,
+           "nothing that makes a merge or a change again: " + said)
+    expect("signature" in said and "--force-with-lease" in said, "what is lost is said: " + said)
+    r.run([r.bash, "-c", fix[0]], cwd=cwd or repo)
+    out = r.run([r.bash, "-c", check[0]], cwd=cwd or repo)
+    expect(old != head(r, repo, branch) and out.stdout == "" and r.g(repo, "diff", old, branch).stdout == "", "the check prints nothing: " + out.stdout)
+    after = history(r, repo, branch)
+    tools = {"%s <%s>" % t for t in TOOLS}
+    want = [[ANA if i in (2, 3) and v in tools else v for i, v in enumerate(row)] for row in before]
+    expect(after == want, "only the tool's names changed, commit by commit:\n%s\n%s" % (want, after))
+    kept = r.g(repo, "for-each-ref", "--format=%(objectname)", "refs/before-" + old[:7]).stdout.split()
+    expect(kept == [old], "the commits as they were are kept: %s" % kept)
+    out = push(r, repo, "origin", branch)
+    expect(out.returncode == 0 and remote_ref(r, remote, "refs/heads/" + branch) == head(r, repo, branch), "the push goes: " + text(out))
+    return said, before, after
+
+
+ANA = "Ana <ana@example.com>"
+BETO = ("Beto", "beto@example.com")
+
+
 def the_refusal_says_how_to_correct_it(r):
-    """What the refusal says is done, command by command, and the push goes; the author's date and the message stay."""
+    """Several commits, an empty one, a message of two paragraphs, a commit by somebody else, an author alone, a committer
+    alone. The correction runs in a linked worktree, where an agent works."""
     repo, remote = project(r, "way")
-    beto = ("Beto", "beto@example.com")
-    before = {"GIT_AUTHOR_DATE": "2026-01-02T03:04:05+00:00"}
-
-    def follow(branch, marks):
-        """The way out of a refused push: the rebase it prints, each stop corrected with the command it prints."""
-        said = text(push(r, repo, "origin", branch))
-        lines = [l.strip() for l in said.splitlines()]
-        start = [l for l in lines if l.startswith("git rebase -r -i ")]
-        fix = [l for l in lines if l.startswith("git commit --amend --no-edit")]
-        expect(len(start) == 1 and len(fix) == 1, "one rebase and one correction are said: " + said)
-        expect("reword" not in said and "delete the line" not in said and "without the line" not in said, "no line to delete is spoken of: " + said)
-        command = start[0].split("    ")[0]
-        r.run([r.bash, "-c", command], cwd=repo, env={"GIT_SEQUENCE_EDITOR": "sed -i.bak " + marks})
-        for _ in range(9):
-            if not (repo / ".git/rebase-merge").is_dir():
-                break
-            r.run([r.bash, "-c", fix[0]], cwd=repo, env={"GIT_EDITOR": "true"})
-        out = push(r, repo, "origin", branch)
-        expect(out.returncode == 0 and remote_ref(r, remote, "refs/heads/" + branch) == head(r, repo), "corrected, the push goes: " + text(out))
-        return said, fix[0]
-
-    r.g(repo, "checkout", "-q", "-b", "feat/older")
-    out = commit(r, repo, "older\n\nits text\n", env=dict(who(CLAUDE, CLAUDE), **before))
+    dates = {"GIT_AUTHOR_DATE": "2026-01-02T03:04:05+00:00", "GIT_COMMITTER_DATE": "2026-01-03T03:04:05+00:00"}
+    r.g(repo, "branch", "feat/several")
+    wt = repo.parent / "wt"
+    r.g(repo, "worktree", "add", "-q", str(wt), "feat/several")
+    for n, (author, committer) in enumerate([(CLAUDE, CLAUDE), (BETO, BETO), (CLAUDE, BETO), (BETO, CLAUDE)]):
+        out = commit(r, wt, "commit %d\n\nits text | and more\n" % n, env=dict(who(author, committer), **dates))
+        expect(out.returncode == 0, "commit: " + text(out))
+    out = commit(r, wt, "nothing in it\n", "--allow-empty", env=who(CLAUDE, CLAUDE), change=False)
     expect(out.returncode == 0, "commit: " + text(out))
-    make(r, repo, "newer\n", beto)
-    follow("feat/older", "-e '1,/^pick/s/^pick/edit/'")
-    log = r.g(repo, "log", "--reverse", "--format=%an|%ae|%at|%s|%b", "main..HEAD").stdout
-    expect(log.startswith("Ana|ana@example.com|1767323045|older|its text\n") and "Beto|beto@example.com|" in log,
-           "only who made that commit changed: " + log)
-    # A committer alone: the person who wrote it stays its author.
+    _, before, after = corrected(r, repo, remote, "feat/several", cwd=wt)
+    expect([row[2:4] for row in after] == [[ANA, ANA], ["Beto <beto@example.com>"] * 2, [ANA, "Beto <beto@example.com>"], ["Beto <beto@example.com>", ANA],
+                                           [ANA, ANA]] and after[0][4:6] == ["1767323045", "1767409445"], "who and when: %s" % after)
     r.g(repo, "checkout", "-q", "-b", "feat/committer", "main")
-    make(r, repo, "his\n", beto, CLAUDE)
-    said, fix = follow("feat/committer", "-e 's/^pick/edit/'")
-    expect("--author" not in said and r.g(repo, "log", "-1", "--format=%ae|%ce").stdout.strip() == "beto@example.com|ana@example.com", "still his: " + said)
-    # A merge commit: the stop is a `break` after it.
-    r.g(repo, "checkout", "-q", "-b", "side2", "main")
+    make(r, repo, "his\n", BETO, CLAUDE)
+    corrected(r, repo, remote, "feat/committer")
+    return "five commits in a worktree, a committer alone"
+
+
+def the_correction_keeps_an_edit_inside_a_merge(r):
+    """The case of the review: a merge that holds an edit made by hand, and a merge of main, whose commits stay main's."""
+    repo, remote = project(r, "merge")
+    r.g(repo, "checkout", "-q", "-b", "side", "main")
     make(r, repo, "side\n")
-    r.g(repo, "checkout", "-q", "-b", "feat/merged", "main")
-    make(r, repo, "mine\n")
-    r.run([r.git, "merge", "-q", "--no-ff", "-m", "merge side", "side2"], cwd=repo, env=who(CLAUDE, CLAUDE))
-    brk = put(r.scratch / "brk.sh", "awk '{ print } /^merge / { print \"break\" }' \"$1\" > \"$1.new\" && cat \"$1.new\" > \"$1\"\n")
-    said = text(push(r, repo, "origin", "feat/merged"))
-    expect("put a line 'break' after" in said, "how a merge is reached: " + said)
-    r.run([r.bash, "-c", [l.strip().split("    ")[0] for l in said.splitlines() if "git rebase -r -i " in l][0]], cwd=repo,
-          env={"GIT_SEQUENCE_EDITOR": "bash '%s'" % brk.as_posix()})
-    r.run([r.bash, "-c", [l.strip() for l in said.splitlines() if l.strip().startswith("git commit --amend")][0]], cwd=repo, env={"GIT_EDITOR": "true"})
-    expect(push(r, repo, "origin", "feat/merged").returncode == 0, "the merge is corrected")
-    expect(r.g(repo, "log", "-1", "--format=%p").stdout.count(" ") == 1, "and is still a merge")
-    # A line and an identity in one push: both ways out are said, each for its own commits.
-    r.g(repo, "checkout", "-q", "-b", "feat/both", "main")
+    r.g(repo, "checkout", "-q", "-b", "feat/merge", "main")
+    make(r, repo, "mine\n", CLAUDE)
+    r.run([r.git, "merge", "-q", "--no-ff", "--no-commit", "side"], cwd=repo)
+    put(repo / "by-hand.txt", "an edit no parent has\n")
+    r.g(repo, "add", "-A")
+    r.run([r.git, "commit", "-q", "-m", "merge side"], cwd=repo, env=who(CLAUDE, CLAUDE))
+    r.g(repo, "checkout", "-q", "main")
+    landed = make(r, repo, "landed\n")
+    r.g(repo, "push", "-q", "origin", "main")
+    r.g(repo, "checkout", "-q", "feat/merge")
+    r.g(repo, "merge", "-q", "--no-ff", "-m", "merge main", "main")
+    _, before, after = corrected(r, repo, remote, "feat/merge")
+    expect(r.g(repo, "show", "HEAD:by-hand.txt").stdout == "an edit no parent has\n", "the edit is there")
+    expect(sorted(row[1] for row in after) == [1, 1, 2, 2] and short(r, repo, "HEAD^2") == landed, "the merges are merges, main's commit is main's: %s" % after)
+    return "a merge with an edit by hand, a merge of main"
+
+
+def a_line_and_an_identity_are_both_answered(r):
+    repo, _ = project(r, "both")
+    r.g(repo, "checkout", "-q", "-b", "feat/both")
     make(r, repo, "tool\n", CLAUDE)
     r.run([r.git, "commit", "-q", "--no-verify", "--allow-empty", "-m", "x\n\nCo-Authored-By: %s <%s>" % CLAUDE], cwd=repo)
     said = text(push(r, repo, "origin", "feat/both"))
-    expect("'reword' and delete the line (each commit keeps its author and date)" in said and "git rebase -r -i " in said and "--author=" in said,
-           "both ways: " + said)
+    first, then = said.find("git filter-branch "), said.find("'reword' and delete the line (each commit keeps its author and date)")
+    expect(0 < first < then, "the names first, then the lines: " + said)
     # A lightweight tag brings the commit: the tag is moved after the correction.
     r.g(repo, "checkout", "-q", "--detach", "main")
     make(r, repo, "tagged\n", CLAUDE)
     r.g(repo, "tag", "v9")
     said = text(push(r, repo, "origin", "v9"))
-    expect("git rebase -r -i " in said and "git tag -f v9 <new commit>" in said and "delete the line" not in said, "a tag: " + said)
-    return "an older commit, a committer, a merge, a line with an identity, a tag"
+    expect("git filter-branch " in said and "git tag -f v9 <new commit>" in said and "delete the line" not in said, "a tag: " + said)
+    return "a line with an identity, a tag"
 
 
 def the_identity_shown_is_cleaned(r):
@@ -236,7 +267,8 @@ def the_ci_step_refuses_a_tool_identity(r):
 
 
 TESTS = [a_tool_author_is_refused, a_tool_committer_is_refused, a_persons_address_passes, a_commit_the_base_has_is_not_judged,
-         the_refusal_says_how_to_correct_it, the_identity_shown_is_cleaned, the_ci_step_refuses_a_tool_identity]
+         the_refusal_says_how_to_correct_it, the_correction_keeps_an_edit_inside_a_merge,
+         a_line_and_an_identity_are_both_answered, the_identity_shown_is_cleaned, the_ci_step_refuses_a_tool_identity]
 
 
 def main():
