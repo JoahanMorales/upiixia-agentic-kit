@@ -437,6 +437,34 @@ def missing_placed_files_stop_both_views(p):
     expect(not p.git(d, "diff", "--cached", "--name-only").strip(), "a diagnostic staged files")
 
 
+def a_file_removed_in_a_commit_asks_for_nothing(p):
+    d = p.new("removed", hook=False)
+    p.remote(d)
+    p.install(d, "--adopt", "--no-check")
+    spec, gone = "--pathspec-from-file=" + PLACED, ".cursor/rules/uak.mdc"
+    p.git(d, "add", spec)
+    p.git(d, "commit", spec, "-qm", "publish kit")
+    p.git(d, "push", "-qu", "origin", "HEAD:main")
+    p.git(d, "fetch", "-q", "origin")
+
+    def views():
+        return p.start(d), p.start(d, "--steps")
+
+    (d / gone).unlink()
+    for out in views():
+        expect(gone in out, "a removal nobody committed is still named: " + out[-900:])
+    p.git(d, "commit", "-qam", "we do not use Cursor")
+    p.git(d, "push", "-q", "origin", "HEAD:main")
+    gate, steps = views()
+    expect(gone not in gate + steps, "a removal the project committed was asked back: " + gate[-900:] + steps)
+    expect(re.search(r"\[x\] \d+\. Publish the kit", steps), "the kit is published: " + steps)
+    # A second file gone, not committed: that one is named, not the first.
+    other = "AGENTS.md"
+    (d / other).unlink()
+    for out in views():
+        expect("recorded file " + other in out and gone not in out, "name the file that is missing: " + out[-900:])
+
+
 def a_changed_record_cannot_publish_a_team_file(p):
     d = p.new("changed-record")
     p.remote(d)
@@ -490,12 +518,114 @@ def git_add_respects_a_personal_excludes_file(p):
         expect(sample in text and "ignor" in text.lower(), "the ignored path was not reported")
 
 
+def crlf_project(p, name):
+    """A clean checkout under core.autocrlf, the default of Git for Windows: it differs from HEAD only in line endings."""
+    d = p.new(name, hook=False)
+    p.git(d, "config", "core.autocrlf", "true")
+    texts = {"AGENTS.md": "# Team rules\n\nKeep it small.\n", ".claude/settings.json": '{\n  "env": {"TEAM": "yes"}\n}\n',
+             ".gitignore": "ignored/\n*.log\n"}
+    for path, text in texts.items():
+        put(d, path, text)
+    p.git(d, "add", "--", *texts)
+    p.git(d, "commit", "-qm", "team rules")
+    for path in texts:
+        (d / path).unlink()
+    p.git(d, "checkout", "--", ".")
+    for path in texts:  # older than the index: Git trusts its record of the file and does not read it again
+        os.utime(d / path, (time.time() - 60,) * 2)
+    p.git(d, "update-index", "-q", "--refresh")
+    before = {path: (d / path).read_bytes() for path in texts}
+    expect(all(before[n] == t.replace("\n", "\r\n").encode() for n, t in texts.items()), "the fixture needs CRLF files")
+    expect(not p.git(d, "status", "--porcelain").strip(), "the fixture starts clean")
+    return d, before
+
+
+def a_crlf_checkout_keeps_its_proposals(p):
+    d, before = crlf_project(p, "crlf")
+    p.install(d, "--adopt", "--no-check")
+    patch = d / ".uak/adopt/proposed.patch"
+    expect(patch.is_file(), "a clean CRLF checkout got no proposal")
+    content = patch.read_bytes()
+    exact({n for n in before if ("a/%s b/%s" % (n, n)).encode() in content}, set(before))
+    expect("by hand" not in decisions(d), "no manual merge for a file HEAD has: " + decisions(d))
+    expect(all((d / n).read_bytes() == before[n] for n in before), "adoption changed a team file")
+    p.git(d, "apply", ".uak/adopt/proposed.patch")
+    rules = (d / ".gitignore").read_text(encoding="utf-8").splitlines()
+    expect({"ignored/", "*.log", ".env"} <= set(rules), "the kit's ignore rules: %r" % rules)
+    settings = json.loads((d / ".claude/settings.json").read_text(encoding="utf-8"))
+    expect(settings.get("env", {}).get("TEAM") == "yes" and settings.get("hooks"), "the settings were not merged")
+    expect(".uak/AGENTS.kit.md" in (d / "AGENTS.md").read_text(encoding="utf-8"), "AGENTS.md has no pointer")
+
+
+def a_private_edit_of_a_crlf_checkout_is_not_proposed(p):
+    d, before = crlf_project(p, "crlf-private")
+    p.git(d, "update-index", "--assume-unchanged", "AGENTS.md")
+    (d / "AGENTS.md").write_bytes(before["AGENTS.md"] + CANARY.encode() + b"\r\n")
+    p.install(d, "--adopt", "--no-check")
+    patch = d / ".uak/adopt/proposed.patch"
+    expect(patch.is_file(), "the two files HEAD has get their proposal")
+    content = patch.read_bytes()
+    expect(CANARY.encode() not in content and b"a/AGENTS.md b/AGENTS.md" not in content, "a private edit was proposed")
+    expect("AGENTS.md is yours" in decisions(d), "name the file to merge by hand")
+
+
+def an_uncommitted_edit_of_a_kit_file_is_not_published(p):
+    d = p.new("edited", hook=False)
+    bare = p.remote(d)
+    p.install(d, "--adopt", "--no-check")
+    name, rules = ".claude/settings.json", (d / "AGENTS.md").read_bytes()
+    says = "Changed after the adoption and not committed: "
+    settings = json.loads((d / name).read_text(encoding="utf-8"))
+    settings["env"] = {"K": CANARY}
+    put(d, name, json.dumps(settings))
+    (d / "AGENTS.md").write_bytes(rules + b"\nOne more rule.\n")
+    for args in ((), ("--steps",)):
+        out = p.start(d, *args)
+        both = re.search(re.escape(says) + r"([^\n]*)\. Commit each", out)
+        expect(both and set(both[1].split(", ")) == {name, "AGENTS.md"}, "name each edited file: " + out[-900:])
+        expect("git add" not in out and CANARY not in out, "no line and no content: " + out[-900:])
+    # A file the kit's own steps write (init-smoke, the plan) is no reason to stop, and neither are CRLF line endings.
+    put(d, name, json.dumps({k: v for k, v in settings.items() if k != "env"}))
+    p.git(d, "add", name)
+    p.git(d, "commit", "-qm", "our settings", "--", name)
+    put(d, ".uak/bin/smoke-project", "#!/bin/sh\ntrue\n")
+    (d / "AGENTS.md").write_bytes(rules.replace(b"\n", b"\r\n"))
+    expect(COMMAND in p.start(d), "a committed edit does not stop the line")
+    spec = "--pathspec-from-file=" + PLACED
+    p.git(d, "add", spec)
+    p.git(d, "commit", spec, "-qm", "chore: uak setup")
+    p.git(d, "push", "-qu", "origin", "HEAD:main")
+    p.run(bare, GIT, "grep", "-l", "-F", "-e", CANARY, "main", "--", allowed=(1,))
+    # Published: an edit in progress asks for nothing until there is something to publish again.
+    put(d, name, json.dumps(settings))
+    gate, steps = p.start(d), p.start(d, "--steps")
+    expect(says not in gate + steps and re.search(r"\[x\] \d+\. Publish the kit", steps), "a TODO for work in progress: " + gate[-900:])
+    put(d, ".uak/PROJECT.md", (d / ".uak/PROJECT.md").read_text(encoding="utf-8") + "\nnote\n")
+    out = p.start(d)
+    expect(says in out and "git add" not in out, "the next line would publish the edit: " + out[-900:])
+
+
+def each_refusal_has_its_own_spanish(p):
+    text = (p.pkg / ".uak/bin/lib/workspace.js").read_text(encoding="utf-8")
+    rows = json.loads(re.sub(r",\s*\]", "]", re.search(r"var GATE = (\[[\s\S]*?\n  \]);", text).group(1)))
+    source = (p.pkg / ".uak/bin/start").read_text(encoding="utf-8")
+    refusals = [m.replace("$absent", "AGENTS.md") for m in re.findall(r'push_cmd="([^"]*before publishing\.)"', source)]
+    expect(len(refusals) == 4, "the refusals of start: %r" % refusals)
+    for line in refusals:
+        for shown in (line, "the kit cannot be published yet: " + line):
+            hit = [es for rx, es in rows if re.fullmatch(rx, shown)]
+            expect(hit and "antes de publicar" in hit[0], "no whole Spanish sentence for " + shown)
+
+
 TESTS = [placed_txt_lists_what_the_run_created_and_nothing_else, the_printed_line_commits_none_of_the_teams_files,
          a_plain_project_prints_todays_line, adoption_names_untracked_secret_files, kept_hooks_are_said_not_to_scan,
          no_untracked_byte_in_the_patch, staged_work_stays_out_of_the_commit, another_branch_is_not_pushed_to_base,
          ignored_placed_files_do_not_break_the_line, an_edit_after_an_update_is_committed,
          missing_placed_files_stop_both_views, a_changed_record_cannot_publish_a_team_file,
-         an_ignore_rule_after_publication_keeps_the_tracked_project, git_add_respects_a_personal_excludes_file]
+         an_ignore_rule_after_publication_keeps_the_tracked_project, git_add_respects_a_personal_excludes_file,
+         a_crlf_checkout_keeps_its_proposals, a_private_edit_of_a_crlf_checkout_is_not_proposed,
+         a_file_removed_in_a_commit_asks_for_nothing,
+         an_uncommitted_edit_of_a_kit_file_is_not_published, each_refusal_has_its_own_spanish]
 
 
 def main():
