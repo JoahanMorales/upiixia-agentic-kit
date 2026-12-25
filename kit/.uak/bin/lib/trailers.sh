@@ -273,6 +273,14 @@ function ai_line(line,   t, c, key, u, own) {
   if (index(t, "generated ") && generated(t)) return 1
   return (T_LEFT > 0) ? decorated(t) : 0
 }
+# The author or the committer of a commit (UAK-467), as "NAME <ADDRESS>": only the address is judged, with the test of the
+# trailers, never the name. Git lets no < into a name nor > into an address. Shown as a line of the header of the commit, in
+# the shape "SHA … line …: …" that the CI step of an installed project reads.
+function ai_who(s,   a) {
+  a = substr(s, index(s, "<") + 1); sub(/>$/, "", a)
+  return ai_addr(unmask(tolower(nz(a))))
+}
+function who(roles, role, s) { hits++; if (hits <= MAXHITS) printf "  %sheader line %s: %s: %s is an AI tool\047s identity: set git config user.name and user.email to the person\047s\n", sha, roles, clean(s), role }
 function hit(pre, n, line) { hits++; if (hits <= MAXHITS) printf "  %sline %d: %s\n", pre, n, clean(line) }
 # The allow-list of what is printed: see the head of this file.
 function clean(s,   out, i, n, c, b, b2, k, need, j, ok, chars) {
@@ -337,7 +345,14 @@ BEGIN {
   if (mode == "tag") { sha = "tag " clean(tag) " "; while ((getline line) > 0 && line !~ /^\r?$/) continue }
 }
 mode == "clean" { print clean($0); next }
-mode == "log" && index($0, HDR) == 1 { if (T_ON && ai_fold(T_PV, T_PN)) hit(sha, pln, pline); T_ON = 0; sha = clean(substr($0, length(HDR) + 1)) " "; ln = 0; stop = 0; next }
+mode == "log" && index($0, HDR) == 1 { if (T_ON && ai_fold(T_PV, T_PN)) hit(sha, pln, pline); T_ON = 0; sha = clean(substr($0, length(HDR) + 1)) " "; ln = 0; stop = 0; T_WHO = 2; next }
+# After the header of a commit, its author and then its committer; one line for a commit, which says who is the tool in it.
+mode == "log" && T_WHO == 2 { T_WHO = 1; T_A = $0; T_AI = ai_who($0); next }
+mode == "log" && T_WHO {
+  T_WHO = 0; x = ai_who($0)
+  if (T_AI) who(x ? "author and committer" : "author", "author", T_A); else if (x) who("committer", "committer", $0)
+  next
+}
 {
   ln++
   if (stop) next
@@ -356,10 +371,11 @@ END { if (T_ON && ai_fold(T_PV, T_PN)) hit(sha, pln, pline); if (hits > MAXHITS)
 
 trailers_scan_text() { LC_ALL=C awk -v mode="${1:-text}" -v tag= "$TRAILERS_AWK"; }
 
-# The commit header carries a tag nobody can know when writing a message, so a message line cannot pose as a header.
+# The commit header carries a tag nobody can know when writing a message, so a message line cannot pose as a header. After it
+# come the author and the committer, one line each (git keeps no newline in them), and then the message.
 trailers_scan_revs() {
   local tag="uak$$.${RANDOM:-0}.$(date +%s 2>/dev/null)"
-  git -c log.showSignature=false log --no-color --format="%x1e$tag %h%n%B" "$@" | LC_ALL=C awk -v mode=log -v tag="$tag" "$TRAILERS_AWK"
+  git -c log.showSignature=false log --no-color --format="%x1e$tag %h%n%an <%ae>%n%cn <%ce>%n%B" "$@" | LC_ALL=C awk -v mode=log -v tag="$tag" "$TRAILERS_AWK"
 }
 
 trailers_clean() { LC_ALL=C awk -v mode=clean -v tag= "$TRAILERS_AWK"; }
@@ -434,6 +450,7 @@ trailers_left() {
 # every tag it names (5 deep), also when the remote already has its commit. The tagger of a tag is not read.
 trailers_pre_push() {
   local refs= lref= lsha= rref= rsha= revs= nots= hits= base= bounds= out= rname= where= how=
+  local lines= author= committer= sha= what= drop= yet= theirs= me=
   local obj= gitrc= rs=$'\036' th= thits= tout= tname= tl= depth= bad= nl= rc= left=65536 all= unread= rest= l=
   # The budget of the new readings (T_LEFT) is one for the push: each awk that reads a tag or the commits ends its output
   # with RS and what is left, and the next one starts from there (this TRAILERS_AWK is what the functions called here see).
@@ -523,6 +540,46 @@ EOF
     rname=$(printf '%s\n%s' "$rref" "${lref#refs/heads/}" | trailers_clean)
     tname=${rref#refs/tags/}; case "$lref" in refs/tags/*) tname=${lref#refs/tags/};; esac
     how="git rebase -i $base    then mark each commit above 'reword' and delete the line (each commit keeps its author and date)"
+    # UAK-467: an author or a committer is not a line to delete, and a rebase makes the commits again: a merge that holds an
+    # edit made by hand loses it in silence (review of a92868307). So the names are rewritten and nothing else: filter-branch
+    # copies the tree of each commit. The commits are named by their ids, never by the text of an address.
+    lines=; author=; committer=; theirs=; drop=', without the line'
+    yet='These commits are not on the remote yet, so rewriting them needs no force-push.'
+    while IFS= read -r l; do
+      l=${l#  }; sha=${l%% *}
+      case "$sha" in ''|*[!0-9a-f]*) continue;; esac
+      case "${l#* }" in
+        "header line author and committer: "*) author="$author${author:+|}$sha*"; committer="$committer${committer:+|}$sha*";;
+        "header line author: "*) author="$author${author:+|}$sha*"; theirs="$theirs$(git -c log.showSignature=false log --no-walk --format='%ce%x09%h (committer %cn <%ce>)' "$sha" --)$nl";;
+        "header line committer: "*) committer="$committer${committer:+|}$sha*"; theirs="$theirs$(git -c log.showSignature=false log --no-walk --format='%ae%x09%h (author %an <%ae>)' "$sha" --)$nl";;
+        "line "*) lines=1;;
+      esac
+    done <<EOF
+$hits
+EOF
+    if [ -n "$author$committer" ]; then
+      # This clone only knows what its remote-tracking branches hold: a commit pulled from refs/pull/N/head is listed as new
+      # (review of 2cb61c446). So nothing here says a remote lacks it, and an
+      # address of a listed commit that is not user.email is shown, as an address: whose it is, nothing here can know. With
+      # user.email unset or a tool's (the commit header rule of the scan decides), her own commits would be listed: no list.
+      yet='No remote-tracking branch of this clone holds these commits; if no remote has them, rewriting them needs no force-push.'
+      me=$(git config user.email) || me=
+      if [ -z "$me" ] || ! printf '\036x a\n<%s>\n<>\n' "$me" | LC_ALL=C awk -v mode=log -v tag=x "$TRAILERS_AWK" > /dev/null; then theirs=
+      else
+        theirs=$(printf '%s' "$theirs" | UAK_ME=$me LC_ALL=C awk -F '\t' '
+          tolower($1) != tolower(ENVIRON["UAK_ME"]) { sub(/^[^\t]*\t/, ""); if (++n <= 5) print }
+          END { if (n > 5) printf "and %d more\n", n - 5 }' | trailers_clean | awk '{ printf "%s%s", (NR == 1 ? "" : (/^and [0-9]+ more$/ ? " " : ", ")), $0 }')
+        [ -z "$theirs" ] || theirs="These commits also carry an address that is not this clone's user.email: $theirs. "
+      fi
+      sha=$(git rev-parse --short "$lsha")
+      l="FILTER_BRANCH_SQUELCH_WARNING=1 git filter-branch --original refs/before-$sha --env-filter 'n=\$(git config user.name); e=\$(git config user.email);"
+      [ -z "$author" ] || l="$l case \$GIT_COMMIT in $author) GIT_AUTHOR_NAME=\$n; GIT_AUTHOR_EMAIL=\$e;; esac;"
+      [ -z "$committer" ] || l="$l case \$GIT_COMMIT in $committer) GIT_COMMITTER_NAME=\$n; GIT_COMMITTER_EMAIL=\$e;; esac;"
+      l="${theirs}Correct only commits that are yours.$nl    Then set git config user.name and user.email to the person's and, in the top folder of that checkout with nothing left to commit, run this one command (an agent that is refused it: a person runs it). It rewrites only those names and addresses: every file, merge, empty commit, message and date stays as it is:$nl    $l' -- HEAD --not --remotes${nots:+ $(git rev-parse --short "$nots")}"
+      l="$l$nl    Check it: git diff $sha HEAD    prints nothing, as no file changed (the commits as they were stay at refs/before-$sha).$nl    What is lost: the signature of a signed commit that is rewritten. A commit that a remote-tracking branch of this clone holds is not touched: to correct that one the owner of its branch rewrites it and pushes with --force-with-lease."
+      if [ -n "$lines" ]; then how="$l$nl    Then, for the lines (the commits have new ids now): $how"
+      else how="$l$nl    Or"; drop=; fi
+    fi
     case "$rref" in
       refs/tags/*)
         if trailers_zeros "${rsha:-0}"; then where="  The tag points at these commits, which are not on the remote yet: on the branch that holds them,"
@@ -542,9 +599,9 @@ ${rname%%
 *} (from ${rname#*
 }):
 $hits
-  These commits are not on the remote yet, so rewriting them needs no force-push. $where
-    $how; or, as one commit (a squash: the commits' own authors and dates are lost, the new one is yours, dated now):
-    git reset --soft $base && git commit -m \"<the message, without the line>\"
+  $yet $where
+    $how${drop:+; or}, as one commit (a squash: the commits' own authors and dates are lost, the new one is yours, dated now):
+    git reset --soft $base && git commit -m \"<the message$drop>\"
   then push again.";;
     esac
   done <<EOF
@@ -558,8 +615,15 @@ EOF
   done <<EOF
 $all
 EOF
-  [ -z "$bad" ] || [ -z "$rest" ] || out="$out${nl}In the commits being pushed, brought by a ref that was not worked out:$rest$nl  Reword each of them on its branch, without the line, then push again."
-  printf '%s\n' "pre-push: what is about to be pushed names an AI tool as a co-author or as its source; the kit keeps those lines out of the project's history ('?' stands for a hidden or control character).$out$tout" \
+  # The headline and the last words say only what was found: a line, an author or committer, or both.
+  what='as a co-author or as its source; the kit keeps those lines'
+  l='Reword each of them on its branch, without the line,'
+  case "$nl$all" in *" header line "*": "*" is an AI tool's identity: "*)
+    what='as a co-author, as its source, or as the author or committer of a commit; the kit keeps those'
+    l='Correct each of them on its branch (delete the line, or amend who made the commit),';;
+  esac
+  [ -z "$bad" ] || [ -z "$rest" ] || out="$out${nl}In the commits being pushed, brought by a ref that was not worked out:$rest$nl  $l then push again."
+  printf '%s\n' "pre-push: what is about to be pushed names an AI tool $what out of the project's history ('?' stands for a hidden or control character).$out$tout" \
     "A human who wants the line on purpose: UAK_KEEP_AI_LINE=1 git push … (logged)." >&2
   return 1
 }

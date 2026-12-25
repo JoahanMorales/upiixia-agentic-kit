@@ -1,0 +1,4 @@
+# UAK-467: estimated, not measured by CI yet: 25 s here (6-core ARM); Windows about 5 times slower.
+# Write them from the run with scripts/ci_timings.py --write.
+ci 38
+windows 150
