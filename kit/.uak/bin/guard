@@ -2088,8 +2088,8 @@ check_bash() {
   # UAK-485: the guard's own clock. The bound above does not bound the time: 34 KB of the line echo hi took 5.2 s and
   # 7 KB of the word q 5.7 s, both under it, and the question of a UAK_HUMAN after them came too late. So a command of
   # over 1,000 characters has 4 s of the hook's 5 and is refused when they are gone, with room for the step under way:
-  # a command that main itself would answer inside the hook's time is not to be refused for time. Up to 1,000 characters nothing changes (a slow machine is not
-  # the command's doing): the slowest found there took 1.7 s under bash 3.2 on a busy ARM board, one of 1,900 4.3 s.
+  # a command that main itself would answer inside the hook's time is not to be refused for time. Up to 1,000 characters
+  # nothing changes (a slow machine is not the command's doing): the slowest found there took 1.7 s under bash 3.2 on a busy ARM board, one of 1,900 4.3 s.
   # The one clock of the guard: a rule or a helper that check_bash calls, and that has a loop, asks it with the same line,
   # ((SECONDS<gb_end)) || too_late.
   # Read only at each turn of the loops that grow with the text: those over the segments, and in assigns those over the

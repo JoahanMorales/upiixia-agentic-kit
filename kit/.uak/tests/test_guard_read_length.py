@@ -179,12 +179,17 @@ def every_known_slow_shape_is_answered_in_time_at_the_limit(r):
     return "%d shapes, the slowest %.2f s: %s%s" % (len(told), max(told)[0], max(told)[1], skipped(r))
 
 
+HEAD = NL + "check_bash() {" + NL
+
+
 def one_over_the_limit_is_refused_before_any_pattern(r):
     """One separator or one byte over, and ten times the limit: the sentence with the number met, in under 1 s, with a
-    short and a long UAK_TEST_SHORT (no variable raises the limits). Ten times the bytes: in under 1 s more than the
-    guard takes to read that payload from its stdin for a tool that is no shell (1.3 MB: 0.8 s on an ARM board, before
-    any rule). The call is before any pattern."""
-    bad, told = [], []
+    short and a long UAK_TEST_SHORT (no variable raises the limits). Ten times the bytes: in under 1 s more than
+    a copy takes that stops where check_bash begins, timed just before with the same payload, in up to five turns:
+    nearly all of the time is the reading of the payload (640 KB under bash 3.2: 1.36 s of 1.39 s on an ARM board, 2.2 s
+    on a slow Mac), which no rule can shorten. The call is before any pattern."""
+    bad, told, own = [], [], r.package
+    ends = guard_copy(r, "t485-ends", (HEAD, HEAD + "  exit 0" + NL))
     for shell, (size, many), name in shells(r):
         rows = []
         for shape, f in (BY_SEPARATORS[1:3] if WINDOWS else BY_SEPARATORS):
@@ -196,8 +201,17 @@ def one_over_the_limit_is_refused_before_any_pattern(r):
         for i, (shape, cmd, number, unit, limit) in enumerate(rows):
             expect(sent(cmd) > 4096, "%s: %d bytes are not counted" % (shape, sent(cmd)))
             env = {"UAK_TEST_SHORT": "0" if i % 2 else "99999999"}
-            bound = OVER + (ask(r, shell, cmd, env, tool="Read")[3] if len(cmd) > size + 1 else 0)
-            rc, out, err, s = timed(r, shell, cmd, bound, env)
+            for _ in range(5):
+                bound = OVER
+                if len(cmd) > size + 1:
+                    r.package = ends
+                    try:
+                        bound += ask(r, shell, cmd, env)[3]
+                    finally:
+                        r.package = own
+                rc, out, err, s = ask(r, shell, cmd, env)
+                if s <= bound or rc is None:
+                    break
             told.append((s, "%s, %d %s, %s" % (shape, number, unit, name)))
             if rc != BLOCK or out or not too_long(err, number, unit, limit) or s > bound:
                 bad.append("%s, %d %s (%s): rc %s in %.2f s (want the sentence, under %.1f s) %r" % (
@@ -432,8 +446,8 @@ def guard_copy(r, name, *edits):
 def the_guards_own_clock_refuses_what_it_has_not_read(r):
     """Copies of the guard whose clock is moved. Run out at the start: every command over 1,000 characters is refused with
     one line, and what a shorter one gets is unchanged; a refusal already decided keeps its own sentence. After 3 s a long text
-    is still read, after 4 s it is refused; where SECONDS says 4 and 3 s are gone, bash 5 reads on and an older bash stops. Read in one place only (the
-    loop over the words of assigns, or the one over the signs of a group of braces), it stops a long segment there; and
+    is still read, after 4 s it is refused; where SECONDS says 4 and 3 s are gone, bash 5 reads on and an older bash stops.
+    Read in one place only (the loop over the words of assigns, or the one over the signs of a group of braces), it stops a long segment there; and
     nothing looks at it but the loops: no trap before each command, which took as long as the reading."""
     n, own = 0, r.package
     text = (own / ".uak" / "bin" / "guard").read_text(encoding="utf-8")
