@@ -134,11 +134,24 @@ def a_linked_state_file_is_not_written_through(w):
     (w.f.remote / "next-tip").write_text(tip + "\n", encoding="utf-8")
     w.refused(tip, "a symbolic link", "STATE.md", "heartbeat", "HACK-001", now=T0 + 61)
     expect(not (w.f.remote / "next-tip").exists(), "the stand-in writer never ran")
+    # A look that git could not finish is no yes: nothing is written, and the line says so.
+    w.claims(w.good)
+    shim = w.f.base / "shim"
+    shim.mkdir()
+    (shim / "git").write_text('#!/usr/bin/env bash\ncase " $* " in *" ls-tree -r refs/uak/claims "*) exit 1;; esac\nexec "%s" "$@"\n'
+                              % Path(w.r.git).as_posix(), encoding="utf-8", newline="\n")
+    (shim / "git").chmod(0o755)
+    launch = 'd=$(cygpath -u "$1" 2>/dev/null) || d=$1; PATH="$d:$PATH"; export PATH; exec bash .uak/bin/uak heartbeat HACK-001'
+    out = w.r.run([w.r.bash, "-c", launch, "_", shim.as_posix()], cwd=w.f.worktrees[0], allowed=None,
+                  env={"UAK_AGENT": "agent-1", "UAK_NOW": str(T0 + 61), "UAK_REMOTE": "origin", "UAK_BLACKBOX": "off"})
+    expect(out.returncode == 1 and "GIT_ERROR: Could not list the files of the claims branch" in out.stderr and w.tip() == w.good,
+           "a tree git could not list: exit %d %s" % (out.returncode, out.stderr[-400:]))
+    w.claims(tip)
     # The way out, in the main folder of the checkout; an agent's name in the git config does not stop the person.
     w.r.g(w.f.clones[0], "config", "uak.agent", "agent-1")
     w.remove(m, w.f.clones[0])
     w.r.g(w.f.clones[0], "config", "--unset", "uak.agent")
-    expect("STATE.md" not in w.f.files() and len(w.f.files()) > 3, "only the entry left the branch: %r" % w.f.files())
+    expect("STATE.md" not in w.f.files(".") and len(w.f.files(".")) > 3, "only the entry left the branch: %r" % w.f.files("."))
     w.works_again(T0 + 62)
     return "heartbeat, msg, merge and a retry refused; the printed command works"
 
@@ -159,7 +172,7 @@ def a_linked_folder_is_not_written_through(w):
     w.remove(m, w.f.clones[0])
     m = w.refused(w.tip(), "a symbolic link", "tasks", "heartbeat", "HACK-001")
     w.remove(m, w.f.clones[0])
-    expect([f for f in w.f.files() if not f.startswith(("claims/", "worklog/", "meta/"))] != [], "the rest of the branch stays")
+    expect([f for f in w.f.files(".") if not f.startswith(("claims/", "worklog/", "meta/"))] != [], "the rest of the branch stays")
     return "a folder, an odd name, two entries"
 
 
