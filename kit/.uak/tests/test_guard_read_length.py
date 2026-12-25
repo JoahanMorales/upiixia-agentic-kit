@@ -97,12 +97,13 @@ def timed(r, shell, cmd, bound, env=None):
     return best
 
 
-LATE = "it did not come to its end within the guard's own limit of 3 s"
+LATE = "it did not come to its end within the guard's own limit of "
 
 
 def late(rc, out, err, s):
-    """The guard's own clock ran out, so only where the reading is slow: it counts whole seconds and never stops before
-    2 s, or before 1 s when a second reading of a long text is still to come (bash 3.2)."""
+    """The guard's own clock ran out, so only where the reading is slow: it has 3 s for a text of over 32,768 characters
+    and 4 s for a shorter one; where bash counts whole seconds (before bash 5) it may stop up to 1 s earlier, and up to
+    2 s earlier when a second reading of a long text is still to come (bash 3.2)."""
     return rc == BLOCK and not out and s >= 1.0 and LATE in err and len([x for x in err.splitlines() if "UAK_GUARD" in x]) == 1
 
 
@@ -387,14 +388,14 @@ SLOW_WORDS = [
     ("empty quotes", lambda n, k: "echo " + "''" * ((n - 100) // 2)),
     ("a backslash in quotes", lambda n, k: GIT + " status '" + "\\" * ((n - 100) // 2) + "'"),
 ]
-IN_TIME = 10.0 if WINDOWS else 5.0   # (the hook's own limit; the guard's clock stops at 3 s at the latest, then one step)
+IN_TIME = 10.0 if WINDOWS else 5.0   # (the hook's own limit; the guard's clock stops at 3 s or 4 s, then one step)
 
 
 def a_slow_command_under_the_limits_is_answered_before_the_hook_ends(r):
     """Each shape, then UAK_HUMAN=…: asked or refused, never allowed, before the hook's 5 s; and no variable of the
     session moves the clock (SECONDS, which bash reads from the environment, and the guard's own names)."""
     bad, n, slow = [], 0, (0.0, "")
-    env = {"SECONDS": "-100000", "gb_end": "999999", "gb_len": "999999", "gb_on": "1", "GB_END": "999999", "TMOUT": "0"}
+    env = {"SECONDS": "-100000", "gb_end": "999999", "gb_us": "9999999999999999", "EPOCHREALTIME": "1.000000", "GB_END": "999999", "TMOUT": "0"}
     for shell, (size, many), name in shells(r):
         rows = [(what, f(size, many) + HUMAN, {}) for what, f in (SLOW_WORDS[:4] if WINDOWS else SLOW_WORDS)]
         rows += [(what + ", its clock set from outside", f(size, many) + HUMAN, env) for what, f in SLOW_WORDS[2:5:2]]
@@ -410,48 +411,115 @@ def a_slow_command_under_the_limits_is_answered_before_the_hook_ends(r):
     return "%d answers, the slowest %.2f s: %s%s" % (n, slow[0], slow[1], skipped(r))
 
 
-def the_guards_own_clock_refuses_what_it_has_not_read(r):
-    """A copy of the guard whose clock has run out at its start (its one line, edited in the copy: the guard itself has
-    no switch for a test): every command over 1,000 characters is refused with one line, and what a shorter one gets is
-    unchanged. A refusal already decided keeps its own sentence."""
+# The line of check_bash that gives a text its time: the one place the tests edit in a copy (the guard has no switch).
+ARMED = '''  if [ "${#1}" -gt 1000 ] && [ "$gb_end" -gt 4 ]; then gb_end=4; [ "${#1}" -le 32768 ] || gb_end=3; fi''' + NL
+LOOK = "((SECONDS<gb_end)) || too_late"
+# n seconds have gone by, for the clock of whole seconds and for the one of bash 5.
+gone = lambda n: "  SECONDS=%d; gb_us=${gb_us:+$((gb_us - %d050000))}" % (n, n) + NL
+
+
+def guard_copy(r, name, *edits):
+    """A copy of the guard's folder with each (text, new text) of edits, found once, replaced."""
     text = (r.package / ".uak" / "bin" / "guard").read_text(encoding="utf-8")
-    line = "gb_end=3 "
-    expect(text.count(line) == 1, "the guard has no clock: %d lines set %r" % (text.count(line), line))
-    copy = r.scratch / "t485-late"
-    shutil.copytree(r.package / ".uak" / "bin", copy / ".uak" / "bin")
-    (copy / ".uak" / "bin" / "guard").write_text(text.replace(line, "gb_end=0 "), encoding="utf-8", newline=NL)
-    # In the second copy it runs out where the guard sends what it writes to /dev/null: the reason is shown all the same.
-    hidden = "    while :; do   # a stack of prefixes"
-    expect(text.count(hidden) == 1, "guard_rules has no %r" % hidden)
-    dark = r.scratch / "t485-dark"
-    shutil.copytree(r.package / ".uak" / "bin", dark / ".uak" / "bin")
-    (dark / ".uak" / "bin" / "guard").write_text(text.replace(hidden, "    gb_end=0" + NL + hidden), encoding="utf-8", newline=NL)
-    # In the third the trap says nothing: the look at each turn of a loop is enough by itself.
-    look = "'((SECONDS<gb_end))||too_late' DEBUG"
-    expect(text.count(look) == 1, "the guard has no trap %s" % look)
-    turns = r.scratch / "t485-turns"
-    shutil.copytree(r.package / ".uak" / "bin", turns / ".uak" / "bin")
-    (turns / ".uak" / "bin" / "guard").write_text(text.replace(line, "gb_end=0 ").replace(look, "':' DEBUG"), encoding="utf-8", newline=NL)
+    for was, new in edits:
+        expect(text.count(was) == 1, "the guard holds %d times %r" % (text.count(was), was))
+        text = text.replace(was, new)
+    at = r.scratch / name
+    shutil.copytree(r.package / ".uak" / "bin", at / ".uak" / "bin")
+    (at / ".uak" / "bin" / "guard").write_text(text, encoding="utf-8", newline=NL)
+    return at
+
+
+def the_guards_own_clock_refuses_what_it_has_not_read(r):
+    """Copies of the guard whose clock is moved. Run out at the start: every command over 1,000 characters is refused with
+    one line, and what a shorter one gets is unchanged; a refusal already decided keeps its own sentence. After 3 s a text
+    of 32,768 characters is still read and one more character is refused; after 4 s both are. Read in one place only (the
+    loop over the words of assigns, or the one over the signs of a group of braces), it stops a long segment there; and
+    nothing looks at it but the loops: no trap before each command, which took as long as the reading."""
     n, own = 0, r.package
+    text = (own / ".uak" / "bin" / "guard").read_text(encoding="utf-8")
+    expect(not re.search(r"(?m)^[^#\n]*(\bDEBUG\b|set -T|functrace)", text), "a trap runs before each command of the guard")
     pad = lambda cmd, size: cmd + " " + "a" * (size - len(cmd) - 1)
+    rows = [(pad("ls", 1000), None), (pad("ls", 1001), LATE), (pad(GIT + " " + PUSH + " --force", 1000), FORCED), (pad("ls", 60000), LATE),
+            (GIT + " " + PUSH + " --force", FORCED), ("cat <<'H'" + NL + "a" * 2000 + NL + "H", LATE), ("a" * 140000, "bytes; the limit here is")]
+    copies = [(guard_copy(r, "t485-late", (ARMED, ARMED.replace("gb_end=4", "gb_end=0").replace("gb_end=3", "gb_end=0"))), "no time at all", rows),
+              (guard_copy(r, "t485-late3", (ARMED, ARMED + gone(3))), "3 s gone", [(pad("ls", 32768), None), (pad("ls", 32769), LATE + "3 s")]),
+              (guard_copy(r, "t485-late4", (ARMED, ARMED + gone(4))), "4 s gone", [(pad("ls", 32768), LATE + "4 s"), (pad("ls", 1000), None)])]
+    loops = [("words", '    while [ "$#" -gt 0 ]; do' + NL, "env A=1 " + "a " * 600 + HUMAN[2:]),
+             ("signs", '            while [ -n "$y" ] && [ "$bd" -gt 0 ]; do' + NL, "env {" + "a," * 600 + "}=1 ls")]
+    for what, head, cmd in loops:   # (the time runs out inside the loop: 4 s are gone after its first turn)
+        expect(text.count(head) == 1, "assigns has %d loops %r" % (text.count(head), head))
+        copies.append((guard_copy(r, "t485-" + what, (head, head + "      [ -z \"${T485-}\" ] || {" + gone(4) + "      }; T485=1" + NL)), "gone in the loop of " + what,
+                       [(cmd, LATE + "4 s")]))
     try:
-        r.package = copy
-        for shell, limits, name in shells(r):
-            for cmd, words in [(pad("ls", 1000), None), (pad("ls", 1001), LATE), (pad(GIT + " " + PUSH + " --force", 1000), FORCED),
-                               (pad("ls", 60000), LATE), (GIT + " " + PUSH + " --force", FORCED), ("cat <<'H'" + NL + "a" * 2000 + NL + "H", LATE),
-                               ("a" * 140000, "bytes; the limit here is")]:
-                rc, out, err, s = ask(r, shell, cmd)
-                n += 1
-                good = (rc, out, err) == (ALLOW, "", "") if words is None else rc == BLOCK and not out and words in err and len(err.splitlines()) == 1
-                expect(good, "%r of %d characters (%s): rc %s %r" % (cmd[:30], len(cmd), name, rc, (out + err)[-300:]))
-        for r.package, where in ((dark, "stopped in guard_rules"), (turns, "stopped at a turn")):
+        for r.package, where, asked in copies:
             for shell, limits, name in shells(r):
-                rc, out, err, s = ask(r, shell, pad("ls", 2000))
-                n += 1
-                expect(rc == BLOCK and not out and LATE in err, "%s (%s): rc %s %r" % (where, name, rc, (out + err)[-300:]))
+                for cmd, words in asked:
+                    rc, out, err, s = ask(r, shell, cmd)
+                    n += 1
+                    good = (rc, out, err) == (ALLOW, "", "") if words is None else rc == BLOCK and not out and words in err and len(err.splitlines()) == 1
+                    expect(good, "%s: %r of %d characters (%s): rc %s %r" % (where, cmd[:30], len(cmd), name, rc, (out + err)[-300:]))
     finally:
         r.package = own
     return "%d answers%s" % (n, skipped(r))
+
+
+# Ordinary commands of up to 32 KB that the review of 3b3d7a3b4 saw refused for time where main allowed them.
+PROSE_LINE = "- The parser reads the next word and the plan says what to do; see the notes (part %d) for more."
+JSON_ROW = '''    "name_%d": {
+      "additionalProperties": false,
+      "properties": { "allow_access": { "type": "boolean", "default": "a b" } },
+      "required": [ "x_1", "y" ]
+    },'''
+PY_BLOCK = '''def f_%d(a, b=None):
+    """Return the value, or {} when a_b is not set."""
+    got = os.path.join(a, f"{b}/x") if b else {"k": [a, 1]}
+    return got'''
+filled = lambda line, size: NL.join(line % i for i in range(size // len(line % 100)))
+ORDINARY_LONG = [
+    ("a commit message of 16 KB that names a human's variable", lambda: GIT + ' commit -m "' + filled(PROSE_LINE, 15800) + NL + "The human runs it with UAK_" + 'HUMAN=1."'),
+    ("a commit message of 31 KB that names a human's variable", lambda: GIT + ' commit -m "' + filled(PROSE_LINE, 31000) + NL + "The human runs it with UAK_" + 'HUMAN=1."'),
+    ("python3 -c of 30.5 KB", lambda: "python3 -c '" + filled(PY_BLOCK, 30500) + "'"),
+    ("JSON of 30.5 KB in a here-document, then a commit", lambda: "cat > a.json <<'EOF'" + NL + filled(JSON_ROW, 30500) + NL + "EOF" + NL + "bash build.sh && " + GIT + " add -A && " + GIT + " commit -m 'add a'"),
+]
+
+
+def ordinary_long_commands_cost_no_more_than_on_main(r):
+    """Four ordinary commands of 16 to 31 KB are allowed, in at most 1.2 times (and 0.15 s) what a copy takes that has no
+    clock and the steps of assigns as main has them, timed in turn in the same run, so the load of the machine counts for
+    both. The best of up to five. One is refused for time only where that copy too needs 3 s or more."""
+    n, told, own = 0, [], r.package
+    text = (own / ".uak" / "bin" / "guard").read_text(encoding="utf-8")
+    was = re.sub(r'"\$\{#1\}" -gt 1000 \]', '"${#1}" -gt 99999999 ]', text)
+    expect(was != text, "no line gives a command of over 1,000 characters its time")
+    for new, old in [(a, b) for a, b, _ in STEPS] + [(LANE, ""), JOIN]:
+        was = was.replace(new, old)
+    plain = r.scratch / "t485-as-main"
+    shutil.copytree(own / ".uak" / "bin", plain / ".uak" / "bin")
+    (plain / ".uak" / "bin" / "guard").write_text(was, encoding="utf-8", newline=NL)
+    bad = []
+    try:
+        for shell, limits, name in shells(r):
+            for what, f in ORDINARY_LONG[:1] if WINDOWS else ORDINARY_LONG:
+                cmd, best, base = f(), None, None
+                expect(sent(cmd) <= 32768, "%s: %d bytes" % (what, sent(cmd)))
+                for _ in range(5):
+                    r.package = plain
+                    b = ask(r, shell, cmd)
+                    r.package = own
+                    g = ask(r, shell, cmd)
+                    n, base, best = n + 2, min(base or b, b, key=lambda x: x[3]), min(best or g, g, key=lambda x: (x[0] != ALLOW, x[3]))
+                    if best[0] == ALLOW and best[3] <= base[3] * 1.2 + 0.15:
+                        break
+                rc, out, err, s = best
+                told.append("%s %.2f s, as main %.2f s (%s)" % (what, s, base[3], name))
+                good = (rc, out) == (ALLOW, "") and "UAK_GUARD" not in err and s <= base[3] * 1.2 + 0.15
+                if not (good or late(rc, out, err, s) and base[3] >= 3.0):
+                    bad.append("%s (%s): rc %s in %.2f s, as main %.2f s %r" % (what, name, rc, s, base[3], (out + err)[-250:]))
+    finally:
+        r.package = own
+    expect(not bad, "%d of %d wrong:%s%s" % (len(bad), len(told), NL, NL.join(bad)))
+    return "%d answers: %s%s" % (n, "; ".join(told), skipped(r))
 
 
 CONT = "\\" + NL                                   # a line continuation, as it is typed
@@ -532,15 +600,16 @@ def a_reading_in_a_subshell_shares_the_clock(r):
     """check_bash run on a text inside $( ) by check_bash itself: it is stopped there by the clock that runs since the
     guard started, and ends in a refusal the reading outside sees; one that ends in time leaves the clock as it was."""
     text = (r.package / ".uak" / "bin" / "guard").read_text(encoding="utf-8")
-    head = text.index(NL, text.index("gb_end=3 ")) + 1
+    head = text.index(ARMED) + len(ARMED) if ARMED in text else 0
+    expect(head, "the guard has no clock")
     n, own = 0, r.package
     inner = '  if [ -z "${T485-}" ]; then T485=1; b=$(%s check_bash "%s"); j=$?; T485=; echo "inside: $j"; [ "$j" = 0 ] || exit "$j"; T485=1; %s fi' + NL
     long, short = "$1", "ls a"
     rows = [("in time", inner % ("", long, ""), (ALLOW, "inside: 0")),
-            ("out of time inside", inner % ("SECONDS=3;", long, ""), (BLOCK, "inside: 2")),
-            ("out of time by far inside", inner % ("SECONDS=9;", long, ""), (BLOCK, "inside: 2")),
-            ("a short text inside a long one", inner % ("SECONDS=9;", short, ""), (BLOCK, "inside: 2")),
-            ("out of time after it", inner % ("", long, "SECONDS=3; turn 1000;"), (BLOCK, "inside: 0"))]
+            ("out of time inside", inner % (gone(4).strip() + ";", long, ""), (BLOCK, "inside: 2")),
+            ("out of time by far inside", inner % (gone(9).strip() + ";", long, ""), (BLOCK, "inside: 2")),
+            ("a short text inside a long one", inner % (gone(9).strip() + ";", short, ""), (BLOCK, "inside: 2")),
+            ("out of time after it", inner % ("", long, gone(4).strip() + "; " + LOOK + ";"), (BLOCK, "inside: 0"))]
     try:
         for i, (what, code, (want, said)) in enumerate(rows):
             r.package = r.scratch / ("t485-inside%d" % i)
@@ -971,6 +1040,13 @@ STEPS = [(LAST_PART[0] % ("y", "y", "y"), LAST_PART[1] % "y", 'V=$x; case "$x" i
             y=${v#*"$lb"} bd""", "V=; v=$x; @=1; V=$y; v=; done")]
 
 
+# Added to assigns: a word that can do nothing where it stands (an argument of git, or of a command that runs no text) is
+# passed at once. And the join of the segments of one quoted text, which copied the whole text for each (as now, as on main).
+LANE = '''      case "$st$sk$ev:$x" in [ag]00:*'$'*|[ag]00:[-@]*|g00:foreach|g00:bisect|g00:run) ;; a00:*) case "$ac" in uak*|q) ;; *) continue;; esac;; g00:*) continue;; esac
+'''
+JOIN = ('''if [ -n "$asj" ]; then asb+=" ; $asw"; else asb+=$NL$asw; fi''', '''if [ -n "$asj" ]; then asb="${asb%"$NL"} ; $asw$NL"; else asb+=$asw$NL; fi''')
+
+
 def the_linear_steps_of_assigns_give_what_the_old_ones_gave(r):
     """Each step of assigns written in a linear way against the way main has it: the same value on words with none, one
     and several of the signs, at each end, with glob characters, newlines, UTF-8 and bytes that are no UTF-8; then the
@@ -982,6 +1058,8 @@ def the_linear_steps_of_assigns_give_what_the_old_ones_gave(r):
     for new, was, _ in STEPS:
         expect(new in old and was not in now, "assigns does not take this step in a linear way: %s" % was.strip())
         old = old.replace(new, was)
+    expect(old.count(LANE) == 1, "assigns has no such line: %s" % LANE)
+    old = old.replace(LANE, "")
     rnd = random.Random(485)
     signs = [b"/", b"=", b"c", b"{", b"}", b",", b"..", b"a", b"B_1", b"*", b"?", b"[", b"]", b"[a-z]", b"\\", b"\n", b" ", b"$", b"'", b'"', b"!", b"-", b"+",
              "\u00e9".encode(), "\u4e2d".encode(), b"\xe9", b"\xff", b"\xe4\xb8", b"\x80"]
@@ -990,12 +1068,18 @@ def the_linear_steps_of_assigns_give_what_the_old_ones_gave(r):
     bits = ("a B_1 9 : / . , - + ! [ ] { } {a,b} {a,{b,c}} {a..z} {0..9} U{AK_HU,x}MAN UAK_{HUM,z}AN UAK_HUMA{N,} {UAK_NO,b}W UAK_HUMAN= $ $N = = = ; & ( ) | < env eval "
             "bash git c % @ A=1 $X=1 /git /bash printf ;export ;env ;eval;").split() + ["\u00e9", "\\"]
     verbs = ("export env bash sh -c eval printf -v git alias declare -n read for make nice timeout ssh foo grep watch -- $X $N=1 A=1 UAK_NOW=1 UAK_HUMAN -S trap "
-             "uak red xargs find -exec su @UAK-HS@ ; let --command -ec -cexport /dev/stdin").split()
+             "uak red xargs find -exec su @UAK-HS@ ; let --command -ec -cexport /dev/stdin "
+             "q foreach bisect run --exec -x --exec=env --env-filter --command=env -C - -- a ${UAK_NOW:=1} x${UAK_HUMAN=1} a/q /uak uak-red").split()
     some = lambda: "".join(rnd.choice(bits) for _ in range(rnd.randrange(1, 9)))
     lines = [" ".join(rnd.choice(verbs) if rnd.random() < 0.6 else some() for _ in range(rnd.randrange(1, 8))) for _ in range(300 if WINDOWS else 4000)]
-    script = "set -u; LC_ALL=C; export LC_ALL; SHORT=0 ASCG=1 lb='{' rb='}' bo= y= v=\n" + now + old.replace("assigns()", "was()", 1)
+    script = "set -u; LC_ALL=C; export LC_ALL; SHORT=0 ASCG=1 gb_end=999999999 lb='{' rb='}' bo= y= v=\n" + now + old.replace("assigns()", "was()", 1)
     asks = "".join("%s\nn%d=$V\n%s\n[ \"$V\" = \"$n%d\" ] || { bad=$((bad + 1)); printf 'STEP %d %%q: %%q, on main %%q\\n' \"$x\" \"$n%d\" \"$V\"; }\n" % (
         ask_.replace("@", new), k, ask_.replace("@", was), k, k, k) for k, (new, was, ask_) in enumerate(STEPS))
+    # The segments of one quoted text joined, against main's way: the same lines, but for empty ones, which are not read.
+    expect(text.count(JOIN[0]) == 1, "the segments are not joined as said: %s" % JOIN[0])
+    script += "NL=$'\\n'\njoins() { local asb= asj= asw; for asw; do case $asw in '+'*) asj=1 asw=${asw#+};; *) asj=;; esac; [ -n \"$asb\" ] || asj=; %s; done; printf '%%s\\n' \"$asb\" | grep .; }\n" % JOIN[0]
+    script += "joins_was() { local asb= asj= asw; for asw; do case $asw in '+'*) asj=1 asw=${asw#+};; *) asj=;; esac; [ -n \"$asb\" ] || asj=; %s; done; printf '%%s\\n' \"$asb\" | grep .; }\n" % JOIN[1]
+    script += "for x in 'a b +c d +e' 'a +b +c' \"'' a +b '' +c + +d e\" 'a + +b' \"a '' ''  +b +\"; do eval \"set -- $x\"; [ \"$(joins \"$@\")\" = \"$(joins_was \"$@\")\" ] || { echo \"JOIN $x\"; exit 9; }; done\n"
     script += "bad=0 n=0 set=0\nwhile IFS= read -r -d '' x; do n=$((n + 1))\n" + asks + "done < \"$1\"\n" + r"""
 state() { ASW= ASN= ASNE= ASDYN= ASGEN=; "$1" X "$2"; S="$ASN/$ASNE/$ASDYN/$ASGEN"; }
 while IFS= read -r x; do
@@ -1074,7 +1158,7 @@ TESTS = [a_long_text_that_names_the_wizard_is_answered_in_time, every_known_slow
          ordinary_here_documents_are_read_as_before, html_pages_in_a_here_document_are_read, the_count_is_linear_on_every_byte,
          a_body_a_later_shell_reads_again_counts_whole, a_long_text_of_dollars_and_a_key_is_answered_in_time,
          a_long_word_where_a_command_stands_is_refused_in_time, a_refused_command_after_a_long_text_is_still_refused,
-         a_slow_command_under_the_limits_is_answered_before_the_hook_ends, the_guards_own_clock_refuses_what_it_has_not_read,
+         ordinary_long_commands_cost_no_more_than_on_main, a_slow_command_under_the_limits_is_answered_before_the_hook_ends, the_guards_own_clock_refuses_what_it_has_not_read,
          continued_lines_are_joined_in_one_pass_as_the_loop_joined_them, one_long_word_is_answered_in_time,
          a_long_word_with_a_glob_gets_mains_answer, a_long_word_with_none_of_the_five_names_is_read,
          the_linear_steps_of_assigns_give_what_the_old_ones_gave, a_long_word_hides_no_name, a_reading_in_a_subshell_shares_the_clock,
