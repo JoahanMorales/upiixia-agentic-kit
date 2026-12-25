@@ -11,6 +11,7 @@ and pre-commit refused every product commit on main once the project had a task.
   a_failing_own_hook_stops_the_commit  with its own exit code, before the kit's checks; the push too
   doctor_fix_keeps_own_hooks_running   the sequence that silenced them
   outside_the_pilot_a_commit_on_main_passes / inside_the_pilot_the_main_checkout_rule_holds
+  an_unusable_pilot_is_no_pilot        a value plan and claim cannot use: the rule of no key, and the refusal says why
   the_kits_checks_are_unchanged        the scan, the AI line, the agent's push; a check that cannot run is no pass"""
 import argparse
 import os
@@ -327,7 +328,7 @@ def outside_the_pilot_a_commit_on_main_passes(t):
     rows = [("Pilot-Paths: server/", False, {"web/x.js": "1\n"}),
             ("Pilot-Paths: server/", True, {"web/x.js": "1\n", "README.md": "# new\n", "server2/x.js": "1\n", "servers": "1\n"}),
             ("Pilot-Paths: server/", True, deep),
-            ("- **Pilot-Paths:** `server/`, `api/`", True, {"web/x.js": "1\n"}),
+            ("- **Pilot-Paths:** `server/`, `README.md`", True, {"web/x.js": "1\n"}),
             ("Pilot-Paths: -", False, {"server/x.js": "1\n"}),      # no pilot was chosen: today's rule, and no task yet
             ("", False, {"server/x.js": "1\n"}),
             ("<!-- Pilot-Paths: server/ -->", False, {"server/x.js": "1\n"})]
@@ -375,6 +376,87 @@ def inside_the_pilot_the_main_checkout_rule_holds(t):
     return "%d rows" % len(rows)
 
 
+# (the PROJECT.md line, the reason the refusal gives): plan and claim cannot use these values, so the hook does not either.
+UNUSABLE = [
+    ("Pilot-Paths: ./", "is read by Paths as no path of the repository"),
+    ("Pilot-Paths: server/**", "is a pattern"),
+    ("Pilot-Paths: web/, /server/", "is read by Paths as no path of the repository"),
+    ("Pilot-Paths: server/ # x", "holds a blank"),
+    ("Pilot-Paths: .", "is read as the whole repository"),
+    ("Pilot-Paths: /server/", "is read by Paths as no path of the repository"),
+    ("Pilot-Paths: web/, server/**\r", "is a pattern"),
+    ("Pilot-Paths: web/,", "it has an empty entry"),
+    ("Pilot-Paths: web/, nowhere/", "does not exist in the base"),
+    ("Pilot-Paths: web/, -", "stands among other entries"),
+    ("Pilot-Paths:", "it is empty"),
+    ("Pilot-Paths: \x1b[31mserver/", "holds a control character"),
+]
+USABLE = ["Pilot-Paths: server/", "Pilot-Paths: server/\r", "Pilot-Paths: server/ \t ", "- **Pilot-Paths:** server/  \r", "Pilot-Paths: `web/app.js`, `./Server`"]
+
+
+def an_unusable_pilot_is_no_pilot(t):
+    r = t.r
+    d = t.copy(pilot="", tasks=True)
+    r.g(d, "add", "-A")
+    r.g(d, "commit", "-q", "--no-verify", "-m", "a task")
+    at = head(r, d)
+    project = (d / ".uak/PROJECT.md").read_bytes().decode("utf-8")
+    bad = []
+    nt = os.name == "nt"
+    server, other = {"server/a.js": "1\n"}, {"web/other.js": "1\n"}
+
+    def attempt(line, files, env=None):
+        write(d / ".uak/PROJECT.md", project + line + "\n")
+        out = t.commit(d, files, env=env)
+        made = head(r, d) != at
+        r.g(d, "reset", "-q", "--hard", at)
+        return made, text(out)
+
+    for line, why in UNUSABLE[:4] if nt else UNUSABLE:
+        for files in (server,) if nt else (server, other):   # as with no key: refused everywhere, and it says why
+            made, said = attempt(line, files, env={"UAK_AGENT": "agent-1"})
+            told = [l for l in said.splitlines() if "Pilot-Paths" in l]
+            if made or WAY not in said or len(told) != 1 or why not in told[0] or "\x1b" in said:
+                bad.append("%r %r: made=%s %s" % (line, sorted(files), made, said[-500:]))
+    for line in USABLE[1:4:2] if nt else USABLE:
+        made, said = attempt(line, server)
+        if made or WAY not in said or "Pilot-Paths" in said:
+            bad.append("%r, inside: made=%s %s" % (line, made, said[-500:]))
+        made, said = attempt(line, other)
+        if not made or "Pilot-Paths" in said:
+            bad.append("%r, outside: made=%s %s" % (line, made, said[-500:]))
+    # With no task, no key and an unusable one are the same too: nothing is refused.
+    (d / ".uak/TASKS.md").unlink()
+    r.g(d, "add", "-A")
+    r.g(d, "commit", "-q", "--no-verify", "-m", "no task")
+    at = head(r, d)
+    made, said = attempt("Pilot-Paths: server/**", server)
+    if not made:
+        bad.append("no task yet: " + said[-400:])
+    # Letters beyond ASCII fold as Paths fold them, beside characters that mean something in Paths.
+    if not nt:
+        write(d / "módulo/a.js", "1\n")
+        r.g(d, "add", "-A")
+        r.g(d, "commit", "-q", "--no-verify", "-m", "a folder")
+        at = head(r, d)
+        for name, inside in (("módulo/b.js", True), ("MÓDULO/b.js", True), ("módulo/a, {b} #1 (x).js", True), ("módulos/b.js", False), ("web/módulo/b.js", False)):
+            made, said = attempt("Pilot-Paths: Módulo/", {name: "1\n"})
+            if made == inside:
+                bad.append("%s: made=%s %s" % (name, made, said[-400:]))
+    # What judges the value is missing: no pilot can be read, so the rule of no key, said.
+    write(d / ".uak/TASKS.md", "# TASKS\n\n## APP-001 · The first task\n")
+    r.g(d, "add", "-A")
+    r.g(d, "rm", "-q", "--cached", ".uak/bin/lib/plan.sh")
+    (d / ".uak/bin/lib/plan.sh").unlink()
+    r.g(d, "commit", "-q", "--no-verify", "-m", "no plan.sh")
+    at = head(r, d)
+    made, said = attempt("Pilot-Paths: server/", other)
+    if made or "it could not be read here" not in said:
+        bad.append("no plan.sh: made=%s %s" % (made, said[-400:]))
+    expect(not bad, "%d of them: %s" % (len(bad), " || ".join(bad)))
+    return "%d unusable, %d usable" % (len(UNUSABLE), len(USABLE))
+
+
 def the_kits_checks_are_unchanged(t):
     r = t.r
     d = t.copy(tasks=True)   # pre-push reads an agent's push only in a project with a .uak/TASKS.md (an adopted one has none)
@@ -416,7 +498,8 @@ def the_kits_checks_are_unchanged(t):
 
 TESTS = [own_hooks_run_before_the_kits, every_own_hook_git_runs_is_run, a_way_back_to_the_kits_hook_ends,
          a_failing_own_hook_stops_the_commit, doctor_fix_keeps_own_hooks_running,
-         outside_the_pilot_a_commit_on_main_passes, inside_the_pilot_the_main_checkout_rule_holds, the_kits_checks_are_unchanged]
+         outside_the_pilot_a_commit_on_main_passes, inside_the_pilot_the_main_checkout_rule_holds,
+         an_unusable_pilot_is_no_pilot, the_kits_checks_are_unchanged]
 
 
 def main():
