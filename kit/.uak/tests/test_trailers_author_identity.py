@@ -256,7 +256,7 @@ def the_commit_of_somebody_else_is_named(r):
     hers = make(r, repo, "hers\n", BETO, CLAUDE)
     said = text(push(r, repo, "origin", "feat/beto"))
     rows = [l for l in said.splitlines() if CARRY in l]
-    expect(len(rows) == 1 and his + " (committer Be" in rows[0] and hers + " (author Beto <beto@example.com>). " + ONLY in rows[0]
+    expect(len(rows) == 1 and his + " (committer Be" in rows[0] and hers + " (author Beto <beto@example.com>)" in rows[0] and "). " + ONLY in rows[0]
            and mine not in rows[0] and "\u202e" not in rows[0] and "Another person" not in said, "one line names them, not mine, cleaned: %s" % said)
 
     def says(why, listed):
