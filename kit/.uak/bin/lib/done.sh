@@ -571,7 +571,9 @@ integrate_mutate() {
   elif [ "$st" = REVIEW ] && ! integrated_outside_check "$tip" && integrate_approved_ancestor "$tip"; then
     tip=$INT_SHA; merged=$(git -C "$TX" rev-parse refs/uak/base)
     # Later commits of the branch that are already ON the base are code in main nobody reviewed (UAK-092 names them).
-    [ -z "${INT_UNREVIEWED:-}" ] && [ "${INT_CARRIED:-}" = yes ] || unreviewed=yes
+    [ -z "${INT_UNREVIEWED:-}" ] || unreviewed=yes
+    # And a part that landed with more than was approved has no commit to name (UAK-358).
+    [ "${INT_CARRIED:-}" = yes ] || unreviewed=yes
   else
     # Not on the base: no human records it either, so the human's line is dropped (UAK-260: it ended in a stray ".").
     integrated_outside_check "$tip" || { [ "${INT_ASKS_HUMAN:-}" != yes ] || INT_WHY=${INT_WHY%". A human merged it? "*}
