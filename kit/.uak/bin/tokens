@@ -321,7 +321,7 @@ publish_rows() {
   return "$ok"
 }
 team_rows() {
-  local d f b old new
+  local d= f= b= old= new=
   git -C "$top" fetch -q "$REMOTE" claims 2>/dev/null || die "no remote claims branch"
   # Each directory on its own: a pathspec that matches nothing makes git archive fail and print nothing, and a claims
   # branch with no blackbox/ yet (or no tokens/ on an older one) must not take the others with it. bsdtar (macOS)
