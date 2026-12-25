@@ -234,11 +234,11 @@ def team_project(base):
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "second")
     write(root, "scripts/ro.txt", "read only\n")
+    write(root, ".gitignore", "node_modules/")   # committed, still no final newline
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "third")
     (root / "scripts/ro.txt").chmod(0o444)
     write(root, "notes-untracked.txt", "mine\n")
-    write(root, ".gitignore", "node_modules/")   # untracked, no final newline: the clone never had it
     write(base, "home/.gitconfig", "[filter \"team\"]\n\tclean = sh %s home-clean\n\tsmudge = sh %s home-smudge\n"
           % ((out / "mark.sh").as_posix(), (out / "mark.sh").as_posix()))
     # Programs the project's Git configuration names, and a hook adoption must never trigger: each writes a mark.
@@ -504,7 +504,6 @@ def an_update_of_an_adopted_project_changes_nothing_of_the_team(pkg, tmp):
     a = adopted(pkg, tmp)
     expect(a["r"].returncode == 0, "the adoption failed")
     work = copy_project(a["root"], Path(tmp) / "update Pérez")
-    team = {k: v for k, v in snapshot(work).items() if k in a["before"]}
     os.remove(str(work / ".uak/adopt/proposed.patch"))
     # Two kit files the team edited after the adoption: one in the engine folders (the plain update saves it in
     # .uak/local-patches and puts the kit's back), one outside them (kept, the kit's version proposed, no longer the kit's).
@@ -513,6 +512,9 @@ def an_update_of_an_adopted_project_changes_nothing_of_the_team(pkg, tmp):
     edited = {p: (work / p).read_bytes() + b"\n# edited by the team\n" for p in (engine, skill)}
     for p, data in edited.items():
         (work / p).write_bytes(data)
+    git(work, "add", "--", skill)
+    git(work, "commit", "-qm", "Team customizes the skill", "--", skill)
+    team = {k: v for k, v in snapshot(work).items() if k in a["before"]}
     # The team's .gitignore and AGENTS.md claimed as the kit's by hand, in both records, with their true sha256 (review
     # round 3: the update replaced both). And a kit file the team removed: put back, and said.
     forge(work, [".gitignore", "AGENTS.md"])

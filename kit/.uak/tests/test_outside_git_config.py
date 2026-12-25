@@ -261,7 +261,7 @@ def a_branch_cut_short_is_no_false_yes(r):
     settle(f, TAGS, "global")
     out = integrate(f)
     said, rec = out.stdout + out.stderr, record(f, "HACK-001")
-    if out.returncode == 0 or "Could not read every commit of the task branch" not in said or "State: REVIEW" not in rec or "Integration-Proof" in rec:
+    if out.returncode == 0 or "Not on main either: AGENTS.md is not on main as the task branch has it" not in said or "State: REVIEW" not in rec or "Integration-Proof" in rec:
         bad.append("uak integrate with tagOpt=--tags: rc %d %s\n%s" % (out.returncode, said[-700:], rec))
     expect(not bad, "\n".join(bad))
     return "a list of cut commits, a clone cut at the tip, and uak integrate with tagOpt=--tags"

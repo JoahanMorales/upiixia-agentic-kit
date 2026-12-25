@@ -18,6 +18,23 @@ remote_setup() {
   [ -n "$USER_NAME" ] || USER_NAME=${AGENT:-uak}
   [ -n "$USER_EMAIL" ] || USER_EMAIL=uak@localhost
 }
+tx_plain_tree() {
+  # tx_plain_tree DIR COMMIT: 0 when every entry of the commit is a plain file in plain folders (100644, 100755; a folder is
+  # walked, never listed). 1: TX_ODD is the first other entry as git ls-tree prints it (MODE TYPE SHA<tab>NAME, a name with
+  # a control character, a quote, a backslash or a byte over 127 in C quotes: always one printable line), TX_ODD_N how many
+  # there are. 2: git could not list the commit. One git process and no other on a plain branch, whatever its size: no name
+  # holds a newline there, so what follows one is a mode, and the patterns are every way not to begin 100644 or 100755.
+  local pt_out= nl=$'\n'
+  TX_ODD= TX_ODD_N=0
+  pt_out=$(git -C "$1" -c core.quotePath=true ls-tree -r "$2" 2>/dev/null) || return 2
+  case "$nl$pt_out" in
+    *"$nl"[!1]*|*"$nl"1[!0]*|*"$nl"10[!0]*|*"$nl"100[!67]*|*"$nl"1006[!4]*|*"$nl"10064[!4]*|*"$nl"1007[!5]*|*"$nl"10075[!5]*) ;;
+    *) return 0;;
+  esac
+  pt_out=$(printf '%s\n' "$pt_out" | awk '$1 != "100644" && $1 != "100755" { if (!n++) first = $0 } END { print n + 0 " " first }')
+  TX_ODD_N=${pt_out%% *}; TX_ODD=${pt_out#* }
+  return 1
+}
 fresh_state() {
   TX="$TXROOT/try-$ATTEMPT"
   mkdir "$TX" || gitfail "Cannot create transaction."
@@ -44,18 +61,24 @@ fresh_state() {
   # Claims files are data read line by line: never CRLF. Git for Windows defaults to core.autocrlf=true, and every
   # field then ended in \r ("Presence-Seconds must be an integer" on the second command).
   git -C "$TX" config core.autocrlf false; git -C "$TX" config core.eol lf
-  git -C "$TX" remote add origin "$REMOTE_URL" 2> "$TXROOT/remote-error" || gitfail "Invalid remote $REMOTE ($REMOTE_URL): $(head -n 1 "$TXROOT/remote-error")"
+  # No tags (UAK-495), whatever the person's git config asks for: --no-tags at each fetch here, and for the later fetch of
+  # the base (coord_init) the clone's own config, by this option. One case keeps git's rule for that later fetch:
+  # --integrated COMMIT (done, integrate) may name a tag of the base, which comes with it.
+  local tags=--no-tags
+  [ -z "${MERGE_COMMIT:-}" ] || tags=
+  git -C "$TX" remote add $tags origin "$REMOTE_URL" 2> "$TXROOT/remote-error" || gitfail "Invalid remote $REMOTE ($REMOTE_URL): $(head -n 1 "$TXROOT/remote-error")"
   # One fetch brings claims and the base's config (PROJECT.md, TASKS.md) together: one network round trip instead
   # of three (ls-remote, fetch claims, fetch config). done/integrate/merge prove ancestry on the base, so they
   # fetch it whole later (coord_init). Wi-Fi at events drops for seconds: 3 tries (Reap: 8 "Remote unreachable").
   local refs="+refs/heads/claims:refs/uak/claims"
+  local odd= odd_name= odd_what= odd_more= odd_fix=
   case "$CMD" in done|integrate|merge) ;; *) refs="$refs +refs/heads/$BASE:refs/uak/config";; esac
   net_try=0 HAS_REMOTE=yes
-  until LC_ALL=C git -C "$TX" fetch -q --depth 2 origin $refs 2> "$TXROOT/git-error"; do
+  until LC_ALL=C git -C "$TX" fetch -q --no-tags --depth 2 origin $refs 2> "$TXROOT/git-error"; do
     if grep -qi "couldn't find remote ref refs/heads/claims" "$TXROOT/git-error"; then
       HAS_REMOTE=no
       case "$CMD" in done|integrate|merge) break;; esac
-      LC_ALL=C git -C "$TX" fetch -q --depth 2 origin "+refs/heads/$BASE:refs/uak/config" 2> "$TXROOT/git-error" && break
+      LC_ALL=C git -C "$TX" fetch -q --no-tags --depth 2 origin "+refs/heads/$BASE:refs/uak/config" 2> "$TXROOT/git-error" && break
     fi
     net_try=$((net_try + 1)); [ "$net_try" -lt 3 ] || {
       # What git said decides the extra lines (lib/net.sh); words it does not know leave the message as it was.
@@ -66,7 +89,36 @@ fresh_state() {
   done
   if [ "$HAS_REMOTE" = yes ]; then
     # HEAD^ (depth 2) is enough for the append-only lint; the full claims history (600+ commits at Reap) is not.
-    git -C "$TX" checkout -q -b claims refs/uak/claims || gitfail "checkout claims failed."
+    # UAK-495: a writer stops here when claims holds a link or a submodule: what it writes, moves and removes in $TX would
+    # go through it. The commit looked at is the one checked out, and every retry looks again. A command that only reads
+    # goes on (the branch stays readable while a person repairs it). core.symlinks=false: no link of the branch is ever
+    # made on this disk, it is a text file with the name it points at, so a reader reads nothing behind it either.
+    # A link with a name git checks out nowhere (.git, .gitmodules, ..) stops a reader's checkout too: then it is told the same.
+    case "$CMD:$ATTEMPT" in
+      status:*|next:*|digest:*|lint:*|wait:*|recall:*|inbox:read)
+        git -C "$TX" -c core.symlinks=false checkout -q -b claims refs/uak/claims 2> "$TXROOT/checkout-error" && odd=read;;
+    esac
+    if [ "$odd" != read ]; then
+      tx_plain_tree "$TX" refs/uak/claims || odd=$?
+      [ "$odd" != 2 ] || gitfail "Could not list the files of the claims branch in $TX. Nothing was written there; run the command again."
+      if [ "$odd" = 1 ]; then
+        odd_name=${TX_ODD#*$'\t'}
+        case "$TX_ODD" in 120000*) odd_what='a symbolic link';; 160000*) odd_what='a submodule';; *) odd_what="an entry of mode ${TX_ODD%% *}";; esac
+        # git's C quotes are what $'…' reads in bash and zsh; only the single quote needs its backslash.
+        case "$odd_name" in
+          *[!A-Za-z0-9._/-]*) odd_name=${odd_name#\"}; odd_name=${odd_name%\"}; odd_name="\$'$(printf '%s' "$odd_name" | sed "s/'/\\\\'/g")'";;
+        esac
+        # The same text for every branch: it lists the entries itself, by mode, so no name of the branch is ever shell text.
+        # ls-tree quotes a name as fast-import reads it, one per line; fast-import takes names no index does (.git, ..). With no
+        # such entry awk writes nothing, so there is no commit and the push has nothing to send. Never a forced push.
+        odd_fix="git fetch -q --no-tags $REMOTE +refs/heads/claims:refs/uak/repair && git ls-tree -r --full-tree refs/uak/repair | WHO=\"\$(git var GIT_COMMITTER_IDENT)\" awk '"
+        odd_fix="$odd_fix"'$1 != "100644" && $1 != "100755" { if (n++ == 0) printf "commit refs/uak/repair\ncommitter %s\ndata <<.\nclaims: keep plain files only\n.\nfrom refs/uak/repair^0\n", ENVIRON["WHO"]; sub(/^[^\t]*\t/, "D "); print }'
+        odd_fix="$odd_fix' | git fast-import --quiet && UAK_DIRECT_MAIN=1 git push $REMOTE refs/uak/repair:refs/heads/claims"
+        [ "$TX_ODD_N" -eq 1 ] || odd_more=" (and $((TX_ODD_N - 1)) more)"
+        conflict "the claims branch holds $odd_what at $odd_name$odd_more: uak writes only through plain files and folders, so nothing was written there. A person, not an agent, looks at the branch and then takes every such entry off it, in one commit, with this line in a checkout: $odd_fix"
+      fi
+      git -C "$TX" -c core.symlinks=false checkout -q -b claims refs/uak/claims || gitfail "checkout claims failed."
+    fi
   else
     git -C "$TX" checkout -q --orphan claims || gitfail "Cannot initialize claims."
   fi

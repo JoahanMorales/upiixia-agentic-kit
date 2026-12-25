@@ -121,12 +121,24 @@ secret_like() {
     AIza*) printf 'a Google key';; xox*) printf 'a Slack token';; eyJ*) printf 'a JWT';; *://*) printf 'a database URL with a password';; *) printf 'a token';; esac
 }
 one_line() { local text=$1; text=${text//$'\r'/ }; text=${text//$'\n'/ }; printf '%s' "$text"; }
+# A record's `Worktree:` as a path of this machine, into WT_PATH: `~/REST` is the folder REST of this home when it exists
+# here (its physical path, what a claim compares); anything else, another person's `~/REST` too, stays as written. field,
+# fv and sv call it for that key alone, so every reader takes both forms. Nothing writes `~/` yet (UAK-458, WHY.md).
+wt_path_field() { # VALUE
+  WT_PATH=$1
+  case "$1" in '~/'?*) ;; *) return 0;; esac
+  case "${HOME:-}" in /?*|[A-Za-z]:[\\/]?*) ;; *) return 0;; esac
+  WT_PATH=$(cd "$HOME/${1#??}" 2>/dev/null && pwd -P) || WT_PATH=$1
+}
 field() {
   local line= prefix="$2: "
   [ -f "$1" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line%$'\r'}
-    case "$line" in "$prefix"*) printf '%s\n' "${line#"$prefix"}"; return 0;; esac
+    case "$line" in "$prefix"*)
+      line=${line#"$prefix"}
+      [ "$2" != Worktree ] || { wt_path_field "$line"; line=$WT_PATH; }
+      printf '%s\n' "$line"; return 0;; esac
   done < "$1"
 }
 # The read path without a subshell per field (UAK-003). `$(field F K)` is a fork: `next` paid about 100 of them.
@@ -140,7 +152,10 @@ fv() {
   [ -f "$1" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line%$'\r'}
-    case "$line" in "$prefix"*) FV=${line#"$prefix"}; return 0;; esac
+    case "$line" in "$prefix"*)
+      FV=${line#"$prefix"}
+      [ "$2" != Worktree ] || { wt_path_field "$FV"; FV=$WT_PATH; }
+      return 0;; esac
   done < "$1"
 }
 state_load() {
@@ -167,6 +182,7 @@ sv() {
   case "$3" in *[!A-Za-z0-9-]*) return 0;; esac
   [ "${UAK_S_TX:-}" = "$TX" ] || state_load
   eval "SV=\${UAK_S_$1_${2//-/_}_${3//-/_}-}"
+  [ "$3" != Worktree ] || { wt_path_field "$SV"; SV=$WT_PATH; }
 }
 git_dir_var() {
   local line=

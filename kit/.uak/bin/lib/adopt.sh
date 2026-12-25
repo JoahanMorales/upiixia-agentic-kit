@@ -21,9 +21,8 @@
 #   - a path the project does not have (no file, no link, nothing) is copied back, as a new file opened with O_EXCL
 #     (noclobber: a link planted there is never written through), into folders that are real folders all the way down
 #     (a link on the way: not written, said once);
-#   - a path the project has as a regular file with other bytes becomes a proposal: .uak/adopt/proposed.patch, one section
-#     per file, checked with `git apply --check` on a copy of the project's files (never in the project: Git there would run
-#     its clean filters). Never a silent merge, never an edit of the team's file; each case is said in one sentence;
+#   - a conflicting file identical to its HEAD blob (CRLF read as LF) gets a proposal in .uak/adopt/proposed.patch, checked on a copy
+#     outside the project (no clean filters). A private file gets a manual merge notice with only the kit's source;
 #   - a path the project has as a link, a folder, a pipe or a device is not read, not written, and said.
 # The kit's AGENTS.md text goes to .uak/AGENTS.kit.md; .claude/CLAUDE.md (when the project has none) imports it; the one
 # line that points the team's AGENTS.md at it is a proposal. The kit's hooks are merged into the team's
@@ -218,6 +217,8 @@ def records(path):
     return out
 
 EDIT, MADE, MADE_IN, GEN = set(), set(), (), set()
+DRIFT = {".uak/PROJECT.md", ".uak/TASKS.md", ".uak/OWNERS.md", ".uak/VERSION"}
+RECEIPTS = {".uak/installed-files.txt", ".uak/adopt/installed.sha", ".uak/adopt/placed.txt"}
 
 def setkit(kitdir, edits, gen):
     """The closed set of paths the kit makes as files of its own (MADE, and the folders of the external skills, MADE_IN),
@@ -261,6 +262,32 @@ def kit_file(root, rel, h):
     proposes), plainly relative, inside ROOT, a regular file reached with no link, whose bytes now have exactly the
     sha256 H the kit recorded when it wrote them."""
     return made(rel) and safe_rel(rel) and kind(root, rel) == "reg" and inside(root, rel) and sha(os.path.join(root, rel)) == h
+
+def secret_name(path):
+    """Never copy the team's credential files into a patch that setup publishes."""
+    name = path.rsplit(b"/", 1)[-1].lower()
+    return (name in (b".env", b"auth.json", b"settings.local.json", b".mcp.json", b"mcp.json")
+            or name.startswith(b".env.") or name.endswith(b".pem")
+            or (name.startswith(b"oauth") and name.endswith(b".json")))
+
+def repo_inside(root, index, rel):
+    """The first folder on the way to REL that is another Git repository: a submodule of the project (INDEX: `git ls-files -s
+    -z`; it may have nothing checked out) or a folder with a .git of its own. Git takes no file in it for the project's."""
+    parts = rel.split("/")[:-1]
+    for i in range(len(parts)):
+        d = "/".join(parts[:i + 1])
+        dot = os.path.join(root, d, ".git")
+        if d in index or os.path.isfile(dot) or os.path.isfile(os.path.join(dot, "HEAD")):
+            return d
+    return None
+
+def submodules(path):
+    with open(path, "rb") as f:
+        rows = [row.partition(b"\t") for row in f.read().split(b"\0")]
+    return {os.fsdecode(name) for meta, _, name in rows if meta.startswith(b"160000 ")}
+
+def plain_name(rel):   # what the report may print
+    return len(os.fsencode(rel)) <= 200 and ".." not in rel and re.fullmatch(r"[A-Za-z0-9_.][A-Za-z0-9_./ -]*", rel)
 
 def listed(path):
     out = []
@@ -411,8 +438,22 @@ elif cmd == "ours":   # ROOT LIST SHAFILE KIT EDITS GENERATED: each line of .uak
             lines = [l.rstrip("\r\n") for l in f]
     except OSError:
         pass
+    # Only a verified receipt can carry publication forward. Never trust pathspecs from placed.txt.
+    # The four files start checks for drift are meant to be edited. Keep the original hash as evidence
+    # of placement, never take ownership of the edit. Root configuration still requires unchanged bytes.
+    if lines and rec.get(".uak/installed-files.txt") == sha(sys.argv[3]):
+        for line in lines:
+            m = re.fullmatch(r"# publish-only ([0-9a-f]{64})  (.+)", line)
+            if m and m[2] in EDIT | DRIFT:
+                h, rel = m.groups()
+            elif line in DRIFT and line in rec:
+                h, rel = rec[line], line
+            else:
+                continue
+            if regular(root, rel) and inside(root, rel) and (rel in DRIFT or sha(os.path.join(root, rel)) == h):
+                print("publish\t%s\t%s" % (h, rel))
     for rel in dict.fromkeys(l for l in lines if l.strip() and not l.startswith("#")):
-        if rel in (".uak/installed-files.txt", ".uak/adopt/installed.sha"):
+        if rel in (".uak/installed-files.txt", ".uak/adopt/installed.sha", ".uak/adopt/placed.txt"):
             continue
         if rel in rec and kit_file(root, rel, rec[rel]):
             print("ok\t%s\t%s" % (rec[rel], rel))
@@ -459,11 +500,11 @@ elif cmd == "journal":   # ROOT ADOPTING KIT EDITS GENERATED: each line of the j
     for _ in range(bad):
         print("bad\t-\t-")
 elif cmd == "trust":   # JOURNAL.ok WANT GENERATED...: a journal line stays the kit's only for a path this run places with
-    # those very bytes (WANT: PATH<TAB>SOURCE), or for a file adoption writes from its own reading (GENERATED)
+    # those very bytes (WANT: PATH<US>SOURCE), or for a file adoption writes from its own reading (GENERATED)
     want = {}
     with open(sys.argv[3], encoding="utf-8", errors="surrogateescape") as f:
         for line in f:
-            rel, _, src = line.rstrip("\n").partition("\t")
+            rel, _, src = line.rstrip("\n").partition("\x1f")
             want[rel] = src
     gen = set(sys.argv[4:])
     for rel, h in records(sys.argv[2]).items():
@@ -473,6 +514,7 @@ elif cmd == "place":   # ROOT WANT MINE JOURNAL|- RECORD PROPS STOP QUIET: every
     # QUIET: paths whose kit bytes there are expected (on an update, the files the kit only edits: never listed).
     root, wantf, minef, jpath, recf, propf, stopf, quietf = sys.argv[2:10]
     mine = set(records(minef))
+    receipts = records(recf)  # already verified, including unchanged root files a previous run placed
     try:
         with open(quietf, encoding="utf-8", errors="surrogateescape") as f:
             quiet = set(l.rstrip("\n") for l in f)
@@ -533,7 +575,7 @@ elif cmd == "place":   # ROOT WANT MINE JOURNAL|- RECORD PROPS STOP QUIET: every
             open(propf, "a", encoding="utf-8", newline="\n", errors="surrogateescape") as props, \
             open(wantf, encoding="utf-8", errors="surrogateescape") as wf:
         for line in wf:
-            rel, _, src = line.rstrip("\n").partition("\t")
+            rel, _, src = line.rstrip("\n").partition("\x1f")
             b = blocker(rel)
             if b is not None:
                 if b not in blocked:
@@ -563,6 +605,11 @@ elif cmd == "place":   # ROOT WANT MINE JOURNAL|- RECORD PROPS STOP QUIET: every
                 if fail == "copy:%d" % count:
                     stop("UAK_ADOPT_FAIL_AT=copy:%d" % count)
             elif stat.S_ISREG(st.st_mode):
+                # Never read credential files to make a proposal. An empty source tells step 6 to name only the kit's copy.
+                if rel not in mine and secret_name(os.fsencode(rel)):
+                    if rel not in receipts or receipts[rel] != sha(src):
+                        props.write("%s\t\n" % clean(rel))
+                    continue
                 h = sha(src)
                 if sha(p) == h:
                     if rel in mine:
@@ -609,24 +656,114 @@ elif cmd == "hashdir":   # ROOT PREFIX...: SHA<TAB>PATH of the regular files und
                 rel = os.path.relpath(p, root).replace(os.sep, "/")
                 if rel not in (".uak/bin/smoke-project", ".uak/bin/.smoke-project.provenance") and regular(root, rel):
                     print("%s\t%s" % (sha(p), rel))
-elif cmd == "final":   # ROOT RECORD LIST SHAS KIT EDITS GENERATED: what adoption placed and is still its own (kit_file)
+elif cmd == "warnings":   # UNTRACKED MINE HOOKS: names from Git before installation, never the files' contents
+    mine = set(records(sys.argv[3]))
+    # UAK-470: the scan of tracked files says nothing about a team's untracked credentials.
+    # Read NUL-delimited bytes. Only short, printable names enter either the terminal or Markdown.
+    with open(sys.argv[2], "rb") as f:
+        paths = f.read().split(b"\0")
+    count = 0
+    for path in paths:
+        if not secret_name(path):
+            continue
+        rel = os.fsdecode(path)
+        if rel in mine:
+            continue
+        count += 1
+        if count == 1:
+            print("- Untracked files with possible secret names (names only). Review these separately before committing.")
+        if count <= 20:
+            if len(path) > 200 or b".." in path or not re.fullmatch(rb"[A-Za-z0-9_.][A-Za-z0-9_./ -]*", path):
+                print("  - [unusual file name withheld]")
+            else:
+                print("  - " + chr(96) + rel + chr(96))
+    if count > 20:
+        print("  - and %d more untracked names" % (count - 20))
+    if sys.argv[4] == "own":
+        print("- Your Git hooks were kept. The kit's secret scan does not run on your commits until your hooks call it.")
+elif cmd == "candidates":   # RECORD ROOT INDEX: ask Git about raw file names, before pathspec quoting
+    # check-ignore fails for all of them when one lies in a submodule.
+    index = submodules(sys.argv[4])
+    for rel in set(records(sys.argv[2])) | RECEIPTS:
+        if safe_rel(rel.replace("\t", "_")) and not repo_inside(sys.argv[3], index, rel):
+            sys.stdout.buffer.write(os.fsencode(rel) + b"\0")
+elif cmd == "final":   # ROOT RECORD LIST SHAS KIT EDITS GENERATED PLACED IGNORED WARNINGS REPORT INDEX
     root = sys.argv[2]
     setkit(*sys.argv[6:9])
-    keep = []
+    keep, publish_only = {}, []
+    # Only keep authorizes replacement. Publishing also includes root files created by adoption,
+    # and the team's edits to the kit's own setup files, but never backups or whole folders.
+    placed = RECEIPTS.copy()
     for rel, h in records(sys.argv[3]).items():
-        if rel.startswith(".uak/local-patches/") or rel in (".uak/ADOPTING", ".uak/installed-files.txt", ".uak/adopt/installed.sha"):
+        if rel.startswith(".uak/local-patches/") or rel in placed or rel == ".uak/ADOPTING":
             continue
         if kit_file(root, rel, h):
-            keep.append((rel, h))
-    keep.sort()
+            keep[rel] = h
+            placed.add(rel)
+        elif (rel in EDIT | DRIFT or ("\t" in rel and made(rel))) and safe_rel(rel.replace("\t", "_")) \
+                and regular(root, rel) and inside(root, rel) and (rel in DRIFT or sha(os.path.join(root, rel)) == h):
+            placed.add(rel)
+            if rel in EDIT | DRIFT:
+                publish_only.append((rel, h))
+    # So does a path in a submodule: those files are that repository's to publish.
+    index = submodules(sys.argv[13])
+    inner = {rel: repo_inside(root, index, rel) for rel in placed}
+    placed = {rel for rel in placed if not inner[rel]}
+    folders = sorted(set(filter(None, inner.values())))
+    if folders:
+        with open(sys.argv[11], "a", encoding="utf-8", newline="\n") as f:
+            f.write("- The files installed in %s will not be published by the setup commit: they lie in another Git repository (a submodule).\n"
+                    % ", ".join(chr(96) + d + chr(96) if plain_name(d) else "[unusual file name withheld]" for d in folders))
+    # A single ignored path makes git add reject the whole command after staging other paths.
+    # Leave its installation receipt intact so future updates can still account for it.
+    with open(sys.argv[10], "rb") as f:
+        ignored = placed.intersection(os.fsdecode(p) for p in f.read().split(b"\0") if p)
+    if ignored:
+        placed.difference_update(ignored)
+        with open(sys.argv[11], "a", encoding="utf-8", newline="\n") as f:
+            f.write("- Git ignores these installed files. They will not be published by the setup commit.\n")
+            for rel in sorted(ignored):
+                if not plain_name(rel):
+                    f.write("  - [unusual file name withheld]\n")
+                else:
+                    f.write("  - " + chr(96) + rel + chr(96) + "\n")
+    # Refresh only our own report and only the warnings we maintain. A user's edited report stays theirs.
+    report = ".uak/ADOPTION.md"
+    if report in keep:
+        with open(os.path.join(root, report), encoding="utf-8") as f:
+            old = f.read()
+        with open(sys.argv[11], encoding="utf-8") as f:
+            warnings = f.read()
+        begin, end = "<!-- uak:publication -->\n", "<!-- /uak:publication -->\n"
+        head, section, rest = old.partition("\n## Only you decide\n\n")
+        if rest.startswith(begin) and end in rest:
+            rest = rest.partition(end)[2]
+        new = head + section + (begin + warnings + end if warnings else "") + rest
+        if section and old != new:
+            with open(sys.argv[12], "w", encoding="utf-8", newline="\n") as f:
+                f.write(new)
+            keep[report] = sha(sys.argv[12])
+    # Git reads one C-quoted path per line. Preserve bytes that are not UTF-8 and
+    # keep wildcard characters literal, so they cannot select a neighbouring file.
+    with open(sys.argv[9], "wb") as f:
+        for rel in sorted(placed):
+            raw = os.fsencode(rel)
+            if any(c in raw for c in b"*?[\\:"):
+                raw = b":(literal)" + raw
+            if raw.startswith(b'"') or any(c < 32 or c >= 127 or c in b'"\\' for c in raw):
+                raw = b'"' + b"".join((b"\\%03o" % c if c < 32 or c >= 127 or c in b'"\\' else bytes([c]))
+                                      for c in raw) + b'"'
+            f.write(raw + b"\n")
+    keep[".uak/adopt/placed.txt"] = sha(sys.argv[9])
     with open(sys.argv[4], "w", encoding="utf-8", newline="\n", errors="surrogateescape") as f:
         f.write("# Files the kit adoption placed (none of them existed before it). Generated by lib/adopt.sh.\n")
-        for rel in sorted([r for r, _ in keep] + [".uak/installed-files.txt", ".uak/adopt/installed.sha"]):
+        for rel, h in sorted(publish_only):
+            f.write("# publish-only %s  %s\n" % (h, rel))
+        for rel in sorted(set(keep) | RECEIPTS):
             f.write(rel + "\n")
-    keep.append((".uak/installed-files.txt", sha(sys.argv[4])))
-    keep.sort()
+    keep[".uak/installed-files.txt"] = sha(sys.argv[4])
     with open(sys.argv[5], "w", encoding="utf-8", newline="\n", errors="surrogateescape") as f:
-        for rel, h in keep:
+        for rel, h in sorted(keep.items()):
             f.write("%s  %s\n" % (h, rel))
 elif cmd == "launch":   # LIMIT OUT ERR STATUS NAMES CMD...: the project's check, bounded, in a process group of its own
     # POSIX: a session of its own (start_new_session); past the bound, at its end and on INT/TERM/HUP the whole group gets
@@ -780,9 +917,47 @@ elif cmd == "swap":   # FILE OLD NEW: the one line OLD of FILE becomes NEW (exit
     lines[lines.index(sys.argv[3])] = sys.argv[4]
     with open(sys.argv[2], "w", encoding="utf-8", newline="") as f:
         f.write("\n".join(lines))
+elif cmd == "sametext":   # BLOB FILE: when they differ only in CRLF for LF, BLOB becomes the bytes of FILE (exit 3 otherwise)
+    with open(sys.argv[2], "rb") as f:
+        blob = f.read()
+    with open(sys.argv[3], "rb") as f:
+        checkout = f.read()
+    if blob.replace(b"\r\n", b"\n") != checkout.replace(b"\r\n", b"\n"):
+        sys.exit(3)
+    with open(sys.argv[2], "wb") as f:
+        f.write(checkout)
+elif cmd == "lacks":   # FILE KIT: exit 0 when FILE has all of the kit's KIT, 3 when something is missing, 4 when a guard hook is
+    # The file on disk is read for this question only: nothing of it is printed or written.
+    def entries(data):
+        for event, groups in (data.get("hooks") or {}).items():
+            for g in groups:
+                for h in g.get("hooks", [g]):
+                    yield event, g.get("matcher") or "*", h.get("command") or ""
+    def covers(mine, kits):
+        return mine in ("*", ".*") or set(kits.split("|")) <= set(mine.split("|"))
+    def has(mine, kits):
+        if isinstance(kits, dict):
+            return isinstance(mine, dict) and all(k in mine and has(mine[k], v) for k, v in kits.items())
+        return all(x in mine for x in kits) if isinstance(kits, list) and isinstance(mine, list) else mine == kits
+    try:
+        with open(sys.argv[2], encoding="utf-8-sig") as f:
+            mine = json.loads(f.read(1048577))
+        with open(sys.argv[3], encoding="utf-8") as f:
+            kits = json.load(f)
+        there = list(entries(mine))
+        guards = [e for e in entries(kits) if "/.uak/bin/guard" in e[2] or " .uak/bin/guard" in e[2]]
+        if not all(any(e == g[0] and c == g[2] and covers(m, g[1]) for e, m, c in there) for g in guards):
+            sys.exit(4)
+        if "permissions" in kits:   # Claude Code's settings: only what the merge above adds
+            kits = {"hooks": kits["hooks"], "permissions": {k: kits["permissions"].get(k, []) for k in ("deny", "ask")}}
+            if "attribution" not in mine:
+                sys.exit(3)
+        sys.exit(0 if has(mine, kits) else 3)
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError):
+        sys.exit(4)   # not a file the harness reads hooks from
 elif cmd == "listed":   # ROOT LIST: the listed paths that are regular files now
     for rel in listed(sys.argv[3]):
-        if regular(sys.argv[2], rel):
+        if not secret_name(os.fsencode(rel)) and regular(sys.argv[2], rel):
             print(rel)
 PYEOF
 ad_pyrun() { "$ad_py" -I "$ad_work/ad.py" "$@"; }
@@ -884,7 +1059,15 @@ elif [ "$ad_update" = yes ]; then
   printf '%s\n' $ad_edits > "$ad_work/quiet"
 fi
 ad_mine() { cut -f2- "$ad_work/mine" | grep -qxF -- "$1"; }
-ad_reg() { [ -f "$tp/$1" ] && [ ! -L "$tp/$1" ] && ! ad_mine "$1"; }   # the project's own file
+# UAK-470: neither an index entry nor the dirty check proves what HEAD contains (assume-unchanged, skip-worktree).
+# Read the pinned blob without filters. Both the diff and any merge that copies team lines use this snapshot.
+# core.autocrlf (on by default in Git for Windows) checks a text file out with CRLF. The bytes are compared here, no
+# filter runs, and the snapshot keeps the checkout's line endings: the patch has to apply to that file.
+ad_original() {
+  ad_git -C "$ad_c" cat-file blob "$ad_sha:$1" > "$2" 2>/dev/null || return 1
+  cmp -s "$2" "$tp/$1" || ad_pyrun sametext "$2" "$tp/$1" 2>/dev/null
+}
+ad_reg() { [ -f "$tp/$1" ] && [ ! -L "$tp/$1" ] && ! ad_mine "$1" && ad_original "$1" "$ad_work/gen/team"; }
 
 # 3. The CI step: the kit's workflow without the product checks (the team's CI runs those) and the secret scan. Every
 # GIT_* variable is already gone; the output is a physical path of this run's own folder. It reads the project only.
@@ -899,7 +1082,9 @@ ad_snap() { # ad_snap DIR: "F crc size path" per file, "L path" per link, .git l
 }
 ad_path() { sed -e 's/^F [0-9]* [0-9]* \.\///' -e 's/^L \.\///'; }
 ad_has() { case ",$ad_harness," in *",$1,"*) return 0;; *) return 1;; esac; }
-ad_want() { printf '%s\t%s\n' "$1" "$2" >> "$ad_work/want"; }
+# Tabs are legal in package names. Separate the two internal fields with US instead.
+ad_sep=$(printf '\037')
+ad_want() { printf '%s%s%s\n' "$1" "$ad_sep" "$2" >> "$ad_work/want"; }
 # A pass: HEAD cloned, the plain installer there, what the project should get. A resumed run whose journal names a file
 # step 4 does not trust makes the pass again with that file left to the project, so the reader and the installer see it
 # (it matters for the files the installer merges with the project's: a hand-written .gitignore line, review round 2).
@@ -940,7 +1125,14 @@ LC_ALL=C sort -u "$ad_work/copyin" | LC_ALL=C comm -23 - "$ad_work/journal.s" > 
 ad_pyrun listed "$tp" "$ad_work/copyin.s" > "$ad_work/copyin.ok"
 while IFS= read -r ad_n; do
   if [ -d "$ad_c/$ad_n" ] || [ -L "$ad_c/$ad_n" ]; then continue; fi
-  mkdir -p "$ad_c/$(dirname "$ad_n")" 2>/dev/null && cp "$tp/$ad_n" "$ad_c/$ad_n" 2>/dev/null || true
+  case "$ad_n" in
+    .gitignore|.gitattributes)
+      # The installer appends its rules. Start with an empty file for a private target, so we can show only kit lines.
+      if ! ad_original "$ad_n" "$ad_c/$ad_n"; then
+        : > "$ad_c/$ad_n" && : > "$ad_work/gen/$ad_n.empty" || ad_refuse "could not prepare the kit's rules"
+      fi;;
+    *) mkdir -p "$ad_c/$(dirname "$ad_n")" 2>/dev/null && cp "$tp/$ad_n" "$ad_c/$ad_n" 2>/dev/null || true;;
+  esac
 done < "$ad_work/copyin.ok"
 # What the project's files hold, read in the clone (HEAD, and the project's own versions of the files above): the
 # same reading for a first run and for a resumed one, whatever the stopped run placed in the target.
@@ -982,9 +1174,9 @@ done < "$ad_work/changed"
 ad_want .uak/AGENTS.kit.md "$ad_kit/AGENTS.md"
 # The kit's own rules there (an AGENTS.md adoption made where there was none: never the kit's file after it) are offered
 # as the kit's version, a proposal when the kit's rules change; any other AGENTS.md gets the pointer line proposed.
-if ad_reg AGENTS.md && ! cmp -s "$ad_kit/AGENTS.md" "$tp/AGENTS.md" && ! cmp -s "$tp/.uak/AGENTS.kit.md" "$tp/AGENTS.md"; then
-  if ! grep -qF '.uak/AGENTS.kit.md' "$tp/AGENTS.md"; then
-    cat "$tp/AGENTS.md" > "$ad_work/gen/AGENTS.md"
+if ad_reg AGENTS.md && ! cmp -s "$ad_kit/AGENTS.md" "$ad_work/gen/team" && ! cmp -s "$tp/.uak/AGENTS.kit.md" "$ad_work/gen/team"; then
+  if ! grep -qF '.uak/AGENTS.kit.md' "$ad_work/gen/team"; then
+    cat "$ad_work/gen/team" > "$ad_work/gen/AGENTS.md"
     [ ! -s "$ad_work/gen/AGENTS.md" ] || [ -z "$(tail -c 1 "$ad_work/gen/AGENTS.md")" ] || printf '\n' >> "$ad_work/gen/AGENTS.md"
     printf '\n%s\n' 'The UPIIXIA Agentic Kit is installed here: read and follow .uak/AGENTS.kit.md (its rules for every agent).' >> "$ad_work/gen/AGENTS.md"
     ad_want AGENTS.md "$ad_work/gen/AGENTS.md"
@@ -994,9 +1186,9 @@ if ad_has claude; then
   tr -d '\r' < "$ad_kit/CLAUDE.md" | sed 's|^@AGENTS.md$|@../.uak/AGENTS.kit.md|' > "$ad_work/gen/CLAUDE.md"
   # The kit's very bytes there (a stopped adoption's, its journal removed): offered as the kit's file, so step 5 says it
   # is kept and not listed.
-  if ad_reg .claude/CLAUDE.md && ! cmp -s "$ad_work/gen/CLAUDE.md" "$tp/.claude/CLAUDE.md"; then
-    if ! grep -qxF '@../.uak/AGENTS.kit.md' "$tp/.claude/CLAUDE.md"; then
-      mkdir -p "$ad_work/gen/claude"; cat "$tp/.claude/CLAUDE.md" > "$ad_work/gen/claude/CLAUDE.md"
+  if ad_reg .claude/CLAUDE.md && ! cmp -s "$ad_work/gen/CLAUDE.md" "$ad_work/gen/team"; then
+    if ! grep -qxF '@../.uak/AGENTS.kit.md' "$ad_work/gen/team"; then
+      mkdir -p "$ad_work/gen/claude"; cat "$ad_work/gen/team" > "$ad_work/gen/claude/CLAUDE.md"
       [ ! -s "$ad_work/gen/claude/CLAUDE.md" ] || [ -z "$(tail -c 1 "$ad_work/gen/claude/CLAUDE.md")" ] || printf '\n' >> "$ad_work/gen/claude/CLAUDE.md"
       printf '\n%s\n' '@../.uak/AGENTS.kit.md' >> "$ad_work/gen/claude/CLAUDE.md"
       ad_want .claude/CLAUDE.md "$ad_work/gen/claude/CLAUDE.md"
@@ -1007,19 +1199,19 @@ if ad_has claude; then
 fi
 tr -d '\r' < "$ad_kit/.uak/settings/settings.marathon.json" > "$ad_work/gen/settings.json"
 ad_settings=
-if ad_reg .claude/settings.json && ! cmp -s "$ad_work/gen/settings.json" "$tp/.claude/settings.json"; then
-  if ad_pyrun settings "$tp/.claude/settings.json" "$ad_work/gen/settings.json" "$ad_work/gen/settings.merged.json"; then
-    cmp -s "$ad_work/gen/settings.merged.json" "$tp/.claude/settings.json" || ad_want .claude/settings.json "$ad_work/gen/settings.merged.json"
+if ad_reg .claude/settings.json && ! cmp -s "$ad_work/gen/settings.json" "$ad_work/gen/team"; then
+  if ad_pyrun settings "$ad_work/gen/team" "$ad_work/gen/settings.json" "$ad_work/gen/settings.merged.json"; then
+    cmp -s "$ad_work/gen/settings.merged.json" "$ad_work/gen/team" || ad_want .claude/settings.json "$ad_work/gen/settings.merged.json"
   else ad_settings=unmergeable; fi
 else ad_want .claude/settings.json "$ad_work/gen/settings.json"; fi
 [ ! -f "$ad_work/wf/uak.yml" ] || ad_want .github/workflows/uak.yml "$ad_work/wf/uak.yml"
-LC_ALL=C sort -t "$(printf '\t')" -k1,1 -u "$ad_work/want" > "$ad_work/want.s"
+LC_ALL=C sort -t "$ad_sep" -k1,1 -u "$ad_work/want" > "$ad_work/want.s"
 # The same list for Python, which reads the sources' paths from the file: on Windows a native python.exe does not know
 # Git Bash's /tmp/... (Git Bash converts the paths it hands a program as arguments, never those in a file).
 if command -v cygpath > /dev/null 2>&1 && [ -s "$ad_work/want.s" ]; then
-  cut -f1 "$ad_work/want.s" > "$ad_work/want.rel"
-  cut -f2- "$ad_work/want.s" | cygpath -m -f - > "$ad_work/want.src" || ad_refuse "the kit's file list could not be read: nothing was written"
-  paste "$ad_work/want.rel" "$ad_work/want.src" > "$ad_work/want.py"
+  cut -d "$ad_sep" -f1 "$ad_work/want.s" > "$ad_work/want.rel"
+  cut -d "$ad_sep" -f2- "$ad_work/want.s" | cygpath -m -f - > "$ad_work/want.src" || ad_refuse "the kit's file list could not be read: nothing was written"
+  paste -d "$ad_sep" "$ad_work/want.rel" "$ad_work/want.src" > "$ad_work/want.py"
 else cp "$ad_work/want.s" "$ad_work/want.py"; fi
 [ "$ad_resume" = yes ] || break
 # The journal's lines checked against what this pass places: a path it does not place with those bytes is not the kit's.
@@ -1034,6 +1226,17 @@ done
   ad_say "  ! the kit's workflow was not written: the CI step could not make it ($(head -n 1 "$ad_work/ci.err" | tr '\001-\037\177' '?' | cut -c1-200))"
 [ "$ad_jbad" = 0 ] || ad_say "  ! $ad_jbad line(s) of .uak/ADOPTING were ignored: they record no sha256, or name a path that is absolute, has a .. part, is in .git, goes through a link or out of the project, or a file this kit does not place with those bytes (the journal is evidence, never proof): no file they name was taken for the kit's or changed"
 [ "$ad_jchanged" = 0 ] || ad_say "  ~ $ad_jchanged file(s) the stopped adoption placed hold other bytes now: they are yours (kept and not listed as the kit's; where the kit has a version of its own, it is a proposal)"
+
+# Read the original ignore rules before the installer can place a .gitignore.
+ad_git -C "$tp" ls-files --others --exclude-standard -z > "$ad_work/untracked" 2>/dev/null ||
+  ad_refuse "untracked names could not be listed: nothing was written"
+# Keep publication evidence out of mine: it must never permit overwriting the team's files.
+sed -n 's/^publish	//p' "$ad_work/ours" >> "$ad_work/record"
+cat "$ad_work/mine" "$ad_work/record" > "$ad_work/placed.before"
+ad_hooks=$(ad_f hooks)
+if [ "$ad_update" = yes ] && [ "$(ad_f hpname)" = .uak/githooks ]; then ad_hooks=none; fi
+ad_pyrun warnings "$ad_work/untracked" "$ad_work/placed.before" "$ad_hooks" > "$ad_work/warnings" ||
+  ad_refuse "untracked names could not be checked: nothing was written"
 
 # 5. The project is written from here on. .uak/ADOPTING first: it says an adoption is under way and lists what it placed.
 ad_stop() { ad_say "adopt: stopped: $1. Nothing of the team's was changed; run the same command again to finish the adoption." >&2; exit 1; }
@@ -1082,12 +1285,49 @@ if [ "$ad_settings" = unmergeable ]; then
   ad_say "  ! .claude/settings.json is yours and is not a JSON object the kit can merge into, so nothing was proposed for it and the kit's guard is NOT active in Claude Code: add the hooks of .uak/settings/settings.marathon.json to it by hand"
 fi
 
-# 6. The proposals: one section per file, checked on a copy of the project's files.
+# 6. Only published bytes may supply diff context or removed lines. Name a private conflict in the report and on
+# the terminal, never in props.facts: every entry there promises that git apply can merge the proposed change.
+ad_manual() {
+  local name="$1" version= guard= rule= missing= lacks=0 kitfile="$ad_kit/$1"
+  case "$name" in -*|*..*|*[!a-zA-Z0-9._/\ -]*) name='[unusual file name withheld]';; esac
+  [ "${#name}" -le 200 ] || name='[unusual file name withheld]'
+  case "$name" in
+    .gitignore|.gitattributes)
+      if [ -f "$ad_work/gen/$name.empty" ]; then
+        while IFS= read -r rule; do
+          case "$rule" in ''|'#'*) continue;; esac
+          tr -d '\r' < "$tp/$name" 2>/dev/null | grep -xF -- "$rule" > /dev/null || missing="$missing      $rule$ad_nl"
+        done < "$ad_c/$name"
+        [ -n "$missing" ] || return 0
+      fi
+      printf -- '- %s is yours. Merge the missing rules from install.sh by hand.\n%s' "$name" "$missing"
+      return;;
+    AGENTS.md) version=.uak/AGENTS.kit.md
+      if grep -qF "$version" "$tp/$name" 2>/dev/null; then return 0; fi;;
+    .claude/CLAUDE.md) version='@../.uak/AGENTS.kit.md'
+      if tr -d '\r' < "$tp/$name" 2>/dev/null | grep -xF "$version" > /dev/null; then return 0; fi;;
+    .claude/settings.json) version=.uak/settings/settings.marathon.json; kitfile=$ad_work/gen/settings.json;;
+    .codex/config.toml) version=.uak/settings/codex.marathon.toml;;
+    .claude/skills/*|.agents/skills/*) version="kit/.uak/skills/${name#*/skills/}";;
+    *) version="kit/$name";;
+  esac
+  guard=$(ad_guard_of "$name")
+  if [ -n "$guard" ]; then
+    ad_pyrun lacks "$tp/$name" "$kitfile" 2>/dev/null || lacks=$?
+    case "$lacks" in 0) return 0;; 3) guard=;; esac
+  fi
+  printf -- "- %s is yours. Merge the kit's version from %s by hand.%s\n" "$name" "$version" \
+    "${guard:+ The guard is NOT active in $guard until you merge its hooks.}"
+}
 mkdir -p "$ad_work/pt/a" "$ad_work/pt/b" "$ad_work/pt/chk"
 : > "$ad_work/patch"; : > "$ad_work/props.facts"
 while IFS="$ad_tab" read -r ad_p ad_s; do
   mkdir -p "$ad_work/pt/a/$(dirname "$ad_p")" "$ad_work/pt/b/$(dirname "$ad_p")" "$ad_work/pt/chk/$(dirname "$ad_p")"
-  cat "$tp/$ad_p" > "$ad_work/pt/a/$ad_p" && cp "$ad_work/pt/a/$ad_p" "$ad_work/pt/chk/$ad_p" && cat "$ad_s" > "$ad_work/pt/b/$ad_p" || continue
+  if [ -z "$ad_s" ] || ! ad_original "$ad_p" "$ad_work/pt/a/$ad_p"; then
+    ad_manual "$ad_p" >> "$ad_work/warnings" || ad_stop "a manual merge could not be recorded"
+    continue
+  fi
+  cp "$ad_work/pt/a/$ad_p" "$ad_work/pt/chk/$ad_p" && cat "$ad_s" > "$ad_work/pt/b/$ad_p" || continue
   ad_rc=0
   (cd "$ad_work/pt" && GIT_CEILING_DIRECTORIES=$ad_work ad_git diff --no-index --no-prefix --no-color --no-ext-diff --no-textconv \
      --inter-hunk-context=1000000 -- "a/$ad_p" "b/$ad_p") >> "$ad_work/patch" 2>/dev/null || ad_rc=$?
@@ -1111,8 +1351,9 @@ while IFS="$ad_tab" read -r ad_p ad_s; do
   esac
   printf '%s\t%s\t%s\n' "$ad_p" "$ad_s" "$ad_w" >> "$ad_work/props.facts"
 done < "$ad_work/props"
-if [ -s "$ad_work/patch" ]; then
-  if ! (cd "$ad_work/pt/chk" && GIT_CEILING_DIRECTORIES=$ad_work ad_git apply --check --whitespace=nowarn "$ad_work/patch") > /dev/null 2>&1; then
+# An update with no proposals must also retire an obsolete patch the kit still owns, including a pre-470 patch.
+if [ -s "$ad_work/patch" ] || ad_mine .uak/adopt/proposed.patch; then
+  if [ -s "$ad_work/patch" ] && ! (cd "$ad_work/pt/chk" && GIT_CEILING_DIRECTORIES=$ad_work ad_git apply --check --whitespace=nowarn "$ad_work/patch") > /dev/null 2>&1; then
     ad_say "  ! the proposals could not be checked to apply on your files as they are: read .uak/adopt/proposed.patch before applying it"
   fi
   if [ -L "$tp/.uak/adopt" ] || { [ -e "$tp/.uak/adopt" ] && [ ! -d "$tp/.uak/adopt" ]; }; then ad_stop ".uak/adopt is not a folder"; fi
@@ -1291,12 +1532,28 @@ if [ "$ad_update" = no ]; then
   ad_failat adopted
 fi
 
-# 9. What adoption placed (setup publishes only these), with the sha256 of the bytes it wrote (never a reading of the
-# tree taken for the kit's): a path is listed only while its file there still has exactly those bytes.
-ad_pyrun final "$tp" "$ad_work/record" "$ad_work/installed-files.txt" "$ad_work/installed.sha" "$ad_kit" "$ad_editcsv" "$ad_gen" ||
+# 9. Git decides which of the installed files it ignores. Use its real rules, including nested .gitignore files.
+ad_git -C "$tp" ls-files -s -z > "$ad_work/index" 2>/dev/null || ad_stop "Git could not list the project's submodules"
+ad_pyrun candidates "$ad_work/record" "$tp" "$ad_work/index" > "$ad_work/candidates" || ad_stop "the installation record could not be read"
+# Consult only the effective excludes file setting. Keep filters, hooks and fsmonitor out of the
+# isolated Git commands. With the real index, tracked files stay publishable after a new ignore rule.
+ad_ignore_opts=()
+if IFS= read -r -d '' ad_excludes < <(git -C "$tp" -c core.fsmonitor= config -z --path --get core.excludesFile 2>/dev/null); then
+  ad_ignore_opts=(-c "core.excludesFile=$ad_excludes")
+fi
+ad_rc=0
+ad_git -C "$tp" ${ad_ignore_opts[@]+"${ad_ignore_opts[@]}"} check-ignore -z --stdin \
+  < "$ad_work/candidates" > "$ad_work/ignored" 2>/dev/null || ad_rc=$?
+[ "$ad_rc" -le 1 ] || ad_stop "Git could not check which installed files it ignores"
+ad_pyrun final "$tp" "$ad_work/record" "$ad_work/installed-files.txt" "$ad_work/installed.sha" "$ad_kit" "$ad_editcsv" "$ad_gen" \
+  "$ad_work/placed.txt" "$ad_work/ignored" "$ad_work/warnings" "$ad_work/ADOPTION.md" "$ad_work/index" ||
   ad_stop "the list of the kit's files could not be made"
+if [ -f "$ad_work/ADOPTION.md" ]; then
+  ad_replace "$ad_work/ADOPTION.md" .uak/ADOPTION.md || ad_stop ".uak/ADOPTION.md could not be updated"
+  ad_jadd .uak/ADOPTION.md "$ad_work/ADOPTION.md"
+fi
 mkdir -p "$tp/.uak/adopt" || ad_stop ".uak/adopt could not be made"
-for ad_n in installed-files.txt adopt/installed.sha; do
+for ad_n in installed-files.txt adopt/installed.sha adopt/placed.txt; do
   ad_src=$ad_work/${ad_n#adopt/}
   if [ -e "$tp/.uak/$ad_n" ] || [ -L "$tp/.uak/$ad_n" ]; then
     cmp -s "$ad_src" "$tp/.uak/$ad_n" || ad_replace "$ad_src" ".uak/$ad_n" || ad_stop ".uak/$ad_n could not be written"
@@ -1326,13 +1583,13 @@ if [ "$ad_update" = yes ]; then
   # only lines that passed kit_file (a path the kit makes, plainly inside, no link, the recorded sha). A line the team
   # wrote by hand with the kit's own path and its own sha cannot be told apart from the kit's (see step 2).
   # What the plain update saved under .uak/local-patches (UAK-259) before it put the kit's engine folders back.
-  ad_lp=$(cut -f1 "$ad_work/want.s" | sed -n 's|^\.uak/local-patches/\([^/]*\)/.*|\1|p' | LC_ALL=C sort -u | sed -n 1p)
+  ad_lp=$(cut -d "$ad_sep" -f1 "$ad_work/want.s" | sed -n 's|^\.uak/local-patches/\([^/]*\)/.*|\1|p' | LC_ALL=C sort -u | sed -n 1p)
   if [ -n "$ad_lp" ]; then
     ad_lpq=$(ad_clean "$ad_lp")
     if grep -q 'saved them whole in' "$ad_work/install.out"; then
       ad_say "  ! the update could not tell which files of the kit's engine folders (.uak/bin, docs, modes, templates, settings, stacks) you changed, so it saved them whole in .uak/local-patches/$ad_lpq/ before it put the kit's in their place"
     else
-      cut -f1 "$ad_work/want.s" | sed -n "s|^\\.uak/local-patches/$ad_lp/|.uak/|p" > "$ad_work/saved"
+      cut -d "$ad_sep" -f1 "$ad_work/want.s" | sed -n "s|^\\.uak/local-patches/$ad_lp/|.uak/|p" > "$ad_work/saved"
       ad_lpn=$(wc -l < "$ad_work/saved" | tr -d ' ')
       ad_list=$(ad_names "$ad_work/saved")
       [ "$ad_lpn" -le 10 ] || ad_list="$ad_list and $((ad_lpn - 10)) more (all in that folder)"
@@ -1345,6 +1602,10 @@ if [ "$ad_update" = yes ]; then
 else
   ad_say "Adopted $qt: no file that was there was changed ($(sed -n '/^[^#]/p' "$ad_work/installed-files.txt" | wc -l | tr -d ' ') new files, $ad_np proposal(s))."
   [ ! -f "$tp/.uak/ADOPTION.md" ] || sed -n '1,8p' "$tp/.uak/ADOPTION.md" | sed '/^$/d'
+fi
+if [ -s "$ad_work/warnings" ]; then
+  ad_say "Only you decide"
+  cat "$ad_work/warnings"
 fi
 ad_say "Next: cd $qt && bash .uak/bin/uak start"
 exit 0
