@@ -1,2 +1,2 @@
-ci 45
+ci 60
 windows 150

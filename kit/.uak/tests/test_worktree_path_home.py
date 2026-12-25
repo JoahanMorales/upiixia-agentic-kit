@@ -14,6 +14,7 @@ from pathlib import Path
 from test_hack import Runner, expect, resolve_binary
 
 WINDOWS = os.name == "nt"
+STATE = {}
 PR = "https://example.invalid/pull/1"
 
 # The three readers of a field, for one stored value: each prints its answer between [ and ].
@@ -144,8 +145,15 @@ def flow(r, name, short):
     return f, seen
 
 
+def absolute_flow(r):
+    """The life with absolute paths, run once: two cases read it."""
+    if "flow" not in STATE:
+        STATE["flow"] = flow(r, "wph-absolute", False)
+    return STATE["flow"]
+
+
 def every_reader_takes_a_home_path(r):
-    whole, short = flow(r, "wph-absolute", False)[1], flow(r, "wph-home", True)[1]
+    whole, short = absolute_flow(r)[1], flow(r, "wph-home", True)[1]
     wanted = {"status": "Worktree: <home>/worktree-1", "next": "Worktree: <home>/worktree-1",
               "red": ["task/agent-1"], "heartbeat": "Progress: 1 commit(s) since the claim",
               "handover": (0, "UAK_AGENT=agent-5"), "done from the main": (0, True, True, ""),
@@ -210,7 +218,7 @@ def absolute_records_are_unchanged(r):
 
 
 def nothing_writes_the_new_form(r):
-    f, _ = flow(r, "wph-writes", False)
+    f, _ = absolute_flow(r)
     env = {"HOME": shell_path(r, f.base), "UAK_AGENT": "agent-7", "UAK_NOW": "1000200", "UAK_REMOTE": "origin", "UAK_HUMAN": ""}
     made = r.run([r.bash, ".uak/bin/wt", "new", "HACK-004", "--agent", "agent-7"], cwd=f.clones[0], env=env, allowed=None)
     expect(made.returncode == 0, "wt new: " + made.stdout + made.stderr)
