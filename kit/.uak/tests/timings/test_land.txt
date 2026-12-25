@@ -1,7 +1,6 @@
-# measured 2026-12-04 47409347410
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 114.9 s (47409347410), macos 336.5 s (47409347410), windows 170.3 s (47409347410)
-# UAK-276 round 5: measured with 17 cases (six on Windows); round 5 adds four cases off Windows (106 s on a loaded
-# 6-core ARM machine that ran the other 17 cases in 223 s, 2.5x the Linux runner and 1.6x the macOS one; the
-# generated table is awk work, so macOS's awk gets a margin) and 12 rows to the cleaner case Windows runs: estimated, scaled.
-ci 421
-windows 213
+# UAK-385: estimated, not measured: the branch has no CI run yet. The approved scene is made once and copied, and the generated
+# table is test_land_table.py. Before it CI measured 146 s on Linux, 240 s on macOS and 225 s on Windows (runs of 2026-12-22
+# and 23); here (6-core ARM) the file went from 244 s to 109 s (0.45), and Windows makes one scene where it made five (about
+# 20 s each). ci: 240 s x 0.45 x 1.25; windows: 150 s x 1.25. Write them from a ci-full run with scripts/ci_timings.py --write.
+ci 135
+windows 188
