@@ -2,7 +2,8 @@
 """UAK-419: the reason of `uak integrate ID --reason TEXT` is a real one, cleaned, cut at 300 characters, and written.
 Read on 2026-12-15 (main 0349420e1): a reason of spaces passed as one; control bytes and a text of any length went into
 DECISIONS.md and the rejecter's message as given; for an AVAILABLE task the kit's own sentence replaced the person's reason,
-which was written nowhere (and in marathon stood in for a reason nobody had given).
+which was written nowhere (and in marathon stood in for a reason nobody had given). A reason the table of PROTOCOL.md does
+not ask for is still accepted and written nowhere, that of an AVAILABLE task aside.
 
 Real Git, a local bare remote; the boards of test_integrate_outside."""
 import argparse
@@ -135,21 +136,21 @@ def the_reason_of_an_available_task_is_written(r):
     return "sprint with a retry, marathon"
 
 
-def a_reason_given_with_an_approval_is_written(r):
+def a_reason_nobody_asks_for_is_written_nowhere(r):
     f = fx(r, "rc-approved")
     tip = task_in_review(r, f)
     approve(r, f, "HACK-001", tip)
     squash_into_main(r, f, f.branches[0])
     out = human(r, f, "--reason", "the owner is offline")
     expect(out.returncode == 0 and "Unreviewed" not in record(f, "HACK-001"), "recorded as reviewed: " + text(out))
-    expect(reasons(f) == ["the owner is offline"] and "without a review" not in decisions(f), "written, and not as unreviewed: " + decisions(f))
+    expect(not reasons(f) and "the owner is offline" not in f.show("inbox/log.md") + record(f, "HACK-001"), "PROTOCOL.md, accepted and written nowhere: " + decisions(f))
     return "reviewed work"
 
 
 TESTS = [a_reason_of_spaces_is_refused, control_bytes_in_a_reason_are_cleaned, a_long_reason_is_cut_at_300,
-         the_reason_of_an_available_task_is_written, a_reason_given_with_an_approval_is_written]
+         the_reason_of_an_available_task_is_written, a_reason_nobody_asks_for_is_written_nowhere]
 # About 60 s a case on the Windows machines: the bytes of a reason and the retry run there, the counting and the wording do not.
-NOT_ON_WINDOWS = {a_reason_of_spaces_is_refused, a_long_reason_is_cut_at_300, a_reason_given_with_an_approval_is_written}
+NOT_ON_WINDOWS = {a_reason_of_spaces_is_refused, a_long_reason_is_cut_at_300, a_reason_nobody_asks_for_is_written_nowhere}
 
 
 def main():
