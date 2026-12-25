@@ -4,14 +4,17 @@ before. `doctor --fix` set core.hooksPath=.uak/githooks and the team's .git/hook
 and pre-commit refused every product commit on main once the project had a task. Real git, a local bare remote, one real
 `install.sh --adopt` of a project with history, tests, CI, README, AGENTS.md and three hooks of its own.
   own_hooks_run_before_the_kits        each own hook sees after the kit what git gave it before (arguments, standard input,
-                                       folder, $0, GIT_* variables), runs first and once; a hook without `#!`, a task
-                                       worktree, a sample, a hook with no executable bit, a hook that calls the kit's
+                                       folder, $0, GIT_* variables), runs first and once
+  every_own_hook_git_runs_is_run       one that changes the commit, one without `#!`, a link, Windows line ends, a commit
+                                       inside a hook, a worktree; not a sample or one with no executable bit
+  a_way_back_to_the_kits_hook_ends     an own hook that leads back to the kit's hook, by any way, makes no loop
   a_failing_own_hook_stops_the_commit  with its own exit code, before the kit's checks; the push too
   doctor_fix_keeps_own_hooks_running   the sequence that silenced them
   outside_the_pilot_a_commit_on_main_passes / inside_the_pilot_the_main_checkout_rule_holds
   the_kits_checks_are_unchanged        the scan, the AI line, the agent's push; a check that cannot run is no pass"""
 import argparse
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -128,7 +131,8 @@ def same_as_before(t, before, after, act, what):
     for d in (before, after):
         out = act(d)
         expect(out.returncode == 0, "%s passes in %s: %s" % (what, d, text(out)[-500:]))
-        seen = t.seen().replace(str(d.parent), "@")
+        # The folder as a shell names it: on Windows not as Python does (/tmp/… for C:\\…).
+        seen = re.sub(r"cwd /[^\n]*/%s/app n " % re.escape(d.parent.name), "cwd @/app n ", t.seen())
         for sha in t.r.g(d, "log", "--format=%H").stdout.split():
             seen = seen.replace(sha, "SHA")
         got.append(seen)
@@ -146,6 +150,12 @@ def own_hooks_run_before_the_kits(t):
     expect("SECRET_SCAN_PASS" in msg and msg.index("OWN pre-commit") < msg.index("SECRET_SCAN_PASS"), "the own hook first, then the kit's scan: " + msg)
     same_as_before(t, before, after, lambda d: t.push(d, "main"), "a push")
     same_as_before(t, before, after, lambda d: t.push(d, "main:refs/heads/a", "main:refs/heads/b"), "a push of two refs")
+    return "the same"
+
+
+def every_own_hook_git_runs_is_run(t):
+    r = t.r
+    before, after = t.copy("plain"), t.copy(name="c d=e é")
     # Two ways a hook changes the commit: the index and the message.
     for d in (before, after):
         own_hook(d, "pre-commit", "#!/bin/sh\nprintf 'formatted\\n' > web/y.js && git add web/y.js\n")
@@ -196,6 +206,17 @@ def own_hooks_run_before_the_kits(t):
     write(after / ".git/hooks/pre-commit.sample", "#!/bin/sh\nexit 1\n", 0o755)
     out = t.commit(after, {"web/z.js": "3\n"})
     expect(out.returncode == 0 and "SECRET_SCAN_PASS" in text(out), "a missing one and a sample are skipped: " + text(out)[-300:])
+    # A linked worktree has the hooks of the repository.
+    d = t.copy(name="w=1 é")   # there the hook's path is absolute: a = in it
+    r.g(d, "worktree", "add", "-q", "-b", "feat/w", "../w")
+    out = t.commit(d.parent / "w", {"server/w.js": "1\n"})
+    expect(out.returncode == 0 and text(out).count("OWN pre-commit") == 1 and "OWN commit-msg" in text(out), "a worktree: " + text(out)[-400:])
+    return "as git runs them"
+
+
+def a_way_back_to_the_kits_hook_ends(t):
+    r = t.r
+    after = t.copy(name="f g=h é")
     # The own hook that calls the kit's, as the adoption's report says to: no loop, and it runs once.
     # It stops by itself at the sixth call: without the kit's mark this is an endless chain of processes (2026-12-24).
     own_hook(after, "pre-commit", "#!/bin/sh\necho OWN caller >&2\necho x >> .git/calls\n"
@@ -251,12 +272,7 @@ def own_hooks_run_before_the_kits(t):
     r.g(after, "config", "core.hooksPath", ".husky")
     out = t.commit(after, {"web/z.js": "6\n"})
     expect(out.returncode == 0 and "OWN husky" in text(out) and "OWN caller" not in text(out), "husky's folder: " + text(out)[-500:])
-    # A linked worktree has the hooks of the repository.
-    d = t.copy(name="w=1 é")   # there the hook's path is absolute: a = in it
-    r.g(d, "worktree", "add", "-q", "-b", "feat/w", "../w")
-    out = t.commit(d.parent / "w", {"server/w.js": "1\n"})
-    expect(out.returncode == 0 and text(out).count("OWN pre-commit") == 1 and "OWN commit-msg" in text(out), "a worktree: " + text(out)[-400:])
-    return "the same"
+    return "%d ways" % (len(ways) + 1)
 
 
 def a_failing_own_hook_stops_the_commit(t):
@@ -394,7 +410,8 @@ def the_kits_checks_are_unchanged(t):
     return "unchanged"
 
 
-TESTS = [own_hooks_run_before_the_kits, a_failing_own_hook_stops_the_commit, doctor_fix_keeps_own_hooks_running,
+TESTS = [own_hooks_run_before_the_kits, every_own_hook_git_runs_is_run, a_way_back_to_the_kits_hook_ends,
+         a_failing_own_hook_stops_the_commit, doctor_fix_keeps_own_hooks_running,
          outside_the_pilot_a_commit_on_main_passes, inside_the_pilot_the_main_checkout_rule_holds, the_kits_checks_are_unchanged]
 
 
