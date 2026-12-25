@@ -1,0 +1,358 @@
+#!/usr/bin/env python3
+"""UAK-339: the kit's git hooks run the team's own hooks first, and outside the pilot they refuse nothing the team did
+before. `doctor --fix` set core.hooksPath=.uak/githooks and the team's .git/hooks/pre-commit stopped running with no word;
+and pre-commit refused every product commit on main once the project had a task. Real git, a local bare remote, one real
+`install.sh --adopt` of a project with history, tests, CI, README, AGENTS.md and three hooks of its own.
+  own_hooks_run_before_the_kits        each own hook sees after the kit what git gave it before (arguments, standard input,
+                                       folder, $0, GIT_* variables), runs first and once; a hook without `#!`, a task
+                                       worktree, a sample, a hook with no executable bit, a hook that calls the kit's
+  a_failing_own_hook_stops_the_commit  with its own exit code, before the kit's checks; the push too
+  doctor_fix_keeps_own_hooks_running   the sequence that silenced them
+  outside_the_pilot_a_commit_on_main_passes / inside_the_pilot_the_main_checkout_rule_holds
+  the_kits_checks_are_unchanged        the scan, the AI line, the agent's push; and a kit part that cannot run"""
+import argparse
+import os
+import shutil
+import tempfile
+import time
+from pathlib import Path
+
+from test_hack import Runner, expect, resolve_binary
+
+WAY = "main takes work through tasks"
+HOOKS = ("pre-commit", "commit-msg", "pre-push")
+# What an own hook writes down: all git gives it. The GIT_* variables but the fixture's own GIT_CONFIG ones and the time.
+OWN = """#!/bin/sh
+name=%(name)s
+{ printf 'hook %%s zero %%s cwd %%s n %%s\\n' "$name" "$0" "$(pwd -P)" "$#"
+  for a in "$@"; do printf 'arg <%%s>\\n' "$a"; done
+  env | grep '^GIT_' | grep -v '^GIT_CONFIG\\|^GIT_AUTHOR_DATE' | sort
+  printf 'stdin <'; cat; printf '>\\n'; } >> "$OWN_LOG"
+echo "OWN $name" >&2
+%(body)s
+"""
+FAIL = {
+    "pre-commit": "git diff --cached | grep -q '^+.*own-stop' && exit 7",
+    "commit-msg": "grep -q own-stop \"$1\" && exit 8",
+    "pre-push": "[ -z \"${OWN_PUSH_STOP:-}\" ] || exit 9",
+}
+HUMAN = {"UAK_AGENT": "", "UAK_DIRECT_MAIN": "", "UAK_BASE": ""}
+
+
+def text(out):
+    return out.stdout + out.stderr
+
+
+def write(path, body, mode=None):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(body.encode("utf-8"))
+    if mode:
+        path.chmod(mode)
+
+
+def own_hook(d, name, body=None):
+    write(d / ".git/hooks" / name, body if body is not None else OWN % {"name": name, "body": FAIL[name] + "\nexit 0"}, 0o755)
+
+
+class Team:
+    """The team's project (`plain`) and the same project adopted (`adopted`), each made once and copied per case."""
+
+    def __init__(self, r):
+        self.r, self.n = r, 0
+        self.log = r.scratch / "own.log"
+        r.env["OWN_LOG"] = str(self.log)
+        self.plain = d = r.scratch / "team"
+        d.mkdir()
+        r.g(d, "init", "-q", "-b", "main")
+        write(d / "AGENTS.md", "# Our rules\n\nRun the tests.\n")
+        write(d / ".gitlab-ci.yml", "test:\n  script: [sh test.sh]\n")
+        write(d / "test.sh", "exit 0\n")
+        for i, (rel, body) in enumerate((("README.md", "# shop\n"), ("server/index.js", "module.exports = 1\n"), ("web/app.js", "let a = 1\n"))):
+            write(d / rel, body)
+            r.g(d, "add", "-A")
+            r.g(d, "commit", "-q", "-m", "step %d" % i)
+        for name in HOOKS:
+            own_hook(d, name)
+        self.adopted = r.scratch / "adopted"
+        shutil.copytree(d, self.adopted, symlinks=True)
+        out = r.run([r.bash, str(r.package.parent / "install.sh"), "--adopt", "--no-check", "--pilot", "server/", str(self.adopted)],
+                    cwd=r.scratch, allowed=None, timeout=240)
+        expect(out.returncode == 0, "the adoption ran: " + text(out)[-600:])
+        for name in HOOKS:
+            expect((self.adopted / ".git/hooks" / name).read_bytes() == (d / ".git/hooks" / name).read_bytes(), "%s is the team's" % name)
+        r.g(self.adopted, "add", "-A")
+        r.g(self.adopted, "commit", "-q", "-m", "the kit")
+
+    def copy(self, kind="adopted", fix=True, pilot=None, tasks=None, name=None):
+        """A copy with its own bare remote. fix: the kit's hooks path, as doctor --fix sets it."""
+        self.n += 1
+        base = self.r.scratch / (name or "p%d" % self.n)
+        d = base / "app"
+        shutil.copytree(getattr(self, kind), d, symlinks=True)
+        self.r.g(base, "init", "-q", "--bare", "-b", "main", str(base / "remote.git"))
+        self.r.g(d, "remote", "add", "origin", "../remote.git")
+        if fix and kind == "adopted":
+            self.r.g(d, "config", "core.hooksPath", ".uak/githooks")
+        if pilot is not None:
+            p = d / ".uak/PROJECT.md"
+            lines = [l for l in p.read_text(encoding="utf-8").splitlines() if not l.startswith("Pilot-Paths:")]
+            write(p, "\n".join(lines + ([pilot] if pilot else [])) + "\n")
+        if tasks:
+            write(d / ".uak/TASKS.md", "# TASKS\n\n## APP-001 · The first task\n")
+        return d
+
+    def commit(self, d, files, msg="a change", env=None, cwd=None, args=()):
+        self.log.write_text("", encoding="utf-8")
+        for rel, body in files.items():
+            write(d / rel, body)
+            self.r.g(d, "add", "--", rel)
+        return self.r.run([self.r.git, "commit", "-m", msg, *args], cwd=cwd or d, env={**HUMAN, **(env or {})}, allowed=None)
+
+    def push(self, d, *args, env=None):
+        self.log.write_text("", encoding="utf-8")
+        return self.r.run([self.r.git, "push", "origin", *args], cwd=d, env={**HUMAN, **(env or {})}, allowed=None)
+
+    def seen(self):
+        return self.log.read_text(encoding="utf-8")
+
+
+def head(r, d):
+    return r.g(d, "rev-parse", "HEAD").stdout.strip()
+
+
+def same_as_before(t, before, after, act, what):
+    """One act in the project without the kit and with it: the own hook wrote down the same, but for folder and SHAs."""
+    got = []
+    for d in (before, after):
+        out = act(d)
+        expect(out.returncode == 0, "%s passes in %s: %s" % (what, d, text(out)[-500:]))
+        seen = t.seen().replace(str(d.parent), "@")
+        for sha in t.r.g(d, "log", "--format=%H").stdout.split():
+            seen = seen.replace(sha, "SHA")
+        got.append(seen)
+    expect("hook " in got[0], "%s: the own hook ran before the kit: %r" % (what, got[0]))
+    expect(got[0] == got[1], "%s: the own hook sees the same with the kit:\n%s\n--- with the kit\n%s" % (what, got[0], got[1]))
+    return out
+
+
+def own_hooks_run_before_the_kits(t):
+    r = t.r
+    before, after = t.copy("plain"), t.copy(name="a b=c é")
+    out = same_as_before(t, before, after, lambda d: t.commit(d, {"web/x.js": "1\n"}, cwd=d / "web"), "a commit from a subfolder")
+    msg = text(out)
+    expect(msg.count("OWN pre-commit") == 1 and msg.count("OWN commit-msg") == 1, "each runs once: " + msg)
+    expect("SECRET_SCAN_PASS" in msg and msg.index("OWN pre-commit") < msg.index("SECRET_SCAN_PASS"), "the own hook first, then the kit's scan: " + msg)
+    same_as_before(t, before, after, lambda d: t.push(d, "main"), "a push")
+    same_as_before(t, before, after, lambda d: t.push(d, "main:refs/heads/a", "main:refs/heads/b"), "a push of two refs")
+    # Two ways a hook changes the commit: the index and the message.
+    for d in (before, after):
+        own_hook(d, "pre-commit", "#!/bin/sh\nprintf 'formatted\\n' > web/y.js && git add web/y.js\n")
+        own_hook(d, "commit-msg", "#!/bin/sh\nprintf 'JIRA-1 ' | cat - \"$1\" > \"$1.n\" && mv \"$1.n\" \"$1\"\n")
+        out = t.commit(d, {"web/y.js": "raw\n"}, msg="words")
+        expect(out.returncode == 0, "the hooks that change things pass: " + text(out)[-400:])
+        expect(r.g(d, "show", "HEAD:web/y.js").stdout == "formatted\n" and r.g(d, "log", "-1", "--format=%s").stdout == "JIRA-1 words\n",
+               "what the own hooks changed is in the commit")
+    # A hook that reads nothing of a push, and one with no `#!` line (git gives it to sh).
+    own_hook(after, "pre-push", "#!/bin/sh\necho OWN deaf >&2\nexit 0\n")
+    out = t.push(after, "main")
+    expect(out.returncode == 0 and "OWN deaf" in text(out), "a pre-push that reads no input: " + text(out)[-300:])
+    if os.name != "nt":
+        own_hook(after, "pre-commit", "echo \"OWN bare $0\" >&2\n")
+        out = t.commit(after, {"web/z.js": "1\n"})
+        expect(out.returncode == 0 and "OWN bare .git/hooks/pre-commit" in text(out), "a hook with no first line: " + text(out)[-300:])
+        # git ignores a hook with no executable bit: so does the kit.
+        own_hook(after, "pre-commit", "#!/bin/sh\necho OWN off >&2\nexit 1\n")
+        (after / ".git/hooks/pre-commit").chmod(0o644)
+        out = t.commit(after, {"web/z.js": "2\n"})
+        expect(out.returncode == 0 and "OWN off" not in text(out), "no executable bit, not run: " + text(out)[-300:])
+    (after / ".git/hooks/pre-commit").unlink()
+    write(after / ".git/hooks/pre-commit.sample", "#!/bin/sh\nexit 1\n", 0o755)
+    out = t.commit(after, {"web/z.js": "3\n"})
+    expect(out.returncode == 0 and "SECRET_SCAN_PASS" in text(out), "a missing one and a sample are skipped: " + text(out)[-300:])
+    # The own hook that calls the kit's, as the adoption's report says to: no loop, and it runs once.
+    own_hook(after, "pre-commit", "#!/bin/sh\necho OWN caller >&2\nexec bash .uak/githooks/pre-commit\n")
+    out = t.commit(after, {"web/z.js": "4\n"})
+    expect(out.returncode == 0 and text(out).count("OWN caller") == 1, "an own hook that calls the kit's: " + text(out)[-500:])
+    # The same hook with git's own hooks path (nobody ran doctor --fix): git runs it, and the kit's does not run it again.
+    r.g(after, "config", "--unset", "core.hooksPath")
+    out = t.commit(after, {"web/z.js": "5\n"})
+    expect(out.returncode == 0 and text(out).count("OWN caller") == 1 and "SECRET_SCAN_PASS" in text(out), "git's own path: " + text(out)[-500:])
+    # Another manager's folder: git did not run .git/hooks before the kit, so it does not run now.
+    write(after / ".husky/pre-commit", "#!/bin/sh\necho OWN husky >&2\nexec bash .uak/githooks/pre-commit\n", 0o755)
+    r.g(after, "config", "core.hooksPath", ".husky")
+    out = t.commit(after, {"web/z.js": "6\n"})
+    expect(out.returncode == 0 and "OWN husky" in text(out) and "OWN caller" not in text(out), "husky's folder: " + text(out)[-500:])
+    # A linked worktree has the hooks of the repository.
+    d = t.copy()
+    r.g(d, "worktree", "add", "-q", "-b", "feat/w", "../w")
+    out = t.commit(d.parent / "w", {"server/w.js": "1\n"})
+    expect(out.returncode == 0 and text(out).count("OWN pre-commit") == 1 and "OWN commit-msg" in text(out), "a worktree: " + text(out)[-400:])
+    return "the same"
+
+
+def a_failing_own_hook_stops_the_commit(t):
+    r = t.r
+    d = t.copy()
+    at = head(r, d)
+    out = t.commit(d, {"web/x.js": "own-stop\n"})
+    expect(out.returncode != 0 and head(r, d) == at and "OWN pre-commit" in text(out), "pre-commit stops it: " + text(out)[-400:])
+    expect("SECRET_SCAN" not in text(out), "the kit's part does not run after it: " + text(out)[-400:])
+    run = lambda name, *a, env=None: r.run([r.bash, "-c", 'h=$1; shift; printf "" | bash "$h" "$@"', "_", ".uak/githooks/" + name, *a],
+                                          cwd=d, env={**HUMAN, **(env or {})}, allowed=None)
+    out = run("pre-commit")
+    expect(out.returncode == 7, "with its own exit code: %d %s" % (out.returncode, text(out)[-300:]))
+    out = t.commit(d, {"web/x.js": "fine\n"}, msg="own-stop")
+    expect(out.returncode != 0 and head(r, d) == at and "OWN commit-msg" in text(out), "commit-msg stops it: " + text(out)[-400:])
+    write(d / "m.txt", "own-stop\n")
+    expect(run("commit-msg", "m.txt").returncode == 8, "commit-msg's own exit code")
+    out = t.commit(d, {"web/x.js": "fine\n"})
+    expect(out.returncode == 0, "and a good one passes: " + text(out)[-300:])
+    out = t.push(d, "main:refs/heads/feat/x", env={"OWN_PUSH_STOP": "1"})
+    expect(out.returncode != 0 and "OWN pre-push" in text(out), "pre-push stops the push: " + text(out)[-400:])
+    expect(r.g(d.parent / "remote.git", "for-each-ref").stdout == "", "nothing reached the remote")
+    expect(run("pre-push", "origin", "../remote.git", env={"OWN_PUSH_STOP": "1"}).returncode == 9, "pre-push's own exit code")
+    return "7, 8, 9"
+
+
+def doctor_fix_keeps_own_hooks_running(t):
+    r = t.r
+    d = t.copy(fix=False)
+    expect(r.g(d, "config", "--get", "core.hooksPath", allowed=(1,)).stdout == "", "the adoption leaves the hooks path unset")
+    hooks = {n: (d / ".git/hooks" / n).read_bytes() for n in HOOKS}
+    out = r.run([r.bash, ".uak/bin/doctor", "--fix"], cwd=d, allowed=None)
+    expect("core.hooksPath=.uak/githooks (fixed)" in text(out), "doctor --fix sets the kit's path: " + text(out)[-600:])
+    out = t.commit(d, {"web/x.js": "1\n"})
+    msg = text(out)
+    expect(out.returncode == 0 and "OWN pre-commit" in msg and "OWN commit-msg" in msg and "SECRET_SCAN_PASS" in msg, "both run: " + msg[-500:])
+    out = t.push(d, "main")
+    expect(out.returncode == 0 and "OWN pre-push" in text(out) and head(r, d) in t.seen(), "the push, with its refs: " + text(out)[-400:])
+    expect(r.g(d.parent / "remote.git", "rev-parse", "main").stdout.strip() == head(r, d), "the push arrived")
+    expect({n: (d / ".git/hooks" / n).read_bytes() for n in HOOKS} == hooks, "no own hook was changed")
+    return "both"
+
+
+def outside_the_pilot_a_commit_on_main_passes(t):
+    deep = {"web/server/x.js": "1\n"}
+    if os.name != "nt":
+        deep['web/é "q".js'] = "1\n"
+    rows = [("Pilot-Paths: server/", False, {"web/x.js": "1\n"}),
+            ("Pilot-Paths: server/", True, {"web/x.js": "1\n", "README.md": "# new\n", "server2/x.js": "1\n", "servers": "1\n"}),
+            ("Pilot-Paths: server/", True, deep),
+            ("- **Pilot-Paths:** `server/`, `api/`", True, {"web/x.js": "1\n"}),
+            ("Pilot-Paths: -", False, {"server/x.js": "1\n"}),      # no pilot was chosen: today's rule, and no task yet
+            ("", False, {"server/x.js": "1\n"}),
+            ("<!-- Pilot-Paths: server/ -->", False, {"server/x.js": "1\n"})]
+    for pilot, tasks, files in rows:
+        d = t.copy(pilot=pilot, tasks=tasks)
+        out = t.commit(d, files)
+        expect(out.returncode == 0 and "SECRET_SCAN_PASS" in text(out), "%r tasks=%s %r passes: %s" % (pilot, tasks, sorted(files), text(out)[-400:]))
+    return "%d rows" % len(rows)
+
+
+def inside_the_pilot_the_main_checkout_rule_holds(t):
+    r = t.r
+    rows = [("Pilot-Paths: server/", False, {"server/x.js": "1\n"}),
+            ("Pilot-Paths: server/", True, {"web/x.js": "1\n", "server/deep/x.js": "1\n"}),
+            ("Pilot-Paths: web/, ./server", False, {"server/x.js": "1\n"}),
+            ("- **Pilot-Paths:** `server/`\r", False, {"server/x.js": "1\n"}),
+            ("Pilot-Paths: Server/", False, {"server/x.js": "1\n"}),      # letter case folds, as in Paths
+            ("Pilot-Paths: server/index.js", False, {"server/index.js": "2\n"}),
+            ("Pilot-Paths: -", True, {"web/x.js": "1\n"}),                # today's rule, once there is a task
+            ("", True, {"web/x.js": "1\n"})]
+    if os.name != "nt":
+        rows.append(("Pilot-Paths: server/", False, {'server/é "q".js': "1\n"}))
+    for pilot, tasks, files in rows:
+        d = t.copy(pilot=pilot, tasks=tasks)
+        at = head(r, d)
+        out = t.commit(d, files)
+        expect(out.returncode != 0 and head(r, d) == at, "%r tasks=%s %r refused: %s" % (pilot, tasks, sorted(files), text(out)[-400:]))
+        expect(WAY in text(out) and "wt new ID" in text(out) and "UAK_DIRECT_MAIN=1" in text(out), "with the way out: " + text(out)[-400:])
+    # Out of a file inside: the removal counts. The kit's own files, a person's hotfix and a branch pass, as today.
+    d = t.copy()
+    r.g(d, "mv", "server/index.js", "web/index.js")
+    expect(WAY in text(t.commit(d, {})), "a file moved out of the pilot is work inside it")
+    r.g(d, "reset", "-q", "--hard")
+    out = t.commit(d, {".uak/PROJECT.md": (d / ".uak/PROJECT.md").read_text(encoding="utf-8") + "\n"})
+    expect(out.returncode == 0, "the kit's own files pass: " + text(out)[-300:])
+    out = t.commit(d, {"server/x.js": "1\n"}, env={"UAK_DIRECT_MAIN": "1"})
+    expect(out.returncode == 0, "a person's hotfix passes: " + text(out)[-300:])
+    r.g(d, "checkout", "-q", "-b", "feat/x")
+    expect(t.commit(d, {"server/x.js": "2\n"}).returncode == 0, "a branch passes")
+    return "%d rows" % len(rows)
+
+
+def the_kits_checks_are_unchanged(t):
+    r = t.r
+    d = t.copy()
+    at = head(r, d)
+    key = "AKIA" + "Q7ZP4M2X" + "9KD3VT6W"
+    out = t.commit(d, {"web/k.js": 'const k = "%s"\n' % key})
+    expect(out.returncode != 0 and head(r, d) == at and "OWN pre-commit" in text(out), "a key outside the pilot is refused, after the own hook: " + text(out)[-400:])
+    r.g(d, "rm", "-q", "-f", "web/k.js")
+    line = "Co-authored-by: Cur" + "sor <cursoragent@cur" + "sor.com>"
+    out = t.commit(d, {"web/x.js": "1\n"}, msg="work\n\n" + line)
+    expect(out.returncode != 0 and head(r, d) == at and "OWN commit-msg" in text(out), "the AI line is refused: " + text(out)[-400:])
+    expect(t.commit(d, {"web/x.js": "1\n"}).returncode == 0, "a plain message passes")
+    expect(t.push(d, "main").returncode == 0, "a person's first push")
+    t.commit(d, {"web/x.js": "2\n"})
+    out = t.push(d, "main", env={"UAK_AGENT": "agent-1"})
+    expect(out.returncode != 0 and "OWN pre-push" in text(out) and "merge gate" in text(out), "an agent's push to main is refused: " + text(out)[-400:])
+    expect(t.push(d, "main:refs/heads/claims", env={"UAK_AGENT": "agent-1"}).returncode != 0, "and to claims")
+    t.commit(d, {"web/x.js": "3\n"}, msg="work\n\n" + line, args=("--no-verify",))
+    out = t.push(d, "main:refs/heads/feat/y")
+    expect(out.returncode != 0 and "AI tool" in text(out), "pre-push reads the messages: " + text(out)[-400:])
+    # A part of the kit that cannot run (no answer, not a refusal) stops nobody outside the pilot, and says so.
+    for rel in (".uak/bin/secret-scan", ".uak/bin/lib/trailers.sh"):
+        d = t.copy()
+        write(d / rel, "if then (\n", 0o755)
+        out = t.commit(d, {"web/x.js": "1\n"})
+        expect(out.returncode == 0 and "could not run" in text(out), "%s broken, outside: passes and is said: %s" % (rel, text(out)[-400:]))
+        out = t.push(d, "main:refs/heads/feat/z")
+        expect(out.returncode == 0, "%s broken: the push passes: %s" % (rel, text(out)[-400:]))
+        r.g(d, "checkout", "-q", "-b", "feat/in")
+        out = t.commit(d, {"server/x.js": "1\n"})
+        expect(out.returncode != 0, "%s broken, inside: refused, as today: %s" % (rel, text(out)[-400:]))
+        d = t.copy(pilot="")
+        write(d / rel, "if then (\n", 0o755)
+        expect(t.commit(d, {"web/x.js": "1\n"}).returncode != 0, "%s broken and no pilot: refused, as today" % rel)
+    # The runner itself missing or damaged: the commit is not stopped, and what did not run is said.
+    lib = ".uak/bin/lib/own-hooks.sh"
+    d = t.copy()
+    expect((d / lib).is_file(), "the kit installs lib/own-hooks.sh")
+    (d / lib).unlink()
+    for state in ("missing", "damaged"):
+        out = t.commit(d, {"web/x.js": state})
+        expect(out.returncode == 0 and "own-hooks.sh is missing or damaged" in text(out) and "OWN" not in text(out), "%s, said: %s" % (state, text(out)[-400:]))
+        write(d / lib, "<<<<<<< ours\nif then (\n")
+    return "unchanged"
+
+
+TESTS = [own_hooks_run_before_the_kits, a_failing_own_hook_stops_the_commit, doctor_fix_keeps_own_hooks_running,
+         outside_the_pilot_a_commit_on_main_passes, inside_the_pilot_the_main_checkout_rule_holds, the_kits_checks_are_unchanged]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--case", action="append")
+    args = parser.parse_args()
+    fails = 0
+    with tempfile.TemporaryDirectory(prefix="uak-hooks-chain-") as tmp:
+        runner = Runner(args.package.resolve(), Path(tmp).resolve(), resolve_binary("bash"), resolve_binary("git"))
+        team = Team(runner)
+        for test in TESTS:
+            if args.case and test.__name__ not in args.case:
+                continue
+            started = time.monotonic()
+            try:
+                note = test(team)
+                print("PASS %s (%s, %.2fs)" % (test.__name__, note, time.monotonic() - started))
+            except Exception as exc:  # noqa: BLE001
+                fails += 1
+                print("FAIL %s (%s)" % (test.__name__, str(exc)[:2500]))
+    print("HOOKS_CHAIN_OWN_RESULT %s failed=%d" % ("PASS" if not fails else "FAIL", fails))
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
