@@ -229,6 +229,8 @@ def gate_quoted_line_names_no_folder_of_this_machine(r):
         (home + " TMPDIR=/private/tmp", "error /private/tmp/a /tmp/b \u2018/tmp/c\u2019 src/tmp/d ./tmp/e /tmpx https://tmp/f file:///tmp/g",
          "error <tmp>/a <tmp>/b \u2018<tmp>/c\u2019 src/tmp/d ./tmp/e /tmpx https://tmp/f file://<tmp>/g"),
         (home + " TMPDIR=/var/folders/zz/T/", "error /var/folders/zz/T/a", "error <tmp>/a"),
+        # Inside the home folder (Windows): the longest wins whatever the order they are listed in.
+        (home + " TMPDIR=/home/%s/Temp" % U, "error /home/{0}/Temp/a /home/{0}/b".format(U), "error <tmp>/a ~/b"),
         # Before the cut: no half path at the end, and what the names leave free is used.
         (home, "error " + "x" * 120 + " /home/%s/a" % U, "error " + "x" * 120 + " ~/a"),
         (home, "error " + ("/home/%s/a " % U) * 60, ("error " + "~/a " * 60)[:140]),
