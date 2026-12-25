@@ -1,0 +1,3 @@
+# UAK-358 provisional: nine fixtures like those of test_integrate_unreviewed (three on Windows); estimates until CI measures.
+ci 70
+windows 190
