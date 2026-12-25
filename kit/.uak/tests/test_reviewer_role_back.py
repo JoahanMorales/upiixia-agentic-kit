@@ -15,6 +15,7 @@ no command undid it; a fresh reviewer was refused with a sentence that named no 
 Windows runs the other four. Real Git, a local bare remote. Standard library only. Run: python3 kit/.uak/tests/test_reviewer_role_back.py [--case NAME]."""
 import argparse
 import os
+import shlex
 import sys
 import tempfile
 import time
@@ -32,8 +33,19 @@ SLOW = "skipped on Windows (the file would pass 180 s there; the same shell code
 EVERYONE = "Nobody is offered implementation work now"
 
 
+def as_typed(f, program, args):
+    """PROGRAM with ARGS written in a script file, each quoted: Git Bash expands and unquotes the command line that a native
+    Windows program such as this test gives it, so a bare * reached the kit as AGENTS.md CLAUDE.md (CI run 51702362217)."""
+    script = f.base / "typed.sh"
+    script.write_bytes((program + " " + " ".join(map(shlex.quote, args)) + "\n").encode("utf-8"))
+    return [f.r.bash, script.as_posix()]
+
+
 def uak(f, who, *args, now=1000020, human="", index=0, cwd=None):
-    return f.r.run([f.r.bash, ".uak/bin/uak", *args], cwd=cwd or f.clones[index],
+    command = [f.r.bash, ".uak/bin/uak", *args]
+    if WINDOWS and any(shlex.quote(a) != a for a in args):
+        command = as_typed(f, 'exec "$BASH" .uak/bin/uak', args)
+    return f.r.run(command, cwd=cwd or f.clones[index],
                    env={"UAK_AGENT": who, "UAK_HUMAN": human, "UAK_REMOTE": "origin", "UAK_DEDUPE": "off", "UAK_NOW": str(now)}, allowed=None)
 
 
@@ -142,6 +154,9 @@ def no_unchecked_name_is_printed(r):
     to_review(r, f)
     held, mark = tip(f), "ZZ"
     bad = ["*", "ZZ*", "ZZ; echo X", "$(echo ZZ)", "`echo ZZ`", "ZZ\nOK register-reviewer boss", "ZZ'", 'ZZ"', "ZZ a", "ZZ|x", "--ZZ", "-ZZ", ""]
+    if WINDOWS:
+        got = r.run(as_typed(f, "printf '<%s>'", bad), cwd=f.clones[0]).stdout
+        expect(got == "".join("<%s>" % name for name in bad), "every name arrives as it is written: %r" % got)
     for cmd in ("register-reviewer", "unregister-reviewer"):
         for human in ("", "boss"):
             # Every shape alone as a human; as an agent, whose refusal prints the line to paste, alone and after a good name.
