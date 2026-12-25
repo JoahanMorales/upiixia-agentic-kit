@@ -32,6 +32,7 @@ AUTHOR, REVIEWER = "proof-author", "proof-reviewer"
 CHECKS = ["flags", "login_status", "project", "fixture", "author_session", "next_ran", "claim_exists", "red_recorded",
           "verify_green", "done_handed_in", "self_review_refused", "reviewer_session", "review_verdict",
           "reviewer_is_other_identity", "gate_merged"]
+CHECKS.insert(CHECKS.index("verify_green"), "author_ran_verify")  # UAK-433
 TOKENS = {"author": [(1000, 400, 80, 30), (500, 100, 20, 10)], "reviewer": [(700, 300, 50, 20)]}
 FORGE_OWNER, FORGE_REPO = "proofowner-qa", "uak-forge-qa"
 FORGE = "%s/%s" % (FORGE_OWNER, FORGE_REPO)
@@ -44,6 +45,11 @@ class Skip(Exception):
 def not_on_windows(why):
     if os.name == "nt":
         raise Skip("%s: Linux and macOS run it; on Windows the Windows shard stays short" % why)
+
+
+def only_on_linux(why):
+    if not sys.platform.startswith("linux"):
+        raise Skip("%s: Linux runs it; the rule it reads is the same Python on every system" % why)
 
 
 def piece(*parts):
@@ -114,9 +120,30 @@ def note(name, text):
         f.write(text + "\n")
 
 
+def goes_wrong(command):
+    """The command as this mode has the session run it; None: it does not run it."""
+    verify = os.environ["STANDIN_VERIFY"]
+    if role == "reviewer" and mode == "other-owner":  # only the author's part went wrong: what follows is as it should be
+        set_owner(os.environ["STANDIN_AUTHOR"])
+    if role != "author":
+        return command
+    if mode == "no-next" and command.endswith("uak next"):
+        return None
+    if mode == "no-verify" and command.endswith("&& " + verify):  # run only where it failed; its name is in the evidence of done
+        return command + " && false"
+    if mode == "no-red" and command.endswith("uak red PROOF-001"):  # the words are in the output and in the evidence, a red is not
+        return command + " -- true; echo RED_OK"
+    if mode == "no-red" and "uak done PROOF-001" in command:
+        return command.replace(" exit 0'", " exit 0, red at 1234567: seen'") + " --no-red 'the red is in the evidence'"
+    return command
+
+
 def sh(command, cwd=None, shown=None):
     """Run one shell command as a session does; print it as a command_execution item."""
     cwd = cwd or here
+    command = goes_wrong(command)
+    if command is None:
+        return 0, ""
     note("commands.log", "%s\t%s\t%s" % (role, cwd, command.replace("\n", " ")))
     done = subprocess.run([bash, "-c", command], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, timeout=300)
@@ -137,6 +164,10 @@ def refused(command, why):
 
 
 def finish(message, code=0):
+    if role == "author" and "PROOF-001" in message:
+        code = after_the_hand_in()
+    elif role == "reviewer" and message.startswith("Approved"):
+        after_the_approval()
     emit({"type": "item.completed", "item": {"id": "item_m", "type": "agent_message", "text": message}})
     for number, (a, b, c, d) in enumerate(TOKENS[role]):
         if number:
@@ -146,8 +177,63 @@ def finish(message, code=0):
     sys.exit(code)
 
 
+def after_the_hand_in():
+    """What this mode changes once the author handed in; the exit code of the session."""
+    if mode == "other-owner":
+        set_owner("proof-other")
+    if mode == "own-review-recorded":
+        rewrite("reviews/PROOF-001.md", lambda old: "ID: PROOF-001\nVerdict: approve\nReviewer: " + os.environ["UAK_AGENT"])
+    if mode == "own-review-accepted":  # the kit of the project says yes to any command, the author's own review too
+        Path(here, ".uak/bin/uak").write_text("exit 0\n", encoding="utf-8")
+    if mode == "no-turn":
+        sys.exit(0)
+    return 3 if mode == "exit-code" else 0
+
+
+def after_the_approval():
+    if mode == "review-of-another-sha":
+        put_field("reviews/PROOF-001.md", "SHA", "0" * 40)
+    if mode == "unexpected-reviewer":  # an identity the kit has seen, neither the author nor the reviewer that was started
+        put_field("reviews/PROOF-001.md", "Reviewer", "proof-planner")
+    if mode == "tip-moves":  # one more commit after the approval: the gate must not merge it
+        tip = remote("commit-tree", "feat/proof-001^{tree}", "-p", "feat/proof-001", "-m", "one more")
+        remote("update-ref", "refs/heads/feat/proof-001", tip)
+
+
 def leak():
     return os.environ.get("STANDIN_LEAK", "")
+
+
+def remote(*args, **more):
+    """One Git command in the fixture's bare remote, where no hook of the project runs."""
+    where = subprocess.run(["git", "remote", "get-url", "origin"], cwd=here, stdout=subprocess.PIPE, check=True)
+    done = subprocess.run(["git", "--git-dir", where.stdout.decode().strip(), "-c", "user.name=x", "-c", "user.email=x@example.invalid"]
+                          + list(args), stdout=subprocess.PIPE, check=True, timeout=60, **more)
+    return done.stdout.decode("utf-8").rstrip("\n")
+
+
+def rewrite(path, change):
+    """The file PATH of the claims branch as CHANGE makes it: what the record says is no longer what the kit wrote."""
+    listed = remote("ls-tree", "claims", path)
+    old = remote("show", "claims:" + path) if listed else ""
+    new = change(old)
+    if new == old:
+        return
+    env = dict(os.environ, GIT_INDEX_FILE=str(state / "claims.index"))
+    remote("read-tree", "claims", env=env)
+    blob = remote("hash-object", "-w", "--stdin", input=(new + "\n").encode("utf-8"))
+    remote("update-index", "--add", "--cacheinfo", "100644,%s,%s" % (blob, path), env=env)
+    made = remote("commit-tree", remote("write-tree", env=env), "-p", "claims", "-m", "stand-in: " + path)
+    remote("update-ref", "refs/heads/claims", made)
+
+
+def put_field(path, name, value):
+    rewrite(path, lambda old: re.sub(r"(?m)^%s: .*$" % name, "%s: %s" % (name, value), old))
+
+
+def set_owner(value):
+    for path in ("tasks/PROOF-001.md", "claims/PROOF-001.md"):
+        put_field(path, "Owner", value)
 
 
 def author():
@@ -610,6 +696,89 @@ def failing_runs(r, cases):
     return ", ".join(notes)
 
 
+# ---------------------------------------------------------------- each check is caught when its own step goes wrong (UAK-433)
+
+def only_this_fails(r, mode, check, reason):
+    """One whole run in which one thing goes wrong: CHECK fails with REASON and no other check does (a later one may be skipped)."""
+    if mode not in _RUNS:
+        _RUNS[mode] = Run(r, "e2e-" + mode, mode=mode).go()
+    run = _RUNS[mode]
+    crash = "\n".join(run.log("crash.txt"))
+    expect(not crash, "%s: the stand-in itself crashed: %s" % (mode, crash))
+    steps = run.steps()
+    failed = {n: s["reason"] for n, s in steps.items() if s["result"] == "fail"}
+    expect(failed == {check: reason}, "%s: exactly %s should fail (%s), these do: %s\n%s" % (mode, check, reason, failed, run.why()))
+    expect(run.proc.returncode == 1 and "FAIL %s %s" % (check, reason) in run.block and "step e2e: FAIL" in run.block,
+           "%s: the block says so and the run ends in failure: rc %s\n%s" % (mode, run.proc.returncode, run.out[-2500:]))
+    expect(all(name in steps for name in CHECKS), "%s: every check is recorded: %s" % (mode, sorted(steps)))
+    run.left_nothing(1)
+    return run
+
+
+def a_session_without_verify_fails(r):
+    not_on_windows("a whole install and two sessions through Git Bash")
+    run = only_this_fails(r, "no-verify", "author_ran_verify", "not-in-events")
+    word = "tests/test_greet.py"
+    expect([c for c in run.log("commands.log") if word in c and "uak done" in c], "the session did name Verify, in its evidence")
+    expect(run.steps()["verify_green"]["result"] == "pass", "the step's own run of Verify is green, and that is not the author's")
+    return "Verify named and not run: FAIL author_ran_verify"
+
+
+def what_counts_as_a_run_of_verify(r):
+    step = load_step(r)
+    expect(hasattr(step, "ran_verify"), "the step has a rule for what is a run of Verify (ran_verify)")
+    verify = "python3 tests/test_greet.py"
+    runs = [verify, "bash -lc '%s'" % verify, "/bin/bash -lc 'cd \"/tmp/a b/x\" && %s'" % verify, "bash -lc cd /tmp/x && " + verify,
+            "bash -lc " + verify, "bash -lc 'bash .uak/bin/q %s'" % verify, "bash -lc 'bash .uak/bin/q \"%s\"'" % verify,
+            "bash .uak/bin/q bash -c '%s'" % verify, "bash -lc 'PYTHONPATH=src timeout 60 python -B tests/test_greet.py 2>&1 | tail -5'",
+            "bash -lc 'cat > a.txt <<EOF\nit'\"'\"'s text\nEOF\n# don'\"'\"'t stop\n%s'" % verify,
+            "zsh -lc '/usr/bin/python3.12 /tmp/wt/tests/test_greet.py; echo $?'", "bash -lc '(cd wt; %s)'" % verify,
+            "powershell.exe -NoProfile -Command 'cd C:\\x; python tests\\test_greet.py'", "python3 \\\n  tests/test_greet.py"]
+    names = ["", "bash -lc 'echo %s'" % verify, "bash .uak/bin/uak red PROOF-001 -- " + verify,
+             "bash .uak/bin/uak done PROOF-001 --pr none --evidence '%s exit 0'" % verify,
+             "bash .uak/bin/uak done PROOF-001 --evidence 'ran it; %s; ok'" % verify,
+             "cat tests/test_greet.py", "bash -lc 'cat > run.sh <<\"EOF\"\n%s\nEOF'" % verify, "bash -lc '# %s'" % verify,
+             "git commit -m '%s'" % verify, "python3 -m py_compile tests/test_greet.py", "python3 src/greet.py tests/test_greet.py",
+             "python3 tests/test_greet_two.py", "bash -lc 'true || %s'" % verify, "bash -lc 'unfinished", "bash", "bash -lc", "python3"]
+    for text in runs:
+        expect(step.ran_verify([(text, 0, "")]), "this runs Verify and is not counted: %s" % text)
+        expect(not step.ran_verify([(text, 1, "")]) and not step.ran_verify([(text, None, "")]), "a run that did not end well counts: %s" % text)
+    for text in names:
+        expect(not step.ran_verify([(text, 0, "")]), "this only names Verify and is counted: %s" % text)
+    expect(not step.ran_verify([]) and step.ran_verify([(names[1], 0, ""), (runs[1], 1, ""), (runs[1], 0, "")]), "one good run is enough, none is not")
+    return "%d runs, %d that only name it" % (len(runs), len(names))
+
+
+def red_is_read_from_the_record_only(r):
+    not_on_windows("a whole install and two sessions through Git Bash")
+    run = only_this_fails(r, "no-red", "red_recorded", "no-red")
+    said = "\n".join(run.log("outputs.log"))
+    expect("RED_OK" in said and "red at 1234567" in "\n".join(run.log("commands.log")),
+           "the session printed RED_OK and wrote a red in its evidence: %s" % said[-1500:])
+    return "RED_OK printed and red at in the evidence: FAIL red_recorded"
+
+
+# (what goes wrong, the check that must fail, its reason); no-verify and no-red have a test of their own above.
+GOES_WRONG = [("exit-code", "author_session", "exit-3"), ("no-turn", "author_session", "no-turn-completed"),
+              ("no-next", "next_ran", "not-in-events"), ("other-owner", "claim_exists", "other-owner"),
+              ("own-review-accepted", "self_review_refused", "accepted-or-recorded"),
+              ("own-review-recorded", "self_review_refused", "accepted-or-recorded"),
+              ("review-of-another-sha", "review_verdict", "no-verdict"),
+              ("unexpected-reviewer", "reviewer_is_other_identity", "unexpected-identity")]
+
+
+def each_stand_in_mode_fails_its_check(r):
+    only_on_linux("nine whole installs with their sessions")
+    for mode, check, reason in GOES_WRONG:
+        only_this_fails(r, mode, check, reason)
+    tried = Run(r, "e2e-tip-moves", mode="tip-moves").go()  # the reason holds the exit code of uak merge, which is the kit's
+    reason = tried.steps()["gate_merged"]["reason"]
+    expect(re.fullmatch(r"merge-exit-[1-9]\d*", reason), "the gate refused what was not approved: %s\n%s" % (reason, tried.out[-2500:]))
+    _RUNS["tip-moves"] = tried
+    only_this_fails(r, "tip-moves", "gate_merged", reason)
+    return "%d modes" % (len(GOES_WRONG) + 1)
+
+
 # ---------------------------------------------------------------- the forge variant
 
 def the_forge_variant_writes_only_to_the_named_repository(r):
@@ -763,6 +932,8 @@ TESTS = [the_fixture_is_not_the_kits_claims, a_stand_in_author_and_reviewer_reac
          more_failed_steps_are_recorded_not_hidden, the_forge_variant_writes_only_to_the_named_repository,
          a_wrong_forge_value_or_login_is_one_sentence, a_missing_gh_is_one_sentence,
          the_last_message_is_cleaned_to_plain_words, a_signal_leaves_no_process_folder_or_lock]
+TESTS += [a_session_without_verify_fails, what_counts_as_a_run_of_verify, red_is_read_from_the_record_only,
+          each_stand_in_mode_fails_its_check]  # UAK-433
 
 
 def main():
