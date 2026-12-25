@@ -1360,7 +1360,7 @@ def _tests_in(line, cur):
 
 
 TEST_WORDS = frozenset("""test tests testing unittest unittests spec specs e2e pytest bats nox tox jest vitest mocha ava jasmine karma
- cypress playwright rspec phpunit pest ctest minitest nose2 nosetests behave cucumber selenium gotestsum nextest junit""".split())
+ cypress playwright rspec phpunit pest ctest minitest nose2 nosetests behave cucumber selenium gotestsum nextest junit coverage""".split())
 NO_TEST = frozenset("latest greatest contest fastest attest protest".split())
 # Programs that only name, read, move or check the form of a test's files.
 NOT_TESTERS = frozenset("""echo printf cd export set test [ [[ mkdir rm cp mv ls cat chmod tar zip git curl wget pip pip3 pipx apt apt-get apk
