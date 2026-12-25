@@ -139,12 +139,23 @@ else note "fewer than 200 calls recorded yet (uak counts its calls unless Blackb
 
 # 5. The black box: a line that repeats is a rule or a fix the kit lacks.
 printf '\nREPEATS (black box lines seen 2 or more times)\n'
+# Keep garden offline: for each branch prefer the remote-tracking ref, then the local branch.
+garden_tip() {
+  git rev-parse -q --verify "refs/remotes/${UAK_REMOTE:-origin}/$1^{commit}" 2>/dev/null ||
+    git rev-parse -q --verify "refs/heads/$1^{commit}" 2>/dev/null
+}
+claims=$(garden_tip claims) || claims=
+box=$(garden_tip claims-box) || box=
+if [ -n "$box" ]; then
+  . "$here/stats"
+  stats_join_box "$top" "$tmp/reports" "$claims" "$box" blackbox || { printf 'GARDEN_ERROR: cannot read claims-box\n' >&2; exit 2; }
+fi
 { cat "$common/uak-blackbox.pending" 2>/dev/null
-  for ref in refs/remotes/${UAK_REMOTE:-origin}/claims refs/heads/claims; do
-    git rev-parse -q --verify "$ref" >/dev/null 2>&1 || continue
-    git ls-tree -r --name-only "$ref" -- blackbox/ 2>/dev/null | while IFS= read -r b; do git show "$ref:$b" 2>/dev/null; done
-    break
-  done; } | awk -F' [|] ' '/^- / && NF >= 8 && $6 != "usage" { t = $6 " · " $7 " · " $8; gsub(/[0-9]+/, "N", t); print substr(t, 1, 120) }' | sort | uniq -c | sort -rn |
+  if [ -n "$box" ]; then
+    [ ! -f "$tmp/reports/blackbox/rows.md" ] || cat "$tmp/reports/blackbox/rows.md"
+  elif [ -n "$claims" ]; then
+    git ls-tree -r --name-only "$claims" -- blackbox/ 2>/dev/null | while IFS= read -r b; do git show "$claims:$b" 2>/dev/null; done
+  fi; } | awk -F' [|] ' '/^- / && NF >= 8 && $6 != "usage" { t = $6 " · " $7 " · " $8; gsub(/[0-9]+/, "N", t); print substr(t, 1, 120) }' | sort | uniq -c | sort -rn |
   awk '$1 >= 2' | head -n 8 > "$tmp/repeats"
 if [ -s "$tmp/repeats" ]; then sed 's/^ */  ×/' "$tmp/repeats"; else note "none"; fi
 

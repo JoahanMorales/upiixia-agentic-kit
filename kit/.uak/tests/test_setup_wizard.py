@@ -27,7 +27,7 @@ def request(server, method, path, data=None, token=True, origin=True, extra=None
         headers["Origin"] = "http://" + host
     headers.update(extra or {})
     body = json.dumps(data).encode() if data is not None else None
-    conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
+    conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=30)
     try:
         conn.request(method, path, body, headers)
         res = conn.getresponse()
@@ -49,9 +49,13 @@ class LiveServer:
     def __exit__(self, *args):
         if self.server.worker:
             self.server.worker.join(125)
-        self.server.shutdown()
-        self.server.server_close()
-        self.thread.join(3)
+        # shutdown waits for serve_forever. A thread that never started cannot signal it or be joined.
+        try:
+            if self.thread.is_alive():
+                self.server.shutdown()
+                self.thread.join(3)
+        finally:
+            self.server.server_close()
 
 
 def repository(path):

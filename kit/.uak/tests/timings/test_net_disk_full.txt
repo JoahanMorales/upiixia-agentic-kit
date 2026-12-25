@@ -1,0 +1,5 @@
+# measured 2026-12-25 51714021466
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 1.1 s (51714021466), windows 4.4 s (51714021466); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (3)
+# UAK-466 provisional: direct Bash hints over local folders plus the transaction retry loop with a stand-in git.
+ci 4
+windows 7

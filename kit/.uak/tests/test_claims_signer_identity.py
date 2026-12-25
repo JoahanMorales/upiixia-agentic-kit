@@ -50,12 +50,12 @@ def person(r, case, local=None, home_config=""):
 
 def signers(r, f):
     """Author and committer of the newest commit on the remote's claims, or why there is none."""
-    shown = r.run([r.git, "log", "-1", "--format=%an <%ae>|%cn <%ce>", "refs/heads/claims"], cwd=f.remote, allowed=None)
+    shown = r.run([r.git, "log", "-1", "--format=%an <%ae>|%cn <%ce>", "refs/heads/claims-box"], cwd=f.remote, allowed=None)
     return shown.stdout.strip().split("|") if shown.returncode == 0 else ["no commit reached claims"]
 
 
 def fresh_claims(r, f):
-    r.g(f.remote, "update-ref", "-d", "refs/heads/claims")
+    r.g(f.remote, "update-ref", "-d", "refs/heads/claims-box")
 
 
 def flush(r, f, **env):

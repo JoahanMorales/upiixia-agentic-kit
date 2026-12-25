@@ -1,0 +1,5 @@
+# measured 2026-12-24 51664232274
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 26.0 s (51664232274), macos 46.3 s (51664232274), windows 0.1 s (51664232274)
+# UAK-385: taken out of test_land.py. Windows skips the case, as before (a start and a line).
+ci 58
+windows 3
