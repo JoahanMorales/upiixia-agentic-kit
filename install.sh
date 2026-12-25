@@ -866,6 +866,7 @@ case "$stack" in fastapi-react|nextjs|expo) skills="$skills vercel-react-best-pr
 # uak-region:begin kit-skills
 for s in $skills; do putdir "$kit/.uak/skills/$s" "$target/.claude/skills/$s"; done
 # uak-region:end kit-skills
+# uak-region:begin ext-fetch
 # External skills (settings/external-skills.tsv: name, repo URL, commit, subfolder, tree SHA): fetched with git only,
 # the tree SHA checked, never shipped in the kit (MotionSites' examples and media may not be redistributed, its LICENSE
 # section 2). Any failure (offline, no git, a refused fetch, a tree that is not the pinned one) installs nothing, says
@@ -933,6 +934,7 @@ ext_fetch() { # ext_fetch NAME URL COMMIT SUB TREE: prints the reason on failure
     rm -rf "$target/$base/$1"; mkdir -p "$target/$base/$1" && cp -R "$ext_tmp/out/$4/." "$target/$base/$1/" || { printf 'could not copy into %s' "$base"; return 1; }
   done
 }
+# uak-region:end ext-fetch
 ext_tsv=${UAK_EXTERNAL_SKILLS_TSV:-$kit/.uak/settings/external-skills.tsv}
 if [ "${UAK_EXTERNAL_SKILLS:-on}" != off ] && [ -f "$ext_tsv" ] && case " $skills " in *" landing-story "*) true;; *) false;; esac; then
   while IFS="$(printf '\t')" read -r en eu ec es et || [ -n "$en" ]; do
