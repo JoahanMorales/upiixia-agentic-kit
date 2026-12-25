@@ -27,8 +27,8 @@ PROJECT = "Backlog-Approved: yes\nAutonomy: yes\nAuto-Merge: yes\nReview-Mode: c
 _n = [0]
 
 NEW_GIT = r"""#!/usr/bin/env bash
-# Git 2.38's `merge-tree --write-tree --name-only --no-messages A B` for an older git: exit 0 and a tree, or exit 1, a tree
-# and the conflicting paths. Every other command goes to the real git, by its absolute path.
+# Git 2.38's `merge-tree --write-tree --no-messages -z A B` for an older git: exit 0 and a tree, or exit 1, a tree and the
+# unmerged entries (it reads the attributes of A, not of the current folder: a real git is what proves that part). Every other command goes to the real git, by its absolute path.
 real='@GIT@'
 case " $* " in *" merge-tree -h "*) echo 'usage: git merge-tree [--write-tree] <branch1> <branch2>'; exit 129;; *" merge-tree --write-tree "*) ;; *) exec "$real" "$@";; esac
 opts=()
@@ -40,7 +40,7 @@ d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
 g() { "$real" -C "$d/c" -c core.quotePath=false -c user.name=x -c user.email=x@example.test "$@"; }
 "$real" clone -q -n -s "$src" "$d/c" && g checkout -q --detach "$a" || exit 128
 if g merge -q --no-commit --no-ff "$b" > /dev/null 2>&1; then g write-tree; exit 0; fi
-echo 0123456789012345678901234567890123456789; g diff --name-only --diff-filter=U; exit 1
+printf '0123456789012345678901234567890123456789\0'; g ls-files -u -z; exit 1
 """
 OLD_GIT = r"""#!/usr/bin/env bash
 # A git older than 2.38: `merge-tree` knows no --write-tree.
@@ -231,10 +231,76 @@ def what_the_gate_resolves_is_not_announced(r):
     return "generated, generated with another, rows, list entries"
 
 
+def executable(r, f, rel, text):
+    """main has REL with mode 755, and so does the task's branch."""
+    w = f.worktrees[0]
+    commit(r, f.seed, rel, text, "main has " + rel)
+    r.g(f.seed, "update-index", "--chmod=+x", rel)
+    r.g(f.seed, "commit", "-q", "-m", "a program")
+    r.g(f.seed, "checkout", "-q", "--", rel)
+    r.g(f.seed, "push", "-q", "origin", "main")
+    r.g(w, "fetch", "-q", "origin", "main")
+    r.g(w, "merge", "-q", "--no-edit", "origin/main")
+
+
+def the_gates_own_conditions_decide(r):
+    """The six shapes of the review of 9238f0367, each run there against the real `uak merge`: the gate resolves only a plain
+    file (mode 100644) with one merge base, and merges with the attributes of the base, not of the branch or the folder."""
+    listed = PROJECT + "Generated: src/list.txt = bash make.sh\n"
+    union = "src/one.txt merge=union\n"
+
+    def says(f, path, why):
+        out = hand_in(r, f)
+        expect((FIX in out) == bool(path) and (record(f, "Base-Conflict") or "") == path, "%s: %r, not %r: %s" % (why, record(f, "Base-Conflict"), path, out))
+
+    f = scene(r, "gen-755", project=listed)
+    executable(r, f, "src/list.txt", "a\n")
+    own(r, f, "src/list.txt")
+    lands(r, f, [("src/list.txt", "theirs\n")])
+    says(f, "src/list.txt", "a generated file with mode 755")
+
+    f = scene(r, "rows-755", paths="src/, %s#row:claim" % CLI)
+    executable(r, f, CLI, DOC)
+    own(r, f, CLI, sub(DOC, (CLAIM1, CLAIM1X)))
+    lands(r, f, [(CLI, sub(DOC, (DONE1, DONE1X)))])
+    says(f, CLI, "a file of rows with mode 755")
+
+    f = scene(r, "two-bases", files=[("src/list.txt", "a\n"), ("src/z.txt", "z\n")], project=listed)
+    w, first = f.worktrees[0], own(r, f, "src/list.txt")
+    r.g(w, "push", "-q", "origin", f.branches[0])
+    lands(r, f, [("src/z.txt", "zz\n")])
+    r.g(w, "fetch", "-q", "origin", "main")
+    r.g(w, "merge", "-q", "--no-edit", "origin/main")
+    r.g(f.seed, "fetch", "-q", "origin", f.branches[0])
+    r.g(f.seed, "merge", "-q", "--no-ff", "--no-edit", first)
+    own(r, f, "src/list.txt", "mine again\n")
+    lands(r, f, [("src/list.txt", "theirs\n")])
+    r.g(w, "fetch", "-q", "origin", "main")
+    expect(len(r.g(w, "merge-base", "--all", "HEAD", "origin/main").stdout.split()) == 2, "the fixture has two merge bases")
+    says(f, "src/list.txt", "two merge bases")
+
+    f = scene(r, "union-tip", files=[("src/one.txt", "one\n")])
+    own(r, f)
+    lands(r, f, [("src/one.txt", "theirs\n")])
+    put = f.worktrees[0] / ".gitattributes"
+    put.write_text(union, encoding="utf-8", newline="\n")
+    says(f, "src/one.txt", "merge=union only in the folder, not committed")
+    own(r, f, ".gitattributes", union)
+    says(f, "src/one.txt", "merge=union only in the tip")
+    # The base has it and the tip does not: the gate merges.
+    own(r, f, ".gitattributes", "# none\n")
+    r.g(f.worktrees[0], "rm", "-q", ".gitattributes")
+    r.g(f.worktrees[0], "commit", "-q", "-m", "no attributes")
+    lands(r, f, [(".gitattributes", union)])
+    says(f, "", "merge=union only in the base")
+    return "mode 755 twice, two merge bases, merge=union in three places"
+
+
 TESTS = [no_product_pass_is_said, a_matching_stamp_is_a_pass, a_base_conflict_is_named, a_clean_tip_says_nothing,
-         an_old_git_says_it_once, what_the_gate_resolves_is_not_announced]
+         an_old_git_says_it_once, what_the_gate_resolves_is_not_announced, the_gates_own_conditions_decide]
 # Each hand-in takes about 30 s on the Windows machines, and these read no path and start no program the two others do not.
-NOT_ON_WINDOWS = {no_product_pass_is_said, a_clean_tip_says_nothing, an_old_git_says_it_once, what_the_gate_resolves_is_not_announced}
+NOT_ON_WINDOWS = {no_product_pass_is_said, a_clean_tip_says_nothing, an_old_git_says_it_once, what_the_gate_resolves_is_not_announced,
+                  the_gates_own_conditions_decide}
 
 
 def main():
