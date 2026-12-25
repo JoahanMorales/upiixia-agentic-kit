@@ -2140,7 +2140,8 @@ check_bash() {
   #            assignments: 4.3 s for 32 KB of python3 with 3,545 of them
   #   later    a rule whose name comes after those (UAK-413, on a trial merge): 0.7 s for 65 KB
   # The two steps that grow with a count, strip_prose and hooks_path_off, are weighed by quotes and no_colons below.
-  # bash 4 and later: a fifth (code: 5/8, as gawk took 9.1 s for 125 KB of it with 2,970 assignments; mawk 4.2 s). A text of at most 4,096 characters costs nothing and is not asked about.
+  # bash 4 and later: a fifth (code: 5/8, as gawk took 9.1 s for 125 KB of it with 2,970 assignments; mawk 4.2 s).
+  # A text of at most 4,096 characters costs nothing and is not asked about.
   gb_c=0
   cost() { # $1 the step, $2 its characters → gb_c, milliseconds
     gb_c=0
@@ -3156,7 +3157,8 @@ UAK_SEGMENTS
   fi
   # The rules come next, in the order of their names, and guard_rule_environment_dump last: guard_rule_credential_paths
   # keeps a clock of its own (3 s) and may leave it no time. So the question stands between the two, as a rule.
-  if [ "${#1}" -gt 4096 ] && [ "$((gb_d + gb_x))" -gt 0 ]; then
+  # Without that rule (a test takes it out of a copy) there is nothing to ask.
+  if [ "${#1}" -gt 4096 ] && [ "$((gb_d + gb_x))" -gt 0 ] && compgen -A function guard_rule_environment_dump >/dev/null; then
     dump_time() {
       time_left; [ "$swe" != 2 ] || [ "$gb_l" -ge 700 ] || too_late would
       [ "$((gb_d + gb_x))" -le "$gb_l" ] || too_late would
