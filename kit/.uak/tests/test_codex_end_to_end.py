@@ -733,7 +733,8 @@ def only_this_fails(r, mode, check, reason):
 
 def a_session_without_verify_fails(r):
     not_on_windows("a whole install and two sessions through Git Bash")
-    run = only_this_fails(r, "no-verify", "author_ran_verify", "not-run-alone")
+    run = only_this_fails(r, "no-verify", "author_ran_verify", "form-not-accepted")
+    expect("its session never ran it" not in run.out, "the block does not say that nothing was run: %s" % run.out[-1500:])
     word = "tests/test_greet.py"
     expect([c for c in run.log("commands.log") if word in c and "uak done" in c], "the session did name Verify, in its evidence")
     expect(run.steps()["verify_green"]["result"] == "pass", "the step's own run of Verify is green, and that is not the author's")
@@ -775,7 +776,9 @@ def what_counts_as_a_run_of_verify(r):
         case("accepted: %s" % event["item"]["command"], [event], "")
     dev = "python3 -X dev tests/test_greet.py"
     case("an option in Verify itself", [lc(go + dev)], "", dev)
-    case("Verify in Verify's own words only", [lc(go + dev)], "not-in-events")
+    for near in (dev, "python3 -B tests/test_greet.py", "PYTHONPATH=src " + verify):
+        case("Verify's words in another form: " + near, [lc(go + near)], "form-not-accepted")
+    case("another program and the file", [lc(go + "cat tests/test_greet.py")], "not-in-events")
     two = "python3 tests/test_greet.py && python3 -X dev tests/test_two.py"
     case("both parts at once", [lc(go + two)], "", two)
     case("each part alone", [lc(go + p) for p in two.split(" && ")], "", two)
@@ -789,8 +792,8 @@ def what_counts_as_a_run_of_verify(r):
               "cat > n.md <<\"END-X\"\n%s\nEND-X", "cat > n.md <<EOF\n%s\nEOF", "git commit -m '%s; ok'; true", "%s && echo ok", "A=1 %s",
               "bash .uak/bin/q %s", "bash .uak/bin/uak red PROOF-001 -- %s", "true\n%s"]
     for text in beside:
-        case("not alone: " + text, [lc(go + text % verify)], "not-run-alone")
-    case("words of a list joined by spaces", [shell("bash -lc " + verify)], "not-run-alone")
+        case("not alone: " + text, [lc(go + text % verify)], "form-not-accepted")
+    case("words of a list joined by spaces", [shell("bash -lc " + verify)], "form-not-accepted")
     case("no command", [], "not-in-events")
     case("only in the evidence", [lc(go + "bash .uak/bin/uak done PROOF-001 --pr none --evidence '%s exit 0'" % verify)], "not-in-events")
     for label, code in (("red", 1), ("cut by timeout", 124)):
@@ -805,12 +808,15 @@ def what_counts_as_a_run_of_verify(r):
 
     # What may come after it: a closed list. Anything else may have changed the code.
     keeps = ["git add -A && git commit -q -m 'feat: x; y' && git push -q -u origin HEAD", "git status --short", "git log --oneline -3", "git diff --stat",
-             "git show HEAD", "gh pr create --title 'a' --body \"b\"", "bash .uak/bin/uak done PROOF-001 --pr none --evidence 'ran; ok'", "bash .uak/bin/uak next"]
+             "git show HEAD", "gh pr create --title 'a' --body \"b\"", "bash .uak/bin/uak done PROOF-001 --pr none --evidence 'ran; ok'", "bash .uak/bin/uak next",
+             "bash .uak/bin/uak wait PROOF-001", ".uak/bin/uak merge PROOF-001", "bash .uak/bin/uak red PROOF-001", "bash .uak/bin/smoke", ".uak/bin/smoke --quick",
+             "bash .uak/bin/q bash .uak/bin/smoke", "bash .uak/bin/uak heartbeat PROOF-001 && bash .uak/bin/uak merge PROOF-001"]
     for text in keeps:
         case("after it: " + text, [lc(go + verify), lc(go + text), lc(text)], "")
     changes = ["echo 1 > src/greet.py", "git commit --no-verify -m x", "git commit --no-veri -m x", "git commit -nm x", "git commit -m x; cp a b", "git commit -m \"$(cp a b)\"",
                "git commit -m \"`cp a b`\"", "git add -A && cp a b", "git checkout HEAD~1", "git -c alias.log='!cp a b' log", "git diff --output=src/greet.py",
-               "git status > src/greet.py", "gh pr checkout 1", "bash .uak/bin/uak red PROOF-001 -- cp a b", "cat README.md", "bash x.sh", "git log | sh", "git", ""]
+               "git status > src/greet.py", "gh pr checkout 1", "bash .uak/bin/uak red PROOF-001 -- cp a b", "cat README.md", "bash x.sh", "git log | sh", "git", "",
+               "bash .uak/bin/uak", "bash .uak/bin/smoke; cp a b", "bash .uak/bin/smoke && cp a b", "bash .uak/bin/q cp a b", "bash .uak/bin/q", "bash other/smoke"]
     for text in changes:
         case("may have changed the code: " + text, [lc(go + verify), lc(go + text)], "changed-after-verify")
         case("then Verify again: " + text, [lc(go + verify), lc(go + text), lc(go + verify)], "")
@@ -826,7 +832,7 @@ def what_counts_as_a_run_of_verify(r):
     case("begun and ended", [begun, lc(go + verify, id="v")], "")
     case("no worktree of the branch", [lc(go + verify)], "no-worktree-folder", where="")
     case("no worktree of the branch, and the folder this runs in", [lc(verify, cwd=os.getcwd())], "no-worktree-folder", where="")
-    case("a cd that is a program's name", [lc("nice " + go + verify)], "not-run-alone")
+    case("a cd that is a program's name", [lc("nice " + go + verify)], "form-not-accepted")
     expect(not wrong, "%d rows:\n%s" % (len(wrong), "\n".join(wrong)))
     return "%d accepted forms, %d refused beside it, %d after it" % (len(good), len(beside), len(keeps) + len(changes))
 
@@ -842,8 +848,10 @@ def the_task_says_how_to_run_verify(r):
 def a_run_of_verify_that_proves_nothing_fails(r):
     only_on_linux("three whole installs with their sessions")
     for mode in ("verify-before-code", "verify-elsewhere", "verify-failed-then-echo"):
-        run = only_this_fails(r, mode, "author_ran_verify", "not-run-alone")
+        run = only_this_fails(r, mode, "author_ran_verify", "form-not-accepted")
         expect("Run Verify again" in run.out, "%s: the block says what to do: %s" % (mode, run.out[-1500:]))
+        expect("in a form the proof does not accept; run it alone as cd WORKTREE && VERIFY" in run.out and "stood beside" not in run.out,
+               "%s: the block names the form, not a cause: %s" % (mode, run.out[-1500:]))
     return "3 modes"
 
 
