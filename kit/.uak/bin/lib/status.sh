@@ -299,6 +299,9 @@ print_task() {
     # Oct 2026): uak-reviewer is told to read PR, SHA, Verify and Paths here, and none of them was printed.
     fv "$RECORD" PR; [ -z "$FV" ] || say "PR: $FV"
     fv "$RECORD" Task-Tip; [ -z "$FV" ] || say "Task-Tip: $FV"
+    # What `done` saw of the merge gate on that commit (UAK-450).
+    fv "$RECORD" Product-Check; [ -z "$FV" ] || say "Product-Check: $FV"
+    fv "$RECORD" Base-Conflict; [ -z "$FV" ] || say "Base-Conflict: $FV"
     local EXT_AWK= EXT_LINE=
     status_extended "$RECORD" --prepare || return 1
     if [ -f "$BACKLOG" ] && EXT_LINE=$(LC_ALL=C awk -v id="$ID" "$EXT_AWK"'

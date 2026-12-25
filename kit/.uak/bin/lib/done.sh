@@ -1054,6 +1054,79 @@ done_ahead_notify() { # $1 the handed-in commit, $2 the worktree of $ID
     msg_append "agent:$ow" request "$cid" "$ID was handed in again at $1$after; $cid stands on its earlier commit $(short7 "$cur"). Take it in, a merge and no rewrite: git fetch origin $br && git merge --no-edit $1, then push (uak next says it until it is merged in).$gone"
   done
 }
+# UAK-450: what the merge gate would refuse in the commit handed in, said and recorded before a reviewer spends a round;
+# it refuses nothing. Why (autopsy, 2026-12-16): 12 merges of one project went to the human after an approval, 8 of them for a
+# red product smoke, and an approved task never landed on a base that had moved. $1 the tip, $2 the worktree. Read when
+# every refusal of the hand-in is behind and origin/BASE was just fetched (the drift check). Two answers:
+# - Product-Check: with a product smoke in the tip, `pass` when the stamp of `smoke --affected` (UAK-449) is the tip,
+#   else `none` and one line. The stamp is one for the machine (the last pass), so another commit in it is named.
+# - Base-Conflict: the paths that conflict when the tip and the base are merged in memory (git merge-tree, no checkout is
+#   touched), and one line. A conflict that is only in files the gate regenerates (`Generated:`) or in rows and list entries it joins is not
+#   one it refuses, so it is not announced. Git older than 2.38 cannot do it: said once for this clone.
+# DONE_GATE_NOTE is what the review request adds.
+done_gate_preview() {
+  local tip=$1 wt=$2 cd= sha= said= base= rc=0 p= paths= n=0 left=no build= un= nl=$'\n'
+  DONE_GATE_NOTE=
+  [ -d "$wt" ] || return 0
+  cd=$(cd "$wt" && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P) || cd=
+  if git -C "$wt" cat-file -e "$tip:.uak/bin/smoke-project" 2>/dev/null; then
+    [ -z "$cd" ] || [ ! -f "$cd/uak-out/smoke-affected" ] || IFS= read -r sha < "$cd/uak-out/smoke-affected" || :
+    sha=${sha%$'\r'}
+    if [ "$sha" = "$tip" ]; then put "$RECORD" Product-Check pass; DONE_GATE_NOTE=" · Product-Check: pass"
+    else
+      put "$RECORD" Product-Check none; DONE_GATE_NOTE=" · Product-Check: none"
+      said="The gate runs the product smoke (lint, types, tests) on this commit and it has not passed here: bash .uak/bin/smoke --affected"
+      case "$sha" in ''|*[!0-9a-f]*) ;; *) said="$said (the last pass recorded on this machine is of $(short7 "$sha"))";; esac
+    fi
+  else fv "$RECORD" Product-Check; [ -z "$FV" ] || put "$RECORD" Product-Check ""; fi
+  [ "$REMOTE" = origin ] || git -C "$wt" fetch -q "$REMOTE" "$BASE" 2>/dev/null || :
+  if base=$(git -C "$wt" rev-parse -q --verify "refs/remotes/$REMOTE/$BASE^{commit}" 2>/dev/null) &&
+     ! git -C "$wt" merge-base --is-ancestor "$base" "$tip" 2>/dev/null; then
+    # The gate's merge, made as the gate makes it (review of 9238f0367): in a clone of its own (here one that shares the
+    # objects and writes no file but .gitattributes), so the attributes are the base's, never the branch's, the folder's
+    # or .git/info's; the base first, then the tip. What the gate would resolve alone is asked to its own function.
+    build="$TXROOT/preview-build"; un="$TXROOT/preview-unmerged"; rm -rf "$build"
+    if ! printf '%s' "$(git merge-tree -h 2>&1)" | grep -e --write-tree > /dev/null; then rc=129
+    elif [ -z "$cd" ] || ! git clone -q -s -n "$cd" "$build" > /dev/null 2>&1 ||
+         { git -C "$build" ls-tree -r --name-only "$base" 2>/dev/null | grep -E '(^"?|/)\.gitattributes"?$' > /dev/null &&
+           ! git -C "$build" checkout -q "$base" -- ':(glob)**/.gitattributes' > /dev/null 2>&1; }; then rc=128
+    else git -C "$build" merge-tree --write-tree --no-messages -z "$base" "$tip" > "$un.z" 2>/dev/null || rc=$?; fi
+    case "$rc" in
+      0) ;;
+      1)
+        # The first record is the tree, then one for each unmerged entry: MODE ID STAGE<TAB>PATH.
+        tr '\n\000' '\001\n' < "$un.z" | sed 1d > "$un"
+        if ! ( tr '\001\n' '\n\000' < "$un" | { git -C "$build" read-tree --empty && git -C "$build" update-index -z --index-info; } &&
+               RM_BUILD=$build RM_BASE_TIP=$base RM_REVIEWED_TIP=$tip && rm_row_conflict ) > /dev/null 2>&1 < /dev/null; then
+          left=yes
+          while IFS= read -r p; do
+            n=$((n + 1)); [ "$n" -gt 8 ] || [ -z "$p" ] || paths="$paths${paths:+, }$p"
+          done <<< "$(cut -f 2- "$un" | uniq)"
+        fi
+        if [ "$left" = yes ]; then
+          paths=${paths:-a file git does not name}
+          [ "$n" -le 8 ] || paths="$paths and $((n - 8)) more"
+          paths=$( . "$UAK_BIN/lib/untrusted.sh" && printf '%s' "$paths" | uak_clean 0 ) || paths="$n file(s), their names not shown"
+          said="$said${said:+$nl}CONFLICT: this commit conflicts with $REMOTE/$BASE in $paths: merge $REMOTE/$BASE into the branch first: the gate will refuse it"
+        else paths=; fi;;
+      129)
+        # Said once, and a retry of this same command says it again: the first attempt's output is not shown.
+        if [ "${DONE_GATE_OLD:-}" = said ] || [ -z "$cd" ] || [ ! -f "$cd/uak-out/merge-preview-old-git" ]; then
+          DONE_GATE_OLD=said
+          [ -z "$cd" ] || { mkdir -p "$cd/uak-out" && : > "$cd/uak-out/merge-preview-old-git"; } 2>/dev/null || :
+          said="$said${said:+$nl}Not checked here: whether a branch conflicts with $REMOTE/$BASE. The check needs git 2.38 or later (this is $(git --version 2>/dev/null)); the gate still makes the merge. Said once in this clone."
+        fi;;
+      *) said="$said${said:+$nl}Not checked: whether this commit conflicts with $REMOTE/$BASE (the trial merge ended with $rc).";;
+    esac
+  fi
+  if [ -n "$paths" ]; then put "$RECORD" Base-Conflict "$paths"; DONE_GATE_NOTE="$DONE_GATE_NOTE · Base-Conflict: $paths"
+  else fv "$RECORD" Base-Conflict; [ -z "$FV" ] || put "$RECORD" Base-Conflict ""; fi
+  # DONE_HINT outlives a retry of the transaction: a line already there is not added again.
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    case "$nl$DONE_HINT$nl" in *"$nl$p$nl"*) ;; *) DONE_HINT="${DONE_HINT}${DONE_HINT:+$nl}$p";; esac
+  done <<< "$said"
+}
 done_mutate() {
   require_owner; STATE=REVIEW
   fv "$RECORD" State; DONE_PREV_STATE=$FV # what a refusal below leaves (the region check judges extend on it)
@@ -1222,6 +1295,7 @@ done_mutate() {
       reviewer=$(msg_pick_reviewer "$AGENT" "$ID")
       [ -z "$reviewer" ] || [ "$reviewer" != "$(msg_last_rejecter "$AGENT" "$ID")" ] || why_r="you rejected the previous SHA"
     fi
+    done_gate_preview "$tip" "$task_worktree"; note_r="$note_r$DONE_GATE_NOTE"
     if [ -n "$reviewer" ]; then
       msg_append "agent:$reviewer" review "$ID" "$ID ready for review ($why_r): $DONE_REF (SHA $tip)$note_r. /uak-review $ID; if you can't, reply and any free agent takes it (uak next shows it)."
     else

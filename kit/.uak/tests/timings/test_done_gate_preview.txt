@@ -1,0 +1,4 @@
+# UAK-450: estimated, not measured by CI yet: 150 s here (6-core ARM) x 1.25; Windows runs two cases, 28 s here x 7.1 x 1.25.
+# Write them from the run with scripts/ci_timings.py --write.
+ci 188
+windows 249
