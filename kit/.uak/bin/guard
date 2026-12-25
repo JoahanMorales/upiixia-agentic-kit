@@ -139,12 +139,13 @@ norm_cmd() { # sets cmd
 # refuses. The hook has 5 s, so the work has a budget, for all the levels and texts together and counted before each step:
 #   the awk reads at most 262,144 bytes, 102,400 under bash 3.2 (the payload and, once more each, the texts inside it; a
 #   here-document's body that is only passed over counts 0.3, a command or a substitution 8 more, a here-document 24),
-#   and goes 6 levels deep; a payload over 16 KB is not begun when main's rules had used 3 s;
-#   check_bash reads at most 32,768 bytes and 2,000 pieces (about 1 ms a piece, 1.5 under bash 3.2) and stops when SECONDS reaches 4, under
-#   bash 3.2 3 (or one more than was used before it); a text over 4 KB is not begun in the last of those seconds. One
-#   step of it that takes long (under bash 3.2 a pattern with several stars, *{*,*}* on 2 KB of {a,b}: over 7 s) is ended
-#   by the system: the subshell has 1 to 3 s of processor time (ulimit -t; Git Bash may have none, and bash 5 has no
-#   step that long).
+#   and goes 6 levels deep;
+#   check_bash reads at most 32,768 bytes and 2,000 pieces (about 1 ms a piece, 1.5 under bash 3.2).
+# Sizes and counts, no clock: the same command has the same answer on every machine (review of 2026-12-25: a clock at 3 s
+# refused on a slow one what main allows). The last resort is for one step of check_bash that does not end (under bash
+# 3.2 a pattern with several stars, *{*,*}* on 2 KB of {a,b}: over 7 s): the system ends it when it has used the
+# processor time left of 4 s from the start of the hook, 1 s at least (ulimit -t; Git Bash may have none, and bash 5 has
+# no step that long). The clock of check_bash itself, UAK-485's, goes on in there.
 # Over it the command is refused with the way out, never left to that grep alone. Why (review of 2026-12-24): each level
 # read the rest again (40 KB of ssh h ssh h …: 5.8 s), and `a;` 1,300 times before git push --force hid it.
 runs_code() {
