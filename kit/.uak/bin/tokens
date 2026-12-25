@@ -278,8 +278,9 @@ utc_time() { awk -v t="$1" 'BEGIN { s = t % 86400; z = (t - s) / 86400 + 719468;
   mp = int((5 * doy + 2) / 153); d = doy - int((153 * mp + 2) / 5) + 1; m = (mp < 10) ? mp + 3 : mp - 9; y = yoe + era * 400 + (m <= 2)
   printf "%04d-%02d-%02d %02d:%02d:%02d UTC", y, m, d, int(s / 3600), int((s % 3600) / 60), s % 60 }'; }
 # A folder as the published file names it: `NAME #1a2b3c4d`, its own name and the first 8 hex digits of the hash Git gives
-# its absolute path, so two folders of one name differ and nobody reads a home folder on the branch (UAK-457). C:\x and C:/x
-# are hashed as /c/x: Git Bash's pwd says the one, a task's Worktree the other.
+# its absolute path, so two folders of one name differ and nobody reads a home folder on the branch (UAK-457). The digits
+# tell folders apart, they do not hide the path: who guesses it can hash the guess and confirm it. C:\x and C:/x are hashed
+# as /c/x: Git Bash's pwd says the one, a task's Worktree the other.
 root_id() { # ABSOLUTE-PATH
   local p=${1//\\//} h=
   case "$p" in [A-Za-z]:/*) p="/$(printf '%s' "${p%%:*}" | tr 'A-Z' 'a-z')${p#?:}";; esac
