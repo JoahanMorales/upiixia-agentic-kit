@@ -6,7 +6,7 @@
 - Why: The land probe used to reach readiness with Name, and a bracketed signer without an agent got only a generic error. Both now explain the placeholder.
 - Failing: None. Old pending schedules were archived before any test ran. CI timing provisional.
 - Commands: test_human_placeholder.py, test_land.py --case land_is_refused_to_an_agent, test_freeze_move.py --case only_a_human_moves_it, test_v51.py --case worktree_env_is_not_a_human and kit_lint.py
-- Next: Another agent reviews https://github.com/JoahanMorales/upiixia-agentic-kit/pull/399; run .uak/bin/smoke
+- Next: Integrated in main: unknown (recorded by JoahanMorales)
 
 ## History
 - 1797981427 | CLAIMED | codex-mac | claim; next: Read the current criteria, cover them with focused tests, then verify the package in the serial Mac queue.; lessons shown #221,#220,#195,#15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
@@ -24,3 +24,4 @@
 - 1798194491 | CLAIMED | kit-a166 | handover; codex-mac → kit-a166 by kit-a166 | Harness: claude-code | Model: claude-opus-5-6
 - 1798198389 | REVIEW | kit-a166 | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/399; evidence: on 7892ddbf2e6a6063dd7eeeed1b5d4d21389747c3: python3 kit/.uak/tests/test_human_placeholder.py PASS (2 of 2); test_digest_waiting PASS (14 of 14; RED_OK at 583d379 on its case freeze_blocked_tasks_are_listed before the repair); test_integrate_outside_truth, test_merge_human_names_land, test_gate_reasons_way_out, test_reviewer_role_back, test_freeze_move, test_freeze_claim, test_integrate_unreviewed PASS; bash 3.2 parses both files; kit_lint PASS; CI run 51773462604 · red at 583d379: exit 1 (no assertion line recognized: the reviewer reads the log); reviewer: -; reads changed: kit/.uak/bin/lib/hints.sh by commit 2af0c07edebd (no task merged it: a direct push?) | Harness: claude-code | Model: claude-opus-5-6
 - 1798199765 | REVIEW | kit-r1 | review; approve; SHA 7892ddbf2e6a6063dd7eeeed1b5d4d21389747c3; reviewer kit-r1 (checks green) | Harness: claude-code | Model: claude-opus-5-6
+- 1798232527 | INTEGRATED | JoahanMorales | integrate; recorded by JoahanMorales; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/399; merged unknown; proof ancestry; Merge-Commit unknown: no merge of UAK-463 on main: the first commit with this tip is another task's merge and none names UAK-463 | Harness: unknown | Model: unknown
