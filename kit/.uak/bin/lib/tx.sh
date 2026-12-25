@@ -22,14 +22,16 @@ tx_plain_tree() {
   # tx_plain_tree DIR COMMIT: 0 when every entry of the commit is a plain file in plain folders (100644, 100755; a folder is
   # walked, never listed). 1: TX_ODD is the first other entry as git ls-tree prints it (MODE TYPE SHA<tab>NAME, a name with
   # a control character, a quote, a backslash or a byte over 127 in C quotes: always one printable line), TX_ODD_N how many
-  # there are. 2: git could not list the commit. One git process, whatever the size of the branch.
-  local pt_out=
+  # there are. 2: git could not list the commit. One git process and no other on a plain branch, whatever its size: no name
+  # holds a newline there, so what follows one is a mode, and the patterns are every way not to begin 100644 or 100755.
+  local pt_out= nl=$'\n'
   TX_ODD= TX_ODD_N=0
-  pt_out=$(git -C "$1" -c core.quotePath=true ls-tree -r "$2" 2>/dev/null |
-    awk '$1 != "100644" && $1 != "100755" { if (!n++) first = $0 } END { if (n) print n " " first }'
-    printf 'git %s' "${PIPESTATUS[0]}")
-  case "$pt_out" in "git 0") return 0;; *"git 0") ;; *) return 2;; esac
-  pt_out=${pt_out%%$'\n'*}
+  pt_out=$(git -C "$1" -c core.quotePath=true ls-tree -r "$2" 2>/dev/null) || return 2
+  case "$nl$pt_out" in
+    *"$nl"[!1]*|*"$nl"1[!0]*|*"$nl"10[!0]*|*"$nl"100[!67]*|*"$nl"1006[!4]*|*"$nl"10064[!4]*|*"$nl"1007[!5]*|*"$nl"10075[!5]*) ;;
+    *) return 0;;
+  esac
+  pt_out=$(printf '%s\n' "$pt_out" | awk '$1 != "100644" && $1 != "100755" { if (!n++) first = $0 } END { print n + 0 " " first }')
   TX_ODD_N=${pt_out%% *}; TX_ODD=${pt_out#* }
   return 1
 }

@@ -286,6 +286,7 @@ rc_get() {
   cp -R "$cur/tx/." "$TX/" 2>/dev/null || { rm -rf "$TX"; return 1; }
   # A whole, clean clone at a commit, or a miss: an entry that is empty, cut short or pruned meanwhile is never used.
   # So is one whose commit holds a link or a submodule (UAK-495): an older kit made such links on the disk.
+  declare -F tx_plain_tree >/dev/null || . "${UAK_BIN:-}/lib/tx.sh" 2>/dev/null || { rm -rf "$TX"; return 1; }
   if [ ! -d "$TX/.git" ] || ! tx_plain_tree "$TX" HEAD ||
      [ -n "$(git -C "$TX" status --porcelain --untracked-files=no 2>/dev/null)" ]; then rm -rf "$TX"; return 1; fi
   mkdir -p "$TX/tasks" "$TX/claims" "$TX/worklog"
