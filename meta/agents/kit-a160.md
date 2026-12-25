@@ -1,0 +1,13 @@
+# kit-a160
+Agent: kit-a160
+Started: 1798171651
+Events: 1
+Events-Since-Checkpoint: 1
+Checkpoints: 0
+Sessions: 1
+Last-Checkpoint: 0
+Human: JoahanMorales
+Last-Session: kit-a160-1798171637
+Updated: 1798171651
+Machine: 89398
+Machine-Seen: 1798171651
