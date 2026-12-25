@@ -64,11 +64,11 @@ def folder(r):
     return d
 
 
-def ask(r, shell, cmd, env=None, tool="Bash"):
-    """(exit code, stdout, stderr, seconds) of `guard bash claude` for the command."""
+def ask(r, shell, cmd, env=None, tool="Bash", ascii=True):
+    """(exit code, stdout, stderr, seconds) of `guard bash claude` for the command (ascii: a letter over 127 as \\uNNNN)."""
     COUNT[0] += 1
     src = r.scratch / ("t485-%d.json" % COUNT[0])
-    src.write_bytes(json.dumps({"session_id": "uak485", "tool_name": tool, "tool_input": {"command": cmd}}).encode())
+    src.write_bytes(json.dumps({"session_id": "uak485", "tool_name": tool, "tool_input": {"command": cmd}}, ensure_ascii=ascii).encode())
     effective = dict(r.env, **(env or {}))
     argv = [shell, (r.package / ".uak" / "bin" / "guard").as_posix(), "bash", "claude"]
     start = time.monotonic()
@@ -1173,6 +1173,62 @@ def a_long_word_with_none_of_the_five_names_is_read(r):
 
 MAIN_LS, MAIN_COMMIT, MAIN_4096, MAIN_4097 = 1, 6, 9, 9
 
+KEY_SET = GIT + " config core." + "hooksPath "
+# What hooks_path_off reads on both sides of a run of words that do nothing there: a word dropped from the wrong place
+# (the key, its value, the word after it, an option, a word git ends) would change one of these.
+BESIDE = [("", " " + KEY_SET + "x"), (KEY_SET + "x ", ""), (KEY_SET + ".githooks", ""), (KEY_SET, " x"), (GIT + " config ", " core." + "hooksPath x"),
+          (GIT + " -c ", " -c core." + "hooksPath=x commit"), (GIT + " ", " -c core." + "hooksPath=x commit"), ("echo core." + "hooksPath x ", " | xargs " + GIT + " config"),
+          (GIT + " clone u ", " --config core." + "hooksPath=x"), (GIT + " config --get core." + "hooksPath ", ""), (GIT + " config user.name ", " y"),
+          (GIT + " clone u ", " -c core." + "hooksPath=x"), ("", " $G config core." + "hooksPath x"), (GIT + " config --remove-section ", " core"),
+          ("echo core." + "hooksPath x | ", " xargs " + GIT + " config"), ("", " env -S " + GIT + "\\\\ config\\\\ core." + "hooksPath\\\\ x"), (GIT + " config $k ", "")]
+RUNS = [("\u00e9 ", 1500), ("a:b ", 800), ("ab\t", 800)]
+
+
+def words_that_do_nothing_beside_the_hooks_path_are_not_looped_over(r):
+    """`git config core.hooksPath x` and 20,000 times an accented letter was answered in 5.2 s under bash 3.2, over the
+    hook's time: the loop over the words of hooks_path_off asks no clock. A run of words that mean nothing to it reaches
+    it as eight. The turns are counted (the lines bash -x prints), so the row says the same on every machine; the answer
+    is that of a copy that leaves every word in; and where time is short, bash 3.2, each is answered in under 4 s."""
+    own, n, slow = r.package, 0, 0.0
+    src = r.scratch / "t485-turns.json"
+    src.write_bytes(json.dumps({"session_id": "uak485", "tool_name": "Bash", "tool_input": {"command": KEY_SET + "x" + "\u00e9 " * 20000}}, ensure_ascii=False).encode())
+    with open(src, "rb") as stdin:
+        got = subprocess.run([r.bash, "-x", (own / ".uak" / "bin" / "guard").as_posix(), "bash", "claude"], stdin=stdin, cwd=folder(r), env=r.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+    turns = got.stderr.replace(b"\r", b"").count(b"+ shift\n")
+    expect(got.returncode == BLOCK and 5 < turns < 1000, "status %s, %d words taken one by one" % (got.returncode, turns))
+    whole = guard_copy(r, "t485-whole", ("          else if (++r > 8) continue" + NL, ""))
+    try:
+        for shell, (size, _many), name in shells(r):
+            for before, after in BESIDE[:3] if WINDOWS else BESIDE:
+                for unit, times in RUNS[:1] if WINDOWS else RUNS:
+                    cmd, answers = before + unit * times + after, []
+                    for r.package in (own, whole):
+                        rc, out, err, s = ask(r, shell, cmd, ascii=False)
+                        answers.append((rc, out, err))
+                    n += 1
+                    if LATE not in answers[1][2]:   # (the copy may be late)
+                        expect(answers[0] == answers[1], "%r, %d times %r, %r (%s): %r, with every word %r" % (before, times, unit, after, name, answers[0], answers[1]))
+            r.package = own
+            for unit in ("\u00e9 ", "\u65e5\u672c ", "a "):
+                cmd = KEY_SET + "x" + unit * ((size - 100) // len(unit.encode()))
+                rc, out, err, s = min((ask(r, shell, cmd, ascii=False) for _ in range(2)), key=lambda got: got[3])
+                slow = max(slow, s)
+                expect(rc == BLOCK and s < (IN_TIME if WINDOWS else 4.0), "%r to %d bytes (%s): rc %s in %.2f s" % (unit, size, name, rc, s))
+            # words it must look at, one by one: over the number that fits in the time, the command is refused before the loop
+            rc, out, err, s = ask(r, shell, KEY_SET + "$x " * (12000 if name == "bash 3.2" else 35000))
+            expect(rc == BLOCK and "must be read one by one" in err, "too many words to look at (%s): rc %s in %.2f s %r" % (name, rc, s, err[-200:]))
+    finally:
+        r.package = own
+    if not WINDOWS:   # (the awk that leaves the words out ends before its end)
+        at = r.scratch / "t485-awk"
+        at.mkdir()
+        (at / "awk").write_text('#!/bin/sh\ncase "$*" in *uak-nc-end*) exit 1;; esac\nexec %s "$@"\n' % shutil.which("awk"), encoding="utf-8")
+        (at / "awk").chmod(0o755)
+        rc, out, err, s = ask(r, r.bash, KEY_SET + "x" + " word" * 400, {"PATH": "%s:%s" % (at, r.env["PATH"])})
+        expect(rc == BLOCK and "could not read the words" in err, "an awk that fails: rc %s %r" % (rc, err[-200:]))
+    return "%d turns, %d texts, the slowest at the limit %.2f s%s" % (turns, n, slow, skipped(r))
+
+
 TESTS = [a_long_text_that_names_the_wizard_is_answered_in_time, every_known_slow_shape_is_answered_in_time_at_the_limit, one_over_the_limit_is_refused_before_any_pattern,
          ordinary_here_documents_are_read_as_before, html_pages_in_a_here_document_are_read, the_count_is_linear_on_every_byte,
          a_body_a_later_shell_reads_again_counts_whole, a_long_text_of_dollars_and_a_key_is_answered_in_time,
@@ -1182,7 +1238,7 @@ TESTS = [a_long_text_that_names_the_wizard_is_answered_in_time, every_known_slow
          a_long_word_with_a_glob_gets_mains_answer, a_long_word_with_none_of_the_five_names_is_read,
          the_linear_steps_of_assigns_give_what_the_old_ones_gave, a_long_word_hides_no_name, a_reading_in_a_subshell_shares_the_clock,
          a_step_no_clock_can_stop_is_weighed_before_it, forty_ordinary_commands_answer_as_on_main, a_short_command_costs_no_process_more, a_failing_count_refuses,
-         the_words_in_turn_are_read_as_the_globs_read_them]
+         the_words_in_turn_are_read_as_the_globs_read_them, words_that_do_nothing_beside_the_hooks_path_are_not_looped_over]
 
 
 def main():
