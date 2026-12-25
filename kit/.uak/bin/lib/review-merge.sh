@@ -3325,7 +3325,7 @@ merge_run() { [ "${MERGE_WAIT_FLAG:-no}" != yes ] || { merge_wait_run; return "$
 # seconds over the interval plus two rounds, whatever the forge says. The interval: 60 s (UAK_MERGE_WAIT_EVERY, for
 # tests). The clock: date +%s, as the lock wait of merge_run_gate.
 merge_wait_run() {
-  local every=${UAK_MERGE_WAIT_EVERY:-60} engine= bound= max= round=0 rc= start= now= said= last= ans= stop= sp=
+  local every=${UAK_MERGE_WAIT_EVERY:-60} engine= bound= max= round=0 rc= start= now= said= last= ans= stop= sp= on= open=
   case "$every" in ''|0*|*[!0-9]*|???????*) die "UAK_MERGE_WAIT_EVERY takes whole seconds from 1 to 999999.";; esac
   # The policy of the base, as the gate reads it: Merge-Engine and Merge-Train-Wait-Seconds of its PROJECT.md. Not read:
   # the defaults (the rounds read it themselves and say why they cannot).
@@ -3344,20 +3344,25 @@ merge_wait_run() {
     now=$(date +%s)
     ans=$(grep -E "^(OK merge|MERGE_[A-Z]+) $ID [|]" "$TXROOT/out" | tail -n 1)
     stop=answer
-    case "$rc:$ans" in "3:MERGE_WAIT $ID | TRAIN: "*|"3:MERGE_WAIT $ID | Merge-Engine ci: waiting"*) stop=;; esac
+    # The lock can clear between rounds, under the same time and round limits as a pending CI run.
+    case "$rc:$ans" in
+      "3:MERGE_BUSY $ID | "*|"3:MERGE_WAIT $ID | TRAIN: "*|"3:MERGE_WAIT $ID | Merge-Engine ci: waiting"*) stop=;;
+    esac
+    on='the forge' open='no final answer from the forge'
+    case "$ans" in "MERGE_BUSY $ID | "*) on='the merge lock' open='the merge lock still taken at the last one';; esac
     [ -n "$stop" ] || { [ $((now - start)) -lt "$bound" ] && [ "$round" -lt "$max" ]; } || stop=bound
     # The first answer, an answer that changed and the last one are printed whole; a wait that did not change, not.
     if [ -n "$stop" ] || [ "$round" -eq 1 ] || [ "$ans" != "$last" ]; then
       cat "$TXROOT/out"; cat "$TXROOT/err" >&2; said=$now
     elif [ $((now - said)) -ge 300 ]; then
-      say "MERGE_WAIT $ID | still waiting for the forge: $(((now - start) / 60)) of $(((bound + 59) / 60)) min"; said=$now
+      say "MERGE_WAIT $ID | still waiting for $on: $(((now - start) / 60)) of $(((bound + 59) / 60)) min"; said=$now
     fi
     last=$ans
     case "$TXROOT" in "$TMP_BASE"/hack.??????) rm -rf "$TXROOT";; esac; TXROOT=
     case "$stop" in
-      answer) [ "$engine" != human ] || say "NOTE $ID: Merge-Engine is human on $BASE, so --wait has nothing to wait for: this was one merge, as without --wait."
+      answer) [ "$engine" != human ] || [ "$round" -ne 1 ] || say "NOTE $ID: Merge-Engine is human on $BASE, so --wait has nothing to wait for: this was one merge, as without --wait."
               return "$rc";;
-      bound) say "MERGE_WAIT $ID | --wait stopped after $round round(s) in $((now - start)) s with no final answer from the forge (bound: Merge-Train-Wait-Seconds, $bound s, plus one round; at most $max rounds). Run uak merge $ID again, with or without --wait."
+      bound) say "MERGE_WAIT $ID | --wait stopped after $round round(s) in $((now - start)) s with $open (bound: Merge-Train-Wait-Seconds, $bound s, plus one round; at most $max rounds). Run uak merge $ID again, with or without --wait."
              return 3;;
     esac
     sleep "$every" < /dev/null > /dev/null 2>&1 &
