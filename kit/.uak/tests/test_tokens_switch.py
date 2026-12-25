@@ -75,13 +75,16 @@ def refs(r, f):
 
 def claims_files(r, f):
     """Every file of the remote's claims branch with its text; {} while the branch does not exist."""
-    listed = r.g(f.remote, "ls-tree", "-r", "--name-only", "claims", allowed=None)
-    names = listed.stdout.splitlines() if listed.returncode == 0 else []
-    return {n: r.g(f.remote, "show", "claims:" + n).stdout for n in names}
+    out = {}
+    for branch in ("claims", "claims-box"):
+        listed = r.g(f.remote, "ls-tree", "-r", "--name-only", branch, allowed=None)
+        names = listed.stdout.splitlines() if listed.returncode == 0 else []
+        out.update({n: r.g(f.remote, "show", branch + ":" + n).stdout for n in names})
+    return out
 
 
 def token_commits(r, f):
-    log = r.g(f.remote, "log", "--format=%H", "claims", "--", "tokens", allowed=None)
+    log = r.g(f.remote, "log", "--format=%H", "claims-box", "--", "tokens", allowed=None)
     return len(log.stdout.split()) if log.returncode == 0 else 0
 
 

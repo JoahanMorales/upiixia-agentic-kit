@@ -252,8 +252,8 @@ def killed_bb_flush_is_recovered_and_published_once(r):
     deadline = time.monotonic() + 40
     found = ""
     while time.monotonic() < deadline:
-        names = [n for n in r.g(f.remote, "ls-tree", "-r", "--name-only", "claims").stdout.split() if n.startswith("blackbox/")]
-        found = "".join(r.g(f.remote, "show", "claims:" + n).stdout for n in names)
+        names = [n for n in r.g(f.remote, "ls-tree", "-r", "--name-only", "claims-box", allowed=None).stdout.split() if n.startswith("blackbox/")]
+        found = "".join(r.g(f.remote, "show", "claims-box:" + n).stdout for n in names)
         if ("kill-test-1" in found and "kill-test-2" in found and not list(common.glob("uak-blackbox.pending.*"))
                 and not list(common.glob("uak-bb-tmp.*"))):
             break
@@ -450,8 +450,8 @@ def held_push_fixture(r, name):
 
 
 def published(r, f):
-    names = [n for n in r.g(f.remote, "ls-tree", "-r", "--name-only", "claims").stdout.split() if n.startswith("blackbox/")]
-    return "".join(r.g(f.remote, "show", "claims:" + n).stdout for n in names)
+    names = [n for n in r.g(f.remote, "ls-tree", "-r", "--name-only", "claims-box", allowed=None).stdout.split() if n.startswith("blackbox/")]
+    return "".join(r.g(f.remote, "show", "claims-box:" + n).stdout for n in names)
 
 
 def pending_line(tag):

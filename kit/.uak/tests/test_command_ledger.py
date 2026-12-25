@@ -77,10 +77,10 @@ def flush_publishes_and_empties(r):
     expect(len(rows(common)) == 2, "two lines expected before the flush")
     out = r.run([r.bash, ".uak/bin/bb", "flush"], cwd=w, allowed=None, env=ENV)
     expect(out.returncode == 0, "flush failed: " + out.stderr[-300:])
-    tree = r.g(f.remote, "ls-tree", "-r", "--name-only", "claims").stdout.split()
+    tree = r.g(f.remote, "ls-tree", "-r", "--name-only", "claims-box").stdout.split()
     files = [t for t in tree if t.startswith("metrics/") and t.endswith(".tsv")]
     expect(len(files) == 1, "expected one metrics file on claims, got %r" % tree)
-    body = r.g(f.remote, "show", "claims:" + files[0]).stdout
+    body = r.g(f.remote, "show", "claims-box:" + files[0]).stdout
     expect("status" in body and "frobnicate" in body, "published rows missing: " + body[-300:])
     expect(not rows(common), "pending must be empty after the flush: %r" % rows(common))
     # a flush that fails keeps the lines
@@ -97,8 +97,8 @@ def the_file_is_capped_with_counts(r):
     for _ in range(4):
         uak(f, "frobnicate")
     r.run([r.bash, ".uak/bin/bb", "flush"], cwd=w, allowed=None, env=dict(ENV, UAK_LEDGER_CAP="2"))
-    tree = [t for t in r.g(f.remote, "ls-tree", "-r", "--name-only", "claims").stdout.split() if t.startswith("metrics/")]
-    body = r.g(f.remote, "show", "claims:" + tree[0]).stdout
+    tree = [t for t in r.g(f.remote, "ls-tree", "-r", "--name-only", "claims-box").stdout.split() if t.startswith("metrics/")]
+    body = r.g(f.remote, "show", "claims-box:" + tree[0]).stdout
     data = [ln for ln in body.splitlines() if ln and not ln.startswith("#")]
     sums = [ln.split("\t") for ln in body.splitlines() if ln.startswith("#sum")]
     expect(len(data) == 2, "expected 2 data lines under cap 2: " + body)
@@ -120,7 +120,7 @@ def a_session_with_no_errors_still_publishes(r):
     uak(f, "status")
     end = time.time() + 40
     while time.time() < end:
-        tree = r.g(f.remote, "ls-tree", "-r", "--name-only", "claims").stdout
+        tree = r.g(f.remote, "ls-tree", "-r", "--name-only", "claims-box", allowed=None).stdout
         if "metrics/" in tree:
             break
         time.sleep(0.5)
@@ -134,9 +134,9 @@ def a_session_with_no_errors_still_publishes(r):
     os.utime(p3, (t, t))
     uak(f3, "status")
     end = time.time() + 40
-    while time.time() < end and "metrics/" not in r.g(f3.remote, "ls-tree", "-r", "--name-only", "claims").stdout:
+    while time.time() < end and "metrics/" not in r.g(f3.remote, "ls-tree", "-r", "--name-only", "claims-box", allowed=None).stdout:
         time.sleep(0.5)
-    expect("metrics/" in r.g(f3.remote, "ls-tree", "-r", "--name-only", "claims").stdout, "a line without epoch, 20 min old, was never due")
+    expect("metrics/" in r.g(f3.remote, "ls-tree", "-r", "--name-only", "claims-box").stdout, "a line without epoch, 20 min old, was never due")
     # fresh ledger lines wait
     f2 = r.fixture("ledger-fresh", count=1)
     c2 = common_of(r, f2.worktrees[0])
