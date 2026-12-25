@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """UAK-358: `integrate` of work that reached main outside the gate, when the approved SHA is followed by merges of main.
 Those merges need no new review (AGENTS.md section 4.7), so the record has no `Unreviewed: yes`, nobody is asked for a review
-after the merge, and the commits main already had are never named as unreviewed. What nobody reviewed still is: a commit of
-the task after the approval, a change made inside the merge commit, a conflict resolved by hand, a merge of another branch.
-Real Git, a local bare remote; the fixtures of test_integrate_outside."""
+after the merge, and the commits main already had are not named as unreviewed. The mark is dropped only on proof: in every
+other shape the answer is the one from before UAK-358, no weaker and no stricter.
+  - the cases with fixtures run the command (real Git, a local bare remote; the fixtures of test_integrate_outside);
+  - every_shape_is_never_weaker_and_never_stricter builds each history in a small repository, asks the kit's own function,
+    and compares it with the answer from before, computed here (main_names). The shapes are those of the task's two rejects."""
 import argparse
 import os
 import re
@@ -16,6 +18,7 @@ from test_integrate_outside import approve, commit_file, fx, integrate, record, 
 from test_integrate_unreviewed import marathon
 
 NAMED = re.compile(r"NOTE integrate HACK-001: (\d+) commits? after the approved SHA (?:is|are) on main without a review: (.*)")
+UNPROVEN = "every commit after the approved SHA came from main, but nothing proves that the merges hold nothing else"
 
 
 def approved(r, name):
@@ -43,14 +46,11 @@ def push(r, f):
     r.g(f.worktrees[0], "push", "-q", "origin", f.branches[0])
 
 
-def land(r, f, how):
-    """The pull request is merged on the forge: a squash main then moves past, or a merge commit."""
-    if how == "squash":
-        squash_into_main(r, f, f.branches[0], msg="HACK-001: the work (#1)", also=("docs/later.txt", "after the squash\n"))
-    else:
-        seed_pull(r, f)
-        seed(r, f, "merge", "-q", "--no-ff", "-m", "Merge pull request #1", "origin/" + f.branches[0])
-        seed(r, f, "push", "-q", "origin", "main")
+def land(r, f):
+    """The pull request is merged on the forge with a merge commit."""
+    seed_pull(r, f)
+    seed(r, f, "merge", "-q", "--no-ff", "-m", "Merge pull request #1", "origin/" + f.branches[0])
+    seed(r, f, "push", "-q", "origin", "main")
 
 
 def back_to_claimed(r, f):
@@ -105,37 +105,26 @@ def a_base_merge_after_the_approval_is_not_unreviewed(r):
             main_gets(r, f, "docs/%s.txt" % n, n + "\n", "HACK-009: other work " + n)
             take_main(r, f)
         push(r, f)
-        land(r, f, "squash")
+        back_to_claimed(r, f)
+        main_gets(r, f, "docs/c.txt", "c\n", "HACK-009: before the landing")
+        land(r, f)
+        landed = r.g(f.seed, "rev-parse", "HEAD").stdout.strip()
+        main_gets(r, f, "docs/d.txt", "d\n", "HACK-009: after the landing")
         reviewed(f, agent=0, why=mode)
+        expect("Merge-Commit: " + landed in record(f, "HACK-001"), "the merge that brought it: " + record(f, "HACK-001"))
     return "sprint and marathon"
 
 
-def a_merge_commit_on_main_counts_the_same(r):
-    f = approved(r, "ibm-ancestry")
+def the_bases_commits_are_not_named(r):
+    f = approved(r, "ibm-names")
     main_gets(r, f, "docs/a.txt", "a\n", "HACK-009: other work")
     take_main(r, f)
+    commit_file(r, f.worktrees[0], "src/one.txt", "polished\n", "HACK-001: after the approval")
     push(r, f)
     back_to_claimed(r, f)
-    land(r, f, "merge")
-    landed = r.g(f.seed, "rev-parse", "HEAD").stdout.strip()
-    main_gets(r, f, "docs/b.txt", "b\n", "HACK-009: after the merge")
-    reviewed(f, agent=0, why="a merge commit")
-    expect("Merge-Commit: " + landed in record(f, "HACK-001"), "main is read as it is again afterwards: " + record(f, "HACK-001"))
-    return "ancestry"
-
-
-def the_bases_commits_are_not_named(r):
-    for how in ("merge", "squash"):
-        f = approved(r, "ibm-names-" + how)
-        main_gets(r, f, "docs/a.txt", "a\n", "HACK-009: other work")
-        take_main(r, f)
-        commit_file(r, f.worktrees[0], "src/one.txt", "polished\n", "HACK-001: after the approval")
-        main_gets(r, f, "docs/b.txt", "b\n", "HACK-009: more other work")
-        take_main(r, f)
-        push(r, f)
-        land(r, f, how)
-        unreviewed(f, ["HACK-001: after the approval"], why=how)
-    return "merge commit and squash"
+    land(r, f)
+    unreviewed(f, ["HACK-001: after the approval"], why="one of the task, one of main")
+    return "only the task's"
 
 
 def a_task_commit_after_the_approval_still_is(r):
@@ -143,267 +132,528 @@ def a_task_commit_after_the_approval_still_is(r):
     commit_file(r, f.worktrees[0], "src/one.txt", "polished\n", "HACK-001: after the approval")
     commit_file(r, f.worktrees[0], "src/two.txt", "more\n", "HACK-001: one more")
     push(r, f)
-    land(r, f, "squash")
-    unreviewed(f, ["HACK-001: one more", "HACK-001: after the approval"], agent=0, why="squash")
+    back_to_claimed(r, f)
+    land(r, f)
+    unreviewed(f, ["HACK-001: one more", "HACK-001: after the approval"], agent=0, why="two commits")
     expect(offers(f), "agent-2 is asked for a review after the merge: " + f.show("inbox/log.md"))
     return "named"
 
 
-def each_of_two_landings_is_named(r):
-    f = approved(r, "ibm-two-landings")
-    commit_file(r, f.worktrees[0], "src/one.txt", "polished\n", "HACK-001: first landing")
-    push(r, f)
-    land(r, f, "merge")
-    main_gets(r, f, "docs/a.txt", "a\n", "HACK-009: between the two")
+def a_squash_after_a_base_merge_stays_unreviewed(r):
+    f = approved(r, "ibm-squash")
+    main_gets(r, f, "docs/a.txt", "a\n", "HACK-009: other work")
     take_main(r, f)
-    commit_file(r, f.worktrees[0], "src/two.txt", "more\n", "HACK-001: second landing")
     push(r, f)
-    land(r, f, "merge")
-    unreviewed(f, ["HACK-001: second landing", "HACK-001: first landing"], why="two landings")
-    return "both"
+    squash_into_main(r, f, f.branches[0], msg="HACK-001: the work (#1)", also=("docs/later.txt", "after the squash\n"))
+    unreviewed(f, ["HACK-009: other work"], agent=0, why="a squash proves nothing")
+    return "as before"
 
 
 def a_change_inside_the_merge_is_unreviewed(r):
     f = approved(r, "ibm-evil")
-    main_gets(r, f, "docs/a.txt", "a\n", "HACK-009: other work")
+    marathon(r, f)
     take_main(r, f, "--no-commit")
     w = f.worktrees[0]
     (w / "src" / "evil.txt").write_text("never reviewed\n", encoding="utf-8")
     r.g(w, "add", "src/evil.txt")
     r.g(w, "commit", "-q", "-m", "Merge main, and a change")
     push(r, f)
-    land(r, f, "squash")
-    unreviewed(f, ["Merge main, and a change"], why="a change inside the merge")
-    return "the merge is named"
-
-
-def a_conflict_resolved_by_hand_is_unreviewed(r):
-    f = approved(r, "ibm-conflict")
-    main_gets(r, f, "src/one.txt", "main's words\n", "HACK-009: the same file")
-    w = f.worktrees[0]
-    r.g(w, "fetch", "-q", "origin")
-    r.g(w, "merge", "-q", "--no-edit", "origin/main", allowed=(1,))
-    (w / "src" / "one.txt").write_text("by hand\n", encoding="utf-8")
-    r.g(w, "add", "src/one.txt")
-    r.g(w, "commit", "-q", "-m", "Merge main, resolved by hand")
-    push(r, f)
-    land(r, f, "squash")
-    unreviewed(f, ["Merge main, resolved by hand"], why="a conflict resolved by hand")
-    return "the merge is named"
-
-
-def another_branch(r, f):
-    """The owner merges a branch that is not on main into the task's branch after the approval."""
-    w = f.worktrees[0]
-    r.g(w, "checkout", "-q", "-b", "feat/other", "origin/main")
-    commit_file(r, w, "src/other.txt", "nobody reviewed this\n", "OTHER: not reviewed")
-    r.g(w, "push", "-q", "origin", "feat/other")
-    r.g(w, "checkout", "-q", f.branches[0])
-    r.g(w, "merge", "-q", "--no-ff", "-m", "Merge feat/other", "feat/other")
-    push(r, f)
-
-
-def a_merge_of_another_branch_is_unreviewed(r):
-    want = ["Merge feat/other", "OTHER: not reviewed"]
-    # Merged with the task, that branch is in main's history too: main as it was before the merge is what tells.
-    f = approved(r, "ibm-other-merge")
-    another_branch(r, f)
     back_to_claimed(r, f)
-    land(r, f, "merge")
-    unreviewed(f, want, agent=0, why="landed by the merge of the task")
-    # A squash of the task, and the other branch merged on its own afterwards.
-    f = approved(r, "ibm-other-squash")
-    another_branch(r, f)
-    land(r, f, "squash")
-    seed(r, f, "merge", "-q", "--no-ff", "-m", "Merge feat/other", "origin/feat/other")
-    seed(r, f, "push", "-q", "origin", "main")
-    unreviewed(f, want, why="landed on its own after the squash")
-    return "both ways"
+    land(r, f)
+    out = integrate(f, agent=0)
+    text = out.stdout + out.stderr
+    expect(out.returncode == 3 and "marathon mode" in text and UNPROVEN in text, "an agent does not record it: %d %s" % (out.returncode, text))
+    expect("State: INTEGRATED" not in record(f, "HACK-001"), "not recorded: " + record(f, "HACK-001"))
+    return "marathon asks for a human"
 
 
-def an_approved_ancestor_with_a_base_merge_is_reviewed(r):
-    # The approved SHA is on main, and the branch then took main and has a commit that is not there (UAK-092).
-    f = approved(r, "ibm-ancestor")
-    land(r, f, "merge")
-    main_gets(r, f, "docs/a.txt", "a\n", "HACK-009: other work")
-    take_main(r, f)
-    commit_file(r, f.worktrees[0], "src/extra.txt", "not on main\n", "HACK-001: a leftover")
+def a_leftover_after_the_landing_is_no_stricter(r):
+    """The approved SHA landed by a merge, the branch was fast-forwarded to main and has a commit that is not there."""
+    f = fx(r, "ibm-leftover")
+    marathon(r, f)
+    w = f.worktrees[0]
+    f.claim(0, "HACK-001")
+    (w / ".uak-env").write_bytes(b"UAK_TASK=HACK-001\nUAK_AGENT=agent-1\n")
+    r.g(w, "fetch", "-q", "origin")
+    r.g(w, "merge", "-q", "--ff-only", "origin/main")
+    commit_file(r, w, "src/one.txt", "the work\n", "HACK-001: the work")
     push(r, f)
-    rec, text, names = recorded(f)
-    expect("Reviewer: agent-2" in rec and "Unreviewed" not in rec and not names, "main's own commits are no unreviewed work: %r %s %s" % (names, rec, text))
+    f.hack(0, "done", "HACK-001", "--pr", "https://example.invalid/pull/1", "--evidence", "x", "--no-red", "fixture", now=1000010)
+    f.sha = r.g(w, "rev-parse", "HEAD").stdout.strip()
+    approve(r, f, "HACK-001", f.sha)
+    land(r, f)
+    r.g(w, "fetch", "-q", "origin")
+    r.g(w, "merge", "-q", "--ff-only", "origin/main")
+    commit_file(r, w, "src/extra.txt", "not on main\n", "HACK-001: a leftover")
+    push(r, f)
+    rec, text, names = recorded(f, agent=0)
+    expect("Reviewer: agent-2" in rec and "Unreviewed" not in rec and not names, "marathon, an agent records it: " + rec + text)
     expect("not on main" in text and "HACK-001: a leftover" in text, "the leftover is still named: " + text)
     return "Reviewer kept"
 
 
-def merged(r, f, ref, msg="Merge x"):
-    seed_pull(r, f)
-    seed(r, f, "merge", "-q", "--no-ff", "-m", msg, ref)
-    seed(r, f, "push", "-q", "origin", "main")
+class Shape:
+    """One small repository: main, and the task's branch feat/hack-001 whose first commit is the approved one."""
 
+    def __init__(self, r, name):
+        self.r, self.name, self.dir = r, name, r.scratch / "shapes" / name
+        self.dir.mkdir(parents=True)
+        self.git("init", "-q")
+        self.git("symbolic-ref", "HEAD", "refs/heads/main")
+        self.commit("docs/readme.txt", "start")
+        self.git("checkout", "-q", "-b", "feat/hack-001")
+        self.sha = self.commit("src/one.txt", "HACK-001: the work")
 
-def squashed(r, f, msg, extra=None):
-    """The squash of the task's branch, with its subject; extra: a file it holds and the branch does not."""
-    seed_pull(r, f)
-    seed(r, f, "merge", "--squash", "-q", "origin/" + f.branches[0])
-    if extra:
-        (Path(f.seed) / extra).write_text("extra\n", encoding="utf-8")
-        seed(r, f, "add", extra)
-    seed(r, f, "commit", "-q", "-m", msg)
-    seed(r, f, "push", "-q", "origin", "main")
+    def git(self, *args, allowed=(0,)):
+        return self.r.g(self.dir, *args, allowed=allowed).stdout.strip()
 
+    def commit(self, rel, msg, text=None):
+        commit_file(self.r, self.dir, rel, text or rel + "\n", msg)
+        return self.git("rev-parse", "HEAD")
 
-def side(r, f):
-    """A later commit of the task on a branch of its own, merged into main first."""
-    w = f.worktrees[0]
-    r.g(w, "checkout", "-q", "-b", "feat/side")
-    commit_file(r, w, "src/x.txt", "x\n", "HACK-001: x, not reviewed")
-    r.g(w, "push", "-q", "origin", "feat/side")
-    r.g(w, "checkout", "-q", f.branches[0])
-    merged(r, f, "origin/feat/side", "Merge side")
+    def task(self):
+        self.git("checkout", "-q", "feat/hack-001")
 
+    def main(self, rel, msg="HACK-009: other work", text=None):
+        self.git("checkout", "-q", "main")
+        self.commit(rel, msg, text)
+        self.task()
 
-UNPROVEN = "nothing proves that what landed on main is the approved work"
+    def merge(self, ref, *args, msg="Merge", allowed=(0,)):
+        self.git("merge", "-q", "--no-ff", "-m", msg, *args, ref, allowed=allowed)
 
+    def take(self, *args, ref="main"):
+        """The branch merges main."""
+        self.merge(ref, *args, msg="Merge branch 'main' into feat/hack-001")
 
-def a_squash_that_does_not_name_the_task_proves_nothing(r):
-    want = ["Merge feat/other", "OTHER: not reviewed"]
-    for later in ("", "HACK-001: changelog"):
-        # The other branch lands later: main as it is now is not main as it was.
-        f = approved(r, "ibm-unnamed-%d" % bool(later))
-        another_branch(r, f)
-        main_gets(r, f, "docs/a.txt", "a\n", "HACK-009: other work")
-        squashed(r, f, "Squashed commit of the following:")
-        merged(r, f, "origin/feat/other")
-        if later:
-            main_gets(r, f, "docs/b.txt", "b\n", later)
-        unreviewed(f, want, agent=0, why="later: " + later)
-    # Only merges of main, but no commit says which one was the landing.
-    f = approved(r, "ibm-unnamed-clean")
-    main_gets(r, f, "docs/a.txt", "a\n", "HACK-009: other work")
-    take_main(r, f)
-    push(r, f)
-    squashed(r, f, "Squashed commit of the following:")
-    main_gets(r, f, "docs/b.txt", "b\n", "HACK-009: main moves on")  # else main is the tip's tree: the gated path
-    unreviewed(f, [], agent=0, why="no name")
-    return "three shapes"
+    def land(self, *args, ref="feat/hack-001", msg="Merge pull request #1"):
+        self.git("checkout", "-q", "main")
+        self.merge(ref, *args, msg=msg)
 
+    def branch(self, name, rel, msg, at="main"):
+        self.git("checkout", "-q", "-b", name, at)
+        self.commit(rel, msg)
+        self.task()
 
-def two_commits_that_name_the_task_prove_nothing(r):
-    f = approved(r, "ibm-two-names")
-    main_gets(r, f, "docs/a.txt", "a\n", "HACK-009: other work")
-    take_main(r, f)
-    push(r, f)
-    squashed(r, f, "HACK-001: the work")
-    main_gets(r, f, "docs/b.txt", "b\n", "HACK-001: changelog")
-    unreviewed(f, [], agent=0, why="two candidates")
-    return "which one is not guessed"
-
-
-def a_commit_of_the_task_that_landed_apart_is_unreviewed(r):
-    w = lambda f: f.worktrees[0]  # noqa: E731
-    f = approved(r, "ibm-apart")
-    side(r, f)
-    r.g(w(f), "merge", "-q", "--no-ff", "-m", "Merge side here", "feat/side")
-    push(r, f)
-    back_to_claimed(r, f)
-    land(r, f, "merge")
-    unreviewed(f, ["Merge side here", "HACK-001: x, not reviewed"], agent=0, why="its branch merged")
-    # The branch took main, with that commit in it: a clean merge of the base, and still the task's own work.
-    f = approved(r, "ibm-apart-main")
-    side(r, f)
-    take_main(r, f)
-    push(r, f)
-    back_to_claimed(r, f)
-    land(r, f, "merge")
-    unreviewed(f, ["HACK-001: x, not reviewed"], agent=0, why="with main")
-    return "both ways"
-
-
-def another_branch_that_reached_main_first_is_unreviewed(r):
-    for take in (False, True):
-        f = approved(r, "ibm-first-%d" % take)
-        another_branch(r, f)
-        merged(r, f, "origin/feat/other")
-        if take:
-            take_main(r, f)
-            push(r, f)
-        back_to_claimed(r, f)
-        land(r, f, "merge")
-        # Its commit was on main before this task's merge: it is that branch's work, and the merge is this task's.
-        unreviewed(f, ["Merge feat/other"], agent=0, why="main taken: %s" % take)
-    return "with and without main taken after"
-
-
-def a_landing_with_more_is_unreviewed(r):
-    # leftover: a last commit that is not on main, so the task is recorded at its approved SHA.
-    for how in ("squash", "merge", "leftover"):
-        f = approved(r, "ibm-more-" + how)
-        main_gets(r, f, "docs/a.txt", "a\n", "HACK-009: other work")
-        take_main(r, f)
-        push(r, f)
-        if how == "squash":
-            squashed(r, f, "HACK-001: the work", extra="src/evil.txt")
+    def squash(self, msg, extra=None):
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--squash", "feat/hack-001")
+        if extra:
+            commit_file(self.r, self.dir, extra, "extra\n", msg)
         else:
-            if how == "merge":
-                back_to_claimed(r, f)
-            seed_pull(r, f)
-            seed(r, f, "merge", "-q", "--no-ff", "--no-commit", "origin/" + f.branches[0])
-            (Path(f.seed) / "src" / "evil.txt").write_text("extra\n", encoding="utf-8")
-            seed(r, f, "add", "src/evil.txt")
-            seed(r, f, "commit", "-q", "-m", "Merge pull request #1")
-            seed(r, f, "push", "-q", "origin", "main")
-        if how == "leftover":
-            commit_file(r, f.worktrees[0], "src/extra.txt", "not on main\n", "HACK-001: a leftover")
-            push(r, f)
-        out = integrate(f, agent=0)
-        text, rec = out.stdout + out.stderr, record(f, "HACK-001")
-        expect(out.returncode == 0 and "Unreviewed: yes" in rec and UNPROVEN in text and not NAMED.search(text), how + ": " + rec + text)
-    return "squash, merge commit, leftover"
+            self.git("commit", "-q", "-m", msg)
+
+    def amend(self, rel):
+        """A change nobody sees, inside the last commit."""
+        (self.dir / rel).parent.mkdir(exist_ok=True)
+        (self.dir / rel).write_text("by hand\n", encoding="utf-8")
+        self.git("add", rel)
+        self.git("commit", "-q", "--amend", "--no-edit")
 
 
-def a_branch_pushed_as_main_is_unreviewed(r):
-    f = approved(r, "ibm-ff")
-    commit_file(r, f.worktrees[0], "src/one.txt", "polished\n", "polish the work")
-    push(r, f)
-    back_to_claimed(r, f)
-    seed_pull(r, f)
-    seed(r, f, "merge", "-q", "--ff-only", "origin/" + f.branches[0])
-    seed(r, f, "push", "-q", "origin", "main")
-    unreviewed(f, ["polish the work"], agent=0, why="no merge commit")
-    return "named"
+def taken(s):
+    s.main("docs/a.txt")
+    s.take()
 
 
-def clean_parts_between_other_tasks_are_reviewed(r):
-    f = approved(r, "ibm-parts")
-    main_gets(r, f, "docs/a.txt", "a\n", "HACK-009: before")
-    take_main(r, f)
-    push(r, f)
-    back_to_claimed(r, f)
-    main_gets(r, f, "docs/b.txt", "b\n", "docs: plan HACK-001 and others")
-    land(r, f, "merge")
-    main_gets(r, f, "docs/c.txt", "c\n", "HACK-009: between")
-    take_main(r, f)
-    push(r, f)
-    main_gets(r, f, "docs/d.txt", "d\n", "HACK-009: before the second")
-    land(r, f, "merge")
-    main_gets(r, f, "docs/e.txt", "e\n", "HACK-009: after")
-    reviewed(f, agent=0, why="two clean parts")
-    return "two parts"
+def shape_clean(s):
+    taken(s)
+    s.main("docs/b.txt")
+    s.take()
+    s.main("docs/c.txt")
+    s.land()
+    s.commit("docs/d.txt", "HACK-009: after")
 
 
-TESTS = [a_base_merge_after_the_approval_is_not_unreviewed, a_merge_commit_on_main_counts_the_same,
-         the_bases_commits_are_not_named, a_task_commit_after_the_approval_still_is, each_of_two_landings_is_named,
-         a_change_inside_the_merge_is_unreviewed, a_conflict_resolved_by_hand_is_unreviewed,
-         a_merge_of_another_branch_is_unreviewed, an_approved_ancestor_with_a_base_merge_is_reviewed,
-         a_squash_that_does_not_name_the_task_proves_nothing, two_commits_that_name_the_task_prove_nothing,
-         a_commit_of_the_task_that_landed_apart_is_unreviewed, another_branch_that_reached_main_first_is_unreviewed,
-         a_landing_with_more_is_unreviewed, a_branch_pushed_as_main_is_unreviewed,
-         clean_parts_between_other_tasks_are_reviewed]
+def shape_clean_with_another_task_merged_on_main(s):
+    s.branch("feat/other", "src/other.txt", "OTHER: its own task")
+    s.land(ref="feat/other", msg="Merge pull request #7")
+    s.task()
+    s.take()
+    s.land()
+
+
+def shape_small_commit(s):
+    taken(s)
+    s.commit("src/s.txt", "HACK-001: small")
+    s.land()
+
+
+def shape_commit_and_revert(s):
+    taken(s)
+    s.commit("src/k.txt", "HACK-001: k")
+    s.git("revert", "--no-edit", "HEAD")
+    s.land()
+
+
+def shape_change_in_the_merge(s):
+    taken(s)
+    s.amend("src/evil.txt")
+    s.land()
+
+
+def shape_rename_in_the_merge(s):
+    taken(s)
+    s.git("mv", "docs/a.txt", "docs/z.txt")
+    s.git("commit", "-q", "--amend", "--no-edit")
+    s.land()
+
+
+def shape_submodule_in_the_merge(s):
+    taken(s)
+    s.git("update-index", "--add", "--cacheinfo", "160000,%s,sub" % s.sha)
+    s.git("commit", "-q", "--amend", "--no-edit")
+    s.land()
+
+
+def shape_conflict_by_hand(s):
+    s.main("src/one.txt", text="main's words\n")
+    s.merge("main", allowed=(1,))
+    (s.dir / "src/one.txt").write_text("by hand\n", encoding="utf-8")
+    s.git("add", "src/one.txt")
+    s.git("commit", "-q", "-m", "Merge main")
+    s.land()
+
+
+def shape_conflict_by_option(s):
+    s.main("src/one.txt", text="main's words\n")
+    s.take("-X", "ours")
+    s.land()
+
+
+def shape_mains_side_dropped(s):
+    s.main("docs/a.txt")
+    s.take("-s", "ours")
+    s.land()
+
+
+def shape_landing_with_more(s):
+    taken(s)
+    s.land()
+    s.amend("src/evil.txt")
+
+
+def shape_landing_with_less(s):
+    taken(s)
+    s.main("docs/b.txt")
+    s.land("-s", "ours")
+
+
+def shape_squash(s):
+    taken(s)
+    s.squash("HACK-001: the work (#1)")
+    s.commit("docs/b.txt", "HACK-009: after")
+
+
+def shape_squash_with_more(s):
+    taken(s)
+    s.squash("HACK-001: the work", extra="src/evil.txt")
+
+
+def shape_squash_unnamed(s):
+    taken(s)
+    s.squash("Squashed commit of the following:")
+    s.commit("docs/b.txt", "HACK-009: after")
+
+
+def shape_squash_named_in_the_body(s):
+    taken(s)
+    s.squash("The work\n\nHACK-001")
+    s.commit("docs/b.txt", "HACK-009: after")
+
+
+def shape_squash_of_two_tasks(s):
+    taken(s)
+    s.squash("HACK-001 and HACK-009 together", extra="src/h9.txt")
+
+
+def shape_squash_quoted_later(s):
+    taken(s)
+    s.squash("The work")
+    s.commit("docs/b.txt", "HACK-009: follows HACK-001")
+
+
+def shape_squash_with_more_then_an_empty_commit(s):
+    taken(s)
+    s.squash("Squashed commit of the following:", extra="src/evil.txt")
+    s.git("commit", "-q", "--allow-empty", "-m", "HACK-001: run CI again")
+
+
+def shape_squash_without_mains_side(s):
+    s.main("docs/a.txt")
+    s.take("-s", "ours")
+    s.squash("HACK-001: the work")
+
+
+def shape_rebase(s):
+    taken(s)
+    s.main("docs/b.txt")
+    s.git("checkout", "-q", "main")
+    s.git("cherry-pick", s.sha)
+
+
+def shape_pushed_as_main(s):
+    taken(s)
+    s.git("checkout", "-q", "main")
+    s.git("merge", "-q", "--ff-only", "feat/hack-001")
+
+
+def other(s):
+    s.main("docs/a.txt")
+    s.branch("feat/other", "src/other.txt", "OTHER: not reviewed")
+    s.merge("feat/other", msg="Merge feat/other")
+
+
+def shape_another_branch(s):
+    other(s)
+    s.land()
+
+
+def shape_another_branch_landed_first(s):
+    other(s)
+    s.land(ref="feat/other", msg="Merge other")
+    s.land()
+
+
+def shape_another_branch_landed_first_and_main_taken(s):
+    other(s)
+    s.land(ref="feat/other", msg="Merge other")
+    s.task()
+    s.take()
+    s.land()
+
+
+def shape_another_branch_with_the_content_of_main(s):
+    s.main("src/other.txt", text="same\n")
+    s.git("checkout", "-q", "-b", "feat/other", "main~1")
+    s.commit("src/other.txt", "OTHER: same", "same\n")
+    s.task()
+    s.merge("feat/other", msg="Merge feat/other")
+    s.land()
+
+
+def shape_another_branch_squash(s):
+    other(s)
+    s.squash("HACK-001: the work")
+
+
+def shape_another_branch_after_the_squash(s):
+    other(s)
+    s.squash("HACK-001: the work")
+    s.land(ref="feat/other", msg="Merge other")
+
+
+def shape_another_branch_after_an_unnamed_squash(s):
+    other(s)
+    s.squash("Squashed commit of the following:")
+    s.land(ref="feat/other", msg="Merge other")
+
+
+def shape_another_branch_after_an_unnamed_squash_named_later(s):
+    shape_another_branch_after_an_unnamed_squash(s)
+    s.commit("docs/y.txt", "HACK-001: changelog")
+
+
+def shape_octopus(s):
+    s.main("docs/a.txt")
+    s.branch("feat/other", "src/other.txt", "OTHER: o")
+    s.git("merge", "-q", "--no-ff", "-m", "Octopus", "main", "feat/other")
+    s.land()
+
+
+def shape_landed_by_an_octopus(s):
+    taken(s)
+    s.branch("feat/other", "src/other.txt", "OTHER: o")
+    s.main("docs/b.txt")
+    s.git("checkout", "-q", "main")
+    s.git("merge", "-q", "--no-ff", "-m", "Octopus", "feat/hack-001", "feat/other")
+
+
+def side(s, msg, take=True):
+    """A later commit of the task lands on main by a branch of its own; the task's branch takes it with main, or by itself."""
+    s.branch("feat/side", "src/x.txt", msg, at="feat/hack-001")
+    s.main("docs/a.txt")
+    s.land(ref="feat/side", msg="Merge side")
+    s.task()
+    s.take(ref="main" if take else "feat/side")
+    s.land()
+
+
+def shape_side_with_the_id(s):
+    side(s, "HACK-001: x, not reviewed")
+
+
+def shape_side_taken_by_itself(s):
+    side(s, "HACK-001: x, not reviewed", take=False)
+
+
+def shape_side_with_a_scope(s):
+    side(s, "fix(HACK-001): x, not reviewed")
+
+
+def shape_side_without_the_id(s):
+    side(s, "polish the work")
+
+
+def shape_side_whose_only_commit_is_a_merge(s):
+    s.main("docs/a.txt")
+    s.git("checkout", "-q", "-b", "feat/side")
+    s.merge("main", msg="Merge main here")
+    s.amend("src/evil.txt")
+    s.land(ref="feat/side", msg="Merge side")
+    s.task()
+    s.take()
+    s.land()
+
+
+def shape_side_cut_from_its_parent(s):
+    """The clone does not know that the side commit follows the approved one (a shallow clone)."""
+    side(s, "polish the work")
+    (s.dir / ".git" / "shallow").write_text(s.git("rev-parse", "feat/side") + "\n", encoding="utf-8")
+
+
+def copied(s, msg):
+    s.branch("tmp", "src/k.txt", msg, at="feat/hack-001")
+    s.main("docs/a.txt")
+    s.git("checkout", "-q", "main")
+    s.git("cherry-pick", "tmp")
+    s.task()
+    s.take()
+    s.land()
+
+
+def shape_copied_to_main_first(s):
+    copied(s, "HACK-001: k")
+
+
+def shape_copied_to_main_first_with_a_scope(s):
+    copied(s, "fix(HACK-001): k")
+
+
+def shape_copied_to_main_first_named_in_the_body(s):
+    copied(s, "polish the work\n\nTask: hack-001")
+
+
+def shape_reverted_on_main(s):
+    s.land()
+    s.git("revert", "--no-edit", "-m", "1", "HEAD")
+    s.task()
+    s.take()
+    s.land(msg="Merge again")
+
+
+def shape_landed_in_parts(s):
+    taken(s)
+    s.land()
+    s.commit("docs/b.txt", "HACK-009: between")
+    s.task()
+    s.take()
+    s.land()
+
+
+def shape_landed_in_a_train(s):
+    taken(s)
+    s.git("checkout", "-q", "-b", "train", "main")
+    s.merge("feat/hack-001")
+    s.main("docs/b.txt")
+    s.land(ref="train", msg="Merge train")
+
+
+def shape_landed_twice(s):
+    """The merge that brought the tip is another branch's; a later one, of the task by name, brings nothing."""
+    shape_landed_in_a_train(s)
+    tree = s.git("rev-parse", "HEAD^{tree}")
+    s.git("reset", "-q", "--hard", s.git("commit-tree", tree, "-p", "HEAD", "-p", "feat/hack-001", "-m", "HACK-001: merge"))
+
+
+def shape_merged_on_mains_side(s):
+    """The merge was made from main and pushed as the branch: the approved commit is its second parent."""
+    s.main("docs/a.txt")
+    s.git("checkout", "-q", "--detach", "main")
+    s.merge("feat/hack-001")
+    s.git("branch", "-qf", "feat/hack-001")
+    s.task()
+    s.main("docs/b.txt")
+    s.land()
+
+
+def shape_leftover(s):
+    s.land()
+    s.task()
+    s.git("merge", "-q", "--ff-only", "main")
+    s.commit("src/extra.txt", "HACK-001: a leftover")
+
+
+def shape_leftover_after_other_work(s):
+    s.land()
+    s.commit("docs/a.txt", "HACK-009: other work")
+    s.task()
+    s.take()
+    s.commit("src/extra.txt", "HACK-001: a leftover")
+
+
+# What a shape must give: CLEAN (no mark, nothing named), or a list (the mark stays, and only these are named: what main brought
+# is left out). A shape that is not here gives the answer from before UAK-358, to the letter.
+CLEAN = "clean"
+WANT = {"clean": CLEAN, "clean_with_another_task_merged_on_main": CLEAN, "small_commit": ["HACK-001: small"],
+        "commit_and_revert": ['Revert "HACK-001: k"', "HACK-001: k"], "change_in_the_merge": [], "rename_in_the_merge": [],
+        "submodule_in_the_merge": [], "conflict_by_hand": [], "conflict_by_option": [], "mains_side_dropped": [],
+        "landing_with_more": [], "landing_with_less": []}
+SHAPES = {k[len("shape_"):]: v for k, v in list(globals().items()) if k.startswith("shape_")}
+ASK = r"""set -u; set -o pipefail
+UAK_BIN=$1 TX=$2 TXROOT=$3 ID=HACK-001 BASE=main PR_URL=https://example.invalid/pull/1
+. "$UAK_BIN/lib/core.sh"; . "$UAK_BIN/lib/review-merge.sh"; . "$UAK_BIN/lib/done.sh"
+say() { printf 'SAY %s\n' "$*"; }
+integrate_name_unreviewed "$4" "$5"
+printf 'CARRIED=%s\nNAMED=%s\n' "${INT_CARRIED:-}" "$INT_UNREVIEWED"
+"""
+
+
+def main_names(s, tip):
+    """The commits named before UAK-358: every one after the approved SHA that is not a merge and is on main."""
+    off = set(s.git("rev-list", "%s..%s" % (s.sha, tip), "--not", "main").split())
+    rows = [row.split(" ", 2) for row in s.git("log", "--no-merges", "--format=%H %h %s", "%s..%s" % (s.sha, tip)).splitlines()]
+    return ["%s %s" % (short, subject) for full, short, subject in rows if full not in off]
+
+
+def every_shape_is_never_weaker_and_never_stricter(r):
+    wrong = []
+    for name, build in SHAPES.items():
+        s = Shape(r, name)
+        build(s)
+        tip, root = s.git("rev-parse", "feat/hack-001"), r.scratch / "shapes" / (name + "-tx")
+        s.git("update-ref", "refs/uak/base", "main")
+        root.mkdir()
+        out = r.run([r.bash, "-c", ASK, "ask", str(r.package / ".uak" / "bin"), str(s.dir), str(root), s.sha, tip], cwd=s.dir, allowed=None)
+        before = main_names(s, tip)
+        found = re.search(r"^CARRIED=(.*)\nNAMED=(.*)$", out.stdout, re.M)
+        if out.returncode or not found:
+            wrong.append("%s: rc %d %s" % (name, out.returncode, (out.stdout + out.stderr)[-300:]))
+            continue
+        names = found.group(2).split(" without a review: ", 1)[1].split("; ") if found.group(2) else []
+        want = WANT.get(name)
+        got = (found.group(1), [n.split(" ", 1)[1] for n in names], UNPROVEN in out.stdout)
+        if want == CLEAN:
+            need = ("yes", [], False)
+        elif want is not None:
+            need = ("", want, not want)
+        else:
+            need = ("", [n.split(" ", 1)[1] for n in before], False)
+        if got != need or not set(names) <= set(before):
+            wrong.append("%s: (carried, named, note) is %r, wanted %r; before: %r" % (name, got, need, before))
+    expect(not wrong, "%d of %d shapes: %s" % (len(wrong), len(SHAPES), " | ".join(wrong)))
+    return "%d shapes, %d of them proved clean" % (len(SHAPES), sum(1 for v in WANT.values() if v == CLEAN))
+
+
+TESTS = [a_base_merge_after_the_approval_is_not_unreviewed, the_bases_commits_are_not_named,
+         a_task_commit_after_the_approval_still_is, a_squash_after_a_base_merge_stays_unreviewed,
+         a_change_inside_the_merge_is_unreviewed, a_leftover_after_the_landing_is_no_stricter,
+         every_shape_is_never_weaker_and_never_stricter]
 
 
 # Windows runs the three cases of the acceptance: the others ask Git the same questions there, and a file of all these
 # fixtures takes over ten minutes on it (test_ci_shards keeps every Windows shard under its limit).
-WINDOWS = TESTS[:1] + TESTS[2:4]
+WINDOWS = TESTS[:3]
 
 
 def main():
@@ -425,7 +675,7 @@ def main():
                 print("PASS %s (%s, %.1fs)" % (test.__name__, test(runner), time.monotonic() - started), flush=True)
             except Exception as exc:  # noqa: BLE001
                 failed += 1
-                print("FAIL %s (%s)" % (test.__name__, str(exc)[:1800]), flush=True)
+                print("FAIL %s (%s)" % (test.__name__, str(exc)[:6000]), flush=True)
     print("INTEGRATE_BASE_MERGES_RESULT %s failed=%d" % ("FAIL" if failed else "PASS", failed))
     return 1 if failed else 0
 
