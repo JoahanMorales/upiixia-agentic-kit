@@ -294,8 +294,8 @@ def a_line_and_an_identity_are_both_answered(r):
     make(r, repo, "tool\n", CLAUDE)
     r.run([r.git, "commit", "-q", "--no-verify", "--allow-empty", "-m", "x\n\nCo-Authored-By: %s <%s>" % CLAUDE], cwd=repo)
     said = text(push(r, repo, "origin", "feat/both"))
-    first, then = said.find("git filter-branch "), said.find("'reword' and delete the line (each commit keeps its author and date)")
-    expect(0 < first < then, "the names first, then the lines: " + said)
+    fix = [l for l in said.splitlines() if "git filter-branch " in l]
+    expect(len(fix) == 1 and "--env-filter" in fix[0] and "--msg-filter" in fix[0] and "rebase" not in said, "one command for the names and the lines: " + said)
     # A lightweight tag brings the commit: the tag is moved after the correction.
     r.g(repo, "checkout", "-q", "--detach", "main")
     make(r, repo, "tagged\n", CLAUDE)
