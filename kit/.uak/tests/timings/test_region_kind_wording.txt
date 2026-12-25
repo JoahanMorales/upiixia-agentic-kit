@@ -1,3 +1,5 @@
+# measured 2026-12-25 51754303674
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 15.1 s (51754303674), macos 27.3 s (51721707851), windows 80.5 s (51754303674)
 # UAK-464: about 8 s on the author's machine x 1.25; Windows estimated. Set again from CI by the rule.
-ci 10
-windows 40
+ci 35
+windows 101
