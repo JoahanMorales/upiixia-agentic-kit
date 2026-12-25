@@ -1,7 +1,7 @@
 # worklog/WL-1797989309-codex-mac-UAK-399-hack.hTkobM.md · UAK-399
 
 ## Live summary
-- Done: macOS, Python 3.12 at 74342b136d7af2e8007453e9babc85faaecc58a0. The merge-wait endings, existing merge-wait suite and v43 regressions passed. The tests cover a busy lock followed by success and a fallback bound when the base project file cannot be read. kit_lint passed. GitHub Actions runs the full suites. · red at 857fa31: exit 1 (no assertion line recognized: the reviewer reads the log)
+- Done: on 7798e73d6c32a51671d790ab48dc84e702ae6492: python3 kit/.uak/tests/test_merge_wait_endings.py PASS (6 of 6; RED_OK at 68a0984 before the repair, its 2 new cases red) and test_merge_wait.py PASS (8 of 8, unchanged); test_docs_v70_rules, test_v511, test_libraries_set_u PASS; bash 3.2 parses the file; kit_lint PASS; CI run 51772504783 · red at 68a0984: exit 1 (no assertion line recognized: the reviewer reads the log)
 - Decision: Retry MERGE_BUSY for this task with status 3 under the existing time and round bounds.
 - Why: A busy lock can clear. Human and returned answers must end the wait immediately. The default bound is 10800 seconds.
 - Failing: No focused failures. CI estimates pending the first job logs.
@@ -19,3 +19,4 @@
 - 1798106745 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/389; evidence: macOS, Python 3.12 at 74342b136d7af2e8007453e9babc85faaecc58a0. The merge-wait endings, existing merge-wait suite and v43 regressions passed. The tests cover a busy lock followed by success and a fallback bound when the base project file cannot be read. kit_lint passed. GitHub Actions runs the full suites. · red at 857fa31: exit 1 (no assertion line recognized: the reviewer reads the log); reviewer: - | Harness: codex | Model: gpt-6.3-astra
 - 1798110981 | REVIEW | kit-r1 | review; reject; SHA 74342b136d7af2e8007453e9babc85faaecc58a0; reviewer kit-r1; cause wording-false (checks running) | Harness: claude-code | Model: claude-opus-5-6
 - 1798194263 | REVIEW | kit-a168 | handover; codex-mac → kit-a168 by kit-a168 | Harness: claude-code | Model: claude-opus-5-6
+- 1798198322 | REVIEW | kit-a168 | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/389; evidence: on 7798e73d6c32a51671d790ab48dc84e702ae6492: python3 kit/.uak/tests/test_merge_wait_endings.py PASS (6 of 6; RED_OK at 68a0984 before the repair, its 2 new cases red) and test_merge_wait.py PASS (8 of 8, unchanged); test_docs_v70_rules, test_v511, test_libraries_set_u PASS; bash 3.2 parses the file; kit_lint PASS; CI run 51772504783 · red at 68a0984: exit 1 (no assertion line recognized: the reviewer reads the log); reviewer: - | Harness: claude-code | Model: claude-opus-5-6
