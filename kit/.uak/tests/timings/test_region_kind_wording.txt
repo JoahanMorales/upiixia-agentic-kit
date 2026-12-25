@@ -1,0 +1,3 @@
+# UAK-464: about 8 s on the author's machine x 1.25; Windows estimated. Set again from CI by the rule.
+ci 10
+windows 40

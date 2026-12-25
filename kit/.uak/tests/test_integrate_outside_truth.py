@@ -954,7 +954,7 @@ def the_refusal_prints_the_humans_whole_command(r):
                 "changed it again after it landed. Changed again: ")
         tail = ". Not landed: uak merge lands it once approved"
         approved = ("uak integrate HACK-001 --integrated COMMIT, with COMMIT replaced by the commit of main that merged it "
-                    "(git log --oneline origin/main -- src/one.txt lists it after a git fetch); any identity runs it and the "
+                    "(git log --oneline --first-parent origin/main -- src/one.txt lists it after a git fetch); any identity runs it and the "
                     "record credits the reviewer of the tip")
         unapproved = ("the tip has no valid approval, so it needs a review first (uak review HACK-001 by a reviewer other "
                       "than its author) or a human's decision (Merged outside uak in .uak/docs/PROTOCOL.md says what a "
@@ -987,7 +987,7 @@ def the_refusal_prints_the_humans_whole_command(r):
                 return
             # The line as printed, COMMIT replaced by the commit the printed git log lists for the squash (its short SHA).
             r.g(f.clones[0], "fetch", "-q", "origin")
-            log = r.g(f.clones[0], "log", "--oneline", "origin/main", "--", "src/one.txt").stdout.splitlines()
+            log = r.g(f.clones[0], "log", "--oneline", "--first-parent", "origin/main", "--", "src/one.txt").stdout.splitlines()
             short = next((line.split()[0] for line in log if line.endswith(" HACK-001: the work (#1)")), "")
             expect(short and squash.startswith(short), "%s: the printed git log lists the squash: %s" % (label, log))
             words = approved.split(",")[0].replace("COMMIT", short).split()[1:]

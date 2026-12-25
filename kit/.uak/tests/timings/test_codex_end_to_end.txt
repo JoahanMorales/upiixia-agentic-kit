@@ -1,4 +1,3 @@
-# measured 2026-12-06 47668768182
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 57.7 s (47668768182), macos 148.2 s (47668768182), windows 101.5 s (47668768182)
-ci 186
+# estimate until CI measures it (UAK-433): run 47668768182 took 58 s on Linux, 148 s on macOS and 102 s on Windows; since then 16 more whole runs on Linux (about 6 s each there), 2 on macOS (about 15 s each: 178 s x 1.25), none on Windows
+ci 223
 windows 127

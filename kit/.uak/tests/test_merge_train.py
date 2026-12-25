@@ -22,7 +22,7 @@
   a_killed_merge_leaves_nothing_between  the train's merge is SIGKILLed inside each of its pushes (stalled by the
                                          remote's pre-receive hook): the base and the claims are as they were or fully
                                          moved, never between; the next `uak merge` lands everything and says it starts again
-  one_task_is_merged_as_today            one approved task: today's lines, record, queue entry and pushes (3), no TRAIN
+  one_task_is_merged_as_today            one approved task: today's lines, record, queue entry and pushes (2), no TRAIN
                                          line; the time against Merge-Train-Max: 1 (today's merge) is printed, loosely bounded
   a_member_that_may_not_merge_alone_waits_out  later members: an approval for an older tip, a reject, an approval by its
                                          own author, a push while the candidate is built, a dependency on another member
@@ -318,14 +318,14 @@ def approved_tasks_land_in_one_candidate(r):
            "one candidate in the order of the queue (approval times, the head queued last): %s" % subjects)
     expect(smoke_count(f) - before == 1, "the smoke ran once for the whole candidate: %d" % (smoke_count(f) - before))
     expect("TRAIN: 3 task(s) landed in one push (HACK-003 HACK-002 HACK-001); main is %s" % m in text, "the TRAIN line: " + text)
-    expect(pushes(f) == 3, "enqueue, lock, and ONE push of base and claims for all three: %d pushes" % pushes(f))
+    expect(pushes(f) == 2, "enqueue with the lock, and ONE push of base and claims for all three: %d pushes" % pushes(f))
     for t in ("HACK-001", "HACK-002", "HACK-003"):
         expect(("OK merge %s | INTEGRATED |" % t) in text, "a line for %s: %s" % (t, text))
         expect(field(show(r, f, "queue/%s.md" % t), "Train") == m, "queue entry of %s names the candidate" % t)
     lock = r.g(f.remote, "ls-tree", "--name-only", "claims", "queue/merge-lock.md").stdout.strip()
     expect(lock == "", "the lock is let go")
     _results["three"] = (f, m)
-    return "3 tasks, 1 smoke, 3 pushes, order HACK-003 HACK-002 HACK-001"
+    return "3 tasks, 1 smoke, 2 pushes, order HACK-003 HACK-002 HACK-001"
 
 
 def the_base_is_the_commit_that_was_tested(r):
@@ -1129,7 +1129,7 @@ def a_killed_merge_leaves_nothing_between(r):
     reset_pushes(f)
     expect(merge(r, f, 0, "HACK-001", now=1003000).returncode == 0, "the train lands alone")
     total = pushes(f)
-    expect(total >= 3, "enqueue, lock and the publish: %d pushes" % total)
+    expect(total >= 2, "enqueue with the lock, and the publish: %d pushes" % total)
     for n in range(1, total + 1):
         f = board(r, "train-kill-%d" % n, 2)
         f.pr = PR
@@ -1166,7 +1166,7 @@ def one_task_is_merged_as_today(r):
         m = main_of(r, f)
         lines = out.stdout.splitlines()
         expect(lines == ["OK merge HACK-001 | INTEGRATED | %s | review judge | atomic claims+main" % m], "%s: today's line: %r" % (label, lines))
-        expect(pushes(f) == 3, "%s: 3 pushes: %d" % (label, pushes(f)))
+        expect(pushes(f) == 2, "%s: 2 pushes: %d" % (label, pushes(f)))
         rec = show(r, f, "tasks/HACK-001.md")
         # Every field and its value; the commits and the scratch names differ between the two boards.
         # The board's folder in Worktree: is written as the shell sees it (/tmp/... on Git Bash): the board's name is enough.
