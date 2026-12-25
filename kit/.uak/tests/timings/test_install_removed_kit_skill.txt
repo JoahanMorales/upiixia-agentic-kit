@@ -1,0 +1,3 @@
+# estimate until CI measures it: 10 installs
+ci 60
+windows 75
