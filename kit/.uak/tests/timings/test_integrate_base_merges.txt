@@ -1,3 +1,4 @@
-# UAK-358 provisional: 7 fixtures and 49 small histories on Linux (89 s on the author's machine); 4 fixtures on Windows (184 s in CI, run 51759083210).
-ci 95
-windows 190
+# measured 2026-12-25 51789555319
+# rule: max x 1.25 rounded up; one run: linux 53 s, windows 146 s (the three cases of the acceptance)
+ci 67
+windows 183

@@ -408,25 +408,25 @@ def shape_pushed_as_main(s):
     s.git("merge", "-q", "--ff-only", "feat/hack-001")
 
 
-def other(s):
+def with_another_branch(s):
     s.main("docs/a.txt")
     s.branch("feat/other", "src/other.txt", "OTHER: not reviewed")
     s.merge("feat/other", msg="Merge feat/other")
 
 
 def shape_another_branch(s):
-    other(s)
+    with_another_branch(s)
     s.land()
 
 
 def shape_another_branch_landed_first(s):
-    other(s)
+    with_another_branch(s)
     s.land(ref="feat/other", msg="Merge other")
     s.land()
 
 
 def shape_another_branch_landed_first_and_main_taken(s):
-    other(s)
+    with_another_branch(s)
     s.land(ref="feat/other", msg="Merge other")
     s.task()
     s.take()
@@ -443,18 +443,18 @@ def shape_another_branch_with_the_content_of_main(s):
 
 
 def shape_another_branch_squash(s):
-    other(s)
+    with_another_branch(s)
     s.squash("HACK-001: the work")
 
 
 def shape_another_branch_after_the_squash(s):
-    other(s)
+    with_another_branch(s)
     s.squash("HACK-001: the work")
     s.land(ref="feat/other", msg="Merge other")
 
 
 def shape_another_branch_after_an_unnamed_squash(s):
-    other(s)
+    with_another_branch(s)
     s.squash("Squashed commit of the following:")
     s.land(ref="feat/other", msg="Merge other")
 
