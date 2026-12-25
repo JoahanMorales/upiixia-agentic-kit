@@ -1,0 +1,3 @@
+# estimate until CI measures it: 9 installs here; Windows skips the case of the modes
+ci 60
+windows 50
