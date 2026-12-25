@@ -160,7 +160,7 @@ def corrected(r, repo, remote, branch, cwd=None):
     expect("rebase" not in said and "--amend" not in said and "delete the line" not in said and "without the line" not in said,
            "nothing that makes a merge or a change again: " + said)
     expect("signature" in said and "--force-with-lease" in said, "what is lost is said: " + said)
-    expect("every commit above must be your own" in said and "a person runs it" in said and "a remote already has" not in said
+    expect("Correct only commits that are yours." in said and "a person runs it" in said and "a remote already has" not in said
            and "not on the remote yet" not in said, "whose commits, who runs it, and only what this clone knows: " + said)
     r.run([r.bash, "-c", fix[0]], cwd=cwd or repo)
     out = r.run([r.bash, "-c", check[0]], cwd=cwd or repo)
@@ -178,6 +178,7 @@ def corrected(r, repo, remote, branch, cwd=None):
 
 ANA = "Ana <ana@example.com>"
 BETO = ("Beto", "beto@example.com")
+CARRY, ONLY = "These commits also carry an address that is not this clone's user.email: ", "Correct only commits that are yours."
 
 
 def the_refusal_says_how_to_correct_it(r):
@@ -253,15 +254,33 @@ def the_commit_of_somebody_else_is_named(r):
     mine = make(r, repo, "mine\n", CLAUDE)
     his = make(r, repo, "his\n", CLAUDE, ("Be\u202eto", BETO[1]))
     hers = make(r, repo, "hers\n", BETO, CLAUDE)
-    rows = [l for l in text(push(r, repo, "origin", "feat/beto")).splitlines() if "Another person is in " in l]
-    expect(len(rows) == 1 and his + " (committer Be" in rows[0] and hers + " (author Beto <beto@example.com>)" in rows[0]
-           and mine not in rows[0] and "\u202e" not in rows[0], "one line names them, not mine, cleaned: %s" % rows)
+    said = text(push(r, repo, "origin", "feat/beto"))
+    rows = [l for l in said.splitlines() if CARRY in l]
+    expect(len(rows) == 1 and his + " (committer Be" in rows[0] and hers + " (author Beto <beto@example.com>). " + ONLY in rows[0]
+           and mine not in rows[0] and "\u202e" not in rows[0] and "Another person" not in said, "one line names them, not mine, cleaned: %s" % said)
+
+    def says(why, listed):
+        got = text(push(r, repo, "origin", "feat/mine"))
+        expect("git filter-branch " in got and got.count(ONLY) == 1 and (CARRY in got) == listed, "%s: %s" % (why, got))
+        return got
     r.g(repo, "checkout", "-q", "-b", "feat/mine", "main")
     make(r, repo, "mine\n", CLAUDE)
     make(r, repo, "both\n", CLAUDE, CLAUDE)
-    said = text(push(r, repo, "origin", "feat/mine"))
-    expect("git filter-branch " in said and "Another person" not in said, "nobody else: " + said)
-    return "a committer and an author"
+    says("nobody else", False)
+    r.g(repo, "config", "user.email", "ANA@Example.com")
+    says("the same address in another case", False)
+    # Her own commit is not somebody else's because her clone is set to the tool's address, or to none.
+    r.g(repo, "config", "user.email", CLAUDE[1])
+    says("user.email is the tool's", False)
+    r.g(repo, "config", "--unset", "user.email")
+    says("user.email is not set", False)
+    r.g(repo, "config", "user.email", "ana@example.com")
+    for _ in range(7):
+        make(r, repo, "his\n", CLAUDE, BETO)
+    got = says("a long list", True)
+    row = [l for l in got.splitlines() if CARRY in l][0]
+    expect(row.count("(committer Beto <beto@example.com>)") == 5 and "and 2 more. " + ONLY in row, "a cut list says how many more: " + row)
+    return "a committer and an author, her address in another case, the tool's, none, a long list"
 
 
 def a_line_and_an_identity_are_both_answered(r):
