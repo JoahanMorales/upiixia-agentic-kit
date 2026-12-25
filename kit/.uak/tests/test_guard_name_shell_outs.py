@@ -333,80 +333,112 @@ def code_on_a_later_line_is_read(r):
     return "%d answers" % n
 
 
-def a_long_command_is_answered_in_time(r):
-    """The hook has 5 s: the reader of the words is linear (a long word, many words, many quotes, an open quote)."""
+def a_long_command_is_answered(r):
+    """A long word, many words, many quotes, an open quote: each comes to its answer, by a rule or as too long to read."""
     d = repo(r, "t412-long")
     size = 16000
-    slow, longest = [], 0.0
+    n, wrong = 0, []
     for name, text in (("one word", "a" * size), ("words", "a b " * (size // 4)), ("quotes", "'a'" * (size // 3)),
                        ("open quote", "'" + "a " * (size // 2)), ("sed text", "sed 's/" + "x/" * (size // 2) + "e' f"),
                        ("su", "su -c 'a b' " * (size // 60))):
         cmd = "echo %s=1 %s >> ~/.bashrc" % (HUMAN, text)
         for path in PATHS:
-            t = time.monotonic()
-            answers(r, d, [(cmd, path, "claude")])
-            took = time.monotonic() - t
-            longest = max(longest, took)
-            if took > 5:
-                slow.append("%s (%s path) %.1f s" % (name, path, took))
+            n += 1
+            got = answers(r, d, [(cmd, path, "claude")])[0]
+            if got[0].startswith("rc ") or NOT_READ in got[3]:
+                wrong.append("%s (%s path): %s %s" % (name, path, got[0], got[3][-200:]))
     for name, line in (("script", "bash -c 'echo a' && echo \"it is\" # x"), ("page", "<p class=\"a\">bash it's</p>")):
         cmd = "echo hi" + NL + (line + NL) * (size // len(line)) + "eval 'echo x'"
         for path in PATHS:
-            t = time.monotonic()
-            answers(r, d, [(cmd, path, "claude")])
-            took = time.monotonic() - t
-            longest = max(longest, took)
-            if took > 5:
-                slow.append("%s (%s path) %.1f s" % (name, path, took))
+            n += 1
+            got = answers(r, d, [(cmd, path, "claude")])[0]
+            if got[0].startswith("rc ") or NOT_READ in got[3]:
+                wrong.append("%s (%s path): %s %s" % (name, path, got[0], got[3][-200:]))
     # Review of 2026-12-24: one name, one word that runs code, and thousands of one character.
     for name, unit in (("line ends", NL), (";", ";"), ("|", "|x"), ("&", "&"), ("(", "("), ("$(", "$("), ("backtick", "`"), ("$", "$"),
                        ("backslash", "\\ "), ("quote", "'\" "), ("blank", " "), ("<<", " <<x"), (">", " > a"), ("find", " find -exec"),
                        ("xargs", "|xargs x"), ("name", " " + HUMAN), ("lines of code", NL + "eval x"), ("$'", " $'a'")):
         for cmd, path in (("%s=1 uak plan x;eval x" % HUMAN, PATHS[0]), ("echo hi" + NL + "eval 'echo %s'" % HUMAN, PATHS[-1])):
-            t = time.monotonic()
-            answers(r, d, [(cmd + unit * (30000 if unit == NL else 1500 if name in HEAVY else 4000), path, "claude")])
-            took = time.monotonic() - t
-            longest = max(longest, took)
-            if took > 5:
-                slow.append("%s (%s path) %.1f s" % (name, path, took))
-    expect(not slow, "over 5 s: " + "; ".join(slow))
-    return "slowest %.1f s" % longest
+            n += 1
+            got = answers(r, d, [(cmd + unit * (30000 if unit == NL else 1500 if name in HEAVY else 4000), path, "claude")])[0]
+            if got[0].startswith("rc ") or NOT_READ in got[3] or (cmd[:4] == "UAK_" and got[0] == "allow"):
+                wrong.append("%s (%s path): %s %s" % (name, path, got[0], got[3][-200:]))
+    expect(not wrong, "%d of %d: %s" % (len(wrong), n, " | ".join(wrong[:6])))
+    return "%d answers" % n
+
+
+def every_awk_reads_it_the_same(r):
+    """Review of 2026-12-25: gawk 5.3 (ubuntu 26.04, the CI's Linux jobs) ends when a function reads an element never set,
+    as the here-document of a command that has none: `cat <<X | bash` was refused there. Each awk this machine has."""
+    d = repo(r, "t412-awks")
+    n, wrong, found = 0, [], [("the machine's awk", "")]
+    for name, words in (("mawk", "mawk"), ("gawk", "gawk"), ("busybox", "busybox awk"), ("original-awk", "original-awk")):
+        real = None if WINDOWS else shutil.which(words.split()[0])
+        if real:
+            at = r.scratch / ("t412-" + name)
+            at.mkdir(exist_ok=True)
+            (at / "awk").write_text('#!/bin/sh\nexec %s%s "$@"\n' % (real, words[len(words.split()[0]):]), encoding="utf-8")
+            (at / "awk").chmod(0o755)
+            found.append((name, at.as_posix()))
+    rows = [(f.replace("{N}", HUMAN), want) for f, want in EMPTY]
+    for name, at in found:
+        for cmd, want in rows:
+            n += 1
+            rc, out = told(r, d, cmd, more={"PATH": "%s:%s" % (at, r.env["PATH"])} if at else {})
+            got = "refused" if rc else "asked" if out.strip() else "allowed"
+            if got != want or NOT_READ in out:
+                wrong.append("%r (%s): %s, not %s %s" % (cmd, name, got, want, out[:160]))
+    expect(not wrong, "%d of %d answers wrong: %s" % (len(wrong), n, " | ".join(wrong[:8])))
+    return "%d answers, %s" % (n, ", ".join(name for name, _at in found))
 
 
 LATE = "too long for the guard to read in time"
+NOT_READ = "could not read the words of this command"   # its awk ended before its end
+# Commands with a part that is not there: no here-document, no word after an option.
+EMPTY = [("cat <<X | bash" + NL + "ls" + NL + "X", "allowed"), ("echo {N} | bash", "asked"), ("echo {N} | parallel", "allowed"),
+         ("bash -s {N}", "asked"), ("echo {N} | ssh h", "allowed"), ("source - {N}", "asked"), ("flock f bash {N}", "allowed"),
+         ("ls {N}; bash -c", "allowed"), ("ls {N}; su -c", "allowed"), ("ls {N}; docker run -e", "allowed"), ("ls {N}; awk -e", "allowed"),
+         ("ls {N}; sed -e", "allowed"), ("ls {N}; zip -TT", "allowed"), ("ls {N}; env -S", "allowed"), ("ls {N}; watch", "allowed"),
+         ("ls {N}; find . -exec", "allowed"), ("ls {N}; git rebase -x", "allowed"), ("ls {N}; tee", "allowed"), ("ls {N}; xargs", "allowed"),
+         ("ls {N}; gh alias set", "allowed"), ("ls {N}; kubectl exec p --", "allowed"), ("ls {N}; script -c", "allowed"),
+         ("echo {N}=1 uak plan x | bash", "asked"), ("docker run -e {N}", "asked"), ("cat <<X | bash" + NL + SU_TEXTS[0] + NL + "X", "refused")]
 SCRIPT = ("if [ -f \"$f\" ]; then" + NL + "  for x in a b; do echo \"$x\" | grep -c a; done" + NL
           + "  out=$(git status --short | wc -l)   # don't" + NL + "fi" + NL)
 PAGE = "<p class=\"a\">the guard isn't `eval`; {N} is asked</p>" + NL + "sh -c \"{T}\" is refused" + NL
 
 
-def told(r, d, cmd, path="short", seconds=None, package=None):
+def told(r, d, cmd, path="short", seconds=None, more=None):
     """The status and the words of the guard; seconds: SECONDS as bash finds it when it starts (time already used)."""
     src = r.scratch / "p412b.json"
     src.write_bytes(forms.payload(cmd).encode("utf-8"))
     env = dict(forms.PATHS[path])
+    env.update(more or {})
     if seconds is not None:
         env["SECONDS"] = str(seconds)
     got = r.run([r.bash, "-c", 'exec < "$1"; shift; exec "$@"', "_", src.as_posix(), r.bash,
-                 str((package or r.package) / ".uak" / "bin" / "guard"), "bash", "claude"], cwd=d, env=env, allowed=None, timeout=60)
+                 str(r.package / ".uak" / "bin" / "guard"), "bash", "claude"], cwd=d, env=env, allowed=None, timeout=60)
     out = got.stdout + got.stderr
     return got.returncode, out.decode("utf-8", "replace") if isinstance(out, bytes) else out
 
 
+def modern(r):
+    """bash 4 or later (the one of macOS is 3.2)."""
+    got = r.run([r.bash, "-c", "echo ${BASH_VERSINFO[0]}"], allowed=None)
+    return int(got.stdout if isinstance(got.stdout, str) else got.stdout.decode()) >= 4
+
+
 def the_reading_has_a_budget(r):
     """Review of 2026-12-24: the work of all the levels together is bounded, and past the bound the command is refused with
-    the way out: 40 KB of `ssh h ssh h …` took 5.8 s, and 2.6 KB of `a;` before a forced push let it pass."""
+    the way out: 40 KB of `ssh h ssh h …` took 5.8 s, and 2.6 KB of `a;` before a forced push let it pass. The bounds are
+    sizes and counts (review of 2026-12-25): a clock refused on a slow machine what another allowed."""
     d = repo(r, "t412-budget")
-    n, slow, wrong = 0, [], []
+    n, wrong = 0, []
     push = SU_TEXTS[0]
 
     def row(name, cmd, want, path="short", **more):
         nonlocal n
-        t = time.monotonic()
         rc, out = told(r, d, cmd, path, **more)
-        took = time.monotonic() - t
         n += 1
-        if took > 5:
-            slow.append("%s (%s path) %.1f s" % (name, path, took))
         if rc != (0 if want is None else 2) or (want is None and out.strip()) or (want or "") not in out:
             wrong.append("%s (%s path): wanted %s, got %d %s" % (name, path, want or "allow", rc, out[:200]))
 
@@ -428,18 +460,11 @@ def the_reading_has_a_budget(r):
     # what main refuses is refused first, in its own words
     row("main first", "su -c x;" + "ssh h " * 6600 + "ls;cat ~/.ssh/" + "id_rsa", "credential")
     row("main first, padded", "su -c x;" + push + ";" + "eval " * 3000 + "ls", "forced push")
-    # main's rules used the time: a long payload is not begun; a short one is read
-    row("late", "echo %s " % HUMAN + "ab " * 6000, LATE, seconds=3)
-    row("late and short", "echo hi" + NL + "bash -c 'echo a'", None, seconds=3)
-    # the clock of the texts: a copy with no time left
-    copy = r.scratch / "t412-clock"
-    shutil.copytree(r.package / ".uak", copy / ".uak", ignore=shutil.ignore_patterns("tests"))
-    code = (copy / ".uak/bin/guard").read_bytes()
-    if code.count(b" rcd=4\n") != 1 or code.count(b" rcd=3\n") != 1:
-        wrong.append("the line that sets the clock of the second reading has changed: this test edits it")
-    (copy / ".uak/bin/guard").write_bytes(code.replace(b" rcd=4", b" rcd=0").replace(b" rcd=3", b" rcd=0"))
-    row("clock", "echo hi" + NL + "bash -c '" + SCRIPT.replace("don't", "do not") * 20 + "'", LATE, package=copy)
-    row("clock, a short text", "echo hi" + NL + "bash -c '" + "echo a; " * 9 + "'", None, package=copy)
+    # the time that has gone by changes no answer (bash gives SECONDS its first value from the environment)
+    if modern(r):
+        row("late", "echo %s " % HUMAN + "ab " * 6000, None, seconds=3)
+        row("late, code", "echo hi" + NL + "bash -c '" + "echo a; " * 600 + "'", None, seconds=3)
+        row("late, refused", "echo hi" + NL + "bash -c '" + "echo a; " * 600 + push + "'", "forced push", seconds=3)
     # ordinary commands of these sizes pass
     page = PAGE.replace("{N}", HUMAN).replace("{T}", push)
     for size in (5, 30, 70):
@@ -447,19 +472,19 @@ def the_reading_has_a_budget(r):
         row("page %d KB" % size, "cat > n.md <<'EOF'" + NL + text + "EOF" + NL + "git add n.md", None)
         row("message %d KB" % size, "git commit -m \"$(cat <<'EOF'" + NL + text + "EOF" + NL + ")\"", None)
         row("message file %d KB" % size, "git commit -F - <<'EOF'" + NL + text + "EOF", None)
-    for size in (5, 20):
+    for size in (5, 20) if WINDOWS else (5, 20, 30):
         row("script %d KB" % size, "bash <<'EOF'" + NL + "su -c ls me" + NL + (SCRIPT * (size * 1000 // len(SCRIPT))) + "EOF", None)
         item = json.dumps({"name": HUMAN, "values": [1, 2, 3], "text": "it is so"})
         row("JSON %d KB" % size, "curl -d '[" + ", ".join([item] * (size * 1000 // len(item))) + "]' localhost:1/x", None)
     row("200 lines", "echo hi" + NL + "bash -c '" + (SCRIPT * 50).replace("don't", "do not") + "'", None)
     row("su, 200 lines", "su -c '" + (SCRIPT * 50).replace("don't", "do not") + "' me", None)
     expect(not wrong, "%d of %d answers wrong: %s" % (len(wrong), n, " | ".join(wrong[:8])))
-    expect(not slow, "over 5 s: " + "; ".join(slow))
     return "%d answers" % n
 
 
 TESTS = [a_name_through_a_reader_shell_out_is_asked, a_name_written_into_a_startup_file_is_asked, su_c_is_read_as_code,
-         plain_reads_of_the_name_pass, code_on_a_later_line_is_read, the_reading_has_a_budget, a_long_command_is_answered_in_time]
+         plain_reads_of_the_name_pass, code_on_a_later_line_is_read, the_reading_has_a_budget,
+         every_awk_reads_it_the_same, a_long_command_is_answered]
 
 
 def main():
