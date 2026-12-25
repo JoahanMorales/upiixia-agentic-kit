@@ -25,6 +25,9 @@ from test_hack import Runner, expect, resolve_binary  # noqa: E402
 from test_tokens_coverage import enc, remove_tree, transcript  # noqa: E402
 
 BOX = "claims-box"
+# The stand-in `hostname` goes first on PATH inside bash: Git for Windows' bash.exe puts its own folders (and its
+# hostname.exe) ahead of the PATH it is given (as test_identity_one_machine does).
+AS_MACHINE = 'd=$(cygpath -u "$1" 2>/dev/null) || d=$1; PATH="$d:$PATH"; export PATH; shift; exec "$@"'
 
 
 class World:
@@ -42,22 +45,25 @@ class World:
             self.cfgs.append(self.f.base / ("claude-%d" % i))
         if claim:
             self.f.claim(0, "HACK-001")
-        self.ids = [r.run([r.bash, "-c", "hostname | cksum | awk '{print $1 % 100000}'"], env=self.env(i)).stdout.strip() for i in (0, 1)]
+        self.ids = [r.run(self.on(i, "-c", "hostname | cksum | awk '{print $1 % 100000}'"), env=self.env(i)).stdout.strip() for i in (0, 1)]
         expect(self.ids[0] != self.ids[1], "two machines: %s" % self.ids)
+
+    def on(self, i, *args):
+        """The command line of `bash ARGS` on machine i."""
+        return [self.r.bash, "-c", AS_MACHINE, "_", self.shims[i].as_posix(), "bash", *args]
 
     def env(self, i, **extra):
         e = {"UAK_AGENT": "agent-%d" % (i + 1), "UAK_HUMAN": "", "UAK_REMOTE": "origin", "UAK_BLACKBOX": "", "UAK_NOW": "1000000",
-             "CLAUDE_CONFIG_DIR": str(self.cfgs[i]), "CODEX_HOME": str(self.f.base / "nocodex"),
-             "PATH": str(self.shims[i]) + os.pathsep + os.environ["PATH"]}
+             "CLAUDE_CONFIG_DIR": str(self.cfgs[i]), "CODEX_HOME": str(self.f.base / "nocodex")}
         e.update(extra)
         return e
 
     def bb(self, i, *args, **extra):
-        return self.r.run([self.r.bash, ".uak/bin/bb", *args], cwd=self.f.clones[i], env=self.env(i, **extra), allowed=None)
+        return self.r.run(self.on(i, ".uak/bin/bb", *args), cwd=self.f.clones[i], env=self.env(i, **extra), allowed=None)
 
     def tokens(self, i, reads, *args, **extra):
         transcript(self.cfgs[i], enc(Path(self.f.clones[i]).resolve()), "m%d" % reads, reads)
-        return self.r.run([self.r.bash, ".uak/bin/tokens", "--publish", *args], cwd=self.f.clones[i], env=self.env(i, **extra), allowed=None)
+        return self.r.run(self.on(i, ".uak/bin/tokens", "--publish", *args), cwd=self.f.clones[i], env=self.env(i, **extra), allowed=None)
 
     def refs(self):
         return self.r.g(self.f.remote, "for-each-ref", "--format=%(refname) %(objectname)").stdout
@@ -169,7 +175,7 @@ def a_missing_box_branch_is_created(r):
     # Two machines at once, with no branch: both land (one of the two orphans is refused, and goes again on top).
     r.g(w.f.remote, "update-ref", "-d", "refs/heads/" + BOX)
     w.hook("exit 0\n")
-    started = [subprocess.Popen([r.bash, ".uak/bin/bb", "add", "friction", "together %d" % i], cwd=str(w.f.clones[i]),
+    started = [subprocess.Popen(w.on(i, ".uak/bin/bb", "add", "friction", "together %d" % i), cwd=str(w.f.clones[i]),
                                 env={**os.environ, **w.env(i)}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for i in (0, 1)]
     for p in started:
         p.communicate(timeout=120)
@@ -246,9 +252,10 @@ def show_and_team_read_both_branches(r):
     work = w.f.base / "claims-edit"
     r.g(w.f.base, "clone", "-q", "--branch", "claims", w.f.remote, work)
     row = "- HACK-001 | claude | m | main | 1 | %d | 0 | 0 | 0 | -\n"
+    later = time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(time.time() + 86400))
     for name, text in (("blackbox/2026-01-01-7.md", "- 2026-01-01T00:00Z | v7 | h | sprint | manual | friction | c | an old line | -\n"),
                        ("tokens/%s.md" % w.ids[0], "# Tokens · machine %s · updated 2020-01-01T00:00Z · last 7 days\n\n" % w.ids[0] + row % 111000000),
-                       ("tokens/%s.md" % w.ids[1], "# Tokens · machine %s · updated 2099-01-01T00:00Z · last 7 days\n\n" % w.ids[1] + row % 3000000),
+                       ("tokens/%s.md" % w.ids[1], "# Tokens · machine %s · updated %s · last 7 days\n\n" % (w.ids[1], later) + row % 3000000),
                        ("tokens/7.md", "# Tokens · machine 7 · updated 2020-01-01T00:00Z · last 7 days\n\n" + row % 5000000)):
         (work / name).parent.mkdir(exist_ok=True)
         (work / name).write_bytes(text.encode())
@@ -259,7 +266,7 @@ def show_and_team_read_both_branches(r):
     expect("a new line" in shown.stdout and "an old line" in shown.stdout, "bb show reads both: " + both(shown))
     team = r.run([r.bash, ".uak/bin/tokens", "--team"], cwd=w.f.clones[1], env=w.env(1), allowed=None)
     expect("TOKENS total 8.7M" in team.stdout, "machine 7 (5M), the newer copy of machine two (3M) and of machine one (0.7M): " + both(team))
-    if os.name != "nt":
+    if os.name != "nt":  # Git Bash makes no links, and thirty more runs would not fit this file's time there
         only_plain_files_are_taken(w)
     r.g(w.f.remote, "update-ref", "-d", "refs/heads/" + BOX)
     shown = w.bb(1, "show")
@@ -282,6 +289,17 @@ def an_empty_remote_gets_no_branch(r):
         r.g(w.f.remote, "update-ref", ref, sha)
     out = w.bb(0, "flush")
     expect(w.one("blackbox", 0).count("too early") == 1, "the line waited: " + both(out))
+    # A branch whose tokens/ holds no machine's file is a project where nobody has published.
+    work = w.f.base / "readme-only"
+    r.g(w.f.base, "clone", "-q", "--branch", BOX, w.f.remote, work)
+    (work / "tokens").mkdir()
+    (work / "tokens/readme.txt").write_bytes(b"what lives here\n")
+    r.g(work, "add", "-A")
+    r.g(work, "-c", "user.name=x", "-c", "user.email=x@example.invalid", "commit", "-q", "-m", "a readme")
+    r.g(work, "push", "-q", "origin", BOX)
+    out = r.run([r.bash, ".uak/bin/tokens", "--team"], cwd=w.f.clones[1], env=w.env(1), allowed=None)
+    expect(out.returncode == 2 and out.stderr.startswith("tokens: no machine has published yet"),
+           "said, with no other error (rc %d)" % out.returncode)
     return "waits for the first branch"
 
 
