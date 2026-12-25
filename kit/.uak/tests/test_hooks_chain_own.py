@@ -239,6 +239,13 @@ def own_hooks_run_before_the_kits(t):
             expect(out.returncode == 0 and text(out).count("SECRET_SCAN_PASS") == 1 and "missing or damaged" not in text(out), "%s, git's path: %s" % (what, text(out)[-400:]))
             r.g(after, "config", "core.hooksPath", ".uak/githooks")
     own_hook(after, "pre-commit", "#!/bin/sh\necho OWN caller >&2\n")
+    # A shell whose own text names the runner (an agent's `bash -c`) is no part of such a chain, however deep it is.
+    write(after / "web/loop.js", "deep\n")
+    r.g(after, "add", "web/loop.js")
+    say = ': "own-hooks.sh run pre-commit x"; '
+    out = r.run([r.bash, "-c", say + 'bash -c "$1" _ "$2"; exit $?', "_", say + 'bash -c "$1"; exit $?', say + "git commit -m deep; exit $?"],
+                cwd=after, env=HUMAN, allowed=None, timeout=30)
+    expect(out.returncode == 0 and text(out).count("OWN caller") == 1, "under shells that name the runner: " + text(out)[-400:])
     # Another manager's folder: git did not run .git/hooks before the kit, so it does not run now.
     write(after / ".husky/pre-commit", "#!/bin/sh\necho OWN husky >&2\nexec bash .uak/githooks/pre-commit\n", 0o755)
     r.g(after, "config", "core.hooksPath", ".husky")
