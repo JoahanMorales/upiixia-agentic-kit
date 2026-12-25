@@ -1065,7 +1065,7 @@ done_ahead_notify() { # $1 the handed-in commit, $2 the worktree of $ID
 #   one it refuses, so it is not announced. Git older than 2.38 cannot do it: said once for this clone.
 # DONE_GATE_NOTE is what the review request adds.
 done_gate_preview() {
-  local tip=$1 wt=$2 cd= sha= said= base= out= rc=0 p= paths= n=0 left=no mb= kind= nl=$'\n'
+  local tip=$1 wt=$2 cd= sha= said= base= rc=0 p= paths= n=0 left=no build= un= nl=$'\n'
   DONE_GATE_NOTE=
   [ -d "$wt" ] || return 0
   cd=$(cd "$wt" && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P) || cd=
@@ -1080,26 +1080,31 @@ done_gate_preview() {
     fi
   else fv "$RECORD" Product-Check; [ -z "$FV" ] || put "$RECORD" Product-Check ""; fi
   [ "$REMOTE" = origin ] || git -C "$wt" fetch -q "$REMOTE" "$BASE" 2>/dev/null || :
-  if base=$(git -C "$wt" rev-parse -q --verify "refs/remotes/$REMOTE/$BASE^{commit}" 2>/dev/null); then
-    out=$(git -C "$wt" -c core.quotePath=false merge-tree --write-tree --name-only --no-messages "$tip" "$base" 2>/dev/null) || rc=$?
+  if base=$(git -C "$wt" rev-parse -q --verify "refs/remotes/$REMOTE/$BASE^{commit}" 2>/dev/null) &&
+     ! git -C "$wt" merge-base --is-ancestor "$base" "$tip" 2>/dev/null; then
+    # The gate's merge, made as the gate makes it (review of 9238f0367): in a clone of its own (here one that shares the
+    # objects and writes no file but .gitattributes), so the attributes are the base's, never the branch's, the folder's
+    # or .git/info's; the base first, then the tip. What the gate would resolve alone is asked to its own function.
+    build="$TXROOT/preview-build"; un="$TXROOT/preview-unmerged"; rm -rf "$build"
+    if ! printf '%s' "$(git merge-tree -h 2>&1)" | grep -e --write-tree > /dev/null; then rc=129
+    elif [ -z "$cd" ] || ! git clone -q -s -n "$cd" "$build" > /dev/null 2>&1 ||
+         { git -C "$build" ls-tree -r --name-only "$base" 2>/dev/null | grep -E '(^"?|/)\.gitattributes"?$' > /dev/null &&
+           ! git -C "$build" checkout -q "$base" -- ':(glob)**/.gitattributes' > /dev/null 2>&1; }; then rc=128
+    else git -C "$build" merge-tree --write-tree --no-messages -z "$base" "$tip" > "$un.z" 2>/dev/null || rc=$?; fi
     case "$rc" in
       0) ;;
       1)
-        mb=$(git -C "$wt" merge-base "$tip" "$base" 2>/dev/null) || mb=
-        normalize_paths "$(rm_task_value Paths)" > "$TXROOT/preview-specs" 2>/dev/null || : > "$TXROOT/preview-specs"
-        # The first line is the tree; then a path a line (Git quotes one with a control character).
-        while IFS= read -r p; do
-          [ -n "$p" ] || continue
-          n=$((n + 1)); [ "$n" -gt 8 ] || paths="$paths${paths:+, }$p"
-          [ "$left" = no ] || continue
-          if [ -s "$TXROOT/done-genpaths" ] && grep -qxF -- "$p" "$TXROOT/done-genpaths" &&
-             git -C "$wt" cat-file -e "$tip:$p" 2>/dev/null && git -C "$wt" cat-file -e "$base:$p" 2>/dev/null; then continue; fi
-          case "$p" in *.[mM][dD]|*.[mM][aA][rR][kK][dD][oO][wW][nN]) kind=row;; *) kind=item;; esac
-          if [ -n "$mb" ] && grep -q "$kind:" "$TXROOT/preview-specs" && rm -f "$TXROOT/preview-row" &&
-             regions_py "${kind}join" --repo "$wt" --mb "$mb" --base "$base" --tip "$tip" --path "$p" --specs "$TXROOT/preview-specs" --out "$TXROOT/preview-row" > /dev/null 2>&1 < /dev/null; then continue; fi
+        # The first record is the tree, then one for each unmerged entry: MODE ID STAGE<TAB>PATH.
+        tr '\n\000' '\001\n' < "$un.z" | sed 1d > "$un"
+        if ! ( tr '\001\n' '\n\000' < "$un" | { git -C "$build" read-tree --empty && git -C "$build" update-index -z --index-info; } &&
+               RM_BUILD=$build RM_BASE_TIP=$base RM_REVIEWED_TIP=$tip && rm_row_conflict ) > /dev/null 2>&1 < /dev/null; then
           left=yes
-        done <<< "${out#*"$nl"}"
+          while IFS= read -r p; do
+            n=$((n + 1)); [ "$n" -gt 8 ] || [ -z "$p" ] || paths="$paths${paths:+, }$p"
+          done <<< "$(cut -f 2- "$un" | uniq)"
+        fi
         if [ "$left" = yes ]; then
+          paths=${paths:-a file git does not name}
           [ "$n" -le 8 ] || paths="$paths and $((n - 8)) more"
           paths=$( . "$UAK_BIN/lib/untrusted.sh" && printf '%s' "$paths" | uak_clean 0 ) || paths="$n file(s), their names not shown"
           said="$said${said:+$nl}CONFLICT: this commit conflicts with $REMOTE/$BASE in $paths: merge $REMOTE/$BASE into the branch first: the gate will refuse it"
@@ -1111,7 +1116,7 @@ done_gate_preview() {
           [ -z "$cd" ] || { mkdir -p "$cd/uak-out" && : > "$cd/uak-out/merge-preview-old-git"; } 2>/dev/null || :
           said="$said${said:+$nl}Not checked here: whether a branch conflicts with $REMOTE/$BASE. The check needs git 2.38 or later (this is $(git --version 2>/dev/null)); the gate still makes the merge. Said once in this clone."
         fi;;
-      *) said="$said${said:+$nl}Not checked: whether this commit conflicts with $REMOTE/$BASE (git merge-tree ended with $rc).";;
+      *) said="$said${said:+$nl}Not checked: whether this commit conflicts with $REMOTE/$BASE (the trial merge ended with $rc).";;
     esac
   fi
   if [ -n "$paths" ]; then put "$RECORD" Base-Conflict "$paths"; DONE_GATE_NOTE="$DONE_GATE_NOTE · Base-Conflict: $paths"
