@@ -61,12 +61,15 @@ fresh_state() {
   # Claims files are data read line by line: never CRLF. Git for Windows defaults to core.autocrlf=true, and every
   # field then ended in \r ("Presence-Seconds must be an integer" on the second command).
   git -C "$TX" config core.autocrlf false; git -C "$TX" config core.eol lf
-  git -C "$TX" remote add --no-tags origin "$REMOTE_URL" 2> "$TXROOT/remote-error" || gitfail "Invalid remote $REMOTE ($REMOTE_URL): $(head -n 1 "$TXROOT/remote-error")"
+  # No tags (UAK-495), whatever the person's git config asks for: --no-tags at each fetch here, and for the later fetch of
+  # the base (coord_init) the clone's own config, by this option. One case keeps git's rule for that later fetch:
+  # --integrated COMMIT (done, integrate) may name a tag of the base, which comes with it.
+  local tags=--no-tags
+  [ -z "${MERGE_COMMIT:-}" ] || tags=
+  git -C "$TX" remote add $tags origin "$REMOTE_URL" 2> "$TXROOT/remote-error" || gitfail "Invalid remote $REMOTE ($REMOTE_URL): $(head -n 1 "$TXROOT/remote-error")"
   # One fetch brings claims and the base's config (PROJECT.md, TASKS.md) together: one network round trip instead
   # of three (ls-remote, fetch claims, fetch config). done/integrate/merge prove ancestry on the base, so they
   # fetch it whole later (coord_init). Wi-Fi at events drops for seconds: 3 tries (Reap: 8 "Remote unreachable").
-  # No tags (UAK-495), whatever the person's git config asks for: --no-tags here, and for a later fetch the clone's own
-  # config (remote add --no-tags).
   local refs="+refs/heads/claims:refs/uak/claims"
   local odd= odd_name= odd_what= odd_more= odd_fix=
   case "$CMD" in done|integrate|merge) ;; *) refs="$refs +refs/heads/$BASE:refs/uak/config";; esac

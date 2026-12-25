@@ -2,7 +2,8 @@
 """UAK-495: every command that writes works in a fresh clone of the branch `claims`. That clone is made from plain files and
 plain folders only (modes 100644, 100755, 040000). A symbolic link or a submodule on the branch stops a writer before its
 checkout, with one line that names the entry and a command, for a person, that takes it off the branch (the test runs it).
-A command that only reads still answers, and what it reads is never behind a link. The clone fetches no tags.
+A command that only reads still answers, and what it reads is never behind a link. The clone fetches no tags; only when
+--integrated names a commit, which may be a tag, does the later fetch of the base follow git's own rule.
 One fixture, a local bare remote, real Git. The branch is changed by writing its tree entries, so no link is made on this
 machine; what a link names is a marker file or folder in this test's own temp folder. macOS and Linux would follow it;
 Git for Windows writes a link as a text file, so there only the refusals and the untouched branch say something."""
@@ -230,12 +231,12 @@ def no_tag_is_fetched(w):
     # tagOpt also from the environment, which wins over the config of the clone.
     env = {"GIT_CONFIG_COUNT": "3", "GIT_CONFIG_KEY_2": "remote.origin.tagOpt", "GIT_CONFIG_VALUE_2": "--tags"}
 
-    def made(*args, **more):
+    def made(*args, tags=(), **more):
         log.write_text("", encoding="utf-8")
         w.uak(*args, GIT_CONFIG_GLOBAL=str(config), UAK_T_REFS=log.as_posix(), **more)
         rows = [l.split(" ", 1)[0] for l in log.read_text(encoding="utf-8").splitlines() if "/hack." in l]
-        tags = [x for x in rows if x.startswith("refs/tags/")]
-        expect(not tags, "uak %s fetched tags into its clone: %s" % (args[0], tags))
+        got = sorted({x for x in rows if x.startswith("refs/tags/")})
+        expect(got == sorted(tags), "uak %s fetched tags into its clone: %s, expected %s" % (" ".join(args), got, list(tags)))
         return rows
 
     rows = made("heartbeat", "HACK-001", now=T0 + 61, **env)
@@ -243,12 +244,15 @@ def no_tag_is_fetched(w):
     # integrate fetches the base later, by itself (coord_init): the clone's own config answers for that fetch.
     rows = made("integrate", "HACK-001", now=T0 + 62)
     expect("refs/uak/claims" in rows and "refs/uak/config" in rows, "the hook saw both fetches of integrate: %r" % rows)
+    # --integrated may name a tag of the base: git's own rule then, the tags of the commits the clone holds.
+    config.write_text(config.read_text(encoding="utf-8").replace("tagOpt = --tags", "").replace("pruneTags = true", ""), encoding="utf-8")
+    made("integrate", "HACK-001", "--integrated", "on-main", now=T0 + 62, tags=["refs/tags/on-claims", "refs/tags/on-main"])
     # A remote with no claims branch yet: the base alone is fetched.
     w.git("update-ref", "-d", "refs/heads/claims")
     rows = made("heartbeat", "HACK-001", now=T0 + 63, **env)
     expect("refs/uak/claims" not in rows and "refs/uak/config" in rows, "the hook saw the fetch of the base: %r" % rows)
     w.claims(w.good)
-    return "claims and base, base alone, base later: no tag"
+    return "claims and base, base alone, base later: no tag; --integrated TAG: the tags of its commits"
 
 
 def an_ordinary_branch_is_as_before(w):
