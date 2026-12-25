@@ -1,0 +1,4 @@
+# estimate before the first CI run (2026-12-25)
+# rule: max x 1.25 rounded up, never less than max + 2 s
+ci 60
+windows 170
