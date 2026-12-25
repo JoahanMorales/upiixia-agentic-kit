@@ -1,0 +1,3 @@
+# UAK-443: an estimate from a local run, to be measured on CI.
+ci 40
+windows 130
