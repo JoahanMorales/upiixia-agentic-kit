@@ -62,22 +62,22 @@ ignores the repository's settings and an agent started without a window stops at
 
 ```bash
 bash ~/.uak-kit/install.sh --adopt --pilot server/ .
-[ ! -f .uak/adopt/proposed.patch ] || git apply --index .uak/adopt/proposed.patch   # optional: the proposals
-git add .uak $(git ls-files -o --exclude-standard -- .agents .claude .codex .cursor .gemini .github .githooks AGENTS.md CLAUDE.md GEMINI.md .gitattributes .gitignore .mcp.json) && git commit -m 'chore: uak setup' && git push -u origin HEAD:main
+git add --pathspec-from-file=.uak/adopt/placed.txt && git commit --pathspec-from-file=.uak/adopt/placed.txt -m 'chore: uak setup' && git push -u origin HEAD:main
+[ ! -f .uak/adopt/proposed.patch ] || git apply .uak/adopt/proposed.patch   # optional: the proposals
 bash .uak/bin/uak adopt issues
 UAK_HUMAN=yourname bash .uak/bin/uak plan .uak/adopt/issues-plan.md
 bash .uak/bin/uak start
 ```
 
-Run it in the top folder of a repository with a commit; read `git status` first. The installer changes no file the
-project already has: it adds new files, and each change it would make to one of the team's is a proposal in
-`.uak/adopt/proposed.patch` (absent when there is none). It also runs the project's test command once, at most 300 s.
-`.uak/ADOPTION.md` lists what it found: apply the patch or leave it. `--pilot` names the folders agents may change
-(`Pilot-Paths` in `.uak/PROJECT.md`). The commit line adds the kit's new files and folders whole (yours inside them too).
-The push puts the kit on `main`; on another branch push there and set `UAK_BASE=branch` on the `uak` lines (only `main`
-is tested). `uak adopt issues` reads open issues with `gh` and writes the draft `.uak/adopt/issues-plan.md`; it publishes
-nothing. A person fills `Paths`, `Tests` and `Verify` of the sections to keep, takes `DRAFT ` out of their headings and
-publishes with `uak plan` (`yourname`: any name, recorded). `uak start` names what is left before the first claim.
+Run it in the top folder of a repository with a commit and no uncommitted change to a tracked file. The installer changes no
+file the project already has. It adds the kit's; `.uak/ADOPTION.md` lists what it would change in yours: proposals
+(`.uak/adopt/proposed.patch`, if any) and merges by hand. Read it, then apply the patch and commit what it changed, or leave
+it. Your Git hooks keep running (the installer prints how to add the kit's); the test command it finds runs once, 5 minutes at
+most. `--pilot` names the folders tasks may write (`Pilot-Paths` in `.uak/PROJECT.md`). `uak start` prints the commit line: it
+takes only the files in `.uak/adopt/placed.txt`, all the kit's. On another branch or a protected `main`, do what `uak start`
+says. `uak adopt issues` reads up to 30 open issues with `gh` into a draft and publishes nothing. A person fills `Paths`,
+`Tests` and `Verify` of the sections to keep in `.uak/adopt/issues-plan.md`, takes `DRAFT` out of their headings, deletes the
+rest and publishes with `uak plan` (`yourname` is recorded). `uak start` then names what the first claim still needs.
 <!-- uak-region:end adopt -->
 
 ## When nothing can be claimed yet
