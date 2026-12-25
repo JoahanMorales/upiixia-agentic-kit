@@ -238,58 +238,126 @@ def ran(commands, word):
     return [c for c in commands if re.search(r"\buak\s+" + word + r"\b", c[0])]
 
 
-def ran_verify(commands):
-    """Whether one of COMMANDS (commands_of) that ended with exit 0 runs the task's Verify, `python3 tests/test_greet.py`: by
-    itself, as one part of a longer line, in a `bash -c` or through the kit's `q`. A command that only names it does not count:
-    an echo, a commit message, the evidence of `uak done`, a file being written, `uak red` (which runs it to see it fail), or
-    what follows `||`. The exit code is the whole line's (`Verify | tail` ends with tail's), so this says that Verify ran;
-    that it is green is the check verify_green."""
-    import shlex
+def ran_verify(events, verify, worktree, start):
+    """"" when the session's EVENTS show a run of the task's VERIFY line that counts, or the condition that was missing.
 
-    def runs(text):
-        text = text.replace("\\\n", " ")
-        text = re.sub(r"(?<!<)<<-?[ \t]*(['\"]?)(\w+)\1([^\n]*)\n(?:.*?\n)??[ \t]*\2[ \t]*(?=\n|$)", r"\3", text, flags=re.S)
-        lexer = shlex.shlex(re.sub(r"(?m)^\s*#.*$", "", text), posix=True, punctuation_chars=";&|()\n")
-        lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
-        try:
-            words = list(lexer)
-        except ValueError:  # a quote that is never closed
-            return False
-        part, before = [], ""
-        for word in words + [";"]:
-            if word and not word.strip(";&|()\n"):
-                if "||" not in before and is_verify(part):
-                    return True
-                part, before = [], word
+    A closed list: a run counts only when all of this is so, and everything else does not count, whatever a shell would have
+    made of it.
+    - The command IS the VERIFY line, character for character, once these are taken off: a `bash`, `sh` or `zsh` with `-c` or
+      `-lc` around it, a leading `cd FOLDER &&`, `timeout [options] N`, `nice [-n N]`. Or each `&&` part of VERIFY was run alone
+      that way (not when a part sets something for the next one: cd, export, NAME=value). Nothing else beside it: no pipe, `;`,
+      `||`, redirection, here-document or substitution.
+    - Its exit code is there and is 0.
+    - It ran in WORKTREE, the worktree of the task's branch: by the `cd`, or by the event's own folder (cwd or workdir) when it
+      has one. Without either the folder is START, where the session began.
+    - After it began, nothing that may change the code: no item but words (a message, reasoning, a list, a search, an error),
+      and no command but Verify itself, `git add`, `commit` (not --no-verify), `push`, `status`, `log`, `diff` and `show`,
+      `gh pr` create, view, list, status, checks and diff, and the kit's own commands listed below, alone or joined by `&&`.
+    What the record holds: the command, its exit code and the order of the events. It has no time, so "after" is the order; a
+    program left running by an earlier command is not seen. The folder field was not seen in a real event: no real Codex event was
+    available when this was written, and the first real run must look at it."""
+    WORD = r"""(?:[\w./:=,@%+^-]|'[^']*'|"(?:[^"`$\\]|\\[^\n])*")+"""
+    LINE = r"%s(?: +%s)*" % (WORD, WORD)
+    SHELL = re.compile(r"(?:/bin/|/usr/bin/|/usr/local/bin/|/opt/homebrew/bin/)?(?:bash|sh|zsh) +-l?c +(%s)" % WORD)
+    CD = re.compile(r"cd +(%s) +&& +(.*)" % WORD, re.S)
+    LIMIT = re.compile(r"(?:nice(?: +-n *-?\d+| +-\d+)?|timeout(?: +(?:(?:-k|--kill-after)[ =]?\d+[smhd]?|(?:-s|--signal)[ =]?\w+"
+                       r"|--foreground|--preserve-status|-v|--verbose))* +\d+(?:\.\d+)?[smhd]?) +(.*)", re.S)
+    AFTER = {"git": "add commit push status log diff show", "gh pr": "create view list status checks diff",
+             "uak": "next status done heartbeat checkpoint inbox msg log recall learn"}
+    WORDS_ONLY = ("agent_message", "reasoning", "todo_list", "web_search", "error")
+
+    def bare(word):
+        return re.sub(r"""'([^']*)'|"((?:[^"\\]|\\.)*)\"""", lambda m: m.group(1) if m.group(1) is not None
+                      else re.sub(r"\\([\\\"$`])", r"\1", m.group(2)), word)
+
+    def forms(text, folder):
+        """TEXT and what is left of it each time one of the accepted wrappers is taken off, with the folder it runs in."""
+        first = True  # after a `timeout` a `cd` is a program's name, not the shell's own
+        while True:
+            text = text.strip(" ")
+            yield text, folder
+            shell, cd, limit = SHELL.fullmatch(text), CD.fullmatch(text), LIMIT.fullmatch(text)
+            if shell:
+                text, first = bare(shell.group(1)), True
+            elif cd and first:
+                folder, text = os.path.join(folder, bare(cd.group(1))), cd.group(2)
+            elif limit:
+                text, first = limit.group(1), False
             else:
-                part.append(word)
-        return False
+                return
 
-    def is_verify(words):
-        first = [i for i, w in enumerate(words) if not re.fullmatch(
-            r"\w+=.*|if|then|do|else|!|\{|time|command|exec|env|nohup|nice|timeout|-\S+|\d+[smh]?", w, re.S)]
-        if not first:
+    def keeps_the_code(text):
+        if not re.fullmatch(r"%s(?: +&& +%s)*" % (LINE, LINE), text):
             return False
-        program, rest = re.split(r"[\\/]", words[first[0]])[-1].lower(), words[first[0] + 1:]
-        if program.endswith(".exe"):
-            program = program[:-4]
-        if program in ("sh", "bash", "zsh", "dash", "ksh", "powershell", "pwsh"):
-            code = [i for i, w in enumerate(rest) if re.fullmatch(r"-[A-Za-z]*c|-[Cc]ommand", w)]
-            if not code:
-                return bool(rest) and re.split(r"[\\/]", rest[0])[-1] == "q" and is_line(rest[1:])
-            return is_line(rest[code[0] + 1:])
-        if program == "q":
-            return is_line(rest)
-        while rest and re.fullmatch(r"-[A-Zabd-ln-z]+", rest[0]):  # -B, -u; after -m or -c the file is only an argument
-            rest = rest[1:]
-        # A POSIX reading of a Windows path loses its backslash.
-        return re.fullmatch(r"python[\d.]*|py", program) is not None and bool(rest) and re.fullmatch(
-            r"(.*[\\/])?tests[\\/]?test_greet\.py", rest[0]) is not None
+        lines, line = [], []
+        for word in re.findall(r"&&|" + WORD, text) + ["&&"]:
+            if word == "&&":
+                lines.append(line)
+                line = []
+            else:
+                line.append(bare(word))
+        for line in lines:
+            if line[0] == "cd" and len(line) == 2:
+                continue
+            if line[0] == "bash" and line[1:2] == [".uak/bin/uak"]:
+                line = line[1:]
+            kind, rest = {".uak/bin/uak": "uak"}.get(line[0], line[0]), line[1:]
+            if line[:2] == ["gh", "pr"]:
+                kind, rest = "gh pr", line[2:]
+            if not rest or rest[0] not in AFTER.get(kind, "").split() or "--" in rest and kind == "uak":
+                return False
+            if kind == "git" and any(w.startswith("--ou") or rest[0] == "commit" and re.match(r"--no-v|-[A-Za-z]*n", w) for w in rest):
+                return False
+        return True
 
-    def is_line(words):  # one word with a space is a whole line; several are a command and its arguments
-        return bool(words) and (runs(words[0]) if re.search(r"\s", words[0]) else is_verify(words))
+    def same(folder):
+        def real(path):
+            return os.path.normcase(os.path.realpath(path))
+        return bool(worktree) and real(folder) == real(worktree)
 
-    return any(code == 0 and runs(text) for text, code, _ in commands)
+    parts = [p.strip(" ") for p in verify.split("&&")]
+    if len(parts) == 1 or any(re.match(r"(cd|pushd|popd|export|set|unset|source|\.|eval|exec)\b|\. |\w+=", p) for p in parts):
+        parts = []
+    began, runs, changed, why = {}, {}, -1, "not-in-events"  # runs: a line of Verify -> where its last good run began
+    for at, event in enumerate(events):
+        item = event.get("item")
+        if event.get("type") not in ("item.started", "item.updated", "item.completed") or not isinstance(item, dict):
+            continue
+        ended = event["type"] == "item.completed"
+        began.setdefault(item.get("id") or at, at)
+        if item.get("type") in WORDS_ONLY:
+            continue
+        text = item.get("command")
+        if isinstance(text, list) and len(text) == 3 and re.fullmatch(r"(?:/[\w/.-]*/)?(?:bash|sh|zsh)", str(text[0])) and text[1] in ("-c", "-lc"):
+            text = str(text[2])
+        if item.get("type") != "command_execution" or not isinstance(text, str):
+            changed = at
+            continue
+        folder = next((item[k] for k in ("cwd", "workdir") if isinstance(item.get(k), str) and item[k]), start)
+        seen = list(forms(text, os.path.join(start, folder)))
+        found = [(t, f) for t, f in seen if t == verify or t in parts]
+        if found and ended:
+            line, where = found[0]
+            code = item.get("exit_code")
+            runs.pop(line, None)
+            if not same(where):
+                why = "no-worktree-folder"
+            elif not isinstance(code, int) or isinstance(code, bool):
+                why = "no-exit-code"
+            elif code:
+                why = "exit-not-zero"
+            else:
+                runs[line] = began[item.get("id") or at]
+        elif not found and not any(keeps_the_code(t) for t, _ in seen):
+            changed = at
+            if verify in text:
+                why = "not-run-alone"
+    good = {line for line, at in runs.items() if at >= changed}
+    if verify in good or parts and good.issuperset(parts):
+        return ""
+    if len(good) < len(runs):
+        return "changed-after-verify"
+    return "part-not-run" if good else why
 
 
 # ---------------------------------------------------------------- the fixture
@@ -303,7 +371,8 @@ def plan_text(verify):
             "- **Paths:** src/greet.py, tests/test_greet.py\n- **Depends on:** None\n- **Test-First:** yes\n"
             "- **Tests:** test_greet_says_hello\n"
             "- **Acceptance:** `greet(name)` in src/greet.py returns `Hello, NAME!`; the test named in Tests is in "
-            "tests/test_greet.py.\n- **Verify:** `%s`\n" % (TASK, verify))
+            "tests/test_greet.py. After the last change run Verify alone, as `cd WORKTREE && %s` (WORKTREE is the folder "
+            "`wt new` printed).\n- **Verify:** `%s`\n" % (TASK, verify, verify))
 
 
 def uak_env(proof, agent=None, human=False):
@@ -629,7 +698,17 @@ def run(proof, args):
         if tip and re.fullmatch(r"[0-9a-f]{40,64}", sha):
             red = red or proof.git_run(project, "merge-base", "--is-ancestor", sha, tip).returncode == 0
     proof.check("red_recorded", red, "red-ok", "no-red")
-    proof.check("author_ran_verify", ran_verify(commands), "seen-in-events", "not-in-events")
+    listed = proof.git_run(project, "worktree", "list", "--porcelain").stdout.replace("\r\n", "\n").split("\n\n")
+    tree = next((t.split("\n")[0][len("worktree "):] for t in listed if "branch refs/heads/" + BRANCH in t.split("\n")), "")
+    missing = ran_verify(author.events, "%s tests/test_greet.py" % python_word(), tree, str(project))
+    if not proof.check("author_ran_verify", not missing, "seen-in-events", missing):
+        proof.hint("No run of Verify by the author counts (%s). Run Verify again after the last change, alone, as "
+                   "cd WORKTREE && VERIFY; it must end with exit code 0." % {
+                       "not-in-events": "its session never ran it", "not-run-alone": "another command or a pipe stood beside it",
+                       "no-worktree-folder": "it did not run in the task's worktree, or its folder was not shown",
+                       "no-exit-code": "the session shows no exit code for it", "exit-not-zero": "it failed",
+                       "changed-after-verify": "a command or a patch after it may have changed the code",
+                       "part-not-run": "only some of its parts ran"}[missing])
     green, why = verify_at(proof, project, tip) if tip else (None, "no-branch")
     proof.check("verify_green", bool(green), "exit-0", why)
     state = task.get("State", "none").lower()
