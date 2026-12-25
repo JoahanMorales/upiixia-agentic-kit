@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# uak-region:begin usage
 # UPIIXIA Agentic Kit installer.
 #   bash install.sh --wizard [TARGET] [--no-open]   local visual setup, before installation choices
 #   ... --mode M [--wizard|--terminal] TARGET        answer the end-of-install question (browser or terminal) beforehand
@@ -8,6 +9,7 @@
 # the kit's version is written as <file>.uak-new for you to merge. A file that is an earlier kit version nobody
 # edited (its hash is in .uak/settings/known-files.txt) is simply updated.
 # --update replaces only the engine (.uak/bin, docs, modes, templates, settings, stacks) and keeps PROJECT.md, TASKS.md and OWNERS.md.
+# It stops with exit 1 when it cannot save an edited kit file under .uak/local-patches/: nothing was replaced then.
 # It ends with the new kit's checks on the project (Kit smoke, Kit syntax, Design lint: they read, change nothing and call no network);
 # --no-check skips them. With --adopt and no --update, --no-check is the adoption's: it skips the project's own check.
 # A light install (UAK-127): the kit's own protocol tests (.uak/tests, 111 files) stay in the kit's repository (--with-tests
@@ -20,6 +22,7 @@
 # --no-mcp leaves out the optional MCP server config (.mcp.json, .cursor/mcp.json and the uak blocks of
 # .codex/config.toml and .gemini/settings.json): agents use the uak CLI through Bash, which works the same. An --update
 # keeps that choice (no MCP config in the project = none); --mcp adds the server back.
+# uak-region:end usage
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # A path in a command we print is single-quoted (a ' inside becomes '\''): pasted, it is one word whatever the folder is
@@ -326,7 +329,10 @@ while [ "$#" -gt 0 ]; do
     --terminal) case "$choice" in browser) printf '%s\n' '--wizard and --terminal answer the same question: use one' >&2; exit 2;; esac; choice=terminal; shift;;
     --no-open) no_open=--no-open; shift;;
     --harness) harness=${2:-}; shift 2;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0;;
+# uak-region:begin help-flag
+    # The header, by its marks and not by line numbers: a line added to it is printed too.
+    -h|--help) awk '/^# uak-region:end usage/ { exit } on { print } /^# uak-region:begin usage/ { on = 1 }' "$0"; exit 0;;
+# uak-region:end help-flag
     -*) printf 'Unknown option: %s\n' "$1" >&2; exit 2;;
     *) target=$1; shift;;
   esac
@@ -487,7 +493,7 @@ for f in smoke-project .smoke-project.provenance; do [ ! -f "$target/.uak/bin/$f
 # A file that differs from that version and from the new one is named and saved whole under .uak/local-patches/, a link or a
 # file the team added too, and when the clone has the shipped file its change is saved as a patch; a kit file the team deleted
 # is named (the update puts it back). A CRLF copy of an unedited file is not a change; neither is a change of the mode bit
-# alone (the install sets the modes itself). Nothing is replaced unsaved: when the update cannot tell (no manifest and no tag,
+# alone (the install sets the modes itself): how many there are of each is said in one line (UAK-402, same_text). Nothing is replaced unsaved: when the update cannot tell (no manifest and no tag,
 # a damaged manifest, a name or file git cannot read), it saves the six folders whole first (review of UAK-259: the update said
 # "copy it now" and replaced them in the same run). When a save fails, the update stops before it removes anything.
 parts="bin docs modes templates settings stacks"
@@ -516,6 +522,33 @@ hashlist() { # hashlist DIR PART...: "<blob hash> <path from DIR>" per file as i
 }
 clean() { printf '%s' "$1" | tr '\001-\037\177' '?'; }   # a name as shown: a control byte (ESC…) never reaches the terminal raw
 lfhash() { tr -d '\r' < "$1" | git hash-object --no-filters --stdin 2>/dev/null; }
+same_text() { # same_text: what local_patches passes over, said: files with the kit's text and other line endings (in $keep/crlf) or another executable bit
+  local n=0 cr_n=0
+  cr_n=$(wc -l < "$keep/crlf" | tr -d ' ')
+  case "$cr_n" in 0) ;;
+    1) say "  = 1 file in the kit's folders differs from the kit's in carriage returns alone (CRLF line endings): nothing to save, its text is the kit's and an update writes the kit's own line endings.";;
+    *) say "  = $cr_n files in the kit's folders differ from the kit's in carriage returns alone (CRLF line endings): nothing to save, their text is the kit's and an update writes the kit's own line endings.";;
+  esac
+  # The owner's executable bit, against what an install gives: the new kit's own, and one on every file of bin/ itself. Not
+  # on Git Bash, which makes modes up, nor on a disk that shows every file as executable (the stamp was just written without it).
+  [ -n "$uc_grp" ] && [ ! -x "$target/.uak/INSTALLING" ] || return 0
+  # shellcheck disable=SC2086
+  (cd "$target/.uak" && find $parts -type f -perm -100 -print 2>/dev/null) > "$keep/x.here" || true
+  # shellcheck disable=SC2086
+  (cd "$kit/.uak" && find $parts -type f -perm -100 -print 2>/dev/null) > "$keep/x.kit" || true
+  n=$(awk 'FILENAME == ARGV[1] { s[substr($0, 42)] = substr($0, 1, 40); next }
+           FILENAME == ARGV[2] { k[substr($0, 42)] = substr($0, 1, 40); next }
+           FILENAME == ARGV[3] { want[$0] = 1; next }
+           FILENAME == ARGV[4] { has[$0] = 1; next }
+           $1 != "L" { p = substr($0, 42); h = substr($0, 1, 40)
+             if (!(p in k) || (h != s[p] && h != k[p])) next
+             if (((p in want) || p ~ /^bin\/[^\/.][^\/]*$/) != (p in has)) n++ }
+           END { print n + 0 }' "$keep/shipped" "$keep/kitnew" "$keep/x.kit" "$keep/x.here" "$keep/now") || n=0
+  case "$n" in 0) ;;
+    1) say "  = 1 file in the kit's folders differs from the kit's in its executable bit alone: nothing to save, its content is the kit's and an update sets that bit itself.";;
+    *) say "  = $n files in the kit's folders differ from the kit's in their executable bit alone: nothing to save, their content is the kit's and an update sets that bit itself.";;
+  esac
+}
 local_patches() {
   _ver=; [ ! -f "$target/.uak/VERSION" ] || _ver=$(tr -d '\r\n ' < "$target/.uak/VERSION" 2>/dev/null) || _ver=
   case "$_ver" in ''|*[!A-Za-z0-9._-]*) _ver=;; esac
@@ -563,7 +596,7 @@ local_patches() {
            else print "A " f " - " h " " p }
          END { for (p in s) if (!(p in seen) && (p in k)) print "D k - - " p }' "$keep/shipped" "$keep/kitnew" "$keep/now" > "$keep/cand"
   fi
-  : > "$keep/named"; : > "$keep/deleted"; : > "$keep/maybe"
+  : > "$keep/named"; : > "$keep/deleted"; : > "$keep/maybe"; : > "$keep/crlf"
   while IFS=' ' read -r _k _f _exp _h _rel; do
     case "$_rel" in settings/known-files.txt|bin/smoke-project.example) continue;; esac   # regenerated; put from the stack below
     case "$_k" in
@@ -571,8 +604,10 @@ local_patches() {
       D) printf '%s\n' "$_rel" >> "$keep/deleted"; continue;;
     esac
     _lf=$(lfhash "$target/.uak/$_rel") || _lf=
-    [ "$_k" != C ] || [ "$_lf" != "$_exp" ] || continue                        # the shipped file with CRLF line endings
-    if [ "$_f" = k ] && [ -n "$_lf" ] && [ "$(lfhash "$kit/.uak/$_rel")" = "$_lf" ]; then continue; fi   # already the new version
+    if [ "$_k" = C ] && [ "$_lf" = "$_exp" ]; then printf '%s\n' "$_rel" >> "$keep/crlf"; continue; fi   # the shipped file with CRLF line endings
+    if [ "$_f" = k ] && [ -n "$_lf" ] && [ "$(lfhash "$kit/.uak/$_rel")" = "$_lf" ]; then   # already the new version
+      [ "$_lf" = "$_h" ] || printf '%s\n' "$_rel" >> "$keep/crlf"; continue                 # with a CR of its own (a kit checked out with CRLF has them, not this file)
+    fi
     if [ "$_k" = A ] && [ -n "$_whole" ]; then continue; fi                     # not listed by a damaged manifest: in the whole copy
     printf '%s %s %s %s %s %s\n' "$_k" "$_f" "$_exp" "$_h" "${_lf:--}" "$_rel" >> "$keep/maybe"
   done < "$keep/cand"
@@ -597,6 +632,7 @@ local_patches() {
            if (out != "" && !(out in done)) { done[out] = 1; print out } }' "$keep/now" "$keep/deleted" | LC_ALL=C sort > "$keep/deleted2"
     mv "$keep/deleted2" "$keep/deleted"
   fi
+  [ -n "$_whole" ] || same_text   # when it cannot tell, the folders are saved whole, these files too
   [ -n "$_whole" ] || [ -s "$keep/named" ] || [ -s "$keep/deleted" ] || return 0
   _day=$(date +%Y-%m-%d); _name="${_ver:-unknown}-$_day"; _i=1
   while [ -e "$target/.uak/local-patches/$_name" ] || [ -e "$target/.uak/local-patches/$_name.patch" ]; do _i=$((_i + 1)); _name="${_ver:-unknown}-$_day-$_i"; done
@@ -984,7 +1020,9 @@ if [ -f "$target/.githooks/pre-commit" ]; then
   if { cmp -s "$kit/.githooks/pre-commit" "$target/.githooks/pre-commit" || known "$target/.githooks/pre-commit"; } &&
      [ -z "$(ls -A "$target/.githooks" 2>/dev/null | grep -v '^pre-commit$')" ]; then
     rm -rf "$target/.githooks"; say "  > .githooks moved to .uak/githooks"
-  else hooks_path=.githooks; say "  ~ .githooks has your own hooks: kept (core.hooksPath stays .githooks). To refuse an agent's push to the base or claims branch: call 'bash .uak/githooks/pre-push \"\$@\"' from your pre-push"; fi
+# uak-region:begin githooks-kept
+  else hooks_path=.githooks; say "  ~ .githooks has your own hooks: kept (core.hooksPath stays .githooks). To refuse an agent's push to the base or claims branch: call 'bash .uak/githooks/pre-push \"\$@\"' from your pre-push. To refuse a commit message that names an AI tool as co-author: call 'bash .uak/githooks/commit-msg \"\$1\"' from your commit-msg"; fi
+# uak-region:end githooks-kept
 fi
 put "$kit/.github/pull_request_template.md" "$target/.github/pull_request_template.md"
 put "$kit/.github/workflows/uak.yml" "$target/.github/workflows/uak.yml"
@@ -1028,7 +1066,9 @@ case "$cur_hooks" in .githooks|.githooks/)
 [ -z "$own_hooks" ] || cur_hooks="${cur_hooks:-.git/hooks} (with hooks of its own: $(basename "$own_hooks"))"
 case "$cur_hooks" in
   ''|.githooks|.githooks/|.uak/githooks|.uak/githooks/) git -C "$target" config core.hooksPath "$hooks_path";;
-  *) say "  ~ core.hooksPath is $cur_hooks (another hook manager): kept. Add the secret scan to its pre-commit: bash .uak/githooks/pre-commit; and, to refuse an agent's push to the base or claims branch, call 'bash .uak/githooks/pre-push \"\$@\"' from its pre-push (it reads git's stdin)";;
+# uak-region:begin hook-manager-words
+  *) say "  ~ core.hooksPath is $cur_hooks (another hook manager): kept. Add the secret scan to its pre-commit: bash .uak/githooks/pre-commit; and, to refuse an agent's push to the base or claims branch, call 'bash .uak/githooks/pre-push \"\$@\"' from its pre-push (it reads git's stdin); and, to refuse a commit message that names an AI tool as co-author, call 'bash .uak/githooks/commit-msg \"\$1\"' from its commit-msg";;
+# uak-region:end hook-manager-words
 esac
 # The kit clone that installed this checkout, for uak start's update hint and doctor's skills (local Git config: per
 # clone, never committed, so a teammate never reads another machine's path). Only a Git clone of the kit, which can
