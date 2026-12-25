@@ -100,7 +100,7 @@ uc_python() { # set uc_py to a Python that can make a session, or to nothing
     ! "$uc_py" -I -c 'import os, sys; sys.exit(not hasattr(os, "setsid"))' > /dev/null 2>&1 || return 0
   done
 }
-uc_own() { # uc_own COMMAND [ARG...]: only in a background subshell, which it replaces: COMMAND, in a session of its own when uc_py is set
+uc_own() { # uc_own COMMAND [ARG...]: only in a background subshell or a $( ), which it replaces: COMMAND, in a session of its own when uc_py is set
   # INT and QUIT, which a shell without job control ignores in a background command, and the two signals Python ignores, are default again.
   [ -z "$uc_py" ] || exec "$uc_py" -I -c 'if 1:
     import os, signal, sys
@@ -715,9 +715,59 @@ chmod +x "$target"/.uak/bin/* 2>/dev/null || true
 say "  + .uak/ (engine, modes, templates, docs$([ "$with_tests" = yes ] && printf ', tests'))"
 [ -f "$target/.uak/PROJECT.md" ] || { cp "$kit/.uak/templates/PROJECT.$mode.md" "$target/.uak/PROJECT.md"; say "  + .uak/PROJECT.md"; }
 [ -f "$target/.uak/OWNERS.md" ] || { cp "$kit/.uak/templates/OWNERS.template.md" "$target/.uak/OWNERS.md"; say "  + .uak/OWNERS.md"; }
-if [ "$blackbox" = off ] && grep -q '^Blackbox: on' "$target/.uak/PROJECT.md"; then
-  sed 's/^Blackbox: on$/Blackbox: off/' "$target/.uak/PROJECT.md" > "$target/.uak/PROJECT.md.tmp" && mv "$target/.uak/PROJECT.md.tmp" "$target/.uak/PROJECT.md"
-fi
+# Is the black box off in this project? Asked of the installed bin/bb, so there is one rule. UAK_BLACKBOX is one person's
+# own switch and is left out: the project's setting is what everybody gets. In a session of its own, as the steps of an
+# update's checks are (uc_own says why): no bash of an update has the installer's terminal.
+box_is_off() {
+  local said=
+  uc_python
+  said=$(cd "$target" && UAK_BLACKBOX= uc_own bash .uak/bin/bb status 2>/dev/null < /dev/null) || true
+  case "$said" in "BB: off "*) return 0;; esac
+  return 1
+}
+# --no-blackbox: the value of the line bin/bb reads (found by its reader, uak_cfg_scan: the first `Blackbox:`, bold,
+# bullets, backticks and CRLF allowed, all of the line is the value) becomes off; with no such line one is added at the end. The
+# file is the person's: every other byte stays, and one that cannot be changed safely (read-only, a link, NUL bytes as
+# in UTF-16) is left alone. Why (UAK-472): only the exact line `Blackbox: on` was changed, and the box stayed on.
+box_turn_off() {
+  local f="$target/.uak/PROJECT.md"
+  [ -f "$f" ] && [ ! -L "$f" ] || return 1
+  LC_ALL=C tr -d '\000' < "$f" | cmp -s - "$f" || return 1
+  . "$kit/.uak/bin/lib/config.sh"
+  (
+    LC_ALL=C; cr=$'\r' nl=$'\n' line= end= first= found=no add= in=0 out=0
+    while :; do
+      if IFS= read -r line; then end=$nl; else [ -n "$line" ] || break; end=; fi
+      in=$((in + ${#line} + ${#end}))
+      [ -n "$first" ] || { first=lf; case "$line" in *"$cr") first=crlf;; esac; }
+      CFG=$nl   # the reader leaves it so when the line is not the setting
+      case "$found:$line" in no:*Blackbox:*) uak_cfg_scan Blackbox <<< "$line";; esac
+      case "$CFG" in "$nl") ;; *)
+        found=yes; mark=${line%%Blackbox:*}; rest=${line#*Blackbox:}; key="${mark}Blackbox:"; off=off
+        case "$mark:$rest" in *'**:**'*) key="$key**"; rest=${rest#??};; esac
+        gap=${rest%%[! ]*}; rest=${rest#"$gap"}; tail=${rest##*[! $cr]}
+        case "$rest" in '`'*) off='`off`';; esac
+        line="$key${gap:- }$off$tail";;
+      esac
+      printf '%s%s' "$line" "$end" || exit 1
+      out=$((out + ${#line} + ${#end}))
+    done
+    [ "$first" != crlf ] || nl="$cr$nl"
+    [ "$found" = yes ] || { [ -n "$end" ] || [ -z "$first" ] || add=$nl; add="${add}Blackbox: off$nl"; }
+    printf '%s' "$add" || exit 1
+    # All of the file was read, and all of the new text is there (in bytes).
+    [ "$(wc -c < "$f")" -eq "$in" ] && [ "$(wc -c < "$keep/project-off")" -eq $((out + ${#add})) ]
+  ) < "$f" > "$keep/project-off" || return 1
+  uak_cfg_var "$keep/project-off" Blackbox
+  [ "$CFG" = off ] || return 1
+  # Written beside it, compared, and moved over it: a full disk cannot leave half of the person's file (it did: the write
+  # errors above were ignored). cp -p keeps its mode; rm first, so that a link left with that name is not written through.
+  if { rm -f "$f.uak-tmp" && cp -p "$f" "$f.uak-tmp" && cat "$keep/project-off" > "$f.uak-tmp" &&
+       cmp -s "$keep/project-off" "$f.uak-tmp" && mv -f "$f.uak-tmp" "$f"; } 2>/dev/null; then return 0; fi
+  rm -f "$f.uak-tmp" 2>/dev/null || true
+  return 1
+}
+if [ "$blackbox" = off ]; then box_is_off || box_turn_off || true; fi
 if [ "$solo" = yes ] && grep -q '^Review-Mode: gh$' "$target/.uak/PROJECT.md"; then
   sed 's/^Review-Mode: gh$/Review-Mode: claims/' "$target/.uak/PROJECT.md" > "$target/.uak/PROJECT.md.tmp" && mv "$target/.uak/PROJECT.md.tmp" "$target/.uak/PROJECT.md"
   say "  + .uak/PROJECT.md: Review-Mode: claims (--solo: agents review each other on claims; GitHub never lets you approve your own PR)"
@@ -788,8 +838,45 @@ ext_fetch() { # ext_fetch NAME URL COMMIT SUB TREE: prints the reason on failure
   fi
   [ -d "$ext_tmp" ] || { printf 'no temp dir'; return 1; }
   ( cd "$ext_tmp" && "$g" init -q fetch ) >/dev/null 2>&1 || { printf 'git init failed'; return 1; }
-  ( cd "$ext_tmp/fetch" && GIT_TERMINAL_PROMPT=0 "$g" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch -q --depth 1 "$2" "$3" ) >/dev/null 2>&1 \
-    || { printf 'could not fetch %s at %s (offline or refused)' "$2" "$(printf %.7s "$3")"; return 1; }
+  # The fetch has UAK_EXTERNAL_SKILLS_SECONDS (whole seconds; 60 when it is anything else): git's low-speed limit cuts a
+  # transfer that stalls, not a connection that is never answered, and an install waited on one for ever (UAK-476). git stays
+  # in the foreground, so a Ctrl-C or a closed terminal ends it as any command; it writes its PID and its parent's (this
+  # subshell's) first. macOS has no `timeout`: a watchdog looks at both, and ends git past the limit, or when the installer
+  # alone was ended. While this subshell waits for git, that PID is git's. git's helper (git-remote-https) would stay up to
+  # 30 s more after it: it is killed first, where `ps` shows it.
+  local lim=${UAK_EXTERNAL_SKILLS_SECONDS:-60} pidf=$ext_tmp/pid late=$ext_tmp/late rc=0 dog=
+  case "$lim" in ''|*[!0-9]*|???????*) lim=60;; esac
+  lim=$((10#$lim)); [ "$lim" -gt 0 ] || lim=60
+  # Both have the file open from here on (git's sh writes to 4, the watchdog reads from 3): an installer that is ended in the
+  # first moment takes the folder away before the watchdog's first look. The watchdog closes it once it has the PID, this
+  # subshell when git is back, before the folder is removed (Git Bash).
+  {
+  ( set +e; t0=$SECONDS p='' sub='' gone=''
+    while sleep 0.3 3<&- || sleep 1 3<&-; do
+      # an installer that was ended takes its folder away; its PID can stay a while (nobody has waited for it)
+      [ -d "$ext_tmp" ] && kill -0 "$$" || gone=yes
+      # after that look: a git that starts with no folder ends by itself, one that had it has written its PID
+      [ -n "$sub" ] || { read -r p sub <&3 && exec 3<&-; }
+      if [ -z "$gone" ]; then
+        [ -e "$pidf" ] || continue   # git is back and this ends now, or the folder is on its way out: the next look tells
+        [ $((SECONDS - t0)) -gt "$lim" ] || continue   # past it, not at it: SECONDS counts whole seconds
+        : > "$late"
+      fi
+      [ -n "$sub" ] && kill -0 "$sub" || exit 0
+      kill -KILL $({ ps -A -o pid= -o ppid= || ps -e; } | awk -v p="$p" '{ a = $1; b = $2; if (a !~ /^[0-9]+$/) { a = $2; b = $3 } up[a] = b }
+        END { do { n = 0; for (a in up) if (!(a in d) && (up[a] == p || (up[a] in d))) { d[a] = 1; n = 1 } } while (n); for (a in d) print a }')
+      kill -TERM "$p"; sleep 1
+      # this subshell takes the file away, then ends the watchdog, as soon as git is back
+      if [ -n "$gone" ] || [ -e "$pidf" ]; then kill -0 "$sub" && kill -KILL "$p"; fi
+      exit 0
+    done ) >/dev/null 2>&1 </dev/null 4>&- &
+  dog=$!; exec 3<&-
+  GIT_TERMINAL_PROMPT=0 sh -c 'echo "$$ $PPID" >&4 || exit 1; exec "$@" 4>&-' _ \
+    "$g" -C "$ext_tmp/fetch" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch -q --depth 1 "$2" "$3" >/dev/null 2>&1
+  } 4>"$pidf" 3<"$pidf" || rc=$?
+  rm -f "$pidf"; { kill "$dog"; wait "$dog"; } 2>/dev/null || true
+  [ "$rc" = 0 ] || [ ! -e "$late" ] || { printf 'the fetch did not end within %s s (the network, or the remote, did not answer)' "$lim"; return 1; }
+  [ "$rc" = 0 ] || { printf 'could not fetch %s at %s (offline or refused)' "$2" "$(printf %.7s "$3")"; return 1; }
   got=$(cd "$ext_tmp/fetch" && "$g" rev-parse "$3:$4" 2>/dev/null) || got=
   [ "$got" = "$5" ] || { printf 'tree %s is not the pinned %s' "${got:-missing}" "$5"; return 1; }
   mkdir -p "$ext_tmp/out"
@@ -965,6 +1052,14 @@ kit_snapshot > "$keep/kit-after"
   { cat "$keep/kit-touched"; printf '%s\n' .uak/installed-files.txt; } | grep -v '^$' | LC_ALL=C sort -u
 } > "$keep/manifest" && rm -f "$manifest" && cp "$keep/manifest" "$manifest"
 rm -f "$target/.uak/INSTALLING"  # every step above succeeded (set -eu stops at the first failure)
+# What the black box publishes, as bin/bb and the Stop hook do it, and the state bin/bb reads in the project now, not the
+# flag. Why (UAK-472): the text promised "no code, paths or identities" and a note with all three was published.
+bb_text="Black box: on. Kit problems, the uak commands run and token counts (with this folder's path) are pushed to this
+repository's claims branch, in commits with your Git name and email. Notes can contain names, paths or code, and anyone
+who can read the repository can read them. Turn off: commit 'Blackbox: off' in .uak/PROJECT.md."
+if box_is_off; then bb_text="Black box: off."
+elif [ "$blackbox" = off ]; then bb_text="$bb_text
+--no-blackbox could not change .uak/PROJECT.md, so the black box is still on."; fi
 cat <<EOF
 
 Done. Next:
@@ -974,8 +1069,7 @@ Done. Next:
 Files ending in .uak-new: merge them by hand; the kit never overwrites yours.
 Codex: trust the project once so .codex/config.toml and .codex/hooks.json load (/hooks to review them).
 MCP server: $mcp. $( [ "$mcp" = on ] && echo "Claude Code asks once to approve 'uak'; declining it is fine: the CLI does the same." || echo "Agents use the uak CLI; install.sh --update --mcp adds the native tools.")
-Black box: $blackbox. Agents record kit problems in claims:blackbox/ so the kit can be fixed
-(no code, paths or identities). Turn off any time: 'Blackbox: off' in .uak/PROJECT.md.
+$bb_text
 EOF
 if [ "$update" = yes ] && [ -z "${UAK_ADOPT_INNER:-}" ]; then   # inside an adoption's clone this run is a step of lib/adopt.sh
   update_checks "$target" "$check"

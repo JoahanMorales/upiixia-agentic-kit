@@ -196,9 +196,9 @@ class Case:
         p = self.nm(folder)
         return p.is_dir() and not p.is_symlink() and os.path.realpath(str(p)) == os.path.join(os.path.realpath(str(p.parent)), "node_modules")
 
-    def linked(self, folder=""):
-        p = self.nm(folder)
-        return p.is_dir() and os.path.realpath(str(p)) == os.path.realpath(str(self.source / folder / "node_modules"))
+    def copied(self, folder=""):
+        """A folder of the candidate's own with the packages of the checkout's (UAK-486), not made by npm."""
+        return self.real(folder) and (self.nm(folder) / "next/index.js").is_file() and not (self.nm(folder) / "npm-marker").exists()
 
     def calls(self, end=""):
         p = Path(str(self.base / "stub.log") + end)
@@ -217,10 +217,10 @@ def a_next_package_gets_a_real_folder(r):
     # A lockfile the task changed: npm ci too, nothing of the old folder.
     c = Case(r, "npm-changed", {"web": (NEXT, lock)}, changed=("web",)).run()
     expect(c.real("web") and (c.nm("web") / "npm-marker").is_file() and not (c.nm("web") / "next/index.js").exists(), "changed lockfile: " + c.log)
-    # The folder above is linked to the checkout's own and lists web in its workspaces: npm ci stays in web (run() checks the bytes).
+    # The folder above has the checkout's packages and lists web in its workspaces: npm ci stays in web (run() checks the bytes).
     root = pkg(workspaces=["web"], dependencies={"vite": "8.0.0"})
     c = Case(r, "npm-workspace", {"": (root, lock), "web": (NEXT, lock)}).run()
-    expect(c.linked("") and c.real("web"), "workspace: the root is a link, web a folder: " + c.log)
+    expect(c.copied("") and c.real("web"), "workspace: the root is a copy, web a folder: " + c.log)
     # npm ci fails, or exits 0 and leaves no folder: the half-made folder goes, the same-lockfile folder is copied.
     for mode in ("fail", "empty"):
         c = Case(r, "npm-" + mode, {"web": (NEXT, lock)}).run(NPM_MODE=mode)
@@ -302,7 +302,7 @@ def the_gates_npm_never_reaches_the_checkout(r):
     root_next, root_plain = pkg(dependencies={"next": "16"}, **apps), pkg(dependencies={"vite": "8"}, **apps)
     fails = []
 
-    def check(name, packages, made, linked, twice="", between="", npm_mode="ok", links=(), nests="", **args):
+    def check(name, packages, made, copied, twice="", between="", npm_mode="ok", links=(), nests="", **args):
         # Git Bash starts processes slowly: there, the layouts whose links (junctions) are made, met and undone.
         if WINDOWS and name not in ("member-before", "root-lock-changed", "nested", "train"):
             return
@@ -315,8 +315,8 @@ def the_gates_npm_never_reaches_the_checkout(r):
             c.run(TWICE=twice, NPM_MODE=npm_mode, NPM_NESTS=nests)
             for folder in made:
                 expect(c.real(folder) and (c.nm(folder) / "npm-marker").is_file() and not (c.nm(folder) / "node_modules").exists(), "%s: made by npm ci: %s" % (folder or ".", c.log))
-            for folder in linked:
-                expect(c.linked(folder), "%s: a link: %s" % (folder, c.log))
+            for folder in copied:
+                expect(c.copied(folder), "%s: a copy: %s" % (folder, c.log))
             # The gate's end: silent, and the checkouts as they were.
             expect(not links or not c.calls(), "npm ran beside a link that leads out: %r" % c.calls())
             c.run("clean")
@@ -338,7 +338,7 @@ def the_gates_npm_never_reaches_the_checkout(r):
     check("nested", {"web": (pkg(dependencies={"next": "16"}, workspaces=["lib"]), lock), "web/lib": (PLAIN, lock)}, ["web"], ["web/lib"])
     # The step again: the root's npm ci works now and empties the member's folder, which is made again.
     check("second-time", {"": (root_next, lock), "apps/site": (NEXT, lock)}, ["", "apps/site"], [], twice="1", npm_mode="once", bare=("",))
-    # A train: the next task makes a linked package a Next one.
+    # A train: the next task makes a copied package a Next one.
     check("train", {"web": (PLAIN, lock)}, ["web"], [], twice="1",
           between="printf '{\"dependencies\": {\"next\": \"16\"}}\\n' > \"$RM_BUILD/web/package.json\"\n")
     if not WINDOWS:
@@ -405,8 +405,8 @@ def other_packages_keep_the_link(r):
     }
     c = Case(r, "others", {k: (v, lock) for k, v in others.items()}).run()
     for folder in others:
-        expect(c.linked(folder), "%s keeps the link: %s" % (folder, c.log))
-        expect("node: %s/node_modules linked from " % folder in c.log, folder + ": the line of today: " + c.log)
+        expect(c.copied(folder), "%s has a copy, never a link (UAK-486): %s" % (folder, c.log))
+        expect("node: %s/node_modules copied from " % folder in c.log, folder + ": its line: " + c.log)
     expect(not c.calls(), "no npm ci for a package whose lockfile is the same: %r" % c.calls())
     # However the file is written, a package that names next is seen.
     named = {"min": '{"name":"a","scripts":{"b":"}{"},"dependencies":{"react":"1","next":"16"}}',
@@ -417,10 +417,10 @@ def other_packages_keep_the_link(r):
         expect(c.real(folder), "%s names next: a folder: %s" % (folder, c.log))
     # A package without next whose lockfile changed gets npm ci, as today, and it too stays in its own folder.
     c = Case(r, "plain-changed", {"": (pkg(workspaces=["web"]), lock), "web": (PLAIN, lock)}, changed=("web",)).run()
-    expect(c.linked("") and c.real("web") and (c.nm("web") / "npm-marker").is_file(), "changed lockfile, no next: " + c.log)
+    expect(c.copied("") and c.real("web") and (c.nm("web") / "npm-marker").is_file(), "changed lockfile, no next: " + c.log)
     c = Case(r, "no-lock", {"web": (NEXT, "other.txt")}).run()
     expect(not c.nm("web").exists() and not c.log, "no lockfile: nothing, as today: " + c.log)
-    return "%d packages linked, %d ways to name next" % (len(others), len(named))
+    return "%d packages copied, %d ways to name next" % (len(others), len(named))
 
 
 def the_log_says_how_the_folder_was_made(r):

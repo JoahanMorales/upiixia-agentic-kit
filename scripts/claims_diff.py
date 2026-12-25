@@ -225,10 +225,19 @@ def scenario(r):
 REVIEWER_STEP = "next of the reviewer"
 
 
+# UAK-359, a deliberate difference: the claim of a task that names no tests says so, where the old engine spoke as if the
+# tests were there. Exactly this line, with the task's own ID three times, is read as the old one; any other text of it differs.
+NO_TESTS = re.compile(r"(?m)^TEST FIRST: ([A-Z][A-Z0-9]*-[0-9]+) names no tests and done warns if you skip the red\. Write one test that fails on "
+                      r"its assertion, then run bash \.uak/bin/uak red \1\. If nothing can fail first, explain why with done \1 \.\.\. --no-red \"why\"\.$")
+NO_TESTS_OLD = (r"TEST FIRST: the stub (signature, wrong value), then bash .uak/bin/uak red \1: it must fail on its assertion; then implement "
+                r"until Verify is green. Never change an existing test to pass: done refuses it (skill test-first).")
+
+
 def compare(old, new):
     problems = []
     expect(len(old) == len(new), "the scenario ran %d steps on the old engine and %d on the new" % (len(old), len(new)))
     for (label, rc_o, out_o, tree_o), (_, rc_n, out_n, tree_n) in zip(old, new):
+        out_n = NO_TESTS.sub(NO_TESTS_OLD, out_n)
         if rc_o != rc_n:
             problems.append("%s: exit %d before, %d now" % (label, rc_o, rc_n))
         if label == REVIEWER_STEP:

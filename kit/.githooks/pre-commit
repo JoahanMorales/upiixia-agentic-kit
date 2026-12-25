@@ -3,6 +3,8 @@
 # committing on the base branch in the main checkout (tasks work in worktrees; `uak merge` builds its commit elsewhere).
 # Why (deus-ex-machina): 120 of 155 first-parent commits on main came from agents working in the main checkout; the
 # guard blocked one push, but the commits were made, so none of that work had a task, review, tokens or black box line.
+# UAK-388: a heading is a task unless its whole title is one <placeholder>, as the template writes it (the guard's
+# push_base_msg holds the same pattern; test_first_task_titles.py holds the two together).
 set -u
 root=$(git rev-parse --show-toplevel) || exit 2
 gd=$(git rev-parse --git-dir 2>/dev/null) && common=$(git rev-parse --git-common-dir 2>/dev/null) || gd=
@@ -11,7 +13,7 @@ if [ -n "$gd" ] && git rev-parse -q --verify HEAD >/dev/null 2>&1 &&
    [ "$(cd "$gd" && pwd -P)" = "$(cd "$common" && pwd -P)" ] &&
    [ ! -f "$gd/MERGE_HEAD" ] && [ ! -f "$gd/CHERRY_PICK_HEAD" ] && [ ! -d "$gd/rebase-merge" ] && [ ! -d "$gd/rebase-apply" ] &&
    [ -f "$root/.uak/TASKS.md" ] &&
-   grep -E '^## [A-Z][A-Z0-9]*-[0-9]{3,} ' "$root/.uak/TASKS.md" | grep -qv '<' &&
+   LC_ALL=C grep -E '^## [A-Z][A-Z0-9]*-[0-9]{3,} ' "$root/.uak/TASKS.md" | LC_ALL=C grep -Eqv '^## [A-Z][A-Z0-9]*-[0-9]{3,} +((·|—|–|-|:) *)?<[^<>]*>[[:space:]]*$' &&
    # Only product work is refused: a commit of the backlog, the project file or a kit install/update (all of it under
    # the kit's own paths) stays on main. Why (v6.0.1 CI): the solo marathon flow commits its plan on main.
    git diff --cached --name-only --no-renames | awk '
