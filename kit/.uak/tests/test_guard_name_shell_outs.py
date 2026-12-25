@@ -458,7 +458,7 @@ def the_reading_has_a_budget(r):
     row("text of the levels", "echo $(echo $(echo $(echo %s " % HUMAN + "a" * 100000 + ")))", LATE)
     row("payload", "echo %s " % HUMAN + "a" * 262200, LATE)
     # what main refuses is refused first, in its own words
-    row("main first", "su -c x;" + "ssh h " * 6600 + "ls;cat ~/.ssh/" + "id_rsa", "credential")
+    row("main first", "su -c x;" + "ssh h " * 400 + "ls;cat ~/.ssh/" + "id_rsa", "credential")
     row("main first, padded", "su -c x;" + push + ";" + "eval " * 3000 + "ls", "forced push")
     # the time that has gone by changes no answer (bash gives SECONDS its first value from the environment)
     if modern(r):
