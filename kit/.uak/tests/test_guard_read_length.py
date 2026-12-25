@@ -445,11 +445,11 @@ def the_guards_own_clock_refuses_what_it_has_not_read(r):
     copies = [(guard_copy(r, "t485-late", (ARMED, ARMED.replace("gb_end=4", "gb_end=0").replace("gb_end=3", "gb_end=0"))), "no time at all", rows),
               (guard_copy(r, "t485-late3", (ARMED, ARMED + gone(3))), "3 s gone", [(pad("ls", 32768), None), (pad("ls", 32769), LATE + "3 s")]),
               (guard_copy(r, "t485-late4", (ARMED, ARMED + gone(4))), "4 s gone", [(pad("ls", 32768), LATE + "4 s"), (pad("ls", 1000), None)])]
-    loops = [("words", '    while [ "$#" -gt 0 ]; do' + NL, "env A=1 " + "a " * 600 + HUMAN[2:]),
-             ("signs", '            while [ -n "$y" ] && [ "$bd" -gt 0 ]; do' + NL, "env {" + "a," * 600 + "}=1 ls")]
+    loops = [("words", '    while [ "$#" -gt 0 ]; do' + NL + "      " + LOOK, "env A=1 " + "a " * 600 + HUMAN[2:]),
+             ("signs", '            while [ -n "$y" ] && [ "$bd" -gt 0 ]; do' + NL + "              " + LOOK, "env {" + "A_," * 400 + "}=1 ls")]
     for what, head, cmd in loops:   # (the time runs out inside the loop: 4 s are gone after its first turn)
         expect(text.count(head) == 1, "assigns has %d loops %r" % (text.count(head), head))
-        copies.append((guard_copy(r, "t485-" + what, (head, head + "      [ -z \"${T485-}\" ] || {" + gone(4) + "      }; T485=1" + NL)), "gone in the loop of " + what,
+        copies.append((guard_copy(r, "t485-" + what, (head, head.partition(NL)[0] + NL + "[ -z \"${T485-}\" ] || {" + gone(4) + "}; T485=1" + NL + head.partition(NL)[2])), "gone in the loop of " + what,
                        [(cmd, LATE + "4 s")]))
     try:
         for r.package, where, asked in copies:
@@ -469,10 +469,11 @@ PROSE_LINE = "- The parser reads the next word and the plan says what to do; see
 JSON_ROW = '''    "name_%d": {
       "additionalProperties": false,
       "properties": { "allow_access": { "type": "boolean", "default": "a b" } },
+      "description": "the env of a process, set by ps; its token",
       "required": [ "x_1", "y" ]
     },'''
 PY_BLOCK = '''def f_%d(a, b=None):
-    """Return the value, or {} when a_b is not set."""
+    """Return the value, or {} when a_b is not set."""   # UAK_NOW is a reader'\\''s own
     got = os.path.join(a, f"{b}/x") if b else {"k": [a, 1]}
     return got'''
 filled = lambda line, size: NL.join(line % i for i in range(size // len(line % 100)))
@@ -1079,7 +1080,7 @@ def the_linear_steps_of_assigns_give_what_the_old_ones_gave(r):
     expect(text.count(JOIN[0]) == 1, "the segments are not joined as said: %s" % JOIN[0])
     script += "NL=$'\\n'\njoins() { local asb= asj= asw; for asw; do case $asw in '+'*) asj=1 asw=${asw#+};; *) asj=;; esac; [ -n \"$asb\" ] || asj=; %s; done; printf '%%s\\n' \"$asb\" | grep .; }\n" % JOIN[0]
     script += "joins_was() { local asb= asj= asw; for asw; do case $asw in '+'*) asj=1 asw=${asw#+};; *) asj=;; esac; [ -n \"$asb\" ] || asj=; %s; done; printf '%%s\\n' \"$asb\" | grep .; }\n" % JOIN[1]
-    script += "for x in 'a b +c d +e' 'a +b +c' \"'' a +b '' +c + +d e\" 'a + +b' \"a '' ''  +b +\"; do eval \"set -- $x\"; [ \"$(joins \"$@\")\" = \"$(joins_was \"$@\")\" ] || { echo \"JOIN $x\"; exit 9; }; done\n"
+    script += "joined_alike() { local x; for x in 'a b +c d +e' 'a +b +c' \"'' a +b '' +c + +d e\" 'a + +b' \"a '' ''  +b +\"; do eval \"set -- $x\"; [ \"$(joins \"$@\")\" = \"$(joins_was \"$@\")\" ] || { echo \"JOIN $x\"; exit 9; }; done; }\njoined_alike\n"
     script += "bad=0 n=0 set=0\nwhile IFS= read -r -d '' x; do n=$((n + 1))\n" + asks + "done < \"$1\"\n" + r"""
 state() { ASW= ASN= ASNE= ASDYN= ASGEN=; "$1" X "$2"; S="$ASN/$ASNE/$ASDYN/$ASGEN"; }
 while IFS= read -r x; do

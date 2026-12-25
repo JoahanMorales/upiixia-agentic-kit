@@ -913,7 +913,12 @@ assigns() { # $1 NAME, $2 words → 0 when they set NAME; assigns -m NAME SEGMEN
     esac
     set -f; set -- $t; set +f
     while [ "$#" -gt 0 ]; do
+      ((SECONDS<gb_end)) || too_late   # (the clock of check_bash, UAK-485)
       x=$1; shift
+      # A word that can do nothing where it stands is passed at once (UAK-485: most words of a long message). An argument
+      # of git (state g) or of another command (state a), outside code: only one that holds a $, starts with - or @, or is
+      # foreach, bisect or run (git), or any after uak or q, is looked at below.
+      case "$st$sk$ev:$x" in [ag]00:*'$'*|[ag]00:[-@]*|g00:foreach|g00:bisect|g00:run) ;; a00:*) case "$ac" in uak*|q) ;; *) continue;; esac;; g00:*) continue;; esac
       [ "$sk" = 0 ] || { sk=0; continue; }
       # ${NAME:=v} and ${NAME=v} assign wherever they stand.
       case "$x" in *'${'*)
@@ -930,6 +935,7 @@ assigns() { # $1 NAME, $2 words → 0 when they set NAME; assigns -m NAME SEGMEN
           while y=${v%%"$lb"*}; y=${v:${#y}}; case "$y" in *"$rb"*) true;; *) false;; esac; do
             y=${y:1} bd=1 bo=
             while [ -n "$y" ] && [ "$bd" -gt 0 ]; do
+              ((SECONDS<gb_end)) || too_late
               case "$y" in "$lb"*) bd=$((bd + 1));; "$rb"*) bd=$((bd - 1));; esac
               [ "$bd" = 0 ] || bo=$bo${y:0:1}; y=${y:1}
             done
@@ -2081,35 +2087,31 @@ check_bash() {
   guard_read_bound "$1" || block "$swfail"
   # UAK-485: the guard's own clock. The bound above does not bound the time: 34 KB of the line echo hi took 5.2 s and
   # 7 KB of the word q 5.7 s, both under it, and the question of a UAK_HUMAN after them came too late. So a command of
-  # over 1,000 characters has 3 s (SECONDS, which counts whole seconds, reaches 3 between 2 s and 3 s) and is refused
-  # when they are gone: the answer comes before the hook's 5 s with room for the one step under way. Up to 1,000
-  # characters nothing changes (a slow machine is not the command's doing): the slowest found there took 1.7 s under
-  # bash 3.2 on a busy ARM board, and one of 1,900 took 4.3 s.
-  # Looked at by turn, at each turn of the loops over segments, and by a DEBUG trap (set -T: also inside every function
-  # called) before each command outside them and in a segment of 500 characters or more, so a loop inside assigns,
-  # hooks_path_off or a rule stops too. The trap is off in a short segment, where it would cost more than the reading.
-  # SECONDS counts from the start of the shell, so the reading of the payload is in it; bash takes its first value from
-  # the environment, so one that is not 0 to 4 here is set to 0 (one of 1 to 4 only shortens the time). The gb_ names are
-  # set here, so none comes from the environment, and there is no switch for a test: the test edits a line in a copy. A
-  # refusal or a question being written is left to end.
+  # over 1,000 characters has 4 s of the hook's 5 (one of over 32,768, whose single steps are longer, 3 s) and is refused
+  # when they are gone, with room for the step under way. Up to 1,000 characters nothing changes (a slow machine is not
+  # the command's doing): the slowest found there took 1.7 s under bash 3.2 on a busy ARM board, one of 1,900 4.3 s.
+  # Read only at each turn of the loops that grow with the text: those over the segments, and in assigns those over the
+  # words and over the signs of a group of braces. One look is ((SECONDS<gb_end)), 1 to 3 % of a turn. (A DEBUG trap
+  # before each command, as it was, doubled the time of assigns: a commit message of 31 KB that main allowed was refused.)
+  # SECONDS counts whole seconds, so it reaches 4 between 3 s and 4 s; from then on bash 5 asks its clock of microseconds
+  # and goes on to the 4 s; an older bash stops there. SECONDS starts with the shell, so the reading of the payload is in
+  # it; bash takes its first value from the environment, so one that is not 0 to 4 here is set to 0 (one of 1 to 4 only
+  # shortens the time, and not under bash 5). The gb_ names are set here, so none comes from the environment, and there is
+  # no switch for a test: the test edits a line in a copy.
   # check_bash called by itself (the stack says so, no variable) in a subshell, on another reading of the command, goes
   # on with the clock that runs: too_late ends that subshell with the refusal, status 2, which its caller must pass on.
   # In any other subshell it waits: the shell that called check_bash looks at the clock when that one ends.
   gb_sub=$BASH_SUBSHELL
   case " ${FUNCNAME[*]:1} " in *" check_bash "*) ;; *)
     case "$SECONDS" in [0-4]) ;; *) SECONDS=0;; esac
-    gb_end=999999999 gb_len=999999999 gb_on=;;
+    gb_end=999999999 gb_us=
+    [ "${BASH_VERSINFO[0]}" -lt 5 ] || gb_us=${EPOCHREALTIME/[!0-9]/};;
   esac
   too_late() {
     [ "$BASH_SUBSHELL" = "$gb_sub" ] || return 0
-    case " ${FUNCNAME[*]} " in *" block "*|*" ask_human "*) return 0;; esac
-    trap - DEBUG; SUBQ=   # (9: the guard's own stderr, as some lines it may stop at send theirs to /dev/null)
-    block "this command is too long for the guard to read in time (it did not come to its end within the guard's own limit of 3 s), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Split it into smaller commands, or put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE." 2>&9
-  }
-  turn() {
-    [ "$SECONDS" -lt "$gb_end" ] || too_late
-    if [ "$1" -lt "$gb_len" ]; then [ -z "$gb_on" ] || { trap - DEBUG; gb_on=; }
-    else [ -n "$gb_on" ] || { gb_on=1; trap '((SECONDS<gb_end))||too_late' DEBUG; }; fi
+    [ -z "$gb_us" ] || [ "$((${EPOCHREALTIME/[!0-9]/} - gb_us))" -ge "${gb_end}000000" ] || return 0
+    SUBQ=
+    block "this command is too long for the guard to read in time (it did not come to its end within the guard's own limit of $gb_end s), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Split it into smaller commands, or put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE."
   }
   # NOC: $1 as hooks_path_off reads it. That one asks of each word whether git ends it, after any colon (*:*git), which
   # under bash 3.2 takes the colons times the length (60 KB of ab: had no answer in 20 s) in a step no clock can stop.
@@ -2134,6 +2136,7 @@ check_bash() {
     case "$1" in *[\"\']*) ;; *) return 0;; esac
     [ "${BASH_VERSINFO[0]}" -lt 4 ] || qu_t=40000
     ((SECONDS<2)) || qu_t=$((qu_t / 4))
+    [ "$((${#1} / 2 * (${#1} / 1000) / 100))" -gt "$qu_t" ] || return 0   # (all of it quotes would pass: not counted)
     qu_n=$(printf '%s\n' "$1" | awk '{ n += gsub(/["\047]/, "x") } END { print n + 0 }')
     case "$qu_n" in ''|*[!0-9]*) block "$swfail";; esac
     [ "$((qu_n / 2 * (${#1} / 1000) / 100))" -le "$qu_t" ] || block "this command is too long for the guard to read in time ($qu_n quotes in ${#1} characters), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE."
@@ -2151,7 +2154,7 @@ check_bash() {
       for (i = 1; i <= n; i++) printf "%s%s", (i == 1 || G[i]) ? "" : "\\\\n", P[i]
       print "" }'
   }
-  if [ "${#1}" -gt 1000 ]; then exec 9>&2; gb_end=3 gb_len=500; set -T; turn 1000; fi
+  if [ "${#1}" -gt 1000 ] && [ "$gb_end" -gt 4 ]; then gb_end=4; [ "${#1}" -le 32768 ] || gb_end=3; fi
   # UAK-485: 0 when the patterns $2… stand in $1 in that order, as the glob *A*B* says. Each is looked for after the
   # first character of the one before, so no end of A may be a start of B, and none is longer than 16 characters. Why:
   # under bash 3.2 a glob with two stars or more between literals takes a time that grows with the square of the text
@@ -2496,7 +2499,7 @@ check_bash() {
   fi
   # No segment, no here-document: Git Bash forks a child to feed one (Windows CI: 4 processes for `ls`).
   [ -z "$SEGS" ] || while IFS= read -r seg; do
-    turn "${#seg}"
+    ((SECONDS<gb_end)) || too_late
     w=$seg; [ "$SWN" = 1 ] || IFS= read -r w || w=
     s=" $seg " w=" $w "
     # UAK-485: what the patterns with two stars or more read (kw for w, ks for s, kb for both): the text, or for a long
@@ -2670,7 +2673,7 @@ check_bash() {
   done <<UAK_SEGMENTS
 $SEGS
 UAK_SEGMENTS
-  turn 1000
+  ((SECONDS<gb_end)) || too_late
   # UAK-327: a setting that turns the kit's git hooks off is refused like --no-verify (the reason names it, and doctor
   # --fix), read by hooks_path_off on the words of every segment. Three more readings, each only for a command whose
   # text names what it reads: the prose the rules drop, when a word of the command may run it (su -c '…', watch '…',
@@ -2716,11 +2719,11 @@ UAK_SEGMENTS
     shell_words "$SEGS" "$hpl" || block "$swfail"
     hpw=
     while IFS= read -r hpx; do
-      turn "${#hpx}"
+      ((SECONDS<gb_end)) || too_late
       [ "$SWN" = 1 ] || IFS= read -r hpx || hpx=
       hpw+=$hpx$NL
     done <<< "$SW"
-    turn 1000
+    ((SECONDS<gb_end)) || too_late
     no_colons "$hpw"
     ! hooks_path_off "$NOC" "$hpt" "$hpl" || block "$hpmsg"
   done
@@ -2761,14 +2764,14 @@ UAK_SEGMENTS
       shell_words "$SEGS" "$asl1" || block "$swfail"
       asb=
       while IFS= read -r asw; do
-        turn "${#asw}"
+        ((SECONDS<gb_end)) || too_late
         [ "$SWN" = 1 ] || IFS= read -r asw || asw=
         asb+=$asw$NL
       done <<< "$SW"
     fi
     while IFS= read -r asw; do
       [ -n "$asw" ] || continue
-      turn "${#asw}"
+      ((SECONDS<gb_end)) || too_late
       # (one call reads the segment and ASN holds every name of the five it set: six calls a segment, one for each name,
       # took 9.7 s for 7,900 segments)
       assigns UAK_KEEP_AI_LINE "$asw" && keep_cmd=yes
@@ -2776,7 +2779,7 @@ UAK_SEGMENTS
       case "$ASN" in *" UAK_HUMAN "*) human_cmd=yes;; esac
       case "$ASN" in *" UAK_NOW "*|*" UAK_TEST_CLOCK "*) asn=1;; esac
     done <<< "$asb"
-    turn 1000
+    ((SECONDS<gb_end)) || too_late
     # Text made at run time (echo 'NAME=1 …' | bash, eval "$(…)"): a name its words hold counts as set.
     if [ -n "$ASGEN" ]; then
       case "$asb" in *UAK_HUMAN*) human_cmd=yes;; esac
@@ -2806,10 +2809,11 @@ UAK_SEGMENTS
         shell_words "$SEGS" 1 || block "$swfail"
         asb= asj=
         while IFS= read -r asw; do
-          turn "${#asw}"
+          ((SECONDS<gb_end)) || too_late
           [ "$SWN" = 1 ] || IFS= read -r asw || asw=
           IFS= read -r asr <&3 || asr=
-          if [ -n "$asj" ]; then asb="${asb%"$NL"} ; $asw$NL"; else asb+=$asw$NL; fi
+          # (the newline before a segment, not after it: to take it off again copied the whole text at each, UAK-485)
+          if [ -n "$asj" ]; then asb+=" ; $asw"; else asb+=$NL$asw; fi
           [ -n "$asj" ] || ast=0
           asj= aq=' ' ax=$asr
           [ "${#ax}" -le 4096 ] || ax=
@@ -2830,14 +2834,14 @@ UAK_SEGMENTS
         done <<< "$SW" 3<<< "$SEGS"
         while IFS= read -r asw; do
           [ -n "$asw" ] || continue
-          turn "${#asw}"
+          ((SECONDS<gb_end)) || too_late
           assigns - "$asw"
           case "$ASNE" in *" UAK_HUMAN "*) human_cmd=yes;; esac
           case "$ASNE" in *" UAK_KEEP_AI_LINE "*) keep_cmd=yes;; esac
           case "$ASNE" in *" UAK_DIRECT_MAIN "*) direct_cmd=yes;; esac
           case "$ASNE" in *" UAK_NOW "*|*" UAK_TEST_CLOCK "*) asn=1;; esac
         done <<< "$asb"
-        turn 1000;;
+        ((SECONDS<gb_end)) || too_late;;
       esac;;
     esac
   fi
@@ -2973,7 +2977,7 @@ UAK_SEGMENTS
     block ".env holds secrets and never enters context. Read .env.example or ask which variable exists."
   SEGS=; [ -z "$envcmd" ] || segments "$envcmd"
   [ -z "$SEGS" ] || while IFS= read -r seg; do
-    turn "${#seg}"
+    ((SECONDS<gb_end)) || too_late
     # cp only when .env is the source: `cp .env.example .env` is the standard setup step (audit: it was blocked).
     case "$seg" in *.env*) ;; *) continue;; esac
     grep -Eq '(cat|less|more|head|tail|bat|grep|rg|sed|awk|scp|base64|xxd|strings|source|nl|tac|cut|od|hexdump|diff|paste|sort|\.)[[:space:]]([^#]*[[:space:]/"'"'"'])?["'"'"']?\.env(\.(local|production|prod|dev|development|staging|test))?\*?["'"'"']?([[:space:]]|$)|(^|[[:space:]])cp[[:space:]]+(-[A-Za-z]+[[:space:]]+)*["'"'"']?\.env(\.(local|production|prod|dev|development|staging|test))?["'"'"']?[[:space:]]' <<< " $seg " &&
@@ -2981,24 +2985,29 @@ UAK_SEGMENTS
   done <<UAK_SEGMENTS
 $SEGS
 UAK_SEGMENTS
-  turn 1000
+  ((SECONDS<gb_end)) || too_late
   # UAK-485: the loop of guard_rule_environment_dump over the words of a segment takes the square of a long word where a
   # command may stand (${1##*/}: 60,000 letters after export A=1; took 7 s, and the question below came too late), more
   # of an option of env, and reads the whole text at each word environ. So before the rules such a command is
   # weighed, in units of about a nanosecond, and over the limit (about 1.5 s) it is refused as too long. A long
-  # argument (ls NAME, echo TEXT) costs nothing and does not count, nor does a body that no rule reads (swd).
+  # argument (ls NAME, echo TEXT) costs nothing and does not count, nor does a body that no rule reads (unread).
+  # The awks here run only where they can matter: the weight is at most 14 times the square of the bytes, so a text of
+  # up to 1,800 characters is under the limit whatever it holds; and whether the bodies are read is asked only when the
+  # whole text is too heavy, or has too many $, with them.
   if [ "${#1}" -gt 4096 ]; then
     swd=
-    case "$ctw" in *env*|*ENV*|*export*|*declare*|*typeset*|*readonly*|*compgen*|*set*|*ps*|*[Kk][Ee][Yy]*|*[Tt][Oo][Kk][Ee][Nn]*|*[Ss][Ee][Cc][Rr][Ee][Tt]*|*[Pp][Aa][Ss][Ss][Ww]*)
-      case "$code$aspc$1" in no1*) ;; no*'<<'*) ! bodies_dropped "$aspt" || swd=1;; esac;;
-    esac
+    unread() { # $1 the command → 0 when it has bodies and no rule reads them (one awk, once)
+      [ -n "$swd" ] || { swd=0; case "$code$aspc$1" in no1*) ;; no*'<<'*) ! bodies_dropped "$aspt" || swd=1;; esac; }
+      [ "$swd" = 1 ]
+    }
     case "$ctw" in *env*|*export*|*declare*|*typeset*|*readonly*|*compgen*|*set*|*ps*)
       swc=$GR_CMD swk=
       [ "$code" = no ] || swk=1
-      case "$1" in *'<<'*) [ -n "$swd" ] || swc=$1;; esac
+      case "$1" in *'<<'*) [ "${#GR_CMD}" -gt 1800 ] && unread "$1" || swc=$1;; esac
       # (bash 3.2 also takes the square of a word that starts with / and holds a glob's character)
       sww=1500000000 swwg=; [ "${BASH_VERSINFO[0]}" -ge 4 ] || sww=700000000 swwg=1
-      swc=$(printf '%s' "$swc" | awk -v all="$swk" -v top="$sww" -v glob="$swwg" 'BEGIN { RS = "\001"; q = sprintf("%c", 39); b = sprintf("%c", 92)
+      if [ "${#swc}" -le 1800 ]; then swc=0
+      else swc=$(printf '%s' "$swc" | awk -v all="$swk" -v top="$sww" -v glob="$swwg" 'BEGIN { RS = "\001"; q = sprintf("%c", 39); b = sprintf("%c", 92)
           PX = "^(env|command|builtin|exec|nohup|time|nice|sudo|doas|timeout|stdbuf|xargs|busybox|eval|then|do|else|if|elif|while|until|[{]|!|sh|bash|zsh|dash|ksh|mksh)$" }
         { len += length($0); gsub(/\\n/, "\n"); gsub(/\\t/, " "); n = split($0, S, /[;&|()<>`\n]/)
           for (i = 1; i <= n; i++) {
@@ -3019,6 +3028,8 @@ UAK_SEGMENTS
             }
           } }
         END { c += 10 * en * len; if (c <= top) print "0"; else if (big) print big " characters in one word"; else print en " times the word environ" }') || swc=
+      fi
+      case "$swc" in [1-9]*) [ "${#GR_CMD}" -gt 1800 ] || ! unread "$1" || swc=0;; esac
       case "$swc" in 0) ;; [1-9]*) block "this command is too long for the guard to read in time ($swc), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE.";; *) block "$swfail";; esac;;
     esac
     # The same rule asks of ctw, when it names a key, the globs *$*echo*, *$*print* and the two the other way round, a
@@ -3027,12 +3038,14 @@ UAK_SEGMENTS
     # other pattern of the rules on ctw reads alike. So each rule decides as it did.
     swx=
     case "$ctw" in *[Kk][Ee][Yy]*|*[Tt][Oo][Kk][Ee][Nn]*|*[Ss][Ee][Cc][Rr][Ee][Tt]*|*[Pp][Aa][Ss][Ss][Ww]*)
-      if in_turn "$ctw" '$' echo || in_turn "$ctw" '$' print || in_turn "$ctw" echo '$' || in_turn "$ctw" print '$'; then ctw="\$echo $ctw" swx=1
-      else
-        swc=$(printf '%s.' "$ctw" | tr '$' '%')
-        [ "${#swc}" -eq "$((${#ctw} + 1))" ] || block "$swfail"
-        ctw=${swc%.}
-      fi;;
+      case "$ctw" in *'$'*)   # (without a $ none of them matches)
+        if in_turn "$ctw" '$' echo || in_turn "$ctw" '$' print || in_turn "$ctw" echo '$' || in_turn "$ctw" print '$'; then ctw="\$echo $ctw" swx=1
+        else
+          swc=$(printf '%s.' "$ctw" | tr '$' '%')
+          [ "${#swc}" -eq "$((${#ctw} + 1))" ] || block "$swfail"
+          ctw=${swc%.}
+        fi;;
+      esac;;
     esac
     # Then, or for code that may read the environment, that rule reads the name after each $ outside the bodies: 5,000
     # took 2 s with the awk of busybox, 20,000 took 8 s. They have the limit of the separators.
@@ -3040,9 +3053,10 @@ UAK_SEGMENTS
       case "$ctw" in *py*|*node*|*deno*|*bun*|*ruby*|*irb*|*perl*|*php*|*awk*) swx=1;; esac;;
     esac
     if [ -n "$swx" ]; then
-      swc=$1; [ -z "$swd" ] || swc=$hpq
+      sww=8000; [ "${BASH_VERSINFO[0]}" -ge 4 ] || sww=4000
+      swc=$1; [ "${#swc}" -le "$sww" ] || ! unread "$1" || swc=$hpq
       case "$swc" in *'$'*)
-        swc=$(printf '%s' "$swc" | tr -dc '$') sww=8000; [ "${BASH_VERSINFO[0]}" -ge 4 ] || sww=4000
+        [ "${#swc}" -le "$sww" ] || swc=$(printf '%s' "$swc" | tr -dc '$')
         [ -n "$swc" ] || block "$swfail"
         [ "${#swc}" -le "$sww" ] || block "this command is too long for the guard to read in time (${#swc} names after a \$; the limit here is $sww), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE.";;
       esac
