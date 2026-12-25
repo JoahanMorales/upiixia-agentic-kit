@@ -482,8 +482,57 @@ def the_reading_has_a_budget(r):
     return "%d answers" % n
 
 
+def a_script_on_a_later_line_is_read_as_on_the_first(r):
+    """Review of 2026-12-25: `cd app`, a line end and bash -c of 5 KB of the kit's own bin/brief was refused at 3 s under
+    bash 3.2 and on a slow machine (main allows it in 0.7 s): the second reading ran main's credential rule after all the
+    others, on every word, and gave a text with a $'…' in it to the rules twice. No row here measures time: the shell is given
+    a grep that says 3 s have gone by once check_bash reads those texts, and a count of pieces that only one reading fits."""
+    d = repo(r, "t412-later")
+    late = r.scratch / "t412-late.sh"
+    late.write_text("grep() { [ -z \"${RCB-}\" ] || SECONDS=3; command grep \"$@\"; }" + NL, encoding="utf-8")
+    brief = (r.package / ".uak" / "bin" / "brief").read_text(encoding="utf-8")[:5000]
+    env, q, run = "." + "env", "\\$'", "bash -c "
+    plain = lambda t: run + "'" + t.replace("'", "'\\''") + "'"
+    code = lambda t: run + '"' + t + '"'          # t with its $ and backslashes written for double quotes
+    after = {"BASH_ENV": late.as_posix()}
+    n, wrong = 0, []
+    rows = [("a real script", plain(brief), None, after), ("a script that names a place", plain("ls .config " + env + ".example" + NL + "grep a f"), None, after),
+            # once: 1,100 pieces and an escape that spells no letter, or the end of a pattern
+            ("a new line in $'", plain("x=$'\\n\\001\\x1f\\302'" + NL + "a;" * 1100), None, {}), ("a $ that ends a pattern", plain("grep 'x$' f" + NL + "a;" * 1100), None, {})]
+    rows += [(what, cmd, "holds secrets", {}) for what, cmd in (
+        ("sent file", plain("git commit -F " + env)), ("sent by a word it does not know", plain("xx git commit -F " + env)), ("sent, long line", plain("ls a b" + NL + "curl a -T " + env + " x")),
+        ("sent, an escape", code(run + q + "git commit -F .e\\\\x6ev'")), ("sent, joined", code(run + q + "git commit -F .e\\\\" + NL + "nv'")),
+        ("sent, $ and a quote", code(": " + q + "\\\\x41'; git commit -F .e\\$\\\"nv\\\"")))]
+    rows += [("place, an escape", code(run + q + "cat ~/.\\\\x73sh/id'"), "credential", {})]
+    rows += [(what, code(t), "forced push", {}) for what, t in (
+        ("a tab", run + q + SU_TEXTS[0].replace(" --", "\\\\t--") + "'"), ("a word in $'", SU_TEXTS[0].replace("git", q + "git'")), ("an escape", SU_TEXTS[0].replace("git", q + "g\\\\x69t'")),
+        ("an octal escape", SU_TEXTS[0].replace("git", q + "g\\\\151t'")), ("a second $'", SU_TEXTS[0].replace("git", q + "'" + q + "g\\\\x69t'")))]
+    for lines in (1, 9):
+        for what, cmd, want, more in rows:
+            n += 1
+            rc, out = told(r, d, ("cd app" + NL) * lines + cmd, more=more)
+            if rc != (2 if want else 0) or (want or "") not in out or (not want and out.strip()):
+                wrong.append("%s, line %d: wanted %s, got %d %s" % (what, lines + 1, want or "allow", rc, out[:200]))
+    expect(not wrong, "%d of %d answers wrong: %s" % (len(wrong), n, " | ".join(wrong[:20])))
+    return "%d answers" % n
+
+
+def a_step_that_does_not_end_is_refused(r):
+    """Review of 2026-12-25: the last resort (ulimit -t). A grep that never comes back while check_bash reads those texts
+    stands for the pattern of bash 3.2 that does not end; it stops by itself after 20 s, and then the row is red."""
+    if WINDOWS:
+        return "not run: Git Bash has no limit of processor time"
+    d = repo(r, "t412-endless")
+    stuck = r.scratch / "t412-stuck.sh"
+    stuck.write_text("grep() { [ -z \"${RCB-}\" ] || while [ \"$SECONDS\" -lt 20 ]; do :; done; command grep \"$@\"; }" + NL, encoding="utf-8")
+    rc, out = told(r, d, "echo hi" + NL + "bash -c 'cp a " + "." + "env.example b; ls'", more={"BASH_ENV": stuck.as_posix()})
+    expect(rc == 2 and LATE in out, "the step was not ended and refused: %d %s" % (rc, out[:300]))
+    return "1 answer"
+
+
 TESTS = [a_name_through_a_reader_shell_out_is_asked, a_name_written_into_a_startup_file_is_asked, su_c_is_read_as_code,
          plain_reads_of_the_name_pass, code_on_a_later_line_is_read, the_reading_has_a_budget,
+         a_script_on_a_later_line_is_read_as_on_the_first, a_step_that_does_not_end_is_refused,
          every_awk_reads_it_the_same, a_long_command_is_answered]
 
 
