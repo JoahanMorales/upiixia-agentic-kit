@@ -299,6 +299,7 @@ write_env() {
 # Nothing in the new sibling folder by itself is authority to repair a link or claim a task.
 wt_repair() {
   local root= top= common= folder= admin= old= base= name= id= path= link= actual= branch= agent= ref= rc=0
+  local new= same= n=0 i=0 stayed= was= owner=
   [ "$#" -eq 0 ] || die "Usage: wt repair"
   root=$(main_root) && [ -n "$root" ] && root=$(wt_phys "$root") || die "Cannot find the main checkout."
   top=$(git rev-parse --show-toplevel 2>/dev/null) && [ "$(wt_phys "$top")" = "$root" ] ||
@@ -325,14 +326,25 @@ wt_repair() {
     case "$old" in /*|[A-Za-z]:[\\/]*) ;; *) old=$admin/$old;; esac
     path=${old%/.git}
     [ -e "$path" ] || [ -L "$path" ] || continue
-    [ ! -L "$path" ] && [ -f "$old" ] && [ ! -L "$old" ] && IFS= read -r link < "$old" ||
+    # Where this checkout is if the task folder moved with the project. A link between the two is one folder, not two.
+    new= same=no
+    case "${path%/*}" in *-wt) new=$folder/${path##*/}; [ ! "$path" -ef "$new" ] || same=yes;; esac
+    { [ ! -L "$path" ] || { [ "$same" = yes ] && [ ! -L "$new" ]; }; } && [ -f "$old" ] && [ ! -L "$old" ] && IFS= read -r link < "$old" ||
       die "Refusing repair: the old location is occupied at $(wt_q "$path")."
     link=${link%$'\r'}
     case "$link" in "gitdir: "*) link=${link#gitdir: };; *) die "Refusing repair with an invalid backlink.";; esac
     case "$link" in /*|[A-Za-z]:[\\/]*) ;; *) link=$path/$link;; esac
-    # A backlink to nothing is what a move leaves in a checkout that stayed: no other project uses it, Git repairs it.
-    [ -e "$link" ] || continue
-    [ "$link" -ef "$admin" ] || die "Refusing repair: another checkout still uses $(wt_q "$path")."
+    [ ! -e "$link" ] || [ "$link" -ef "$admin" ] || die "Refusing repair: another checkout still uses $(wt_q "$path")."
+    # Both places: a copy. Git's sweep would link the two to one record, and commits made in one would land in the other.
+    if [ -n "$new" ] && [ "$same" = no ] && { [ -e "$new" ] || [ -L "$new" ]; }; then
+      die "Refusing repair, nothing was changed: $(wt_q "$path") and $(wt_q "$new") both exist and Git can link only one. If this project is a copy, move the first one next to the project it belongs to; if not, move away the one you do not need. Then run wt repair again."
+    fi
+    [ ! -e "$link" ] && [ "$same" = no ] || continue
+    # A backlink to nothing is what a move leaves in a checkout that stayed: Git links it to this project. A record
+    # of another name was never this project's; one of the same name may be a missing repository's, so it is said below.
+    [ "${link##*[\\/]}" = "${admin##*/}" ] ||
+      die "Refusing repair, nothing was changed: $(wt_q "$path") belongs to another repository ($(wt_q "$link"), not there now). Move it away, then run wt repair again."
+    stayed[$n]=$path; was[$n]=$link; owner[$n]=$admin; n=$((n + 1))
   done
   for admin in "$common"/worktrees/*; do
     [ -d "$admin" ] && [ ! -L "$admin" ] && [ -f "$admin/gitdir" ] && [ ! -L "$admin/gitdir" ] || continue
@@ -399,6 +411,11 @@ wt_repair() {
     else
       say "$id: repaired (claim not updated: resume refused, check uak status --task $id)"; rc=1
     fi
+  done
+  while [ "$i" -lt "$n" ]; do
+    actual=$(git -C "${stayed[$i]}" rev-parse --absolute-git-dir 2>/dev/null) && [ "$actual" -ef "${owner[$i]}" ] &&
+      say "Also linked to this project: $(wt_q "${stayed[$i]}") (its .git named $(wt_q "${was[$i]}"), which is not there)"
+    i=$((i + 1))
   done
   return "$rc"
 }
