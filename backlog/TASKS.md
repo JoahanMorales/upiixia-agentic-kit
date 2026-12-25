@@ -6103,3 +6103,15 @@ UAK_HUMAN=NAME bash .uak/bin/uak plan docs/plans/v71-urgent.md
 - **Acceptance:**
   - The transaction clone follows no link that claims holds, and fetches no tags
 - **Verify:** `python3 kit/.uak/tests/test_outside_git_config.py && python3 kit/.uak/tests/test_integrate_outside_cost.py && python3 kit/.uak/tests/test_integrate_truthful.py && python3 kit/.uak/tests/test_integrate_outside_rows.py`
+
+## UAK-496 · What adoption says and does is true for the three shapes of project the end-to-end test plays (follow-up of UAK-342)
+
+- **Type:** follow-up
+- **Priority:** P1
+- **Depends on:** UAK-342
+- **Follow-up of:** UAK-342
+- **Paths:** kit/.uak/bin/deploy, kit/.uak/bin/lib/smoke-init.sh#smoke_detect, kit/.uak/tests/test_deploy_express_vite.py, kit/.uak/tests/timings/test_deploy_express_vite.txt
+- **Freeze-Allowed:** no
+- **Acceptance:**
+  - What adoption says and does is true for the three shapes of project the end-to-end test plays
+- **Verify:** `python3 kit/.uak/tests/test_deploy_express_vite.py && python3 kit/.uak/tests/test_v59.py`
