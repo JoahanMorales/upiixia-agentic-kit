@@ -105,7 +105,7 @@ class Unknown(Exception):
     pass
 BUILTINS = set("echo printf true false test [ exit pwd umask ulimit type command wait".split())
 KEYWORDS = set("if then else elif fi for while until do done case esac function select time ! { } [[ . source eval exec export set unset alias "
-               "trap read shift return local declare typeset readonly let hash jobs bg fg kill pushd popd dirs shopt enable builtin mapfile readarray getopts caller : #".split())
+               "trap read shift return local declare typeset readonly let hash jobs bg fg kill pushd popd dirs shopt enable builtin getopts caller : #".split())
 MAKES = set("install i ci add sync setup build bootstrap deps prepare update venv ensurepip make sh bash zsh bundle docker".split())
 QUIET = ("-s", "--silent", "-q", "--quiet", "--if-present")
 def above(cwd):
