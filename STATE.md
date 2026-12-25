@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798190315
+Updated: 1798190816
 AVAILABLE: (21; last 12) ... UAK-417 UAK-434 UAK-457 UAK-460 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-488 UAK-496 UAK-330 
 CLAIMED: UAK-358 UAK-497 
 BLOCKED: -
@@ -30,11 +30,11 @@ UAK-497 | CLAIMED | kit-a187 | until 1798201059
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798186551 | UAK-497 | follow-up of UAK-467 by joahanmorales-11: The way out for an AI trailer line keeps every tree as it is, merges included | Why: same Paths, no scope change
 - 1798186574 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-497 Paths: kit/.uak/bin/lib/trailers.sh#trailers_scan_revs,#TRAILERS_AWK, kit/.uak/tests/test_trailers_auth
 - 1798186585 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-460 | Why: scope or criteria fixed before review
 - 1798186593 | allow | JoahanMorales | test change: UAK-497 | Why: three lines of two tests pin the old advice (git rebase -i, reword), which loses an edit made by hand inside a me
 - 1798187429 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-495 | Why: scope or criteria fixed before review
+- 1798190816 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-460 Paths: kit/.uak/bin/lib/review-merge.sh#rm_gate_env,#rm_gate_log, kit/.uak/templates/PROJECT.marathon.m
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
