@@ -1,5 +1,6 @@
 # measured 2026-12-25 51775511628
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 32.3 s (51775511628); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (63)
-# Includes copied, detached and mismatched checkouts. Windows: 177 s in run 51775511628, where the last case failed; x 1.25.
-ci 63
-windows 222
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 32.3 s (51775511628) with nine cases; macOS not measured in the runs read
+# Nine cases were added after that run. Estimates until CI measures them: Linux 76 s x 1.25; Windows 177 s + one copy with two
+# claims - one case that is skipped there now, about 200 s x 1.25 (nine cases print SKIP on Windows).
+ci 95
+windows 250
