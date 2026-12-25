@@ -1,11 +1,11 @@
 # STATE
 
 Phase: execution
-Updated: 1798160197
+Updated: 1798160458
 AVAILABLE: (28; last 12) ... UAK-457 UAK-458 UAK-460 UAK-466 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-488 UAK-330 UAK-403 
-CLAIMED: UAK-443 UAK-450 
+CLAIMED: UAK-412 UAK-443 UAK-450 
 BLOCKED: -
-REVIEW: UAK-346 UAK-354 UAK-361 UAK-362 UAK-388 UAK-399 UAK-412 UAK-413 UAK-424 UAK-463 UAK-467 UAK-470 UAK-476 UAK-485 UAK-494 
+REVIEW: UAK-346 UAK-354 UAK-361 UAK-362 UAK-388 UAK-399 UAK-413 UAK-424 UAK-463 UAK-467 UAK-470 UAK-476 UAK-485 UAK-494 
 INTEGRATED: (396; last 12) ... UAK-480 UAK-481 UAK-482 UAK-483 UAK-484 UAK-486 UAK-487 UAK-489 UAK-490 UAK-491 UAK-492 UAK-493 
 CANCELLED: UAK-002 UAK-005 UAK-149 
 
@@ -16,7 +16,7 @@ UAK-361 | REVIEW | codex-mac | until 1798196330
 UAK-362 | REVIEW | codex-mac | until 1798194326
 UAK-388 | REVIEW | kit-a174 | until 1798245015
 UAK-399 | REVIEW | codex-mac | until 1798193145
-UAK-412 | REVIEW | kit-a146 | until 1798233533
+UAK-412 | CLAIMED | kit-a146 | until 1798233533
 UAK-413 | REVIEW | kit-a151 | until 1798233561
 UAK-424 | REVIEW | codex-mac | until 1798193883
 UAK-443 | CLAIMED | kit-a171 | until 1798174413
@@ -30,11 +30,11 @@ UAK-494 | REVIEW | kit-a148 | until 1798220154
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798154057 | deadline abandoned/UAK-412.rejected/1798152298 | ABANDONED | UAK-412 abandoned: owner kit-a146 not seen for 115 min; Claim kept, nothing released.
 - 1798154057 | deadline abandoned/UAK-413.rejected/1798152313 | ABANDONED | UAK-413 abandoned: owner kit-a151 not seen for 114 min; Claim kept, nothing released.
 - 1798158130 | extend UAK-467 | kit-a177 | +kit/.uak/bin/lib/trailers.sh#trailers_pre_push | Why: its way out says reword and delete the line, which does not correct an author or c
 - 1798158715 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-339 | Why: scope or criteria fixed before review
 - 1798159000 | extend UAK-450 | kit-a178 | +kit/.uak/bin/lib/status.sh#print_task | Why: the acceptance says uak status --task shows Product-Check and Base-Conflict; print_task pri
+- 1798160458 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-412 Paths: kit/.uak/bin/guard#assigns,#runs_code,#ask_human, kit/.uak/tests/test_guard_name_shell_outs.py, 
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
