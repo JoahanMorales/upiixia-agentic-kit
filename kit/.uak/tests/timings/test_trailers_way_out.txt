@@ -1,4 +1,6 @@
+# measured 2026-12-25 51755212043
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 4.8 s (51755212043), windows 23.6 s (51755212043); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (10)
 # not measured by CI yet: 7 s here (6-core ARM); Windows about 5 times slower, an estimate.
 # Write them from the run with scripts/ci_timings.py --write.
 ci 10
-windows 40
+windows 30

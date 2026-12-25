@@ -276,3 +276,6 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-amend-458-readers-first.md`](v71-amend-458-readers-first.md) | v7.1 amend: UAK-458, the readers first | written 2026-12-25 |
 | [`v71-amend-460-gate-regions.md`](v71-amend-460-gate-regions.md) | v7.1 amend: UAK-460 names the gate's functions it changes | written 2026-12-25 |
 | [`v71-amend-497-way-out.md`](v71-amend-497-way-out.md) | v7.1 amend: UAK-497, the way out for an AI trailer line | written 2026-12-25 |
+| [`v71-amend-463-printed-lines.md`](v71-amend-463-printed-lines.md) | v7.1 amend: UAK-463 holds the test of the printed digest | written 2026-12-25 |
+| [`v71-amend-495-no-links.md`](v71-amend-495-no-links.md) | v7.1 amend: UAK-495, the transaction clone follows no link and fetches no tags | written 2026-12-25 |
+| [`v71-amend-495-one-test-line.md`](v71-amend-495-one-test-line.md) | v7.1 amend: UAK-495 changes one line of a test that expected the fetched tags | written 2026-12-25 |

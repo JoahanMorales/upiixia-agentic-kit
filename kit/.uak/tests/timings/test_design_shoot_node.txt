@@ -1,3 +1,5 @@
+# measured 2026-12-25 51772510976
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 3.3 s (51772510976), windows 5.2 s (51772510976); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (12)
 # UAK-362: six Node captures with stand-in packages, no Chromium. Estimates until CI measures them.
 ci 12
-windows 22
+windows 8

@@ -18,6 +18,6 @@ Why: the follow-up was created with the Paths of UAK-467; the repair is written,
   - After: A check follows: `git diff OLD HEAD` prints nothing. After filter-branch the old commits stay at `refs/before-OLD`; after an amend only the reflog has the old one.
   - After: A commit that a remote-tracking branch holds is not touched. For a line in one of those the text says to leave it there: the CI step prints its way out, a new branch and a new pull request, with no force-push (rule 7 of AGENTS.md).
   - Three lines of two existing tests pin the old advice and change with it: the one of `the_refusal_needs_no_force_push` that expects `git rebase -i BASE`, and the two of `a_line_and_an_identity_are_both_answered` that expect the reword step after the filter-branch. No other line of an existing test changes.
-- **Tests:** test_trailers_way_out.py: a merge with an edit by hand, many commits with one more on the remote, the last commit alone, a line with an identity
+- **Tests:** an edit inside a merge is kept, several commits lose only the lines, the last commit alone is amended, a line and an identity go in one command
 - **Verify:** `python3 kit/.uak/tests/test_trailers_way_out.py`
 - **Next step:** `trailers_pre_push` in kit/.uak/bin/lib/trailers.sh
