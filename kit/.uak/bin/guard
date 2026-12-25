@@ -141,11 +141,12 @@ norm_cmd() { # sets cmd
 #   here-document's body that is only passed over counts 0.3, a command or a substitution 8 more, a here-document 24),
 #   and goes 6 levels deep;
 #   check_bash reads at most 32,768 bytes and 2,000 pieces (about 1 ms a piece, 1.5 under bash 3.2).
-# Sizes and counts, no clock: the same command has the same answer on every machine (review of 2026-12-25: a clock at 3 s
-# refused on a slow one what main allows). The last resort is for one step of check_bash that does not end (under bash
-# 3.2 a pattern with several stars, *{*,*}* on 2 KB of {a,b}: over 7 s): the system ends it when it has used the
-# processor time left of 4 s from the start of the hook, 1 s at least (ulimit -t; Git Bash may have none, and bash 5 has
-# no step that long). The clock of check_bash itself, UAK-485's, goes on in there.
+# These are sizes and counts, so this budget is the same on every machine (review of 2026-12-25: a clock at 3 s refused on
+# a slow one what main allows). Two clocks of others go on in there, and on a slow machine they may refuse a long text:
+# the 3 s of the credential rule, which therefore reads these texts first, and UAK-485's of check_bash. The last resort
+# is for one step of check_bash that does not end (under bash 3.2 a pattern with several stars, *{*,*}* on 2 KB of {a,b}:
+# over 7 s): the system ends it when it has used the processor time left of 4 s from the start of the hook, 1 s at least
+# (ulimit -t; Git Bash may have none, and bash 5 has no step that long). So it too may refuse a long text there.
 # Over it the command is refused with the way out, never left to that grep alone. Why (review of 2026-12-24): each level
 # read the rest again (40 KB of ssh h ssh h …: 5.8 s), and `a;` 1,300 times before git push --force hid it.
 runs_code() {
@@ -199,8 +200,9 @@ runs_code() {
       # The body of a here-document that runs: read in full now, so it counts in full.
       function qin(t, d, ps) { left -= int(length(t) * 0.7); queue(t, d, ps) }
       # The lines the rules get, each once. A text without its quotes and backslashes; a \ and an n left in it (printf in
-      # the code) is read as a line end and as the letter. One with an ANSI-C quote is given as eval of itself too:
-      # shell_words, the reading of the rules, knows those escapes.
+      # the code) is read as a line end and as the letter. One with an ANSI-C quote that may spell a printed character is
+      # given as eval of itself too: shell_words, the reading of the rules, knows those escapes. (Not every one: a script
+      # with $\047\n\047 in it was read twice, and 8 KB of one took over 4 s under bash 3.2.)
       function give(t) { if (!(t in CS)) { CS[t] = 1; CX[++CN] = t } }
       # The lines of t that hold B n (nl), or all but the comments: a line that starts with # and has no quote, backslash,
       # $ or backtick (one that has may end a quoted text, or run a substitution inside one).
@@ -213,9 +215,23 @@ runs_code() {
         o = o p
         return substr(o, 1, length(o) - 1)
       }
+      # t with its $\047…\047 as plain quoted text (\t and \r a blank) → NEED: one holds an escape that may spell a printed
+      # character. The $\047 at the end of a pattern (grep "x$", in single quotes) is read so too.
+      function ansi(t,   n, i, a, c, A) {
+        NEED = 0; n = split(t, A, /[$]\047/); adds(A[1])
+        for (i = 2; i <= n; i++) {
+          a = A[i]; match(a, /^([^\047\\]|\\[^\001])*/); c = substr(a, 1, RLENGTH); a = substr(a, RLENGTH + 1)
+          if (index(c, B)) {
+            gsub(/\\(0(0[1-7]|[1-3][0-7])|[2-3][0-7][0-7]|x(0[1-9A-Fa-f]|[189A-Fa-f][0-9A-Fa-f]))/, "?", c)
+            if (c ~ /\\[uUcx0-7\n]/) { NEED = 1; adds("$") } else gsub(/\\[tr]/, " ", c)
+          }
+          adds(SQ c a)
+        }
+        return word()
+      }
       function code(t,   u) {
         if ((left -= length(t)) < 0) long()
-        if (index(t, "$" SQ) && length(t) <= 8192) give("eval " t)
+        if (index(t, "$" SQ)) { u = ansi(t); if (NEED && length(t) <= 8192) give("eval " t); t = u }
         gsub(/\\\n/, " ", t); gsub(/\t/, " ", t); if (index(t, "#")) t = some(t, 0)
         gsub(/["\047]/, "", t)
         if (index(t, B "n")) { u = some(t, 1); gsub(/\\/, "", u); give(u); gsub(/\\n/, "\n", t) }
@@ -686,13 +702,24 @@ runs_code() {
       case "$rcn" in *UAK_NOW*|*UAK_TEST_CLOCK*) block "UAK_NOW/UAK_TEST_CLOCK set the uak clock; only the test suite sets them. Run the command without it.";; esac
       if [ -n "$rct" ]; then
         # check_bash on those texts alone, in a subshell whose block and ask_human only say their words. The bounds above
-        # are sizes and counts, the same on every machine. The last resort for one step that does not end (a glob of bash
+        # are sizes and counts. The last resort for one step that does not end (a glob of bash
         # 3.2) is the processor time left of the 4 s from the start of the hook, soft and hard: bash puts off the signal
         # of the soft one to the end of its step.
-        rcp=$(set +E; trap - ERR EXIT; unset -f guard_rule_z_code_beside; RCB=1 hb_trap= GUARD_HARNESS=check SUBQ=
+        rcp=$(trap - EXIT; unset -f guard_rule_z_code_beside; RCB=1 hb_trap= GUARD_HARNESS=check SUBQ=
           block() { printf '%s' "$*"; exit 2; }; ask_human() { printf '%s' "$*"; exit 3; }
           ulimit -t $((SECONDS < 3 ? 4 - SECONDS : 1)) 2>/dev/null
-          check_bash "$rct"; exit 0) || rcm=$?
+          # The credential rule reads these texts before check_bash does: its clock is 3 s from the start of the hook, and
+          # after check_bash it refused what main allows (review of 2026-12-25). It looks at each word for an option that
+          # sends .env, a slow step in some awks: so the blanks of a line that cannot spell .env (its quotes off, no
+          # backslash in it) are form feeds here, a blank for its search of paths and no end of a word for that step.
+          GR_MISS=
+          GR_RAW=$(printf '%s\n' "$rct" | LC_ALL=C awk '{ t = $0; gsub(/[$]?["\047]/, "", t)
+            if (!index($0, "\\") && !index(tolower(t), ".env")) gsub(/[ \t]+/, "\f"); print }') || exit 4
+          GR_CMD=$GR_RAW ctw=$GR_RAW
+          guard_rule_credential_paths; [ "$?$GR_MISS" = 0 ] || exit 4
+          unset -f guard_rule_credential_paths; set +E; trap - ERR
+          check_bash "$rct"; exit 0)
+        rcm=$?   # (not after ||: there bash runs no ERR trap, which is what sees a missing program)
         case $rcm in 0) ;; 1[3-5][0-9]) block "$rcl";; 2) block "$rcp";; 3) rcq=$rcp;; *) block "$swfail";; esac
       fi
       [ -z "$rcn" ] || rcn="this command gives$rcn to a program that runs text as commands, or writes it into a file a shell reads when it starts, so what runs there acts with a person's authority or past the kit's hooks. Run it only if the human asked for exactly this."

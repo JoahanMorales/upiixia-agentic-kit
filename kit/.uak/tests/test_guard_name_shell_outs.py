@@ -487,7 +487,7 @@ def a_script_on_a_later_line_is_read_as_on_the_first(r):
     bash 3.2 and on a slow machine (main allows it in 0.7 s): the second reading ran main's credential rule after all the
     others, on every word, and gave a text with a $'…' in it to the rules twice. No row here measures time: the shell is given
     a grep that says 3 s have gone by once check_bash reads those texts, and a count of pieces that only one reading fits."""
-    d = repo(r, "t412-later")
+    d = repo(r, "t412-later-script")
     late = r.scratch / "t412-late.sh"
     late.write_text("grep() { [ -z \"${RCB-}\" ] || SECONDS=3; command grep \"$@\"; }" + NL, encoding="utf-8")
     brief = (r.package / ".uak" / "bin" / "brief").read_text(encoding="utf-8")[:5000]
@@ -501,11 +501,11 @@ def a_script_on_a_later_line_is_read_as_on_the_first(r):
             ("a new line in $'", plain("x=$'\\n\\001\\x1f\\302'" + NL + "a;" * 1100), None, {}), ("a $ that ends a pattern", plain("grep 'x$' f" + NL + "a;" * 1100), None, {})]
     rows += [(what, cmd, "holds secrets", {}) for what, cmd in (
         ("sent file", plain("git commit -F " + env)), ("sent by a word it does not know", plain("xx git commit -F " + env)), ("sent, long line", plain("ls a b" + NL + "curl a -T " + env + " x")),
-        ("sent, an escape", code(run + q + "git commit -F .e\\\\x6ev'")), ("sent, joined", code(run + q + "git commit -F .e\\\\" + NL + "nv'")),
-        ("sent, $ and a quote", code(": " + q + "\\\\x41'; git commit -F .e\\$\\\"nv\\\"")))]
+        ("sent, an escape", code(run + q + "git commit -F .e\\\\x6ev'")), ("read, $'", code("cat " + q + env + "'")), ("sent, joined", code(run + q + "git commit -F .e\\\\" + NL + "nv'")),
+        ("sent, $ and a quote", code(": " + q + "\\\\x41'" + NL + "git commit -F .e\\$\\\"nv\\\"")))]
     rows += [("place, an escape", code(run + q + "cat ~/.\\\\x73sh/id'"), "credential", {})]
     rows += [(what, code(t), "forced push", {}) for what, t in (
-        ("a tab", run + q + SU_TEXTS[0].replace(" --", "\\\\t--") + "'"), ("a word in $'", SU_TEXTS[0].replace("git", q + "git'")), ("an escape", SU_TEXTS[0].replace("git", q + "g\\\\x69t'")),
+        ("a tab", run + q + SU_TEXTS[0].replace(" --", "\\\\t--") + "'"), ("a tab, given to a program", "xx " + q + SU_TEXTS[0].replace(" --", "\\\\t--") + "'"), ("a word in $'", SU_TEXTS[0].replace("git", q + "git'")), ("an escape", SU_TEXTS[0].replace("git", q + "g\\\\x69t'")),
         ("an octal escape", SU_TEXTS[0].replace("git", q + "g\\\\151t'")), ("a second $'", SU_TEXTS[0].replace("git", q + "'" + q + "g\\\\x69t'")))]
     for lines in (1, 9):
         for what, cmd, want, more in rows:
@@ -530,9 +530,40 @@ def a_step_that_does_not_end_is_refused(r):
     return "1 answer"
 
 
+def a_rule_that_fails_there_refuses(r):
+    """The credential rule run on those texts: a status that is no verdict, a program it calls that does not exist, and an
+    awk that fails before it each refuse, as guard_rules refuses them in the first reading (where these pass)."""
+    d = repo(r, "t412-failing")
+    own, wrong, cmd = r.package, [], "cd app" + NL + "bash -c 'git commit -F " + "." + "env'"
+    awk = r.scratch / "t412-awk"
+    awk.mkdir()
+    (awk / "awk").write_text("#!/bin/sh\ncase \"$1\" in *tolower*'\"\\f\"'*) exit 1;; esac\nexec %s \"$@\"\n" % Path(shutil.which("awk")).as_posix(), encoding="utf-8")
+    (awk / "awk").chmod(0o755)
+    rows = [("status", "return 1", {}), ("program", "t412_no_such_program; return 0", {})]
+    if not WINDOWS:
+        rows.append(("awk", "", {"PATH": "%s:%s" % (awk.as_posix(), r.env["PATH"])}))
+    try:
+        for name, body, more in rows:
+            if body:
+                at = r.scratch / ("t412-fail-" + name)
+                shutil.copytree(own / ".uak" / "bin", at / ".uak" / "bin")
+                with open(at / ".uak" / "bin" / "lib" / "guard_credential_paths.sh", "a", encoding="utf-8", newline=NL) as lib:
+                    lib.write(NL + "gr_credential_paths_full() { [ -n \"${RCB-}\" ] || return 0; %s; }" % body + NL)
+                r.package = at
+            else:
+                r.package = own
+            rc, out = told(r, d, cmd, more=more)
+            if rc != 2 or NOT_READ not in out:
+                wrong.append("%s: %d %s" % (name, rc, out[:200]))
+    finally:
+        r.package = own
+    expect(not wrong, "let through or not said: " + " | ".join(wrong))
+    return "%d answers" % len(rows)
+
+
 TESTS = [a_name_through_a_reader_shell_out_is_asked, a_name_written_into_a_startup_file_is_asked, su_c_is_read_as_code,
          plain_reads_of_the_name_pass, code_on_a_later_line_is_read, the_reading_has_a_budget,
-         a_script_on_a_later_line_is_read_as_on_the_first, a_step_that_does_not_end_is_refused,
+         a_script_on_a_later_line_is_read_as_on_the_first, a_step_that_does_not_end_is_refused, a_rule_that_fails_there_refuses,
          every_awk_reads_it_the_same, a_long_command_is_answered]
 
 
