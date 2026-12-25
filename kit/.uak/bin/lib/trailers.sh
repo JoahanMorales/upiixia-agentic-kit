@@ -273,6 +273,14 @@ function ai_line(line,   t, c, key, u, own) {
   if (index(t, "generated ") && generated(t)) return 1
   return (T_LEFT > 0) ? decorated(t) : 0
 }
+# The author or the committer of a commit (UAK-467), as "NAME <ADDRESS>": only the address is judged, with the test of the
+# trailers, never the name. Git lets no < into a name nor > into an address. Shown as a line of the header of the commit, in
+# the shape "SHA … line …: …" that the CI step of an installed project reads.
+function ai_who(s,   a) {
+  a = substr(s, index(s, "<") + 1); sub(/>$/, "", a)
+  return ai_addr(unmask(tolower(nz(a))))
+}
+function who(role, s) { hits++; if (hits <= MAXHITS) printf "  %sheader line %s: %s: %s is an AI tool\047s identity: set git config user.name and user.email to the person\047s\n", sha, role, clean(s), role }
 function hit(pre, n, line) { hits++; if (hits <= MAXHITS) printf "  %sline %d: %s\n", pre, n, clean(line) }
 # The allow-list of what is printed: see the head of this file.
 function clean(s,   out, i, n, c, b, b2, k, need, j, ok, chars) {
@@ -337,7 +345,9 @@ BEGIN {
   if (mode == "tag") { sha = "tag " clean(tag) " "; while ((getline line) > 0 && line !~ /^\r?$/) continue }
 }
 mode == "clean" { print clean($0); next }
-mode == "log" && index($0, HDR) == 1 { if (T_ON && ai_fold(T_PV, T_PN)) hit(sha, pln, pline); T_ON = 0; sha = clean(substr($0, length(HDR) + 1)) " "; ln = 0; stop = 0; next }
+mode == "log" && index($0, HDR) == 1 { if (T_ON && ai_fold(T_PV, T_PN)) hit(sha, pln, pline); T_ON = 0; sha = clean(substr($0, length(HDR) + 1)) " "; ln = 0; stop = 0; T_WHO = 2; T_SAID = 0; next }
+# After the header of a commit, its author and then its committer; one line for a commit, whoever is the tool in it.
+mode == "log" && T_WHO { if (!T_SAID && ai_who($0)) { T_SAID = 1; who((T_WHO == 2) ? "author" : "committer", $0) } T_WHO--; next }
 {
   ln++
   if (stop) next
@@ -356,10 +366,11 @@ END { if (T_ON && ai_fold(T_PV, T_PN)) hit(sha, pln, pline); if (hits > MAXHITS)
 
 trailers_scan_text() { LC_ALL=C awk -v mode="${1:-text}" -v tag= "$TRAILERS_AWK"; }
 
-# The commit header carries a tag nobody can know when writing a message, so a message line cannot pose as a header.
+# The commit header carries a tag nobody can know when writing a message, so a message line cannot pose as a header. After it
+# come the author and the committer, one line each (git keeps no newline in them), and then the message.
 trailers_scan_revs() {
   local tag="uak$$.${RANDOM:-0}.$(date +%s 2>/dev/null)"
-  git -c log.showSignature=false log --no-color --format="%x1e$tag %h%n%B" "$@" | LC_ALL=C awk -v mode=log -v tag="$tag" "$TRAILERS_AWK"
+  git -c log.showSignature=false log --no-color --format="%x1e$tag %h%n%an <%ae>%n%cn <%ce>%n%B" "$@" | LC_ALL=C awk -v mode=log -v tag="$tag" "$TRAILERS_AWK"
 }
 
 trailers_clean() { LC_ALL=C awk -v mode=clean -v tag= "$TRAILERS_AWK"; }
@@ -434,6 +445,7 @@ trailers_left() {
 # every tag it names (5 deep), also when the remote already has its commit. The tagger of a tag is not read.
 trailers_pre_push() {
   local refs= lref= lsha= rref= rsha= revs= nots= hits= base= bounds= out= rname= where= how=
+  local lines= author= committer= what= drop=
   local obj= gitrc= rs=$'\036' th= thits= tout= tname= tl= depth= bad= nl= rc= left=65536 all= unread= rest= l=
   # The budget of the new readings (T_LEFT) is one for the push: each awk that reads a tag or the commits ends its output
   # with RS and what is left, and the next one starts from there (this TRAILERS_AWK is what the functions called here see).
@@ -523,6 +535,24 @@ EOF
     rname=$(printf '%s\n%s' "$rref" "${lref#refs/heads/}" | trailers_clean)
     tname=${rref#refs/tags/}; case "$lref" in refs/tags/*) tname=${lref#refs/tags/};; esac
     how="git rebase -i $base    then mark each commit above 'reword' and delete the line (each commit keeps its author and date)"
+    # UAK-467: an author or a committer is not a line to delete, it needs a command of its own.
+    lines=; author=; committer=; drop=', without the line'
+    while IFS= read -r l; do
+      l=${l#  }
+      case "${l#* }" in "header line author: "*) author=1;; "header line committer: "*) committer=1;; "line "*) lines=1;; esac
+    done <<EOF
+$hits
+EOF
+    if [ -n "$author$committer" ]; then
+      l="git rebase -r -i $base    then mark 'edit' each commit above whose author or committer is named (for a merge, put a line 'break' after it), and at each stop:"
+      if [ -n "$author" ]; then
+        l="$l$nl    git commit --amend --no-edit --author=\"\$(git config user.name) <\$(git config user.email)>\" && git rebase --continue"
+        [ -z "$committer" ] || l="$l$nl    (where only the committer is named, leave --author=\"...\" out: its author is a person)"
+      else l="$l$nl    git commit --amend --no-edit && git rebase --continue"; fi
+      l="$l$nl    (this changes who made the commit and nothing else: its message, its changes and its author's date stay; if the tool set GIT_COMMITTER_NAME or GIT_COMMITTER_EMAIL, unset them first)"
+      if [ -n "$lines" ]; then how="$how;$nl    and, with git config user.name and user.email set to the person's,$nl    $l"
+      else how="set git config user.name and user.email to the person's, then$nl    $l"; drop=; fi
+    fi
     case "$rref" in
       refs/tags/*)
         if trailers_zeros "${rsha:-0}"; then where="  The tag points at these commits, which are not on the remote yet: on the branch that holds them,"
@@ -544,7 +574,7 @@ ${rname%%
 $hits
   These commits are not on the remote yet, so rewriting them needs no force-push. $where
     $how; or, as one commit (a squash: the commits' own authors and dates are lost, the new one is yours, dated now):
-    git reset --soft $base && git commit -m \"<the message, without the line>\"
+    git reset --soft $base && git commit -m \"<the message$drop>\"
   then push again.";;
     esac
   done <<EOF
@@ -558,8 +588,15 @@ EOF
   done <<EOF
 $all
 EOF
-  [ -z "$bad" ] || [ -z "$rest" ] || out="$out${nl}In the commits being pushed, brought by a ref that was not worked out:$rest$nl  Reword each of them on its branch, without the line, then push again."
-  printf '%s\n' "pre-push: what is about to be pushed names an AI tool as a co-author or as its source; the kit keeps those lines out of the project's history ('?' stands for a hidden or control character).$out$tout" \
+  # The headline and the last words say only what was found: a line, an author or committer, or both.
+  what='as a co-author or as its source; the kit keeps those lines'
+  l='Reword each of them on its branch, without the line,'
+  case "$nl$all" in *" header line "*": "*" is an AI tool's identity: "*)
+    what='as a co-author, as its source, or as the author or committer of a commit; the kit keeps those'
+    l='Correct each of them on its branch (delete the line, or amend who made the commit),';;
+  esac
+  [ -z "$bad" ] || [ -z "$rest" ] || out="$out${nl}In the commits being pushed, brought by a ref that was not worked out:$rest$nl  $l then push again."
+  printf '%s\n' "pre-push: what is about to be pushed names an AI tool $what out of the project's history ('?' stands for a hidden or control character).$out$tout" \
     "A human who wants the line on purpose: UAK_KEEP_AI_LINE=1 git push … (logged)." >&2
   return 1
 }
