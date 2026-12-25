@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798163265
+Updated: 1798164050
 AVAILABLE: (26; last 12) ... UAK-457 UAK-458 UAK-460 UAK-466 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-488 UAK-330 UAK-403 
 CLAIMED: UAK-412 UAK-419 UAK-443 UAK-485 
 BLOCKED: -
@@ -32,11 +32,11 @@ UAK-494 | REVIEW | kit-a148 | until 1798220154
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798163099 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-412 | Why: scope or criteria fixed before review
 - 1798163109 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-485 | Why: scope or criteria fixed before review
 - 1798163120 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-419 Paths: kit/.uak/bin/lib/done.sh#integrate_normal,#integrate_new_record,#integrate_unreviewed_record,#in
 - 1798163240 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-443 Paths: kit/.uak/bin/bb#publish, kit/.uak/bin/tokens#publish_rows, kit/.uak/docs/CLI.md#new:row:claims-b
 - 1798163256 | allow | JoahanMorales | test change: UAK-443 | Why: eleven existing tests read the published black box, ledger and token rows from the branch claims-box instead of c
+- 1798164050 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-443 Paths: kit/.uak/bin/bb, kit/.uak/bin/tokens, kit/.uak/docs/BLACKBOX.md, kit/.uak/docs/CLI.md#new:row:cl
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
