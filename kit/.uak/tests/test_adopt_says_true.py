@@ -338,6 +338,7 @@ def a_missing_module_is_named(w):
     write(d / "packages/one/package.json", json.dumps({"name": "one", "version": "1.0.0", "scripts": {"test": "uak-no-such-one"}}))
     write(d / "src/inner_mod.py", "")
     write(d / "local_mod.py", "")
+    write(d / "server/own_mod.py", "")
     write(d / "local_pkg/__init__.py", "")
     write(d / "needs_pkg/__init__.py", "import uak_no_such_module\n")
     write(d / "fails.py", "import sys\nsys.stderr.write(sys.argv[1].replace('+', ' ').replace('|', chr(10)) + chr(10))\nsys.exit(int(sys.argv[2]))\n")
@@ -368,7 +369,8 @@ def a_missing_module_is_named(w):
     rows = [(py + " -m %s -q" % gone, None, 1, gone, py), (py + " -W ignore -m %s.main" % gone, None, 1, gone, py), ("cd server && %s -um %s" % (py, gone), None, 1, gone, py),
             ("PYTHONPATH=src %s -m %s" % (py, gone), None, 1, gone, py), ("%s -c \"\" && %s -m %s" % (py, py, gone), None, 1, gone, py),
             (py + " -m json.uak_no", None, 1, "json.uak_no", py), (TOOL + " -q", None, 127, TOOL, None), ("CI=1 %s 2>&1" % TOOL, None, 127, TOOL, None)]
-    rows += [row + (None,) for row in SAID]
+    given, red = (SAID[::6] + SAID[13:15], RED[::6]) if WINDOWS else (SAID, RED)   # text alone, read the same on every system
+    rows += [row + (None,) for row in given]
     npm = shutil.which("npm") and shutil.which("node")
     if npm:
         rows += [("npm test", None, None, RUNNER, None)]
@@ -379,7 +381,7 @@ def a_missing_module_is_named(w):
             bad.append("%s, which said %r: %s is missing, it says %s" % (command, said, tool, answer))
     # What passes is never called missing, whatever it prints.
     fine = [py + " -m local_mod", "PYTHONPATH=src " + py + " -m inner_mod", TOOL + " || true", ">out.txt %s -c \"\"" % py, "if true; then %s -m local_mod; fi" % py, "local-tool"]
-    for command, said in [(c, None) for c in fine] + ([("npm run gyp", None), ("npm run own", None)] if npm else []) + [(c, s) for c, s, _, _ in SAID]:
+    for command, said in [(c, None) for c in fine] + ([("npm run gyp", None), ("npm run own", None)] if npm else []) + [(c, s) for c, s, _, _ in given[::4]]:
         answer = ask(command, said, 0)
         if answer != {"command": command, "result": "pass"}:
             bad.append("%s passes, it says %s" % (command, answer))
@@ -387,13 +389,17 @@ def a_missing_module_is_named(w):
     reds = [("%s fails.py '%s' %d" % (py, words, code), None, code) for words, code in (
         ("/usr/bin/python3:+No+module+named+pytest", 1), ("bash:+%s:+command+not+found" % TOOL, 127), ("ModuleNotFoundError:+No+module+named+'x'".replace("'", ""), 1))]
     reds += [(py + " -m local_pkg", None, 1), (py + " -m needs_pkg.main", None, 1)]
+    # A module of the project that ran, and passes on what a copy of itself said elsewhere.
+    reds += [(py + " -m local_mod", "/usr/bin/python3: No module named local_mod\n", 1), ("cd server && %s -m own_mod" % py, "/usr/bin/python3: No module named own_mod\n", 1)]
     reds += [(py + " -m pytest", words, 1) for words in ("/usr/bin/python3: No module named pytest\n1 failed\n", "E  /usr/bin/x: No module named pytest\n", "/usr/bin/python3: No module named other\n",
                                                          "/usr/bin/python3: No module named pytest.__main__; 'pytest' is a package and cannot be directly executed\n")]
-    for command, said, code in reds + RED:
+    for command, said, code in reds + red:
         answer = ask(command, said, code)
         if answer != {"command": command, "result": "red", "exit": code}:
             bad.append("%s, which said %r, is red, it says %s" % (command, said, answer))
     expect(not bad, "%d of them: %s" % (len(bad), " || ".join(bad)))
+    for name in ("said", "code"):
+        (d / name).unlink()
     # Without the file of what it said, and with a program the reader lists, it answers as before.
     write(d / "reader.json", json.dumps({"tests": [{"command": TOOL, "where": ".", "source": "ci"}], "modules": [], "tools_missing": []}))
     out = r.run([r.bash, str(r.package / ".uak/bin/lib/adopt_checks.sh"), str(d), str(d / "reader.json")], env=env)
@@ -433,7 +439,7 @@ def a_missing_module_is_named(w):
     if not WINDOWS:   # a name that no report can hold does not stop the adoption
         line = own_check(w.adopted("odd"))
         expect("`npm test`: it ended with exit 127 on HEAD" in line and "\u202e" not in line, "an odd name: " + line)
-    return "%d missing, %d red" % (len(rows), len(reds + RED))
+    return "%d missing, %d red" % (len(rows), len(reds + red))
 
 
 def asked(out):

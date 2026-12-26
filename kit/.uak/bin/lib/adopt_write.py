@@ -52,12 +52,13 @@ KEPT = {
 RESULTS = {"pass": "it passes on HEAD, and it is now the gate's product check",
            "red": ("it is red on HEAD (exit %s), which a failing test gives and so does something it needs that is missing: the adapter "
                    "is written, nothing calls it green"),
-           "missing-tool": ("its tool was not found on this machine where the command looks for it: its command was not run and no adapter "
-                            "was written"),
+           "missing-tool": "its tool was not found on this machine: its command was not run and no adapter was written",
            "none": ("adoption recognised no test command it can run, which does not say that the project has none: the gate checks "
                     "secrets and syntax only until a person runs init-smoke")}
 NOT_FOUND = ("it ended with exit 127 on HEAD, which a shell gives when a program is not found, so nothing says that a test "
              "failed: the adapter is written, nothing calls it green")
+LACKS = ("it ended with exit %s on HEAD, and its tool was not found on this machine, so nothing says that a test failed: the "
+         "adapter is written, nothing calls it green")   # it ran and said so (UAK-496)
 
 
 class Refused(Exception):
@@ -404,9 +405,11 @@ def check_line(facts, reader):
         say += ci
     if check["result"] == "missing-tool" and check.get("tool"):
         name = code(check["tool"], "FACTS.check.tool")
+        if check.get("exit") is not None:
+            say = LACKS % count(check["exit"], "FACTS.check.exit")
         say = say.replace("its tool", "its %s %s" % ("module" if check.get("for") else "tool", name))
         if check.get("for"):
-            say = say.replace("on this machine where the command looks for it", "by %s on this machine" % code(check["for"], "FACTS.check.for"))
+            say = say.replace("on this machine", "by %s on this machine" % code(check["for"], "FACTS.check.for"))
     elif check["result"] == "red" and not is_red(check):
         say = NOT_FOUND
     elif check["result"] == "red":
