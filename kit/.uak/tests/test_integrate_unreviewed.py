@@ -6,6 +6,8 @@ the reason goes to DECISIONS.md); an agent gets a refusal with the line the huma
 another seen identity lets an agent integrate in both modes with no Unreviewed field. stats counts the unreviewed.
 Why (audit of v6.5.0, #7). Real Git, a local bare remote; the fixtures of test_integrate_outside."""
 import argparse
+import concurrent.futures
+import os
 import tempfile
 from pathlib import Path
 
@@ -194,18 +196,23 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--case")
+    parser.add_argument("--jobs", type=int, default=1 if os.name == "nt" else 3, help="independent scenes at once")
     args = parser.parse_args()
     ok_all = True
     with tempfile.TemporaryDirectory(prefix="uak-integrate-unreviewed-") as tmp:
         runner = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
-        for test in TESTS:
-            if args.case and test.__name__ != args.case:
-                continue
+
+        def one(test):
             try:
-                print("PASS %s (%s)" % (test.__name__, test(runner)))
+                return True, "PASS %s (%s)" % (test.__name__, test(runner))
             except Exception as exc:  # noqa: BLE001
-                ok_all = False
-                print("FAIL %s (%s)" % (test.__name__, str(exc)[:2500]))
+                return False, "FAIL %s (%s)" % (test.__name__, str(exc)[:2500])
+
+        # Each scene has a board (remote, clones, claims) of its own, and the clock is UAK_NOW: they run three at a time.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+            for ok, line in pool.map(one, [t for t in TESTS if not args.case or t.__name__ == args.case]):
+                ok_all = ok_all and ok
+                print(line, flush=True)
     print("INTEGRATE_UNREVIEWED_RESULT " + ("PASS" if ok_all else "FAIL"))
     return 0 if ok_all else 1
 

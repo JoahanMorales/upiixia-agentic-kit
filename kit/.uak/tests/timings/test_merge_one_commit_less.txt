@@ -1,4 +1,6 @@
 # UAK-445: an estimate from a local run (about 226 s for the whole file on a loaded 6-core ARM machine, x1.25), to be measured on CI;
 # Windows skips the SIGKILL cases and the two races (the cases that merge one after another remain).
-ci 283
+# ci is an estimate until CI measures it again: macOS 181 s (one run) x 1.25 = 227, times the ratio measured here
+# (6-core ARM: 147 s against 227 s, 0.65) and about a tenth more; Windows still runs one scene at a time
+ci 165
 windows 235
