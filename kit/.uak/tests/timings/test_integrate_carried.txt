@@ -1,3 +1,4 @@
-# provisional: eleven fixtures like those of test_integrate_base_merges (four on Windows); estimates until CI measures.
-ci 70
-windows 120
+# provisional: twelve fixtures-based cases and a table of 57 histories, 198 s here; windows: CI run 51936222639 took 122 s for its two cases
+# rule: x 1.25 rounded up; linux from the local seconds until CI measures it
+ci 248
+windows 153
