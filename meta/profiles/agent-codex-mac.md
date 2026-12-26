@@ -1,16 +1,16 @@
 # Session checkpoint · codex-mac
 
 Agent: codex-mac
-Session: codex-mac-verify-451-2890
-Checkpoint: 1798258918
+Session: codex-mac-uak-499
+Checkpoint: 1798273153
 
 ## Live summary
-- Done: PR #451 at 13ce100441d9106fe7d57965a8085e7115d4025d. All six isolated Mac runs passed. Length 170/172/173 s, each slowest 4.14 s. Hooks 32 s, shell outs 80 s, pins 2 s. Timings for shell outs cover the main thread. PR comment 8084402544.
-- Decision: Verified only the requested files in a detached checkout, then removed that checkout.
-- Why: Targeted Mac verification per #2890.
-- Failing: None.
-- Commands: python3 kit/.uak/tests/test_guard_read_length.py (3 times), then Python 3.12 runpy with sys.setprofile timing guard calls for test_guard_hooks_path_more.py, test_guard_name_shell_outs.py and test_guard_pins_v71.py
-- Next: Check the Mac inbox and available non-guard work.
+- Done: UAK-499 PR #456 round 1 pushed at 64b990884159cba324243d29e53cca298bac2414. 20/20 Verify, 49 neighboring cases, m7 caught, gen_pages and kit_lint clean. https://github.com/JoahanMorales/upiixia-agentic-kit/pull/456#issuecomment-8088501920
+- Decision: Wait for API requests and server work in the test only. Leave the catalogue outside Paths.
+- Why: One background request can start multiple Git children after a check.
+- Failing: Old SHA reproduced the second close failure in both locales. No current local failures.
+- Commands: python3 kit/.uak/tests/test_wizard_close_again.py (10 normal and 10 with 0.7 s Git reads), neighboring cases, python3 scripts/gen_pages.py --check, python3 scripts/kit_lint.py
+- Next: Verify Linux and Windows on 64b990884159cba324243d29e53cca298bac2414 before uak done UAK-499.
 
 ## History
 - 1796543962 | checkpoint | codex-mac | session stable; next: Run the next requested Mac proof on the matching PR commit.
@@ -62,3 +62,4 @@ Checkpoint: 1798258918
 - 1798255324 | checkpoint | codex-mac | session codex-mac-verify-447-dec25; next: Follow direct requests from Fable. No new claims.
 - 1798255624 | checkpoint | codex-mac | session codex-mac-verify-449-dec25; next: Follow direct requests from Fable. No new claims.
 - 1798258918 | checkpoint | codex-mac | session codex-mac-verify-451-2890; next: Check the Mac inbox and available non-guard work.
+- 1798273153 | checkpoint | codex-mac | session codex-mac-uak-499; next: Verify Linux and Windows on 64b990884159cba324243d29e53cca298bac2414 before uak done UAK-499.
