@@ -10,11 +10,13 @@ settings (one question, not two); rg --hostname-bin, which runs a program, is as
 Round 2 (review of 2026-12-26): the command is found as the forced-push rule finds it, git as a word anywhere in its
 segment and the subcommand anywhere after it, so a wrapper, a value or a redirection before it hides nothing (FRAMES
 goes through both rules); and the segment ends where the shell ends it, not at a sign inside quotes.
-Not read (HONEST LIMIT): an option in a variable or made by a substitution ($x, $(…)), a letter range ({p..r}), an alias,
-an apostrophe alone in a here-document's body.
+Round 3 (review 2 of 2026-12-26): the body of a here-document is read as commands wherever the forced-push rule reads it so
+(HEREDOCS and CODE go through both rules), and a word past a bound of the reading is asked (TOO_LONG).
+Not read (HONEST LIMIT): an option in a variable or made by a substitution ($x, $(…)), a letter range ({p..r}), an alias.
 
 Every row goes through `guard bash claude` with a JSON payload, on the builtin path and with UAK_TEST_SHORT=0 (the path
-of bash 3.2); on Windows on the first alone. No command of the tables is ever run."""
+of bash 3.2); on Windows on the first alone. A row that is asked is looked at for the option's name in the same call.
+No command of the tables is ever run."""
 import argparse
 import json
 import subprocess
@@ -96,6 +98,33 @@ FRAMES = ["git ", "git -C 'my dir' ", 'git -C "my dir" ', "git -C my" + B + " di
           "GIT_SSH_COMMAND='ssh -i k' git ", "2>/dev/null git ", ">o git ", "<i git ", "&>o git ", "2>&1 git ", "nice -n 5 git ",
           "stdbuf -o L git ", "flock f git ", "find . -exec git ", "/usr/bin/git ", "nohup -- git ", "if true; then git ",
           "{ git ", "(git ", "! git ", "time -p git ", "command -p git ", "cd 'my dir' && git ", "bash -c \"git -C 'my dir' "]
+EOF, PUT = NL + "@" + NL + "EOF", "cat <<'EOF' "
+# Round 3: here-documents whose body (@) the forced-push rule reads as commands, under every awk: so does this rule.
+HEREDOCS = [
+    "bash <<'EOF'" + EOF, "sh -s <<'EOF'" + EOF, "bash -e <<'EOF'" + EOF, "ssh h <<'EOF'" + EOF, "<<'EOF' ssh h" + EOF, "flock f bash <<'EOF'" + EOF,
+    "bash <<EOF" + EOF, "<<EOF bash" + EOF, "cat <<EOF | bash" + EOF, "source /dev/stdin <<'EOF'" + EOF, "python3 <<'EOF'" + EOF, "bash " + JOIN + "<<'EOF'" + EOF,
+    PUT + "| bash" + EOF, PUT + "| sh" + EOF, PUT + "| zsh" + EOF, PUT + "| /bin/bash" + EOF, PUT + "| bash -s" + EOF, PUT + "| bash -e" + EOF, PUT + "|bash" + EOF,
+    PUT + "|& bash" + EOF, PUT + "| ssh h" + EOF, PUT + "| bash; ls" + EOF, PUT + "| tee f | sh" + EOF, PUT + "| $SHELL" + EOF, PUT + "| " + JOIN + "bash" + EOF,
+    PUT + "2>&1 | bash" + EOF, PUT + "| sed 's;a;b;' | bash" + EOF, "tee f <<'EOF' | bash" + EOF, 'cat <<"EOF" | bash' + EOF, "cat <<" + B + "EOF | bash" + EOF,
+    "cat <<-'EOF' | bash" + NL + TAB + "@" + NL + TAB + "EOF", "bash <<-'EOF'" + NL + "@" + NL + TAB + "EOF",
+    "cat <<'A' <<'B' | bash" + NL + "x" + NL + "A" + NL + "@" + NL + "B", "cat <<'A' <<'B' | bash" + NL + "@" + NL + "A" + NL + "x" + NL + "B",
+    "bash <<'A'; cat <<'B'" + NL + "@" + NL + "A" + NL + "x" + NL + "B", "cat > f <<'A'; cat > g <<'B'" + NL + "x" + NL + "A" + NL + "@" + NL + "B",
+    "{ cat <<'EOF'" + EOF + NL + "} | bash" + NL + "ls", "(cat <<'EOF'" + EOF + NL + ") | sh" + NL + "ls", "{ cat <<'EOF'; } | bash" + EOF, "bash -c \"$(cat <<'EOF'" + EOF + NL + ")\"",
+    "bash <(cat <<'EOF'" + EOF + NL + ")", "cat <<E'O'F" + EOF, "ls | bash; cat > f <<'EOF'" + EOF, "echo '@' | bash", "bash <<<'@'"]
+# The same at the start of a line, where the forced-push rule reads the body or not by the awk of the machine (mawk and
+# busybox give the character before the first of a line, gawk and the awk of macOS none), and two it does not read.
+HEREDOCS_HERE = ["<<'EOF' bash" + EOF, "<<'EOF' sh" + EOF, "<<'EOF' sh -s" + EOF, "<<'EOF' bash -e" + EOF, "<<-'EOF' bash" + NL + TAB + "@" + NL + TAB + "EOF", "ls" + NL + "<<'EOF' cat" + EOF,
+                 "ls; <<'EOF' b''ash" + EOF, "timeout 5 <<'EOF' bash" + EOF, PUT + "| " + "''" * 101 + "a" * 201 + "/bash" + EOF]
+# Quoted text that runs, and the names of git that the forced-push rule reads: @ after the name.
+CODE = ["su -c '@'", "su a -c '@'", "su --command='@'", "ssh h '@'", "xargs sh -c '@'", "docker exec c sh -c '@'"]
+NAMES = ["git.EXE ", "git.cmd ", "{git,} ", "{,git} ", "{a,/usr/bin/git} ", "git-", "/usr/lib/git-core/git-", "env git.exe "]
+MANY = ",".join("w%d" % i for i in range(70))
+WIDE = "a" * 1100
+# Past a bound of the reading (64 words of braces, 1,024 characters) the word is asked when one of its words may be an option.
+TOO_LONG = [("gh pr view 1 -{q," + WIDE + "} env", "gh pr view"), ("git log --{output=x," + WIDE + "}", "git log"), ("gh pr view 1 -{q," + MANY + "} env", "gh pr view"),
+            ("git log --o{utput=x," + MANY + "}", "git log"), ("rg {-," + MANY + "}-pre f", "rg"), ("git blame {,w}{-," + MANY + "}S f", "git blame")]
+SHORT_ENOUGH = ["wc -l {" + MANY + "}", "wc -l src/a-{" + MANY + "}.ts", "git ls-files {a-b," + MANY + "}", "git log --format={" + MANY + "}", "git log -- {-a," + MANY + "}",
+                "gh pr view 1 --jq='{" + MANY + "}'", "gh pr view 1 -q{" + MANY + "}", "git log -" + WIDE + " 'a'", "git ls-files 'a-" + WIDE + "{b}'"]
 SPLIT2 = [
     ("git blame --c''ontents=/etc/passwd f", "--contents"), ('git -C "my dir" blame --c\'\'ontents=/etc/passwd f', "--contents"),
     ("GIT_SSH_COMMAND='ssh -i k' git fetch --up''load-pack=x o", "--upload-pack"),
@@ -149,6 +178,19 @@ SPLIT2 = [
     ("git blame --contents=a f; git blame --c''ontents=/etc/passwd f", "--contents"), ("gh pr view 1 -q .title; gh pr view 1 '-q' env", "-q"),
     ("gh pr view 1 {-q,env," + LONG_LIST + "}", "-q"), ("gh pr view 1 {-q,x{" + LONG_LIST + "}}", "-q"),
     ("gh pr view 1 x" + "{a,b}" * 6 + "{-q,c}", "-q"),   # harmless: the price of that bound
+    # Round 3. A body that is data stays so for its own line only; a body no line ends; a ) of case and the shift of $((…)).
+    ("cat > f <<'EOF'" + NL + "a" + NL + "EOF" + NL + "bash <<'EOF'" + NL + "git log --o''utput=x" + NL + "EOF", "--output"), ("cat <<'EOF' > f" + NL + "git log --o''utput=x", "--output"),
+    ("git log $(case a in a) b;; esac) --o''utput=x", "--output"), ("git log $(case a in a) case b in b) c;; esac;; d) e;; esac) --o''utput=x", "--output"),
+    ("git log $(if a; then case a in a) b;; esac; fi) --o''utput=x", "--output"), ("git log $(echo case) --o''utput=x", "--output"), ("git log $(case a in a) b;; esac; echo $(ls)) --o''utput=x", "--output"),
+    ("echo $((1<<2))" + NL + "git log --format='%h" + NL + "%s' --o''utput=x", "--output"), ("((x=(1<<2)))" + NL + "git log --format='%h" + NL + "%s' --o''utput=x", "--output"),
+    ("echo $((1<<2)) $((cat <<EOF" + NL + "it's" + NL + "EOF" + NL + ") ); git log --o''utput=x", "--output"), ("echo $((1<<2)); cat <<EOF" + NL + "it's" + NL + "EOF" + NL + "git log --o''utput=x", "--output"),
+    ("{ cat <<'EOF'" + NL + "rg 'a|b' --p''re ./x" + NL + "EOF" + NL + "} | bash" + NL + "ls", "--pre"), ("(cat <<'E'; cat <<'F') | " + JOIN + "/bin/sh" + NL + "it's" + NL + "E" + NL + "a" + NL + "F" + NL + "git log --o''utput=x", "--output"),
+    ("{ cat <<'E'" + NL + "a" + NL + "E" + NL + "cat <<'F'" + NL + "rg 'a|b' --p''re ./x" + NL + "F" + NL + "} | sh" + NL + "ls", "--pre"),
+    # An escape of $'…' in text read twice; quotes, a joined line or a brace in a word that a \\n or a \\t splits; braces that hold the subcommand.
+    ("eval git log $" + B + "'--o" + B + B + "x75tput=x" + B + "'", "--output"), ("git blame --co" + "''" * 40 + B + "ntents=x f", "--contents"), ("git blame --co" + JOIN + B + "ntents=x f", "--contents"),
+    ("git blame --{co" + B + "ntents=x,w} f", "--contents"), ("git blame --{w,co" + B + "ntents=x} f", "--contents"), ("gh ru" + B + "n list '-q' env", "-q"), ("g''i" + TAB + " log --o''utput=x", "--output"), ("gi''" + TAB + " log --o''utput=x", "--output"),
+    ("gh pr l''is" + TAB + " '-q' env", "-q"), ("git {log,--o''utput=x}", "--output"), ("{rg,} --p''re ./x f", "--pre"), ("gh {pr,} view 1 '-q' env", "-q"),
+    ("su -c \"gh pr view 1 '-q' env\"", "-q"), ("su -c \"git log --{output=x,w}\"", "--output"), ("su -c 'rg --hostname-bin x f'", "--hostname-bin"), ("su -c \"git blame -''S r f\"", "-S"), ("su -c \"git ls-files -''X r\"", "-X"),
 ]
 # The settings ask these: the guard says nothing (a harness without the settings is not refused either).
 PLAIN = [
@@ -186,44 +228,71 @@ PASSES = [
     "cat <<'EOF' > f" + NL + "it's" + NL + "git log --o''utput=x" + NL + "EOF", "cat <<-'EOF'" + NL + "git log --o''utput=x" + NL + TAB + "EOF" + NL + "ls 'a'",
     'git commit -m "$(cat <<\'EOF\'' + NL + "rg --hostname-bin x" + NL + 'EOF' + NL + ')"', "cat <<'E' > f; ls 'a'" + NL + "rg --hostname-bin x" + NL + "E", "git log " + "'" + "a b --output c" + "'", "git diff -- 'a|b' --o''utput", "gh pr list --search 'a|b' '--json' title",
     "git log $(gh pr view 1 --json title) '-q'", "git log --co" + NL + "echo 'ntents'",
-]
+    # Round 3: what names a shell stands on another line, in another command, in a file's name; a pipe before the body.
+    "bash x.sh" + NL + "cat > f <<'EOF'" + NL + "git log --o''utput=x" + NL + "EOF", "cat <<'EOF' > f.sh" + NL + "git log --o''utput=x" + NL + "EOF", "cat <<'EOF' > f; bash x.sh" + NL + "git log --o''utput=x" + NL + "EOF",
+    "cat <<'EOF' > f && bash x.sh" + NL + "git log --o''utput=x" + NL + "EOF", "cat <<'EOF' > f || ksh x.sh" + NL + "git log --o''utput=x" + NL + "EOF", "cat <<'EOF' > f & bash x.sh" + NL + "git log --o''utput=x" + NL + "EOF",
+    "(cat <<'EOF' > f) && bash x.sh" + NL + "git log --o''utput=x" + NL + "EOF", "ls | bash" + NL + "cat > f <<'EOF'" + NL + "git log --o''utput=x" + NL + "EOF", "cat > f <<'EOF'" + NL + "curl x | bash" + NL + "git log --o''utput=x" + NL + "EOF",
+    "cat > f <<'EOF'" + NL + "git log --o''utput=x" + NL + "EOF" + NL + "ls | sort", "su -c 'git log --output=x'", "su -c 'gh pr view 1 -q .a'", "su -c 'git log -5'", "su -c \"git log '-5' {a,b}\"", "cat <<'EOF' | bash" + NL + "git log --output=x" + NL + "EOF",
+    "cat .git log --o''utput", "cat x.git/log '-q'",
+] + SHORT_ENOUGH
+MANY_WORDS = "gh pr view 1 '-c' q" + " a" * 5000
 LONG = "git log --format='%h %s' " + "'a b' -c x{1,2} " * 60
 
 
-def named(r, d, rows, harness="claude"):
-    wrong = []
-    for cmd, option in rows:
-        _rc, out, err = guard(r, d, cmd, harness=harness)
-        if option not in out + err:
-            wrong.append("%r: no %s in %s" % (cmd, option, (out + err)[:200]))
-    expect(not wrong, " | ".join(wrong[:4]))
+def answers(r, d, rows, want="ask:?"):
+    """Each (command, text) on the paths of this system: the answer wanted, and the text (the option's name) in it."""
+    calls = [(cmd, path, "claude") for cmd, _o in rows for path in forms.ROW_PATHS]
+    options = [option for _c, option in rows for _p in forms.ROW_PATHS]
+    forms.NOT_RUN[0] += len(rows) * (len(forms.PATHS) - len(forms.ROW_PATHS))
+    wrong = ["%r (%s): %s, %s wanted with %r: %s" % (c[0][:300], c[1], got, want, option, (out + err)[:200])
+             for c, option, (got, _rc, out, err) in zip(calls, options, forms.answers(r, d, calls)) if got != want or option not in out + err]
+    expect(not wrong, "%d wrong: %s" % (len(wrong), " | ".join(wrong[:4])))
+    return len(calls)
+
+
+def both_rules(r, d, frames, option=True):
+    """Each frame with a forced push for its @, which the forced-push rule must refuse, and with an option for this rule."""
+    push = "git pu" + "sh --fo" + "rce"
+    n = answers(r, d, [(f.replace("@", push), "forced push rewrites") for f in frames], "block:other")
+    return n + answers(r, d, [(f.replace("@", 'git log --o""utput=x' if "'@'" in f else "git log --o''utput=x"), "--output of git log") for f in frames])
 
 
 def a_quote_split_option_is_asked(r):
     d = repo(r, "t378-split")
-    n = each_path(r, d, [(cmd, "ask:?") for cmd, _o in SPLIT])
-    named(r, d, SPLIT)
+    n = answers(r, d, SPLIT)
     # A harness that cannot ask refuses it.
-    n += each_path(r, d, [(cmd, "block:cannot") for cmd, _o in SPLIT[:3] + SPLIT[29:34]], harness="codex")
+    n += each_path(r, d, [(cmd, "block:cannot") for cmd, _o in SPLIT[:3] + SPLIT[29:34] + [(CODE[0].replace("@", 'git log --o""utput=x'), "")]], harness="codex")
     return "%d answers" % n
 
 
 def a_frame_hides_nothing_from_either_rule(r):
     """The forced-push rule finds git behind each frame; this rule finds it behind the same ones."""
-    d, end = repo(r, "t378-frames"), lambda f: '"' if f.startswith("bash") else ""
-    push = "pu" + "sh --fo" + "rce"
-    n = each_path(r, d, [(f + push + end(f), "block:other") for f in FRAMES])
-    n += each_path(r, d, [(f + "log --o''utput=x" + end(f), "ask:?") for f in FRAMES])
-    named(r, d, [(f + push + end(f), "forced push rewrites") for f in FRAMES] + [(f + "log --o''utput=x" + end(f), "--output") for f in FRAMES])
-    return "%d answers" % n
+    d = repo(r, "t378-frames")
+    frames = [f + "@" + ('"' if f.startswith("bash") else "") for f in FRAMES]
+    return "%d answers" % both_rules(r, d, frames)
+
+
+def what_the_forced_push_rule_reads_as_commands_is_read_here(r):
+    """Round 3: the bodies of here-documents, quoted text that runs, and the spellings of git's name."""
+    d = repo(r, "t378-bodies")
+    n = both_rules(r, d, HEREDOCS + CODE)
+    n += answers(r, d, [(f.replace("@", "git log --o''utput=x"), "--output of git log") for f in HEREDOCS_HERE])
+    n += answers(r, d, [(f + "pu" + "sh --fo" + "rce", "forced push rewrites") for f in NAMES], "block:other")
+    return "%d answers" % (n + answers(r, d, [(f + "log --o''utput=x", "--output of git log") for f in NAMES]))
+
+
+def a_word_past_a_bound_is_asked(r):
+    d = repo(r, "t378-bound")
+    return "%d answers" % answers(r, d, [(cmd, "braces of %s too long for the guard to read" % of) for cmd, of in TOO_LONG])
 
 
 def the_whole_command_is_read(r):
     d = repo(r, "t378-whole")
-    n = each_path(r, d, [(cmd, "ask:?") for cmd, _o in SPLIT2])
-    named(r, d, SPLIT2)
+    n = answers(r, d, SPLIT2)
     out = guard(r, d, "git log --o''utput=x; git log --" + B + "output=y")[1]
     expect(out.count("--output of git log") == 1, "an option is named once: %s" % out[:300])
+    out = guard(r, d, "bash <<'EOF' | bash" + NL + "git log --o''utput=x" + NL + "EOF")[1]
+    expect(out.count("--output of git log") == 1, "and asked once, though two readings find it: %s" % out[:900])
     return "%d answers" % n
 
 
@@ -245,36 +314,37 @@ def a_plain_option_is_left_to_the_settings(r):
 
 def rg_hostname_bin_is_asked(r):
     d = repo(r, "t378-host")
-    n = each_path(r, d, [(cmd, "ask:?") for cmd in HOSTNAME])
-    named(r, d, [(cmd, "--hostname-bin") for cmd in HOSTNAME])
+    n = answers(r, d, [(cmd, "--hostname-bin of rg") for cmd in HOSTNAME])
     return "%d answers" % n
 
 
 def commands_without_the_options_pass(r):
     d = repo(r, "t378-pass")
-    n = each_path(r, d, [(cmd, "allow") for cmd in PASSES + [LONG]])
+    n = each_path(r, d, [(cmd, "allow") for cmd in PASSES + [LONG, MANY_WORDS]])
     return "%d answers" % n
 
 
 def a_long_text_asks_the_clock_first(r):
     """UAK-485: a step that nothing can stop first asks `fits`. In a copy where the Nth question asked by this rule is refused,
-    a long command is at the first; there is no second reading; one that names no such option asks nothing here."""
+    a long command is at the first; one that may hold such an option is at the second, before its words are read, and there is no
+    third; one that may not has no second, and one that names no such option asks nothing here."""
     d, own, n = repo(r, "t378-clock"), r.package, 0
     call = "  guard_rules   # UAK-375: every"
     first, both = "gh pr view 1 --j''q .a", "gh pr view 1 '-c' q --json title"
     try:
-        for at, cmd, refused in ((1, first, True), (1, both, True), (2, first, False), (2, both, False), (1, "gh pr view 1 '-c'", False)):
+        for at, cmd, refused in ((1, first, "message"), (1, both, "message"), (2, first, "words"), (2, both, None), (3, first, None), (1, "gh pr view 1 '-c'", None)):
             r.package = length.guard_copy(r, "t378-late-%d" % n, (call, "  gx=0; fits() { [ \"$GR_RUN\" != guard_rule_asked_options ] || "
                                           "{ gx=$((gx + 1)); [ $gx -ne %d ] || block \"late: $1 ${#2}\"; }; }\n" % at + call))
             _rc, out, err = guard(r, d, cmd + " a" * 3000)
             n += 1
-            expect(("late: words 6" in err) == refused, "question %d of %r: %s" % (at, cmd, (out + err)[:300]))
+            expect(("late: %s 6" % refused in err) if refused else not err, "question %d of %r: %s" % (at, cmd, (out + err)[:300]))
     finally:
         r.package = own
     return "%d answers" % n
 
 
-TESTS = [a_quote_split_option_is_asked, a_frame_hides_nothing_from_either_rule, the_whole_command_is_read, a_plain_option_is_left_to_the_settings, rg_hostname_bin_is_asked,
+TESTS = [a_quote_split_option_is_asked, a_frame_hides_nothing_from_either_rule, what_the_forced_push_rule_reads_as_commands_is_read_here, a_word_past_a_bound_is_asked,
+         the_whole_command_is_read, a_plain_option_is_left_to_the_settings, rg_hostname_bin_is_asked,
          commands_without_the_options_pass, a_long_text_asks_the_clock_first]
 
 
