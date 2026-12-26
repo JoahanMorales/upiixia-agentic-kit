@@ -1,4 +1,4 @@
-# not measured by CI yet: 35 s here (6-core ARM); Windows about 5 times slower, an estimate.
-# Write them from the run with scripts/ci_timings.py --write.
-ci 45
-windows 175
+# measured 2026-12-26 on this file with four cases: Linux 13 s, Windows 100 s (by the rule 17 and 126); macOS not measured.
+# A fifth case and a flush more make it 1.28 times longer here (28 s to 36 s): both entries by that factor.
+ci 22
+windows 162

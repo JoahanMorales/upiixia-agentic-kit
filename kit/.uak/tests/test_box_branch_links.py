@@ -47,11 +47,12 @@ class Box:
         return self.git("hash-object", "-w", "--no-filters", path)
 
     def entry(self, mode, oid, name):
-        """One more commit on claims-box, with this entry in the place of what has its name."""
+        """One more commit on claims-box, with this entry (none without a mode) in the place of what has its name."""
         tip = self.git("rev-parse", BOX)
         self.git("read-tree", tip)
         self.git("rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", name)
-        self.git("update-index", "--add", "--cacheinfo", "%s,%s,%s" % (mode, oid, name))
+        if mode:
+            self.git("update-index", "--add", "--cacheinfo", "%s,%s,%s" % (mode, oid, name))
         self.git("update-ref", "refs/heads/" + BOX, self.git("commit-tree", self.git("write-tree"), "-p", tip, "-m", "an entry"))
         return tip
 
@@ -132,6 +133,9 @@ def an_honest_branch_gets_what_it_got(r):
         r.g(clone, "config", key, value)
     conf = w.f.base / "signs.gitconfig"
     conf.write_bytes(b"[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n")
+    # A row that waits goes with the black box line, in one flush: the file with the rows does not get the other one's mode.
+    rows = Path(clone) / ".git/uak-ledger.pending"
+    rows.write_bytes(LEDGER.replace(b"status", b"first"))
     whole, r.env = r.env, dict(r.env, GIT_CONFIG_GLOBAL=str(conf))
     try:
         out = b.publish(1)
@@ -148,10 +152,41 @@ def an_honest_branch_gets_what_it_got(r):
            == sorted((n, "100755" if n.startswith("blackbox") else "100644") for n in mine), "the three files: %s" % after)
     text = w.one("blackbox", 1)
     expect(text.startswith("- an old line\n- 20") and "a line of machine 1" in text and "# Black box" not in text, "the day's file goes on: " + text)
-    expect("1000000\tstatus\t" in w.one("metrics", 1) and w.one("metrics", 1).startswith("# ledger: "), w.one("metrics", 1))
+    ledger = w.one("metrics", 1)
+    expect(ledger.startswith("# ledger: ") and commands(ledger) == ["first", "status"], "the second flush keeps the rows of the first: " + ledger)
     log = b.git("log", "--format=%an|%ae|%cn|%ce|%G?|%s", tip + ".." + BOX).splitlines()
     expect(log and all(l.startswith("Ana P\u00e9rez|ana@example.com|Ana P\u00e9rez|ana@example.com|N|uak: ") for l in log), "whose: %s" % log)
     return "%d commits" % len(log)
+
+
+def commands(ledger):
+    """The command of each row of a metrics file, in its order."""
+    return [l.split("\t")[1] for l in ledger.splitlines() if not l.startswith("#")]
+
+
+def a_second_try_and_a_failed_read_lose_nothing(r):
+    """A push refused once is made again from the branch: a new black box file has its head though the metrics file was
+    there, and each row is there once. When git cannot list the branch, its file is not taken for a missing one."""
+    b = Box(r, "bl-again")
+    w, rows = b.w, b.common / "uak-ledger.pending"
+    b.publish(1, "metrics")
+    b.entry(None, None, "blackbox")
+    w.hook('[ -e refused-once ] || { : > refused-once; exit 1; }\n')
+    rows.write_bytes(LEDGER.replace(b"status", b"again"))
+    out = w.bb(1, "add", "friction", "a line of the second try", TMPDIR=str(b.temp))
+    expect((Path(w.f.remote) / "refused-once").is_file(), "the first push was refused: " + both(out))
+    text, ledger = w.one("blackbox", 1), w.one("metrics", 1)
+    expect(text.startswith("# Black box \u00b7 blackbox/") and text.count("a line of the second try") == 1, "a new file has its head: " + text)
+    expect(commands(ledger) == ["status", "again"], "each row once: " + ledger)
+    # A stand-in for git, first on the machine's PATH as its hostname is, that fails at ls-tree and is git for the rest.
+    fake, held = w.shims[1] / "git", b.git("rev-parse", BOX)
+    fake.write_bytes(('#!/bin/sh\nfor a in "$@"; do [ "$a" != ls-tree ] || exit 128; done\nexec "%s" "$@"\n' % Path(r.git).as_posix()).encode())
+    fake.chmod(0o755)
+    out = b.publish(1, "metrics")["metrics"]
+    expect("metrics on the branch %s could not be read; lines stay pending" % BOX in out.stderr and b.git("rev-parse", BOX) == held
+           and rows.read_bytes() == LEDGER, "nothing is published, the row waits: " + both(out))
+    b.untouched("again: ")
+    return "one push refused, one read failed"
 
 
 def published_is_said_of_a_push_only(r):
@@ -171,7 +206,7 @@ def published_is_said_of_a_push_only(r):
 
 
 TESTS = [nothing_is_written_through_a_link, no_other_entry_is_taken_for_a_folder_or_a_file, an_honest_branch_gets_what_it_got,
-         published_is_said_of_a_push_only]
+         a_second_try_and_a_failed_read_lose_nothing, published_is_said_of_a_push_only]
 
 
 def main():
