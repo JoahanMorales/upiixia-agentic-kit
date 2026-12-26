@@ -364,7 +364,7 @@ def a_missing_module_is_named(w):
             write(d / "said", said)
             write(d / "code", str(code))
         write(d / "reader.json", json.dumps({"tests": [{"command": command, "where": ".", "source": "ci"}], "modules": [], "tools_missing": []}))
-        out = r.run([r.bash, "-c", "exec bash \"$1\" \"$2\" \"$3\" - \"$4\" 2> \"$4\"", "_", str(r.package / ".uak/bin/lib/adopt_checks.sh"), str(d), str(d / "reader.json"),
+        out = r.run([r.bash, "-c", "ulimit -t 25 2> /dev/null; exec bash \"$1\" \"$2\" \"$3\" - \"$4\" 2> \"$4\"", "_", str(r.package / ".uak/bin/lib/adopt_checks.sh"), str(d), str(d / "reader.json"),
                      str(d / "err.txt")], env=env, allowed=None)
         expect(out.returncode == 0, "%s: rc %d %s" % (command, out.returncode, read(d, "err.txt")[-600:]))
         expect((d / "ran").exists() and adapter.is_file(), "%s is started, once and as before" % command)
