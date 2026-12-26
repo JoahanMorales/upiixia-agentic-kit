@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798244694
+Updated: 1798244703
 AVAILABLE: (17; last 12) ... UAK-407 UAK-410 UAK-411 UAK-417 UAK-460 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-488 UAK-330 
 CLAIMED: UAK-347 UAK-457 UAK-498 
 BLOCKED: -
@@ -25,11 +25,11 @@ UAK-498 | CLAIMED | kit-a188 | until 1798249831
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798240053 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-457 | Why: scope or criteria fixed before review
 - 1798240895 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-498 Paths: kit/.githooks/, .githooks/, kit/.uak/bin/lib/own-hooks.sh, kit/.uak/bin/doctor, install.sh#block
 - 1798240904 | allow | JoahanMorales | test change: UAK-498 | Why: test_install_light.py line 20 only: the bound of installed files 280 -> 290 with its reason; git reads a hook by 
 - 1798242922 | deadline abandoned/UAK-496.rejected/1798238347 | ABANDONED | UAK-496 abandoned: owner kit-a186 not seen for 94 min; Claim kept, nothing released.
 - 1798244694 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-390 Paths: kit/.uak/bin/lib/planning.py#INTAKE_ZONE, kit/.uak/bin/lib/workspace.js, kit/.uak/tests/test_int
+- 1798244703 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-345 Paths: kit/.uak/bin/lib/setup.py#install_command, pages/setup/js-04-screens-run-buttons.js, kit/.uak/bi
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
