@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798263393
+Updated: 1798263427
 AVAILABLE: UAK-333 UAK-345 UAK-390 UAK-395 UAK-407 UAK-410 UAK-411 UAK-460 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-488 UAK-330 
 CLAIMED: UAK-347 UAK-499 
 BLOCKED: -
@@ -24,15 +24,15 @@ UAK-485 | REVIEW | kit-a137 | until 1798344005
 UAK-494 | REVIEW | kit-a148 | until 1798220154
 UAK-496 | REVIEW | kit-a186 | until 1798348140
 UAK-498 | REVIEW | kit-a188 | until 1798340135
-UAK-499 | CLAIMED | codex-mac | until 1798277151
+UAK-499 | CLAIMED | codex-mac | until 1798277827
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798253715 | deadline abandoned/UAK-485.rejected/1798251066 | ABANDONED | UAK-485 abandoned: owner kit-a137 not seen for 117 min; Claim kept, nothing released.
 - 1798261731 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-496 | Why: scope or criteria fixed before review
 - 1798261811 | UAK-499 | follow-up of UAK-426 by joahanmorales-11: Close the wizard, pressed while an action runs, can be pressed again when it ends | Why: same Paths, no scope cha
 - 1798261834 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-499 Paths: kit/.uak/tests/test_setup_guide.py#flow_has_the_ten_screens, kit/.uak/tests/timings/test_setup_g
 - 1798263316 | deadline abandoned/UAK-485.rejected/1798263294 | ABANDONED | UAK-485 abandoned: owner kit-a137 not seen for 95 min; Claim kept, nothing released.
+- 1798263427 | UAK-499 | Remember only refused close controls while busy and enable them on the next idle render. Preserve the running phase owner. | Why: The close button stayed d
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
