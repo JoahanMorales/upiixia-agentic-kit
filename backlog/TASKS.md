@@ -6163,3 +6163,15 @@ UAK_HUMAN=NAME bash .uak/bin/uak plan docs/plans/v71-urgent.md
 - **Acceptance:**
   - bb and tokens --publish write to the branch claims-box only, whatever links the branch holds
 - **Verify:** `python3 kit/.uak/tests/test_box_branch_writers.py`
+
+## UAK-501 · What landed with an approved task and was not in its approved commit is recorded as unreviewed on the gated path too (follow-up of UAK-358)
+
+- **Type:** follow-up
+- **Priority:** P1
+- **Depends on:** UAK-358
+- **Follow-up of:** UAK-358
+- **Paths:** kit/.uak/bin/lib/done.sh#integrate_mutate,#integrate_name_unreviewed, kit/.uak/tests/test_integrate_base_merges.py, kit/.uak/tests/timings/test_integrate_base_merges.txt
+- **Freeze-Allowed:** no
+- **Acceptance:**
+  - What landed with an approved task and was not in its approved commit is recorded as unreviewed on the gated path too
+- **Verify:** `python3 kit/.uak/tests/test_integrate_base_merges.py && python3 kit/.uak/tests/test_integrate_unreviewed.py && python3 kit/.uak/tests/test_integrate_on_main.py`
