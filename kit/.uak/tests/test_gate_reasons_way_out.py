@@ -355,7 +355,7 @@ MAIN_GATE_LOG = r'''main_rm_gate_log() {
     grep -Ei 'error|fail|not found|no module|exit' | tail -n 1 | cut -c 1-140)
   [ -n "$line" ] || line=$(grep -Ev '^[[:space:]]*$' "$dst" | grep -Ei 'error|fail|not found|no module|exit' | tail -n 1 | cut -c 1-140)
   [ -n "$line" ] || line=$(grep -Ev '^[[:space:]]*$' "$dst" | tail -n 1 | cut -c 1-140)
-  printf ': %s (log: %s)' "$(one_line "$line" | tr '|' '/')" "$dst"
+  printf ': %s (log: %s)' "$(one_line "$line" | tr '|' '/')" ".git/uak-out/${dst##*/}"  # the note's path: UAK-457
 }
 '''
 ORDINARY_LOGS = (
