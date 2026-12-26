@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798289934
+Updated: 1798291362
 AVAILABLE: UAK-333 UAK-345 UAK-390 UAK-395 UAK-410 UAK-473 UAK-474 UAK-475 UAK-488 UAK-500 UAK-502 UAK-330 
 CLAIMED: UAK-378 UAK-407 UAK-411 UAK-468 UAK-503 
 BLOCKED: -
@@ -24,11 +24,11 @@ UAK-503 | CLAIMED | kit-a200 | until 1798300269
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798283230 | allow | JoahanMorales | test change: UAK-407 | Why: test_prompt_secret_table.py: two result lines and one docstring still described the four characters that UAK-303 
 - 1798285795 | UAK-503 | follow-up of UAK-493 by joahanmorales-11: The slowest test files run their independent scenes three at a time | Why: same Paths, no scope change
 - 1798285815 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-503 Paths: kit/.uak/tests/test_trailers_more_shapes.py#a_tag_of_megabytes_costs_no_more_than_its_text → k
 - 1798285844 | allow | JoahanMorales | test change: UAK-503 | Why: Nine test files: only the loop of main (it becomes a function that returns the result line, run by a pool of thre
 - 1798286160 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-471 | Why: scope or criteria fixed before review
+- 1798291362 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-503 Paths: kit/.uak/tests/test_merge_train merge_one_commit_less merger_role integrate_unreviewed inbox_mar
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
