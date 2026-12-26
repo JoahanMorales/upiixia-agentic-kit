@@ -1,4 +1,6 @@
+# measured 2026-12-26 51888807289
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 25.6 s (51888807289), windows 167.1 s (51888807289); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (60)
 # run 51884510900 (fb4a4c67f, two runs on Windows) measured four of its six cases there: 95.3 s; the adopted one is skipped, and
 # git_revert_brings_a_removed_skill_back stopped early: 30 s until CI measures it whole. windows (95.3 + 30 s) x 1.25; no macOS job in a pull request
 ci 60
-windows 157
+windows 209
