@@ -6151,3 +6151,15 @@ UAK_HUMAN=NAME bash .uak/bin/uak plan docs/plans/v71-urgent.md
 - **Acceptance:**
   - Close the wizard, pressed while an action runs, can be pressed again when it ends
 - **Verify:** `python3 kit/.uak/tests/test_setup_guide.py`
+
+## UAK-500 · bb and tokens --publish write to the branch claims-box only, whatever links the branch holds (follow-up of UAK-443)
+
+- **Type:** follow-up
+- **Priority:** P1
+- **Depends on:** UAK-443
+- **Follow-up of:** UAK-443
+- **Paths:** kit/.uak/bin/bb, kit/.uak/bin/tokens, kit/.uak/docs/BLACKBOX.md, kit/.uak/docs/CLI.md#new:row:claims-box, kit/.uak/tests/test_bb_flush_no_hooks.py, kit/.uak/tests/test_blackbox_wording_install.py, kit/.uak/tests/test_command_ledger.py, kit/.uak/tests/test_hook_session_start_clones.py, kit/.uak/tests/test_hooks_not_loaded.py, kit/.uak/tests/test_tokens_coverage.py, kit/.uak/tests/test_tokens_pause_said.py, kit/.uak/tests/test_tokens_switch.py, kit/.uak/tests/test_v41.py, kit/.uak/tests/test_v42.py, kit/.uak/tests/test_v5.py, kit/.uak/tests/test_claims_signer_identity.py, kit/.uak/tests/test_tokens_elsewhere.py, kit/.uak/tests/test_box_branch_writers.py, kit/.uak/tests/timings/test_box_branch_writers.txt, kit/.uak/tests/test_hook_session_start_locks.py#FIXED
+- **Freeze-Allowed:** no
+- **Acceptance:**
+  - bb and tokens --publish write to the branch claims-box only, whatever links the branch holds
+- **Verify:** `python3 kit/.uak/tests/test_box_branch_writers.py`
