@@ -280,3 +280,6 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-amend-470-changed-after.md`](v71-amend-470-changed-after.md) | v7.1 amend: the setup commit of UAK-470 leaves out what somebody changed after the adoption | written 2026-12-25 |
 | [`v71-amend-495-no-links.md`](v71-amend-495-no-links.md) | v7.1 amend: UAK-495, the transaction clone follows no link and fetches no tags | written 2026-12-25 |
 | [`v71-amend-495-one-test-line.md`](v71-amend-495-one-test-line.md) | v7.1 amend: UAK-495 changes one line of a test that expected the fetched tags | written 2026-12-25 |
+| [`v71-amend-358-prove-or-mark.md`](v71-amend-358-prove-or-mark.md) | v7.1 amend: UAK-358 drops the mark Unreviewed only on proof | written 2026-12-25 |
+| [`v71-amend-457-quoted-line.md`](v71-amend-457-quoted-line.md) | v7.1 amend: UAK-457 also cleans the log line that the gate quotes | written 2026-12-25 |
+| [`v71-amend-457-region.md`](v71-amend-457-region.md) | v7.1 amend: UAK-457 holds its blocks of install.sh, not the whole file | written 2026-12-25 |
