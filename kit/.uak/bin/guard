@@ -3480,7 +3480,7 @@ check_bash() {
     esac
     case "$s" in *kill*)
       grep -Eq '(^|[[:space:]])(pkill[[:space:]]+(-[A-Za-z0-9]+[[:space:]]+)*(-[A-Za-z]*f|--full)|killall)([[:space:]]|$)' <<< "$s" &&
-        block "pkill -f/killall match by pattern and can kill your own shell or other agents' servers (UpiixSol). Kill exact PIDs: bash .uak/bin/wt stop, or kill \$(lsof -ti tcp:\$UAK_PORT).";;
+        block "pkill -f/killall match by pattern and can kill your own shell or other agents' servers. Kill exact PIDs: bash .uak/bin/wt stop, or kill \$(lsof -ti tcp:\$UAK_PORT).";;
     esac
     case "$s" in *sudo*)
       grep -Eq '(^|[[:space:]])sudo([[:space:]]|$)' <<< "$s" &&
