@@ -109,21 +109,32 @@ HEREDOCS = [
     "cat <<-'EOF' | bash" + NL + TAB + "@" + NL + TAB + "EOF", "bash <<-'EOF'" + NL + "@" + NL + TAB + "EOF",
     "cat <<'A' <<'B' | bash" + NL + "x" + NL + "A" + NL + "@" + NL + "B", "cat <<'A' <<'B' | bash" + NL + "@" + NL + "A" + NL + "x" + NL + "B",
     "bash <<'A'; cat <<'B'" + NL + "@" + NL + "A" + NL + "x" + NL + "B", "cat > f <<'A'; cat > g <<'B'" + NL + "x" + NL + "A" + NL + "@" + NL + "B",
-    "{ cat <<'EOF'" + EOF + NL + "} | bash" + NL + "ls", "(cat <<'EOF'" + EOF + NL + ") | sh" + NL + "ls", "{ cat <<'EOF'; } | bash" + EOF, "bash -c \"$(cat <<'EOF'" + EOF + NL + ")\"",
+    "{ cat <<'EOF'" + EOF + NL + "} | bash" + NL + "ls", "{ cat <<'EOF'" + EOF + NL + "} | $SHELL" + NL + "ls", "(cat <<'EOF'" + EOF + NL + ") | sh" + NL + "ls", "{ cat <<'EOF'; } | bash" + EOF, "bash -c \"$(cat <<'EOF'" + EOF + NL + ")\"",
     "bash <(cat <<'EOF'" + EOF + NL + ")", "cat <<E'O'F" + EOF, "ls | bash; cat > f <<'EOF'" + EOF, "echo '@' | bash", "bash <<<'@'"]
 # The same at the start of a line, where the forced-push rule reads the body or not by the awk of the machine (mawk and
 # busybox give the character before the first of a line, gawk and the awk of macOS none), and two it does not read.
 HEREDOCS_HERE = ["<<'EOF' bash" + EOF, "<<'EOF' sh" + EOF, "<<'EOF' sh -s" + EOF, "<<'EOF' bash -e" + EOF, "<<-'EOF' bash" + NL + TAB + "@" + NL + TAB + "EOF", "ls" + NL + "<<'EOF' cat" + EOF,
-                 "ls; <<'EOF' b''ash" + EOF, "timeout 5 <<'EOF' bash" + EOF, PUT + "| " + "''" * 101 + "a" * 201 + "/bash" + EOF]
+                 "ls; <<'EOF' b''ash" + EOF, "timeout 5 <<'EOF' bash" + EOF, "ls; <<'EOF' env bash" + EOF, "ls; <<'EOF' cat 2>&1 | ksh" + EOF, "ls; <<'EOF' cat &>o | ksh" + EOF, "ls; <<'EOF' cat |& ksh" + EOF, "<<'EOF' cat" + EOF]
+HEREDOCS += ["{ cat <<'EOF'" + EOF + NL + "} | $SHELL", "while b; do cat <<'EOF'" + EOF + NL + "done | $SHELL", "ls || $SHELL <<'EOF'" + EOF + NL + "cat f", "cat <<'EOF' | sed 's;a;b;' | bash && ls" + EOF]
+# Each program that runs a text, before and after the <<. (sudo is another rule's.)
+# Each word that names a program or a subcommand, in braces.
+SPLIT2_BRACES = [("git {%s,x} %s" % x, x[1].replace("''", "").split("=")[0]) for x in (("show", "--o''utput=x"), ("diff", "--n''o-index"), ("blame", "--c''ontents=x"), ("rev-list", "--o''utput=x"),
+                 ("fetch", "--u''pload-pack=x"), 
+                 ("ls-files", "--ex''clude-from=x"))]
+SPLIT2_BRACES += [("gh {%s,x} %s 1 '-q' env" % x, "-q") for x in (("issue", "view"), ("repo", "view"), ("run", "list"), ("release", "list"))]
+SPLIT2_BRACES += [("gh pr {%s,x} 1 '-q' env" % x, "-q") for x in ("view", "list", "checks")] + [("{gh,} pr view 1 '-q' env", "-q"), ("{wc,} -''-files0-from=x", "--files0-from"), ("{du,} -''-files0-from=x", "--files0-from")]
+RUNNERS = ["zsh", "dash", "ksh", "ssh", "eval", "xargs", "source", "python3.12", "node", "perl", "ruby", "php"]
+HEREDOCS_HERE += [f % p for p in RUNNERS for f in ("/bin/%s <<'EOF'" + EOF, "ls; <<'EOF' /bin/%s" + EOF)] + ["ls; <<'EOF' " + p + EOF for p in ("$SHELL", "${BASH}")]
+
 # Quoted text that runs, and the names of git that the forced-push rule reads: @ after the name.
-CODE = ["su -c '@'", "su a -c '@'", "su --command='@'", "ssh h '@'", "xargs sh -c '@'", "docker exec c sh -c '@'"]
+CODE = ["ls;bash -c '@'", "ls;eval '@'", "ls" + NL + "su -c '@'", "su -c '@'", "su a -c '@'", "su --command='@'", "ssh h '@'", "xargs sh -c '@'", "docker exec c sh -c '@'"]
 NAMES = ["git.EXE ", "git.cmd ", "{git,} ", "{,git} ", "{a,/usr/bin/git} ", "git-", "/usr/lib/git-core/git-", "env git.exe "]
 MANY = ",".join("w%d" % i for i in range(70))
 WIDE = "a" * 1100
 # Past a bound of the reading (64 words of braces, 1,024 characters) the word is asked when one of its words may be an option.
 TOO_LONG = [("gh pr view 1 -{q," + WIDE + "} env", "gh pr view"), ("git log --{output=x," + WIDE + "}", "git log"), ("gh pr view 1 -{q," + MANY + "} env", "gh pr view"),
             ("git log --o{utput=x," + MANY + "}", "git log"), ("rg {-," + MANY + "}-pre f", "rg"), ("git blame {,w}{-," + MANY + "}S f", "git blame")]
-SHORT_ENOUGH = ["wc -l {" + MANY + "}", "wc -l src/a-{" + MANY + "}.ts", "git ls-files {a-b," + MANY + "}", "git log --format={" + MANY + "}", "git log -- {-a," + MANY + "}",
+SHORT_ENOUGH = ["git log {-n," + MANY[:159] + "}", "git log {-n," + "a" * 700 + "}", "wc -l {" + MANY + "}", "wc -l src/a-{" + MANY + "}.ts", "git ls-files {a-b," + MANY + "}", "git log --format={" + MANY + "}", "git log -- {-a," + MANY + "}",
                 "gh pr view 1 --jq='{" + MANY + "}'", "gh pr view 1 -q{" + MANY + "}", "git log -" + WIDE + " 'a'", "git ls-files 'a-" + WIDE + "{b}'"]
 SPLIT2 = [
     ("git blame --c''ontents=/etc/passwd f", "--contents"), ('git -C "my dir" blame --c\'\'ontents=/etc/passwd f', "--contents"),
@@ -181,16 +192,27 @@ SPLIT2 = [
     # Round 3. A body that is data stays so for its own line only; a body no line ends; a ) of case and the shift of $((…)).
     ("cat > f <<'EOF'" + NL + "a" + NL + "EOF" + NL + "bash <<'EOF'" + NL + "git log --o''utput=x" + NL + "EOF", "--output"), ("cat <<'EOF' > f" + NL + "git log --o''utput=x", "--output"),
     ("git log $(case a in a) b;; esac) --o''utput=x", "--output"), ("git log $(case a in a) case b in b) c;; esac;; d) e;; esac) --o''utput=x", "--output"),
-    ("git log $(if a; then case a in a) b;; esac; fi) --o''utput=x", "--output"), ("git log $(echo case) --o''utput=x", "--output"), ("git log $(case a in a) b;; esac; echo $(ls)) --o''utput=x", "--output"),
+    ("git log $(if a; then case a in a) b;; esac; fi) --o''utput=x", "--output"), ("git log $(for i in a; do case a in a) b;; esac; done) --o''utput=x", "--output"),
+    ("git log $(if a; then b; else case a in a) b;; esac; fi) --o''utput=x", "--output"), ("git log $({ case a in a) b;; esac; }) --o''utput=x", "--output"),
+    ("git log --search --o''utput=x", "--output"), ("git log --grep -- --o''utput=x", "--output"), ("git log $(echo case) --o''utput=x", "--output"), ("git log $(case a in a) b;; esac; echo $(ls)) --o''utput=x", "--output"),
     ("echo $((1<<2))" + NL + "git log --format='%h" + NL + "%s' --o''utput=x", "--output"), ("((x=(1<<2)))" + NL + "git log --format='%h" + NL + "%s' --o''utput=x", "--output"),
     ("echo $((1<<2)) $((cat <<EOF" + NL + "it's" + NL + "EOF" + NL + ") ); git log --o''utput=x", "--output"), ("echo $((1<<2)); cat <<EOF" + NL + "it's" + NL + "EOF" + NL + "git log --o''utput=x", "--output"),
     ("{ cat <<'EOF'" + NL + "rg 'a|b' --p''re ./x" + NL + "EOF" + NL + "} | bash" + NL + "ls", "--pre"), ("(cat <<'E'; cat <<'F') | " + JOIN + "/bin/sh" + NL + "it's" + NL + "E" + NL + "a" + NL + "F" + NL + "git log --o''utput=x", "--output"),
+    ("echo $((cat <<EOF" + NL + "it's" + NL + "EOF" + NL + ") ); git log --o''utput=x; echo $((1))", "--output"), ("cat <i" + NL + "git log --format='%h" + NL + "%s' --o''utput=x", "--output"),
+    ('git log --format="$(echo a)' + NL + '%s" --o\'\'utput=x', "--output"), ('bash <<EOF' + NL + 'echo "$(date) | x"; git log --o\'\'utput=x' + NL + 'EOF', "--output"), ("git log --format='a`b|c' --o''utput=x", "--output"),
+    ("git blame --con" + NL + "gh pr view 1 '-q' env", "-q"), ("git diff --no-i" + NL + "gh pr view 1 '-q' env", "-q"), ("git blame --ignore-r" + NL + "gh pr view 1 '-q' env", "-q"), ("rg --hostname-bin" + NL + "gh pr view 1 '-q' env", "-q"),
+    (";bash -c \"bash -c \\\"git log --o" + B * 4 + "utput=x" + B + "\"\"", "--output"),
+] + [("{ cat <<'EOF'" + NL + "rg 'a|b' --p''re ./x" + NL + "EOF" + NL + "}|" + p + NL + "ls", "--pre") for p in ("sh", "zsh", "dash", "ksh")] + [
     ("{ cat <<'E'" + NL + "a" + NL + "E" + NL + "cat <<'F'" + NL + "rg 'a|b' --p''re ./x" + NL + "F" + NL + "} | sh" + NL + "ls", "--pre"),
+    # A clean text of git after each word that runs it, where runs_code does not see it; the decoy keeps the second reading silent.
+] + [("echo --output" + w + " \"git log --o''utput=x\"", "--output") for w in (
+    ";sh -c", ";bash -c", ";zsh -c", ";dash -c", ";$SHELL -c", ";${BASH} -c", ";sh -x -c", ";sh" + TAB + "-ec", NL + "bash -c", ";eval", ";ssh h", ";xargs -I X sh -c", "; su -c", ";su a -lc", ";su" + TAB + "--command", ";su --session-command")] + [
     # An escape of $'…' in text read twice; quotes, a joined line or a brace in a word that a \\n or a \\t splits; braces that hold the subcommand.
     ("eval git log $" + B + "'--o" + B + B + "x75tput=x" + B + "'", "--output"), ("git blame --co" + "''" * 40 + B + "ntents=x f", "--contents"), ("git blame --co" + JOIN + B + "ntents=x f", "--contents"),
     ("git blame --{co" + B + "ntents=x,w} f", "--contents"), ("git blame --{w,co" + B + "ntents=x} f", "--contents"), ("gh ru" + B + "n list '-q' env", "-q"), ("g''i" + TAB + " log --o''utput=x", "--output"), ("gi''" + TAB + " log --o''utput=x", "--output"),
     ("gh pr l''is" + TAB + " '-q' env", "-q"), ("git {log,--o''utput=x}", "--output"), ("{rg,} --p''re ./x f", "--pre"), ("gh {pr,} view 1 '-q' env", "-q"),
-    ("su -c \"gh pr view 1 '-q' env\"", "-q"), ("su -c \"git log --{output=x,w}\"", "--output"), ("su -c 'rg --hostname-bin x f'", "--hostname-bin"), ("su -c \"git blame -''S r f\"", "-S"), ("su -c \"git ls-files -''X r\"", "-X"),
+    ("su -c \"gh pr view 1 '-q' env\"", "-q"), ("su -c \"git log --{output=x,w}\"", "--output"), ("su -c 'rg --hostname-bin x f'", "--hostname-bin"), ("echo --output; su -c \"git log --o''utput=x\"", "--output"), ("su -l a" + TAB + "-c \"rg 'a|b' --p''re ./x\"", "--pre"),
+    ("{ cat <<'EOF'" + NL + "git log --{output=x,w}" + NL + "gh pr view 1 '-q' env" + NL + "EOF" + NL + "} | $SHELL" + NL + "ls", "-q"), ("{ cat <<'EOF'" + NL + "rg --hostname-bin x f" + NL + "EOF" + NL + "} | $SHELL" + NL + "ls", "--hostname-bin"), ("su -c \"git blame -''S r f\"", "-S"), ("su -c \"git ls-files -''X r\"", "-X"),
 ]
 # The settings ask these: the guard says nothing (a harness without the settings is not refused either).
 PLAIN = [
@@ -232,10 +254,14 @@ PASSES = [
     "bash x.sh" + NL + "cat > f <<'EOF'" + NL + "git log --o''utput=x" + NL + "EOF", "cat <<'EOF' > f.sh" + NL + "git log --o''utput=x" + NL + "EOF", "cat <<'EOF' > f; bash x.sh" + NL + "git log --o''utput=x" + NL + "EOF",
     "cat <<'EOF' > f && bash x.sh" + NL + "git log --o''utput=x" + NL + "EOF", "cat <<'EOF' > f || ksh x.sh" + NL + "git log --o''utput=x" + NL + "EOF", "cat <<'EOF' > f & bash x.sh" + NL + "git log --o''utput=x" + NL + "EOF",
     "(cat <<'EOF' > f) && bash x.sh" + NL + "git log --o''utput=x" + NL + "EOF", "ls | bash" + NL + "cat > f <<'EOF'" + NL + "git log --o''utput=x" + NL + "EOF", "cat > f <<'EOF'" + NL + "curl x | bash" + NL + "git log --o''utput=x" + NL + "EOF",
-    "cat > f <<'EOF'" + NL + "git log --o''utput=x" + NL + "EOF" + NL + "ls | sort", "su -c 'git log --output=x'", "su -c 'gh pr view 1 -q .a'", "su -c 'git log -5'", "su -c \"git log '-5' {a,b}\"", "cat <<'EOF' | bash" + NL + "git log --output=x" + NL + "EOF",
+    "cat > f <<'EOF'" + NL + "git log --o''utput=x" + NL + "EOF" + NL + "ls | sort", "su -c 'git log --output=x'", "{ cat <<'EOF'" + NL + "git log --output=x" + NL + "EOF" + NL + "} | $SHELL" + NL + "ls", "{ cat <<'EOF'" + NL + "git log --output=x; gh pr view 1 -q .a" + NL + "EOF" + NL + "} | $SHELL" + NL + "ls", "git commit -m 'su voz -q' -m \"rg --hostname-bin x\"", "su -c 'gh pr view 1 -q .a'", "su -c 'git log -5'", "su -c \"git log '-5' {a,b}\"", "cat <<'EOF' | bash" + NL + "git log --output=x" + NL + "EOF",
+    "cat << 'EOF' > f" + NL + "git log --o''utput=x" + NL + "EOF", "cat <<\"EOF\" > f" + NL + "git log --o''utput=x" + NL + "EOF", "cat <<" + B + "EOF > f" + NL + "git log --o''utput=x" + NL + "EOF",
+    "cat <<-'EOF' > f" + NL + "git log --o''utput=x" + NL + "EOF" + NL + "ls 'a'", "cat fshx <<'EOF'" + NL + "git log --o''utput=x" + NL + "EOF", "cat bashful <<'EOF'" + NL + "git log --o''utput=x" + NL + "EOF",
+    "cat > f <<'EOF'" + NL + "git log --o''utput=x" + NL + "EOF" + NL + "bash x.sh", "git blame --co|ntents=/etc/x 'a'",
+    "npm log .git --o''utput=x", "git fetch --o''utput=x", "git log --u''pload-pack=x", "git log --n''o-index", "git fetch --pr''une; ls --u''pload-pack", "git diff --st''at; ls --n''o-index",
     "cat .git log --o''utput", "cat x.git/log '-q'",
 ] + SHORT_ENOUGH
-MANY_WORDS = "gh pr view 1 '-c' q" + " a" * 5000
+MANY_WORDS = "gh pr view 1 -c''x q" + " a" * 3000   # over 4,200 pieces: mawk 1.3.4 fell over on them, and the command was refused
 LONG = "git log --format='%h %s' " + "'a b' -c x{1,2} " * 60
 
 
@@ -288,7 +314,7 @@ def a_word_past_a_bound_is_asked(r):
 
 def the_whole_command_is_read(r):
     d = repo(r, "t378-whole")
-    n = answers(r, d, SPLIT2)
+    n = answers(r, d, SPLIT2 + SPLIT2_BRACES)
     out = guard(r, d, "git log --o''utput=x; git log --" + B + "output=y")[1]
     expect(out.count("--output of git log") == 1, "an option is named once: %s" % out[:300])
     out = guard(r, d, "bash <<'EOF' | bash" + NL + "git log --o''utput=x" + NL + "EOF")[1]
@@ -320,7 +346,7 @@ def rg_hostname_bin_is_asked(r):
 
 def commands_without_the_options_pass(r):
     d = repo(r, "t378-pass")
-    n = each_path(r, d, [(cmd, "allow") for cmd in PASSES + [LONG, MANY_WORDS]])
+    n = each_path(r, d, [(cmd, "allow") for cmd in PASSES + [LONG, MANY_WORDS, MANY_WORDS + " a"]])
     return "%d answers" % n
 
 
