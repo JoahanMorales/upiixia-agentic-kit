@@ -7,7 +7,11 @@ README.md` holds no --con as text, so no pattern asks, and the guard allowed it.
 gh's -q after a quote, a TAB or a joined line, and inside braces ({-q,env}).
 After: the guard reads the words as the shell does and asks, with the option's name; a plain spelling is left to the
 settings (one question, not two); rg --hostname-bin, which runs a program, is asked in any spelling.
-Not read (HONEST LIMIT): an option in a variable or made by a substitution ($x, $(…)), a letter range ({p..r}), an alias.
+Round 2 (review of 2026-12-26): the command is found as the forced-push rule finds it, git as a word anywhere in its
+segment and the subcommand anywhere after it, so a wrapper, a value or a redirection before it hides nothing (FRAMES
+goes through both rules); and the segment ends where the shell ends it, not at a sign inside quotes.
+Not read (HONEST LIMIT): an option in a variable or made by a substitution ($x, $(…)), a letter range ({p..r}), an alias,
+an apostrophe alone in a here-document's body.
 
 Every row goes through `guard bash claude` with a JSON payload, on the builtin path and with UAK_TEST_SHORT=0 (the path
 of bash 3.2); on Windows on the first alone. No command of the tables is ever run."""
@@ -85,6 +89,46 @@ SPLIT = [
     # Named elsewhere as text, the option of this command is still not typed.
     ("echo --contents; git blame --c''ontents=/etc/passwd README.md", "--contents"),
 ]
+LONG_LIST = ",".join("a%d" % i for i in range(80))
+# Round 2: what stands before the subcommand. Each frame goes through this rule and through the forced-push rule.
+FRAMES = ["git ", "git -C 'my dir' ", 'git -C "my dir" ', "git -C my" + B + " dir ", "git -c 'a.b=c d' ", "git --git-dir 'x y' ", "timeout -s KILL 5 git ",
+          "timeout --signal KILL 5 git ", "xargs -a f git ", "xargs -I X git ", "env -u FOO git ", "env -C sub git ", 'A="b c" git ',
+          "GIT_SSH_COMMAND='ssh -i k' git ", "2>/dev/null git ", ">o git ", "<i git ", "&>o git ", "2>&1 git ", "git 2>/dev/null ", "nice -n 5 git ",
+          "stdbuf -o L git ", "flock f git ", "find . -exec git ", "/usr/bin/git ", "nohup -- git ", "if true; then git ",
+          "{ git ", "(git ", "! git ", "time -p git ", "command -p git ", "cd 'my dir' && git ", "bash -c \"git -C 'my dir' "]
+SPLIT2 = [
+    ("git blame --c''ontents=/etc/passwd f", "--contents"), ('git -C "my dir" blame --c\'\'ontents=/etc/passwd f', "--contents"),
+    ("GIT_SSH_COMMAND='ssh -i k' git fetch --upl''oad-pack=x o", "--upload-pack"),
+    ("xargs -a f rg --p''re ./x foo", "--pre"), ("timeout -s KILL 5 wc --f''iles0-from=x", "--files0-from"),
+    ("env -u FOO du --f''iles0-from=x", "--files0-from"), ("timeout -s KILL 5 gh pr view 1 '-q' env", "-q"),
+    ("gh --repo 'a b' pr view 1 '-q' env", "-q"), ("gh pr -R a/b view 1 '-q' env", "-q"), ("git.exe log --o''utput=x", "--output"),
+    # A sign inside quotes ends no command.
+    ("git log --format='%h|%s' --o''utput=x", "--output"), ("git log --format='%h;%s' --o''utput=x", "--output"),
+    ('git log --format="%h&%s" --o\'\'utput=x', "--output"), ("git log --format='(%h)' --o''utput=x", "--output"),
+    ("git log --format='%h<%ae>' --o''utput=x", "--output"), ("git log --format='%h" + NL + "%s' --o''utput=x", "--output"),
+    ("git log --format=$'%h|" + B + "'%s' --o''utput=x", "--output"), ('git log --format="' + B + '"|%s" --o\'\'utput=x', "--output"),
+    ("rg 'a|b' --p''re ./x", "--pre"), ("rg a" + B + "|b --p''re ./x", "--pre"), ("gh pr view 1 --json 'a;b' '-q' env", "-q"),
+    ("gh pr view 1 --json title" + TAB + "'-q' '.a|.b'", "-q"), ("bash -c \"rg 'a|b' --p''re ./x\"", "--pre"),
+    ("bash -c \"cd x;rg 'a|b' --p''re ./x\"", "--pre"), ("bash -c \"git diff -- a; rg --p''re ./x b\"", "--pre"),
+    ("bash -c \"git diff -- a" + NL + "rg --p''re ./x b\"", "--pre"),
+    # A redirection or a substitution in the middle ends none either.
+    ("git log 2>/dev/null --o''utput=x", "--output"), ("git log 2>&1 --o''utput=x", "--output"), ("git log &>o --o''utput=x", "--output"),
+    ("git log >|o --o''utput=x", "--output"), ("git log <i --o''utput=x", "--output"), ("git log $(echo a) --o''utput=x", "--output"),
+    ("git log `echo a` --o''utput=x", "--output"), ('git log --format="$(echo a|cat)|%s" --o\'\'utput=x', "--output"),
+    ('git log --format="`echo a`|%s" --o\'\'utput=x', "--output"), ('echo "a $(git log --o\'\'utput=x) b"', "--output"),
+    ('echo "a `git log --o\'\'utput=x` b"', "--output"), ("diff <(git log --o''utput=x) b", "--output"), ("echo `ls # a`; git log --o''utput=x", "--output"),
+    ("case a in a) git log --o''utput=x;; esac", "--output"), ("echo a & git log --o''utput=x", "--output"),
+    # An apostrophe in a comment, a quote that nothing closes.
+    ("echo hi # it's" + NL + "git log --o''utput=x", "--output"), ("# it's" + NL + "git log --o''utput=x", "--output"),
+    ("echo a#'b'; git log --o''utput=x", "--output"), ('git log --o\'\'utput=x "', "--output"),
+    ("cat <<-'EOF'" + NL + TAB + "it's" + NL + TAB + "EOF" + NL + "git log --o''utput=x", "--output"),
+    # The payload's backslash and n is a newline or the letter n (JSON writes both alike).
+    ("git blame --co" + B + "ntents=/etc/passwd f", "--contents"), ("git blame --ig" + B + "nore-revs-file=x f", "--ignore-revs-file"),
+    ("git diff --" + B + "no-index a b", "--no-index"),
+    # A key typed in one command is not typed in the next; past 64 words of braces each piece is read alone.
+    ("git blame --contents=a f; git blame --c''ontents=/etc/passwd f", "--contents"), ("gh pr view 1 -q .title; gh pr view 1 '-q' env", "-q"),
+    ("gh pr view 1 {-q,env," + LONG_LIST + "}", "-q"),
+]
 # The settings ask these: the guard says nothing (a harness without the settings is not refused either).
 PLAIN = [
     "git blame --contents=/etc/passwd README.md", "git blame '--contents=/etc/passwd' README.md", "git blame -S revs README.md",
@@ -94,10 +138,14 @@ PLAIN = [
     "wc --files0-from='x'", "du --files0-from='x'", "gh pr view 1 -q '.title'", "gh pr view 1 --json title --jq '.title'",
     "gh pr view 1 --json title --jq '{a,b}'", "gh pr list --json title -q '.[] | .title'", "gh pr view 1 -cq '.title'",
     "gh pr view 1 --json title " + JOIN + "  --jq '.title'", "gh pr view 1 " + JOIN + "  -q '.title'",
+    "git -C 'my dir' log --output=x", "git log --format='%h|%s' --output=x", "git log 2>/dev/null --output='x'", "rg 'a|b' --pre ./x",
+    "git blame --contents" + NL + "echo 'a'", "git log -5 # it's --o''utput",
 ]
 HOSTNAME = ["rg --hostname-bin ./x foo", "rg --hostname-bin=./x foo", "rg --host''name-bin ./x foo", "rg foo --hostname-bin './x'",
             "! rg --hostname-bin ./x foo", "rg --hostname-bin ./x foo -g '!a'", "rg -e -- --hostname-bin ./x", "timeout 5 rg --hostname-bin ./x foo",
-            "rg --{hostname-bin=./x,hidden} foo", "ls | rg --hostname-bin ./x foo", "rg --hostname-" + JOIN + "bin=./x foo"]
+            "rg --{hostname-bin=./x,hidden} foo", "ls | rg --hostname-bin ./x foo", "rg --hostname-" + JOIN + "bin=./x foo",
+            "rg 'foo|bar' --hostname-bin ./x src", "rg 'foo|bar' --hostname''-bin ./x src", "rg foo >o --hostname-bin ./x", "rg foo 2>&1 --hostname-bin ./x",
+            "xargs -a f rg --hostname-bin ./x foo", "find . -exec rg --hostname-bin ./x {} +", "rg --hostname-bi" + B + "n ./x foo"]
 PASSES = [
     "git blame 'README.md'", 'git blame "-L1,3" README.md', "git blame -''w README.md", 'git log --o""neline', "git log --format='%h %s'",
     "git log '--oneline' -5", "git log --grep '-q'", "git log -''S foo", "git show \"HEAD:a b\"", "git diff --st''at", "git diff {a,b}.txt",
@@ -109,6 +157,10 @@ PASSES = [
     "git commit -m 'rg --hostname-bin ./x foo'", "echo 'rg --hostname-bin ./x' '-q'", "bash .uak/bin/uak msg \"use rg --hostname-bin with care\"",
     "git commit -F - <<'EOF'" + NL + "rg --hostname-bin ./x" + NL + "gh pr view 1 '-q' env" + NL + "EOF",
     "cargo build '-q'", "pytest '-q' tests", "pytest" + TAB + "-q", "docker run '-q' x " + JOIN + "-q y", "ls {-q,x}",
+    "git commit -m 'rg --hostname-bin'", 'git commit -m "rg --hostname-bin $(date)"', "git log --format='%h|%s' -5", "rg 'a|b' src | grep '-q' x",
+    "git log --oneline 2>/dev/null | grep '-q' x", "gh pr view 1; grep '-q' x f", "gh pr view 1" + NL + "grep '-q' x f", "gh pr view 1 && grep '-q' x f",
+    "gh pr view 1 & grep '-q' x f", "(gh pr view 1) ; grep '-q' x f", "echo $(gh pr view 1) '-q'", "git diff -- 'a|b' --o''utput", "gh pr list --search 'a|b' '--json' title",
+    "git log $(gh pr view 1 --json title) '-q'", "git log --co" + NL + "echo 'ntents'",
 ]
 LONG = "git log --format='%h %s' " + "'a b' -c x{1,2} " * 60
 
@@ -128,6 +180,23 @@ def a_quote_split_option_is_asked(r):
     named(r, d, SPLIT)
     # A harness that cannot ask refuses it.
     n += each_path(r, d, [(cmd, "block:cannot") for cmd, _o in SPLIT[:3] + SPLIT[29:34]], harness="codex")
+    return "%d answers" % n
+
+
+def a_frame_hides_nothing_from_either_rule(r):
+    """The forced-push rule finds git behind each frame; this rule finds it behind the same ones."""
+    d, end = repo(r, "t378-frames"), lambda f: '"' if f.startswith("bash") else ""
+    push = "pu" + "sh --fo" + "rce"
+    n = each_path(r, d, [(f + push + end(f), "block:other") for f in FRAMES])
+    n += each_path(r, d, [(f + "log --o''utput=x" + end(f), "ask:?") for f in FRAMES])
+    named(r, d, [(f + push + end(f), "forced push rewrites") for f in FRAMES] + [(f + "log --o''utput=x" + end(f), "--output") for f in FRAMES])
+    return "%d answers" % n
+
+
+def the_whole_command_is_read(r):
+    d = repo(r, "t378-whole")
+    n = each_path(r, d, [(cmd, "ask:?") for cmd, _o in SPLIT2])
+    named(r, d, SPLIT2)
     return "%d answers" % n
 
 
@@ -161,13 +230,13 @@ def commands_without_the_options_pass(r):
 
 
 def a_long_text_asks_the_clock_first(r):
-    """UAK-485: a step that nothing can stop first asks `fits`. In a copy where the Nth question asked by a rule is refused, each
-    of the two readings of a long command is; one that names no such option asks nothing here."""
+    """UAK-485: a step that nothing can stop first asks `fits`. In a copy where the Nth question asked by this rule is refused,
+    a long command is at the first; there is no second reading; one that names no such option asks nothing here."""
     d, own, n = repo(r, "t378-clock"), r.package, 0
     call = "  guard_rules   # UAK-375: every"
     first, both = "gh pr view 1 --j''q .a", "gh pr view 1 '-c' q --json title"
     try:
-        for at, cmd, refused in ((1, first, True), (2, both, True), (2, first, False), (1, "gh pr view 1 '-c'", False)):
+        for at, cmd, refused in ((1, first, True), (1, both, True), (2, first, False), (2, both, False), (1, "gh pr view 1 '-c'", False)):
             r.package = length.guard_copy(r, "t378-late-%d" % n, (call, "  gx=0; fits() { [ \"$GR_RUN\" != guard_rule_asked_options ] || "
                                           "{ gx=$((gx + 1)); [ $gx -ne %d ] || block \"late: $1 ${#2}\"; }; }\n" % at + call))
             _rc, out, err = guard(r, d, cmd + " a" * 3000)
@@ -178,7 +247,7 @@ def a_long_text_asks_the_clock_first(r):
     return "%d answers" % n
 
 
-TESTS = [a_quote_split_option_is_asked, a_plain_option_is_left_to_the_settings, rg_hostname_bin_is_asked,
+TESTS = [a_quote_split_option_is_asked, a_frame_hides_nothing_from_either_rule, the_whole_command_is_read, a_plain_option_is_left_to_the_settings, rg_hostname_bin_is_asked,
          commands_without_the_options_pass, a_long_text_asks_the_clock_first]
 
 
