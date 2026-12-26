@@ -92,9 +92,13 @@ ext_row() { [ -f .uak/settings/external-skills.tsv ] && tr -d '\r' < .uak/settin
 # kit_update [STACK]: the installer's command that places again what the record no longer names, to run at the project's
 # root. It is made as doctor makes its own (UAK-481): the kit folder of UAK_KIT_HOME, of uak.kitHome or ~/.uak-kit, ./ before
 # a relative one, quotes when the shell would read it otherwise, <kit folder> when it has no install.sh or quotes do not hold
-# it. --stack, because an update does not remember the stack; no --mode for an adopted project: its --update reads its own
-# (and refuses while a tracked file, the record too, has changes that are not committed: hence "commit that").
-# Why (UAK-434): these lines named `uak start --update`, which does not exist.
+# it. No --mode for an adopted project: its --update reads its own (and refuses while a tracked file, the record too, has
+# changes that are not committed: hence "commit that"). Why (UAK-434): these lines named `uak start --update`, which does
+# not exist; then an update with no --harness, which sets up all four, gave a Claude-only team the folders of the other three.
+# An update remembers none of the install's choices and no file records them, so each is read from what only the kit places:
+# a harness from its own file (a .codex or .cursor of the team's says nothing), --no-mcp when no file has the kit's server,
+# --with-tests, and the stack (of STACK, or the one with a skill here or in the record, when its smoke example is here).
+# What nothing shows is left out, which adds nothing; with no harness shown, the reader fills it in.
 kit_update() {
   . "${0%/*}/lib/config.sh"
   _kh=${UAK_KIT_HOME:-$(git config --get uak.kitHome 2>/dev/null || :)}; _kh=${_kh:-${HOME:-/nonexistent}/.uak-kit}; _kq='<kit folder>'
@@ -107,8 +111,28 @@ kit_update() {
     _km=$(uak_cfg .uak/PROJECT.md Mode)
     case "$_km" in sprint|marathon) ;; *) _km='<sprint or marathon>';; esac
     _km="--mode $_km "
+    [ ! -f .uak/tests/test_hack.py ] || _km="$_km--with-tests "
   fi
-  printf 'bash %s/install.sh %s%s--update .' "$_kq" "$_km" "${1:+--stack $1 }"
+  _kr=
+  if grep -qs '^@\.\./AGENTS\.md' .claude/CLAUDE.md || grep -qs '^@\.\./AGENTS\.md' .claude/CLAUDE.md.uak-new; then _kr=,claude; fi
+  [ ! -f .codex/agents/uak-scout.toml ] || _kr=$_kr,codex
+  [ ! -f .cursor/rules/uak.mdc ] || _kr=$_kr,cursor
+  [ ! -f .gemini/agents/uak-scout.md ] || _kr=$_kr,gemini
+  _kr=${_kr#,}; _km="$_km--harness ${_kr:-<those you use of claude,codex,cursor,gemini>} "
+  _kn='--no-mcp '
+  for _d in .mcp.json .cursor/mcp.json .gemini/settings.json .codex/config.toml; do
+    for _f in "$_d" "$_d.uak-new"; do
+      ! grep -Eqs '^[[:space:]]*"uak"[[:space:]]*:|^\[mcp_servers\.uak\]' "$_f" || _kn=
+    done
+  done
+  _ks=${1:-}
+  if [ -z "$_ks" ] && [ -f .uak/bin/smoke-project.example ]; then
+    for _d in .uak/stacks/*/skills/*/; do
+      _d=${_d%/}
+      if [ -d ".claude/skills/${_d##*/}" ] || tr -d '\r' 2>/dev/null < "$rec" | grep -qx -- "${_d##*/}"; then _ks=${_d#.uak/stacks/}; _ks=${_ks%%/*}; break; fi
+    done
+  fi
+  printf 'bash %s/install.sh %s%s%s--update .' "$_kq" "$_km" "$_kn" "${_ks:+--stack $_ks }"
 }
 # left_now: the folders of $present still on the disk (" PATH" each), read now.
 left_now() {
