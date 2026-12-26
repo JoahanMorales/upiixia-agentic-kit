@@ -160,8 +160,9 @@ class World:
         self.pytest_log = r.scratch / "pytest.log"
         write(r.scratch / "with-pytest/pytest", "#!/bin/sh\necho \"$*\" >> '%s'\nexec '%s' -m unittest discover -t . -s tests\n"
               % (self.pytest_log.as_posix(), Path(sys.executable).as_posix()), 0o755)
-        # A Python with no pytest module, for a CI that says `python3 -m pytest`: everything else goes to the real one.
-        write(r.scratch / "no-module/python3", "#!/bin/sh\ncase \"$1 $2\" in '-m pytest'|'-c '*'import pytest'*|'-c '*find_spec*pytest*) echo 'No module named pytest' >&2; exit 1;; esac\n"
+        # A Python with no pytest module, for a CI that says `python3 -m pytest`: everything else goes to the real one. It says
+        # what Python says, its own path first: the kit believes no other form (UAK-496).
+        write(r.scratch / "no-module/python3", "#!/bin/sh\ncase \"$1 $2\" in '-m pytest'|'-c '*'import pytest'*|'-c '*find_spec*pytest*) echo \"$0: No module named pytest\" >&2; exit 1;; esac\n"
               "exec '%s' \"$@\"\n" % Path(sys.executable).as_posix(), 0o755)
         self.path = os.pathsep.join([str(self.bin)] + self.no_pytest(r.env["PATH"]))
         r.env["PATH"] = self.path
@@ -357,8 +358,10 @@ def the_teams_checks_are_the_gate(w):
         d, out, _, _ = w.adopted("ledger", how)
         report = (d / ".uak/ADOPTION.md").read_text(encoding="utf-8")
         line = [l for l in report.splitlines() if l.startswith("- The project's own check")][0]
-        check("pytest" in line and "not on this machine" in line, "pytest %s: the report names it as missing, it says: %s" % (how, line))
-        said = [l for l in (text(out) + report).splitlines() if re.search(r"\b(pass|passes|passed)\b", l, re.I) and "not passed" not in l]
+        # Without the program the check is not run; with a Python that has no such module it ran, and its last words name it.
+        want = "its tool `pytest` was not found on this machine: its command was not run" if how == "without" else "its last lines say that `pytest` was not found"
+        check(want in line and "it is red" not in line, "pytest %s: the report names it as missing, it says: %s" % (how, line))
+        said = [l for l in (text(out) + report).splitlines() if re.search(r"\b(pass|passes|passed)\b", re.sub(r"(did not|not) pass(ed)?\b", "", l), re.I)]
         check(not said, "pytest %s: nothing says pass: %s" % (how, said))
         got = smoke(w, d, w.with_first("no-module"))
         check("PRODUCT_PASS" not in text(got), "pytest %s: the smoke is no pass: rc %d %s" % (how, got.returncode, text(got)[-800:]))
