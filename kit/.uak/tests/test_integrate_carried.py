@@ -191,6 +191,7 @@ ASK = r"""set -u; set -o pipefail
 UAK_BIN=$1 TX=$2 TXROOT=$3 ID=HACK-001 BASE=main PR_URL=https://example.invalid/pull/1
 . "$UAK_BIN/lib/core.sh"; . "$UAK_BIN/lib/review-merge.sh"; . "$UAK_BIN/lib/done.sh"
 say() { :; }
+declare -F integrate_name_landed > /dev/null || { echo "done.sh does not tell what landed"; exit 0; }
 [ "$6" != conflict ] || git() { case " $* " in *' merge-tree -h '*) echo --write-tree;; *' merge-tree --write-tree '*) echo a-tree; return 1;; *) command git "$@";; esac; }
 integrate_name_landed "$4" "$5"
 printf 'CARRIED=%s\nLANDED=%s\n' "$INT_CARRIED" "$(integrate_landing "$4" "$5")"
