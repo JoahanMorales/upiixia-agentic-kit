@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798277475
+Updated: 1798277484
 AVAILABLE: (17; last 12) ... UAK-410 UAK-411 UAK-468 UAK-473 UAK-474 UAK-475 UAK-488 UAK-500 UAK-501 UAK-502 UAK-330 UAK-378 
 CLAIMED: UAK-347 UAK-460 UAK-471 
 BLOCKED: -
@@ -18,11 +18,11 @@ UAK-499 | REVIEW | codex-mac | until 1798362596
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798277403 | UAK-500 | follow-up of UAK-443 by joahanmorales-11: bb and tokens --publish write to the branch claims-box only, whatever links the branch holds | Why: same Paths, n
 - 1798277411 | UAK-501 | follow-up of UAK-358 by joahanmorales-11: What landed with an approved task and was not in its approved commit is recorded as unreviewed on the gated path 
 - 1798277418 | UAK-502 | follow-up of UAK-457 by joahanmorales-11: Small texts of the kit that said something untrue, and two places that let something through | Why: same Paths, n
 - 1798277466 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-500 Paths: kit/.uak/bin/bb, kit/.uak/bin/tokens, kit/.uak/docs/BLACKBOX.md, kit/.uak/docs/CLI.md#new:row:cl
 - 1798277475 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-501 Paths: kit/.uak/bin/lib/done.sh#integrate_mutate,#integrate_name_unreviewed, kit/.uak/tests/test_integr
+- 1798277484 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-502 Paths: kit/.uak/bin/tokens#publish_rows, kit/.uak/bin/lib/review-merge.sh#rm_gate_log, kit/.uak/tests/t
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
