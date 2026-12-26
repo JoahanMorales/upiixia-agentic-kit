@@ -93,26 +93,27 @@ LONG_LIST = ",".join("a%d" % i for i in range(80))
 # Round 2: what stands before the subcommand. Each frame goes through this rule and through the forced-push rule.
 FRAMES = ["git ", "git -C 'my dir' ", 'git -C "my dir" ', "git -C my" + B + " dir ", "git -c 'a.b=c d' ", "git --git-dir 'x y' ", "timeout -s KILL 5 git ",
           "timeout --signal KILL 5 git ", "xargs -a f git ", "xargs -I X git ", "env -u FOO git ", "env -C sub git ", 'A="b c" git ',
-          "GIT_SSH_COMMAND='ssh -i k' git ", "2>/dev/null git ", ">o git ", "<i git ", "&>o git ", "2>&1 git ", "git 2>/dev/null ", "nice -n 5 git ",
+          "GIT_SSH_COMMAND='ssh -i k' git ", "2>/dev/null git ", ">o git ", "<i git ", "&>o git ", "2>&1 git ", "nice -n 5 git ",
           "stdbuf -o L git ", "flock f git ", "find . -exec git ", "/usr/bin/git ", "nohup -- git ", "if true; then git ",
           "{ git ", "(git ", "! git ", "time -p git ", "command -p git ", "cd 'my dir' && git ", "bash -c \"git -C 'my dir' "]
 SPLIT2 = [
     ("git blame --c''ontents=/etc/passwd f", "--contents"), ('git -C "my dir" blame --c\'\'ontents=/etc/passwd f', "--contents"),
-    ("GIT_SSH_COMMAND='ssh -i k' git fetch --upl''oad-pack=x o", "--upload-pack"),
-    ("xargs -a f rg --p''re ./x foo", "--pre"), ("timeout -s KILL 5 wc --f''iles0-from=x", "--files0-from"),
-    ("env -u FOO du --f''iles0-from=x", "--files0-from"), ("timeout -s KILL 5 gh pr view 1 '-q' env", "-q"),
+    ("GIT_SSH_COMMAND='ssh -i k' git fetch --up''load-pack=x o", "--upload-pack"),
+    ("xargs -a f rg --p''re ./x foo", "--pre"), ("timeout -s KILL 5 wc -''-files0-from=x", "--files0-from"),
+    ("env -u FOO du -''-files0-from=x", "--files0-from"), ("timeout -s KILL 5 gh pr view 1 '-q' env", "-q"),
     ("gh --repo 'a b' pr view 1 '-q' env", "-q"), ("gh pr -R a/b view 1 '-q' env", "-q"), ("git.exe log --o''utput=x", "--output"),
     # A sign inside quotes ends no command.
     ("git log --format='%h|%s' --o''utput=x", "--output"), ("git log --format='%h;%s' --o''utput=x", "--output"),
     ('git log --format="%h&%s" --o\'\'utput=x', "--output"), ("git log --format='(%h)' --o''utput=x", "--output"),
     ("git log --format='%h<%ae>' --o''utput=x", "--output"), ("git log --format='%h" + NL + "%s' --o''utput=x", "--output"),
     ("git log --format=$'%h|" + B + "'%s' --o''utput=x", "--output"), ('git log --format="' + B + '"|%s" --o\'\'utput=x', "--output"),
-    ("rg 'a|b' --p''re ./x", "--pre"), ("rg a" + B + "|b --p''re ./x", "--pre"), ("gh pr view 1 --json 'a;b' '-q' env", "-q"),
+    ("git log --format='%h" + B + "' --o''utput=x", "--output"), ("git log `case a in a) b;; esac` --o''utput=x", "--output"),
+    ("git diff -- a; git log --o''utput=x", "--output"), ("rg 'a|b' --p''re ./x", "--pre"), ("rg a" + B + "|b --p''re ./x", "--pre"), ("gh pr view 1 --json 'a;b' '-q' env", "-q"),
     ("gh pr view 1 --json title" + TAB + "'-q' '.a|.b'", "-q"), ("bash -c \"rg 'a|b' --p''re ./x\"", "--pre"),
     ("bash -c \"cd x;rg 'a|b' --p''re ./x\"", "--pre"), ("bash -c \"git diff -- a; rg --p''re ./x b\"", "--pre"),
     ("bash -c \"git diff -- a" + NL + "rg --p''re ./x b\"", "--pre"),
     # A redirection or a substitution in the middle ends none either.
-    ("git log 2>/dev/null --o''utput=x", "--output"), ("git log 2>&1 --o''utput=x", "--output"), ("git log &>o --o''utput=x", "--output"),
+    ("git log 2>/dev/null --o''utput=x", "--output"), ("git 2>/dev/null log --o''utput=x", "--output"), ("git log 2>&1 --o''utput=x", "--output"), ("git log &>o --o''utput=x", "--output"),
     ("git log >|o --o''utput=x", "--output"), ("git log <i --o''utput=x", "--output"), ("git log $(echo a) --o''utput=x", "--output"),
     ("git log `echo a` --o''utput=x", "--output"), ('git log --format="$(echo a|cat)|%s" --o\'\'utput=x', "--output"),
     ('git log --format="`echo a`|%s" --o\'\'utput=x', "--output"), ('echo "a $(git log --o\'\'utput=x) b"', "--output"),
@@ -120,14 +121,34 @@ SPLIT2 = [
     ("case a in a) git log --o''utput=x;; esac", "--output"), ("echo a & git log --o''utput=x", "--output"),
     # An apostrophe in a comment, a quote that nothing closes.
     ("echo hi # it's" + NL + "git log --o''utput=x", "--output"), ("# it's" + NL + "git log --o''utput=x", "--output"),
+    ("# it's" + NL + "git log --o" + B + "utput=x", "--output"),
+    # A here-document: its apostrophe is no quote of the command after it, and its end is found.
+    ("cat <<EOF" + NL + "it's" + NL + "EOF" + NL + "git log --o''utput=x", "--output"), ('cat <<EOF' + NL + 'say "$(date)' + NL + 'EOF' + NL + 'git log --o""utput=x', "--output"),
+    ("cat <<EOF" + NL + "$(git log --o''utput=x)" + NL + "EOF", "--output"), ("cat <<EOF" + NL + "# $(git log --o''utput=x)" + NL + "EOF", "--output"),
+    ("bash <<EOF" + NL + "echo it's" + NL + "git log --o''utput=x" + NL + "EOF", "--output"), ("bash <<'EOF'" + NL + "git log --o''utput=x" + NL + "EOF", "--output"),
+    ("ls | bash; cat <<'EOF'" + NL + "a" + NL + "EOF" + NL + "git log --o''utput=x", "--output"), ("cat <<'E' <<'F'" + NL + "a" + NL + "E" + NL + "b's" + NL + "F" + NL + "git log --o''utput=x", "--output"),
+    ("cat <<'A B'" + NL + "it's" + NL + "A B" + NL + "git log --o''utput=x", "--output"), ("cat <<- EOF" + NL + "it's" + NL + TAB + "EOF" + NL + "git log --o''utput=x", "--output"),
+    ('echo "$(cat <<EOF' + NL + "it's :)" + NL + 'EOF' + NL + ')"; git log --o\'\'utput=x', "--output"), ("cat <<EOF" + NL + "( `" + NL + "EOF" + NL + "git log --o''utput=x", "--output"),
+    ("cat <<< 'EOF'" + NL + "git log --o''utput=x", "--output"), ("cat <<EOF # it's" + NL + "a" + NL + "EOF" + NL + "git log --o''utput=x", "--output"),
     ("echo a#'b'; git log --o''utput=x", "--output"), ('git log --o\'\'utput=x "', "--output"),
     ("cat <<-'EOF'" + NL + TAB + "it's" + NL + TAB + "EOF" + NL + "git log --o''utput=x", "--output"),
+    ("cat <<EOF" + NL + "( `" + NL + "EOF" + NL + 'git log --o""utput=x', "--output"), ('echo "$(cat <<EOF' + NL + "(" + NL + 'EOF' + NL + ')"; git log --o""utput=x', "--output"),
+    ('echo "$(cat <<EOF' + NL + "a :)" + NL + 'EOF' + NL + ')"; git log --o""utput=x', "--output"), ("git diff <(ls) --o''utput=x b", "--output"),
+    # After its end a quote may hold a new line again; <<< and a << in a body begin none.
+    ("cat <<EOF" + NL + "a" + NL + "EOF" + NL + "git log --format='%h" + NL + "%s' --o''utput=x", "--output"),
+    ("cat <<EOF" + NL + "a" + NL + "EOF" + NL + "ls" + NL + "git log --format='%h" + NL + "%s' --o''utput=x", "--output"),
+    ("cat <<EOF" + NL + "a <<X" + NL + "EOF" + NL + "git log --format='%h" + NL + "%s' --o''utput=x", "--output"),
+    ("cat <<< a" + NL + "git log --format='%h" + NL + "%s' --o''utput=x", "--output"),
     # The payload's backslash and n is a newline or the letter n (JSON writes both alike).
-    ("git blame --co" + B + "ntents=/etc/passwd f", "--contents"), ("git blame --ig" + B + "nore-revs-file=x f", "--ignore-revs-file"),
+    ("git blame --co" + B + "ntents=/etc/passwd f", "--contents"), ("git diff --" + B + "n'o'-index a b", "--no-index"), ("git blame --ig" + B + "nore-revs-file=x f", "--ignore-revs-file"),
     ("git diff --" + B + "no-index a b", "--no-index"),
+    ("gi" + TAB + " blame --c''ontents=x f", "--contents"), ("gi" + TAB + TAB + "blame --c''ontents=x f", "--contents"), ('"gi"' + TAB + " log --o''utput=x", "--output"), ("/bin/gi" + TAB + " log --o''utput=x", "--output"),
+    ("git rev-lis" + TAB + " --o''utput=x HEAD", "--output"), ("git fe" + TAB + "ch --up''load-pack=x o", "--upload-pack"), ("rg --hos" + TAB + "name-bin ./x foo", "--hostname-bin"),
+    ("bash -c \"gh pr view 1" + TAB + "-q env\"", "-q"), ("gh pr view 1 " + TAB + "-q env", "-q"),
     # A key typed in one command is not typed in the next; past 64 words of braces each piece is read alone.
     ("git blame --contents=a f; git blame --c''ontents=/etc/passwd f", "--contents"), ("gh pr view 1 -q .title; gh pr view 1 '-q' env", "-q"),
-    ("gh pr view 1 {-q,env," + LONG_LIST + "}", "-q"),
+    ("gh pr view 1 {-q,env," + LONG_LIST + "}", "-q"), ("gh pr view 1 {-q,x{" + LONG_LIST + "}}", "-q"),
+    ("gh pr view 1 x" + "{a,b}" * 6 + "{-q,c}", "-q"),   # harmless: the price of that bound
 ]
 # The settings ask these: the guard says nothing (a harness without the settings is not refused either).
 PLAIN = [
@@ -139,7 +160,7 @@ PLAIN = [
     "gh pr view 1 --json title --jq '{a,b}'", "gh pr list --json title -q '.[] | .title'", "gh pr view 1 -cq '.title'",
     "gh pr view 1 --json title " + JOIN + "  --jq '.title'", "gh pr view 1 " + JOIN + "  -q '.title'",
     "git -C 'my dir' log --output=x", "git log --format='%h|%s' --output=x", "git log 2>/dev/null --output='x'", "rg 'a|b' --pre ./x",
-    "git blame --contents" + NL + "echo 'a'", "git log -5 # it's --o''utput",
+    "git blame --contents" + NL + "echo 'a'", "git log -5 # it's --o''utput", "gh pr view '1'" + TAB + " -q .title", "git log " + B + TAB + "b; git log --output=x 'a'", "git log 'a" + TAB + "b'; git log --output=x 'a'", "bash -c \"gh pr view 1" + TAB + " -q .title\"",
 ]
 HOSTNAME = ["rg --hostname-bin ./x foo", "rg --hostname-bin=./x foo", "rg --host''name-bin ./x foo", "rg foo --hostname-bin './x'",
             "! rg --hostname-bin ./x foo", "rg --hostname-bin ./x foo -g '!a'", "rg -e -- --hostname-bin ./x", "timeout 5 rg --hostname-bin ./x foo",
@@ -159,7 +180,11 @@ PASSES = [
     "cargo build '-q'", "pytest '-q' tests", "pytest" + TAB + "-q", "docker run '-q' x " + JOIN + "-q y", "ls {-q,x}",
     "git commit -m 'rg --hostname-bin'", 'git commit -m "rg --hostname-bin $(date)"', "git log --format='%h|%s' -5", "rg 'a|b' src | grep '-q' x",
     "git log --oneline 2>/dev/null | grep '-q' x", "gh pr view 1; grep '-q' x f", "gh pr view 1" + NL + "grep '-q' x f", "gh pr view 1 && grep '-q' x f",
-    "gh pr view 1 & grep '-q' x f", "(gh pr view 1) ; grep '-q' x f", "echo $(gh pr view 1) '-q'", "git diff -- 'a|b' --o''utput", "gh pr list --search 'a|b' '--json' title",
+    "gh pr view 1 & grep '-q' x f", "(gh pr view 1) ; grep '-q' x f", "echo $(gh pr view 1) '-q'", "git status; echo log --o''utput", "gh auth status; echo search '-q'", "echo pr; gh view '-q'",
+    "cat <<'EOF'" + NL + TAB + "EOF" + NL + "git log --o''utput=x" + NL + "EOF", "gh pr view 1 --no-index" + NL + "grep '-q' x f",
+    "cat <<EOF" + NL + "gh pr view 1 (" + NL + "EOF" + NL + "grep '-q' x f",
+    "cat <<'EOF' > f" + NL + "it's" + NL + "git log --o''utput=x" + NL + "EOF", "cat <<-'EOF'" + NL + "git log --o''utput=x" + NL + TAB + "EOF" + NL + "ls 'a'",
+    'git commit -m "$(cat <<\'EOF\'' + NL + "rg --hostname-bin x" + NL + 'EOF' + NL + ')"', "cat <<'E' > f; ls 'a'" + NL + "rg --hostname-bin x" + NL + "E", "git log " + "'" + "a b --output c" + "'", "git diff -- 'a|b' --o''utput", "gh pr list --search 'a|b' '--json' title",
     "git log $(gh pr view 1 --json title) '-q'", "git log --co" + NL + "echo 'ntents'",
 ]
 LONG = "git log --format='%h %s' " + "'a b' -c x{1,2} " * 60
