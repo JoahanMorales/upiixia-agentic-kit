@@ -1,0 +1,3 @@
+# Estimates for two browser contexts, two local projects and a Node scenario.
+ci 22
+windows 18
