@@ -12,9 +12,20 @@ parseable line each, so the kit can be fixed from evidence instead of guesses. I
 
 The line format is `time | kit | harness | mode | source | kind | command | what | fix: idea`.
 
-**Never recorded:** identities (`UAK_AGENT`, git names), emails, absolute paths (they become `<repo>`, `~`, `<tmp>`),
-commit SHAs and long numbers (`<sha>`), or code. A line that looks like a secret (API keys, tokens, credential
-URLs, password hashes) is dropped whole.
+**Taken out of a line:** e-mail addresses (`<email>`), commit IDs and long numbers (`<sha>`), and the paths the kit
+knows: the repository (`<repo>`), the home folder (`~`) and the temporary folders (`<tmp>`). A line that looks like a
+secret (API keys, tokens, credential URLs, password hashes) is dropped whole.
+
+## What is published, and under whose name
+A note can still hold a person's name, a file name or relative path, any other absolute path, or code: nothing takes
+them out. The same push carries `metrics/*.tsv` (each command run, its task, result and time, and the agent's name), and
+the Stop hook also publishes `tokens/*.md` (token counts per task, and the name of the project's folder). The commit
+that publishes them carries the Git name and email of the checkout of the machine that pushed (the agent's name when Git has none).
+In a public repository all of it is public. Three ways out:
+- the team: `Blackbox: off` in `.uak/PROJECT.md`;
+- one person: `UAK_BLACKBOX=off`;
+- a `user.name` and `user.email` for that checkout that you are willing to publish (a forge's no-reply address). Your
+  own commits from it carry them too.
 
 ## When an agent writes one
 Write a line when the **kit or protocol** (not your product code) made you:

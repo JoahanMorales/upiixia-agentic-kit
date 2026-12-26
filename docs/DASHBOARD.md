@@ -39,7 +39,7 @@ Nothing is written to your project before you press Install.
 |---|---|
 | 1. Welcome | Read what will happen, and watch the 74-second demonstration if you like (drawn screens of the setup page and the dashboard, from an empty project to a deployed app; captions in English and Spanish; it never starts by itself). |
 | 2. Your project | Enter the full path of the repository root. Checking it installs nothing. |
-| 3. Your workflow | Hackathon or prototype (`sprint`) or Product with real users (`marathon`); your coding tools (Claude Code, Codex, Cursor, Gemini CLI); "I'm the only human on this repository" (`--solo`). More options: a technology preset, anonymous kit diagnostics. |
+| 3. Your workflow | Hackathon or prototype (`sprint`) or Product with real users (`marathon`); your coding tools (Claude Code, Codex, Cursor, Gemini CLI); "I'm the only human on this repository" (`--solo`). More options: a technology preset, kit diagnostics. |
 | 4. Review & install | See every choice and what will be added (including `.mcp.json`), then install. Setup runs `install.sh` with those options. |
 | 5. Get ready | "Check what's next" runs `uak start` and shows its result. Plan your project here (below). |
 
@@ -54,7 +54,7 @@ project's `git config user.name`/`user.email` and `gh`'s login, nothing else fro
 yours, for example on a friend's computer, it says so before anything is published. The typed approval shows the
 folder name to type and "Type NAME to enable publishing" under the disabled button.
 
-The page then becomes one workspace with two sections: **Configuration** (the steps, the readiness check, anonymous
+The page then becomes one workspace with two sections: **Configuration** (the steps, the readiness check, kit
 diagnostics, usage pacing and the "Your app" link) and **Dashboard** (project progress). The header switches Spanish
 or English and Auto, Light or Dark theme.
 

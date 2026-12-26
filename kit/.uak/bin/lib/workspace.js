@@ -349,12 +349,12 @@
     ["Python data", "Datos con Python"],
     ["AI agent", "Agente de IA"],
     [
-      "Keep anonymous kit diagnostics",
-      "Conservar diagnósticos anónimos del kit",
+      "Keep kit diagnostics",
+      "Conservar diagnósticos del kit",
     ],
     [
-      "Records filtered kit events on your repository’s coordination branch. Those events are public if your repository is public. You can turn this off here or later.",
-      "Registra eventos filtrados del kit en la rama de coordinación de tu repositorio. Son públicos si el repositorio es público. Puedes desactivarlos aquí o después.",
+      "Records kit events, and the notes agents write about kit problems, on your repository’s branch claims-box, in commits with the Git name and email of this machine’s checkout. They are public if your repository is public. You can turn this off here or later.",
+      "Registra eventos del kit, y las notas que los agentes escriben sobre problemas del kit, en la rama claims-box de tu repositorio, en commits con el nombre y el correo de Git de esta máquina. Son públicos si el repositorio es público. Puedes desactivarlos aquí o después.",
     ],
     ["Review installation", "Revisar instalación"],
     ["A quick check before we install.", "Revisa antes de instalar."],
@@ -374,8 +374,8 @@
     ["Technology preset", "Plantilla de tecnología"],
     ["Kit diagnostics", "Diagnósticos del kit"],
     [
-      "On · stored on your coordination branch",
-      "Activados · se guardan en la rama de coordinación",
+      "On · stored on the branch claims-box",
+      "Activados · se guardan en la rama claims-box",
     ],
     ["Off", "Desactivados"],
     [
@@ -440,10 +440,9 @@
       "Changes stay local until you commit and push your project configuration.",
       "Los cambios son locales hasta que crees un commit y subas la configuración de tu proyecto.",
     ],
-    ["Anonymous kit diagnostics", "Diagnósticos anónimos del kit"],
     [
-      "Store filtered kit events on the coordination branch. A public repository makes these events public.",
-      "Guarda eventos filtrados del kit en la rama de coordinación. Si el repositorio es público, también lo son estos eventos.",
+      "Stores kit events, and the notes agents write about kit problems, on the branch claims-box of this repository, in commits with the Git name and email of this machine's checkout. A note can still hold names, file names or code. A public repository makes all of it public.",
+      "Guarda eventos del kit, y las notas que los agentes escriben sobre problemas del kit, en la rama claims-box de este repositorio, en commits con el nombre y el correo de Git de esta máquina. Una nota puede llevar nombres, archivos o código. Si el repositorio es público, todo ello también lo es.",
     ],
     ["Automatic usage pacing", "Ajuste automático del consumo"],
     [
@@ -1214,7 +1213,7 @@
     ["Proposed", "Propuesto"],
     ["No deadline. A human makes the final merge decision.", "Sin fecha límite. Una persona decide el merge final."],
     ["A deadline and a freeze before the demo. Reviewed changes merge by themselves after the checks pass.", "Con fecha límite y un congelamiento antes de la demo. Los cambios revisados pasan a main solos cuando superan las comprobaciones."],
-    ["Writes filtered kit events (no names, paths or secrets) to the coordination branch of this repository. In a public repository those events are public. Off unless you turn it on.", "Escribe eventos filtrados del kit (sin nombres, rutas ni secretos) en la rama de coordinación de este repositorio. En un repositorio público esos eventos son públicos. Apagado salvo que lo enciendas."],
+    ["Writes kit events, and the notes agents write about kit problems, to the branch claims-box of this repository, beside the coordination branch, in commits with the Git name and email of this machine's checkout. The kit takes out secrets, e-mail addresses and the paths it recognises, but a note can still hold names, file names or code. Anyone who can read the repository can read them; in a public repository, that is everyone. Off unless you turn it on.", "Escribe eventos del kit, y las notas que los agentes escriben sobre problemas del kit, en la rama claims-box de este repositorio, junto a la rama de coordinación, en commits con el nombre y el correo de Git de esta máquina. El kit quita secretos, correos y las rutas que reconoce, pero una nota puede llevar nombres, archivos o código. Quien pueda leer el repositorio puede leerlas; en un repositorio público, cualquiera. Apagado salvo que lo enciendas."],
     ["what will be written", "lo que se escribirá"],
     ["Exit", "Salir"],
     ["Continue", "Continuar"],
