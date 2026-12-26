@@ -228,7 +228,7 @@ def the_reading_has_a_budget(r):
     d = repo(r, "t413-budget")
     n, wrong = 0, []
 
-    def row(name, cmd, want, path="short", seconds=None):
+    def row(name, cmd, want, path="short", seconds=None, slow=False):
         nonlocal n
         n += 1
         src = r.scratch / "p413b.json"
@@ -236,10 +236,15 @@ def the_reading_has_a_budget(r):
         env = dict(base.PATHS[path])
         if seconds is not None:
             env["SECONDS"] = str(seconds)   # as bash finds it when it starts: the time already used
+        start = time.monotonic()
         got = r.run([r.bash, "-c", 'exec < "$1"; shift; exec "$@"', "_", src.as_posix(), r.bash,
                      str(r.package / ".uak" / "bin" / "guard"), "bash", "claude"], cwd=d, env=env, allowed=None, timeout=60)
+        took = time.monotonic() - start
         out = got.stdout + got.stderr
         out = out.decode("utf-8", "replace") if isinstance(out, bytes) else out
+        # UAK-485's clock (4 s of the hook's 5) refuses what this machine cannot read in time: right only after those 4 s.
+        if slow and got.returncode == 2 and took >= 4 and "within the guard's own limit of" in out:
+            return
         if got.returncode != (0 if want is None else 2) or (want is None and out.strip()) or (want or "") not in out:
             wrong.append("%s (%s path): wanted %s, got %d %s" % (name, path, want or "allow", got.returncode, out[:200]))
 
@@ -257,7 +262,8 @@ def the_reading_has_a_budget(r):
         row("late, refused", "GIT_DIR=/tmp/x echo " + "ab " * 6000 + ";GIT_DIR=/tmp/x git commit -m a", "hooks off", seconds=3)
     line = "x=$(git --git-dir=.git log -1 --format=%s | head -1); [ -n \"$x\" ] || IFS=, read -r a b <<< \"$x\"" + NL
     for size in (5, 20) if base.WINDOWS else (5, 20, 30):
-        row("script %d KB" % size, "bash <<'EOF'" + NL + line * (size * 1000 // len(line)) + "EOF", None)
+        # (20 KB in Git Bash, run 51882811485: main 7.2 to 7.5 s, over the hook's 5, a grep for each segment)
+        row("script %d KB" % size, "bash <<'EOF'" + NL + line * (size * 1000 // len(line)) + "EOF", None, slow=base.WINDOWS and size == 20)
     row("200 lines", "bash -c '" + line * 60 + ("echo it is" + NL) * 140 + "'", None)
     row("message", "GIT_DIR=$PWD/.git git commit -m \"$(cat <<'EOF'" + NL + "never set GIT_DIR=/tmp/x here" * 2000 + NL + "EOF" + NL + ")\"", None)
     expect(not wrong, "%d of %d answers wrong: %s" % (len(wrong), n, " | ".join(wrong[:8])))
