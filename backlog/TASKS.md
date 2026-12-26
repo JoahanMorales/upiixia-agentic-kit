@@ -6139,3 +6139,15 @@ UAK_HUMAN=NAME bash .uak/bin/uak plan docs/plans/v71-urgent.md
 - **Acceptance:**
   - The team's hooks of every name keep running, and nothing long, nested or before the first task opens the base
 - **Verify:** `python3 kit/.uak/tests/test_hooks_chain_own.py && python3 kit/.uak/tests/test_v41.py`
+
+## UAK-499 · Close the wizard, pressed while an action runs, can be pressed again when it ends (follow-up of UAK-426)
+
+- **Type:** follow-up
+- **Priority:** P1
+- **Depends on:** UAK-426
+- **Follow-up of:** UAK-426
+- **Paths:** kit/.uak/tests/test_setup_guide.py#flow_has_the_ten_screens, kit/.uak/tests/timings/test_setup_guide.txt, kit/.uak/tests/test_setup_guide.py#measured
+- **Freeze-Allowed:** no
+- **Acceptance:**
+  - Close the wizard, pressed while an action runs, can be pressed again when it ends
+- **Verify:** `python3 kit/.uak/tests/test_setup_guide.py`

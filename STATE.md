@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798261797
+Updated: 1798261811
 AVAILABLE: UAK-333 UAK-345 UAK-390 UAK-395 UAK-407 UAK-410 UAK-411 UAK-460 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-488 UAK-330 
 CLAIMED: UAK-347 
 BLOCKED: -
@@ -27,11 +27,11 @@ UAK-498 | REVIEW | kit-a188 | until 1798340135
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798250670 | deadline lease/UAK-498/1798249831 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798250670 | deadline abandoned/UAK-347.lease/1798249155 | ABANDONED | UAK-347 abandoned: lease expired 25 min ago; Claim kept, nothing released.
 - 1798250670 | deadline abandoned/UAK-498.lease/1798249831 | ABANDONED | UAK-498 abandoned: lease expired 13 min ago; Claim kept, nothing released.
 - 1798253715 | deadline abandoned/UAK-485.rejected/1798251066 | ABANDONED | UAK-485 abandoned: owner kit-a137 not seen for 117 min; Claim kept, nothing released.
 - 1798261731 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-496 | Why: scope or criteria fixed before review
+- 1798261811 | UAK-499 | follow-up of UAK-426 by joahanmorales-11: Close the wizard, pressed while an action runs, can be pressed again when it ends | Why: same Paths, no scope cha
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
