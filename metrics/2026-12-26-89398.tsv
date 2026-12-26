@@ -1,4 +1,5 @@
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
+# ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 1798246010	done	UAK-346	0	-	18041	kit-a104	claude-code
 1798246023	status	UAK-346	0	-	5402	kit-r2	claude-code
 1798246063	review	UAK-346	0	-	12614	kit-r2	claude-code
@@ -6,3 +7,21 @@
 1798246553	lint	-	0	-	547	kit-a186	claude-code
 1798246588	review	UAK-346	0	-	13998	kit-r2	claude-code
 1798246590	status	UAK-346	0	-	1917	kit-r2	claude-code
+1798250613	review	UAK-496	0	-	15790	kit-r2	claude-code
+1798250616	status	UAK-496	0	-	2222	kit-r2	claude-code
+1798250684	status	UAK-417	0	-	13520	kit-r2	claude-code
+1798250694	status	UAK-496	0	-	19321	kit-a186	claude-code
+1798250882	next	-	0	-	11342	kit-a186	claude-code
+1798250889	review	UAK-417	0	-	7591	kit-r2	claude-code
+1798250891	status	UAK-417	0	-	1817	-	claude-code
+1798250910	msg	-	0	-	5830	joahanmorales-11	claude-code
+1798250913	claim	UAK-496	2	error	167	kit-a186	claude-code
+1798250924	claim	UAK-496	3	already-claimed	4653	kit-a186	claude-code
+1798250930	status	UAK-496	0	-	6155	kit-a186	claude-code
+1798251044	done	UAK-434	0	-	22898	kit-a161	claude-code
+1798251055	status	UAK-434	0	-	5290	kit-r2	claude-code
+1798251065	log	UAK-434	2	no-identity	144	-	claude-code
+1798251082	review	UAK-485	0	-	15753	kit-r1	claude-code
+1798251085	status	UAK-485	0	-	2824	kit-r1	claude-code
+1798251124	red	UAK-496	0	-	58326	kit-a186	claude-code
+1798251174	status	UAK-485	0	-	7748	kit-a137	claude-code
