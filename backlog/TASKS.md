@@ -6199,3 +6199,15 @@ UAK_HUMAN=NAME bash .uak/bin/uak plan docs/plans/v71-urgent.md
 - **Acceptance:**
   - The slowest test files run their independent scenes three at a time
 - **Verify:** `python3 kit/.uak/tests/test_trailers_more_shapes.py --case a_tag_of_megabytes_costs_no_more_than_its_text`
+
+## UAK-504 · The design picker's test: the time macOS measured after UAK-503 (follow-up of UAK-503)
+
+- **Type:** follow-up
+- **Priority:** P1
+- **Depends on:** UAK-503
+- **Follow-up of:** UAK-503
+- **Paths:** kit/.uak/tests/test_merge_train.py, kit/.uak/tests/test_merge_one_commit_less.py, kit/.uak/tests/test_merger_role.py, kit/.uak/tests/test_integrate_unreviewed.py, kit/.uak/tests/test_inbox_mark_local.py, kit/.uak/tests/test_done_base_ref.py, kit/.uak/tests/test_adopt_setup_commit.py, kit/.uak/tests/test_adopt_setup_edits.py, kit/.uak/tests/test_done_gate_preview.py, kit/.uak/tests/test_merge_push_reason.py, kit/.uak/tests/timings/test_merge_train.txt, kit/.uak/tests/timings/test_merge_one_commit_less.txt, kit/.uak/tests/timings/test_merger_role.txt, kit/.uak/tests/timings/test_integrate_unreviewed.txt, kit/.uak/tests/timings/test_done_base_ref.txt, kit/.uak/tests/timings/test_adopt_setup_edits.txt, kit/.uak/tests/timings/test_done_gate_preview.txt, kit/.uak/tests/timings/test_merge_push_reason.txt, kit/.uak/bin/lib/gallery_pick.py
+- **Freeze-Allowed:** no
+- **Acceptance:**
+  - The design picker's test: the time macOS measured after UAK-503
+- **Verify:** `python3 kit/.uak/tests/test_ci_shards.py && python3 kit/.uak/tests/test_ci_timings.py && python3 kit/.uak/tests/test_merger_role.py && python3 kit/.uak/tests/test_design_pick.py`
