@@ -33,7 +33,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_review_merge as rm  # noqa: E402
-from test_hack import Runner, expect, resolve_binary  # noqa: E402
+from test_hack import Failure, Runner, expect, resolve_binary  # noqa: E402
 from test_tokens_coverage import remove_tree  # noqa: E402
 from test_v43 import push_main  # noqa: E402
 
@@ -370,7 +370,7 @@ def main():
             note = test(runner)
             results.append((test.__name__, True, "%s, %.2fs" % (note, time.monotonic() - started)))
         except Exception as exc:  # noqa: BLE001
-            results.append((test.__name__, False, ("%s: %s" % (type(exc).__name__, exc))[:2500]))
+            results.append((test.__name__, False, ("%s: %s" % ("assertion failed" if isinstance(exc, Failure) else type(exc).__name__, exc))[:2500]))
     remove_tree(tmp)
     for name, ok, info in results:
         print(("PASS " if ok else "FAIL ") + name + " (" + info + ")")
