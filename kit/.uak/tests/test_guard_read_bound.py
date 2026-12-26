@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+"""UAK-473: a command the guard waits too long for is refused before the hook is cut, also when it is short.
+Why (2026-12-26, the guard with UAK-485): with an awk that takes 4 s, `git commit -m "~/a b c"` was allowed after 8.1 s, a
+here-document of 300 lines was refused only after 12.1 s, and 100 of those commits had no answer in 20 s. The hook is
+cut at 5 s, and a cut hook lets the command run with no rule read. The clock of UAK-485 (4 s) is now asked for a command
+of any length, after each program check_bash waits for, between two rules, and in the loops of the rules for dumps
+of the environment and for credential files.
+
+Every command is only shown to the guard (a JSON payload on stdin) in a throwaway Git folder, never run. A stand-in for a
+program writes one line and then becomes the real one, called by its absolute path."""
+import argparse
+import json
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+from test_guard_read_length import ALLOW, BLOCK, COUNT, LATE, NL, WINDOWS, ask, folder, shells, skipped
+from test_hack import Failure, Runner, expect, resolve_binary
+from test_v592 import bash_major, bash_payload, processes
+
+GIT, PUSH, B = "gi" + "t", "pu" + "sh", "\\"
+COMMIT = GIT + ' commit -m "~/a b c"'
+PAGE = "cat > f.txt <<'EOF'" + NL + "a line, of a page" + NL
+PAGE300 = PAGE + ("a line, of a page" + NL) * 299 + "EOF" + NL + "ls"
+SHORT_PATHS = [("as it is", {}), ("UAK_TEST_SHORT=0", {"UAK_TEST_SHORT": "0"})]
+LOOK = "((SECONDS<gb_end)) || too_late"
+
+
+def guard_text(r):
+    return (r.package / ".uak" / "bin" / "guard").read_text(encoding="utf-8")
+
+
+def the_limit_is_under_every_hook_timeout(r):
+    """The timeout of the shell tool's hook in the five files of the harnesses (Gemini counts milliseconds), and the one
+    number the guard sets."""
+    found, files = {}, [".uak/settings/settings.sprint.json", ".uak/settings/settings.marathon.json", ".codex/hooks.json",
+                        ".cursor/hooks.json", ".gemini/settings.json"]
+    for name in files:
+        def walk(x):
+            if isinstance(x, dict):
+                if re.search(r"\.uak/bin/guard\"? (bash|shell)\b", str(x.get("command", ""))):
+                    expect(isinstance(x.get("timeout"), int), "%s: the guard's hook has no timeout" % name)
+                    found.setdefault(name, []).append(x["timeout"] / (1000.0 if ".gemini" in name else 1.0))
+                x = list(x.values())
+            if isinstance(x, list):
+                for y in x:
+                    walk(y)
+        walk(json.loads((r.package / name).read_text(encoding="utf-8")))
+    expect(sorted(found) == sorted(files), "a file with no hook of the guard for the shell: %s" % sorted(set(files) - set(found)))
+    code = re.sub(r"(?m)^\s*#.*", "", guard_text(r))
+    limits = set(int(x) for x in re.findall(r"\bgb_end=(\d+)", code)) - {999999999}
+    expect(limits == {4} and not re.search(r"\bgb_end=[^0-9]", code), "the guard's limit is not the one number 4: %s" % sorted(limits))
+    low = min(min(v) for v in found.values())
+    expect(max(limits) < low, "the guard's limit, %d s, is not under the shortest timeout of a hook, %g s: %s" % (max(limits), low, found))
+    return "%d hooks, the shortest %g s; the limit 4 s" % (sum(len(v) for v in found.values()), low)
+
+
+def stand_ins(r, name, wait="", programs=("awk",)):
+    """A folder to put first in PATH: each program writes its name to the file in T473_LOG, waits, and becomes the real one."""
+    at = r.scratch / ("t473-" + name)
+    if not at.exists():
+        at.mkdir()
+        for p in programs:
+            real = shutil.which(p, path=r.env.get("PATH"))
+            expect(real, "this machine has no " + p)
+            sh = "#!/bin/sh%secho %s${T473_IN-} >> \"$T473_LOG\"%s%sexec '%s' \"$@\"%s" % (NL, p, NL, wait and "sleep %s%s" % (wait, NL), Path(real).as_posix(), NL)
+            (at / p).write_text(sh, encoding="utf-8", newline=NL)
+            (at / p).chmod(0o755)
+    log = r.scratch / ("t473-" + name + ".log")
+    return {"PATH": "%s:%s" % (at.as_posix(), r.env["PATH"]), "T473_LOG": log.as_posix()}, log
+
+
+def a_slow_awk_is_refused_after_its_first_call(r):
+    """An awk that takes 4 s: each command is refused with the clock's sentence and no second awk starts, not the one of
+    the black box either; and no variable of the session gives it more time."""
+    if WINDOWS:
+        return "SKIPPED: the PATH of Git Bash with a folder of ours (the case below asks the same with no wait)"
+    env, log = stand_ins(r, "slow", "4")
+    env["UAK_BLACKBOX"] = ""
+    more = {"SECONDS": "-100000", "gb_end": "999999", "gb_us": "9999999999999999", "gb_pre": "-9999999", "gb_up": "99999999", "gb_sub": "7", "EPOCHREALTIME": "1.000000"}
+    rows = [("a commit", COMMIT, {}), ("a here-document of 300 lines", PAGE300, {}), ("100 commits", " && ".join([COMMIT] * 100), {}),
+            ("a commit, its clock set from outside", COMMIT, more)]
+    bad, slowest = [], 0
+    for shell, _limits, name in shells(r):
+        for what, cmd, extra in rows:
+            for turn in range(2):   # (its time once more, on a busy machine)
+                log.write_text("", encoding="utf-8")
+                rc, out, err, s = ask(r, shell, cmd, dict(env, **extra))
+                n = len(log.read_text(encoding="utf-8").split())
+                if s < 5:
+                    break
+            slowest = max(slowest, s)
+            if rc != BLOCK or out or LATE + "4 s" not in err or len(err.splitlines()) != 1 or n != 1 or s >= 5:
+                bad.append("%s (%s): rc %s in %.1f s, %d awks started, want refused after the first %r" % (what, name, rc, s, n, (out + err)[:160]))
+    expect(not bad, "%d wrong:%s%s" % (len(bad), NL, NL.join(bad)))
+    return "%d commands, %.1f s at most%s" % (len(rows), slowest, skipped(r))
+
+
+# Commands that reach the programs check_bash, norm_cmd and the rules wait for.
+REACH = [COMMIT, PAGE300, GIT + ' add a.txt && ' + GIT + ' commit -m "fix: the parser keeps the last line"', "gh pr view 1 --json title -q '.title'",
+         GIT + " " + PUSH + " -u origin feat/a && gh pr view 1", "rm -r build && curl -s http://localhost/a | jq .", "curl http://localhost/@a",
+         GIT + " branch -d old", GIT + " clean -n", GIT + " log reset --hax", GIT + " worktree remove ../x", "echo kill; echo sudo_x; docker ps",
+         'bash -c "ls; ' + GIT + ' status"', "cat .env.example; test -f ~/.netrc", "python3 -c \"import os; print(os.environ['HOME'])\"",
+         "export A=1; ls > o 2>&1", "$x " + PUSH + " a; " + GIT + " tag -m 'by a b'", "cat > p <<'EOF'" + NL + "hello " + B + NL + "EOF" + NL + GIT + " status",
+         "echo a" + B + NL + "b; " + GIT + " config user.name 'a b'", 'echo "UAK_HU' + 'MAN=1 is for people" 2>/dev/null', "echo hi | env bash", "echo `date`",
+         'gh pr create --title "a' + B + '"b c d" --body "x y z"', "npm install x"]
+
+
+# Three helpers outside the paths of UAK-473 start a second or a third program without a look between them, when a command
+# is longer than SHORT: the copy marks what they start with a +, and only that may start late (at most two more). A | is
+# strip_prose, one end of a pipe: its other end starts at the same time.
+MARKED = [("gr_words", "+"), ("runs_code", "+"), ("guard_rule_credential_paths", "+"), ("strip_prose", "|")]
+MARKS = "".join('eval "t473_$(declare -f %s)"; %s() { T473_IN="%s" t473_%s "$@"; }%s' % (f, f, mark, f, NL) for f, mark in MARKED)
+
+
+def late_ones(ran, k):
+    """The programs that started after the k-th and that no helper of MARKED explains."""
+    more = ran[k:]
+    if len(more) <= 2 and all(x.endswith("+") for x in ran[k - 1:]):
+        return []
+    if len(more) == 1 and any(x.endswith("|") for x in ran[k - 1:]):
+        return []
+    return more
+
+
+def no_program_starts_once_the_time_is_gone(r):
+    """The clock of this copy counts programs and not seconds: with k of them allowed, for each k up to all that a command
+    needs, no other starts after the k-th and the command is refused with the clock's sentence. So a look that is
+    missing after a program shows, with no wait."""
+    env, log = stand_ins(r, "count", "", ("awk", "grep", "sed", "tr"))
+    env["UAK_BLACKBOX"] = "off"
+    text, now = guard_text(r), "  gb_now() { # sets gb_ms: the milliseconds gone by" + NL
+    expect(text.count(now) == 1, "the guard has no gb_now")
+    expect(text.count(LOOK) > 20, "the guard looks at its clock %d times" % text.count(LOOK))
+    own, r.package = r.package, r.scratch / "t473-count-guard"
+    shutil.copytree(own / ".uak" / "bin", r.package / ".uak" / "bin")
+    count = '    local xl= xn=0; while read -r xl; do xn=$((xn + 1)); done < "$T473_LOG"; gb_ms=0; [ "$xn" -lt "$T473_K" ] || gb_ms=4000; return 0' + NL
+    text = text.replace(LOOK, "too_late").replace(now, now + count)
+    end = text.rindex(NL + 'case "${1')
+    (r.package / ".uak" / "bin" / "guard").write_text(text[:end] + NL + MARKS + text[end:], encoding="utf-8", newline=NL)
+    lib = r.package / ".uak" / "bin" / "lib" / "guard_credential_paths.sh"
+    lib.write_text(lib.read_text(encoding="utf-8").replace(LOOK, "too_late"), encoding="utf-8", newline=NL)
+    bad, n = [], 0
+    try:
+        for shell, _limits, name in shells(r):
+            for path, short in SHORT_PATHS[:1] if WINDOWS else SHORT_PATHS:
+                for cmd in REACH[:3] if WINDOWS else REACH:
+                    def go(k):
+                        log.write_text("", encoding="utf-8")
+                        got = ask(r, shell, cmd, dict(env, T473_K=str(k), **short))
+                        return got, log.read_text(encoding="utf-8").split()
+                    (rc, out, err, _s), whole = go(10 ** 6)
+                    expect(rc == ALLOW, "%r (%s, %s): rc %s %r" % (cmd[:60], name, path, rc, (out + err)[:200]))
+                    for k in range(1, len(whole) + 1):
+                        (rc, out, err, _s), ran = go(k)
+                        n += 1
+                        if rc != BLOCK or LATE + "4 s" not in err or late_ones(ran, k):
+                            bad.append("%r (%s, %s): after %d of %d (%s) %d ran, rc %s %r" % (cmd[:60], name, path, k, len(whole), whole[k - 1], len(ran), rc, (out + err)[:120]))
+    finally:
+        r.package = own
+    expect(n > (5 if WINDOWS else 100), "only %d places were asked" % n)
+    expect(not bad, "%d of %d wrong:%s%s" % (len(bad), n, NL, NL.join(bad[:12])))
+    return "%d places%s" % (n, skipped(r))
+
+
+def a_loop_looks_at_the_clock(r):
+    """The loops of the two rules that read words one by one: with the time gone at their first turn, they stop there."""
+    text, own, n = guard_text(r), r.package, 0
+    gone = "gb_end=0; "
+    rows = [("the segments", "    while IFS= read -r seg; do" + NL + "      ", "env A=1 ls"), ("the words", "      for w do" + NL + "        ", "env A=1 ls"),
+            ("the prefix", "      while [ $# -gt 0 ]; do" + NL + "        ", "env A=1 ls"),
+            ("the redirections", "          while :; do" + NL + "            ", "env A=1 ls > o"),
+            ("ps", '        ps)' + NL + "          while [ $# -gt 0 ]; do" + NL + "            ", "ps aux")]
+    places = [("guard", what, at, cmd) for what, at, cmd in rows]
+    places += [("lib/guard_credential_paths.sh", "the paths found", "    IFS=$gr_ifs" + NL + "    ", "cat ~/.config/x"),
+               ("lib/guard_credential_paths.sh", "the places", "  for e in $gr_pl; do" + NL + "    ", "cat ~/.config/x")]
+    try:
+        for i, (part, what, at, cmd) in enumerate(places):
+            r.package = r.scratch / ("t473-loop-%d" % i)
+            shutil.copytree(own / ".uak" / "bin", r.package / ".uak" / "bin")
+            p = r.package / ".uak" / "bin" / part
+            body = p.read_text(encoding="utf-8")
+            expect(body.count(at + LOOK) == 1, "%s: the loop has no look at the clock (%d)" % (what, body.count(at + LOOK)))
+            p.write_text(body.replace(at + LOOK, at + gone + LOOK + "; echo went on >&2"), encoding="utf-8", newline=NL)
+            for shell, _limits, name in shells(r):
+                rc, out, err, _s = ask(r, shell, cmd)
+                n += 1
+                expect(rc == BLOCK and LATE in err and "went on" not in err, "%s (%s): rc %s %r" % (what, name, rc, (out + err)[:200]))
+    finally:
+        r.package = own
+    # and every loop of the shell part of the two has one
+    rule = re.search(r"(?ms)^guard_rule_environment_dump\(\) \{\n(.*?)^\}\n", text).group(1)
+    lib = (own / ".uak" / "bin" / "lib" / "guard_credential_paths.sh").read_text(encoding="utf-8")
+    for name, body in (("guard_rule_environment_dump", rule), ("guard_credential_paths.sh", lib)):
+        body = re.sub(r"(?ms)\bawk (?:-v \S+ )*'.*?'(?= 2>/dev/null)", "awk", body)
+        loops = re.findall(r"(?m)^[^#\n]*\b(?:for \w+ (?:in [^;\n]*; )?do|while [^\n]*?; do)\b[^\n]*(?:\n[^\n]*){0,2}", body)
+        expect(len(loops) >= 5, "%s: only %d loops were found" % (name, len(loops)))
+        for x in loops:
+            expect(LOOK in x, "%s: a loop with no look at the clock: %r" % (name, x[:160]))
+            n += 1
+    return "%d checks%s" % (n, skipped(r))
+
+
+# Processes of one call, the guard's own bash too, as counted before UAK-473.
+BEFORE = [("ls -la src", 1), (GIT + " status", 1), (PAGE300, 17)]
+
+
+def a_quick_command_costs_no_process_more(r):
+    if bash_major(r) < 4:
+        return "SKIPPED: bash 3.2 cannot tell its processes apart; counted on Linux and Windows"
+    told = []
+    for cmd, before in BEFORE:
+        n, out = processes(r, folder(r), [(r.package / ".uak" / "bin" / "guard").as_posix(), "bash", "claude"], bash_payload(cmd))
+        expect(out.returncode == ALLOW, "%r: rc %s %s" % (cmd[:30], out.returncode, out.stderr[-200:]))
+        expect(n <= before, "%r takes %d processes, before UAK-473 %d" % (cmd[:30], n, before))
+        told.append(n)
+    return "%s processes" % ", ".join(map(str, told))
+
+
+SAYS = "UAK_GUARD: blocked · "
+ASKS = '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"UAK_GUARD: %s Run it only if the human asked for exactly this."}}' + NL
+ORDINARY = [(c, ALLOW, "", "") for c in (
+    "ls -la src", GIT + " status", COMMIT, "npm test", "cd web && npm ci && npm run build", GIT + ' add -A && ' + GIT + ' commit -m "feat: add the list of tasks"',
+    GIT + " " + PUSH + " origin feat/a", 'gh pr create --title "a b c" --body "What and why"', "python3 -m pytest -q tests", GIT + " log --oneline -20",
+    'rg -n "foo bar" src | head', "docker compose up -d", 'for f in *.md; do wc -l "$f"; done', "cp .env.example .env", PAGE300)]
+ORDINARY += [
+    (GIT + " " + PUSH + " --force", BLOCK, "", SAYS + "forced push rewrites shared history. Use git merge --no-edit origin/main and a normal push." + NL),
+    ("cd a; " + GIT + " reset --hard", BLOCK, "", SAYS + "git reset --hard destroys uncommitted work. Use git stash or a wip: commit." + NL),
+    ("cat .env", BLOCK, "", SAYS + ".env holds secrets and never enters context. Read .env.example or ask which variable exists." + NL),
+    ("sudo ls", BLOCK, "", SAYS + "sudo needs the human: ask them to run it themselves. Never ask for or use their password." + NL),
+    ("UAK_HU" + "MAN=Ana bash .uak/bin/uak plan p.md", ALLOW, ASKS % "UAK_HUMAN is human authority (plan, allow, retire, register-reviewer, land, handover of another agent's task, a human integrate).", "")]
+
+
+def ordinary_commands_answer_as_before(r):
+    """20 commands read in time: the exit code and every byte said are those of the guard before UAK-473."""
+    n = 0
+    for shell, _limits, name in shells(r):
+        for path, env in SHORT_PATHS:
+            for cmd, rc, out, err in ORDINARY:
+                got = ask(r, shell, cmd, env)
+                n += 1
+                expect(got[:3] == (rc, out, err), "%r (%s, %s): %r, before %r" % (cmd[:60], name, path, got[:3], (rc, out, err)))
+    return "%d answers%s" % (n, skipped(r))
+
+
+TESTS = [the_limit_is_under_every_hook_timeout, a_slow_awk_is_refused_after_its_first_call, no_program_starts_once_the_time_is_gone,
+         a_loop_looks_at_the_clock, a_quick_command_costs_no_process_more, ordinary_commands_answer_as_before]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--case")
+    args = parser.parse_args()
+    ok_all = True
+    with tempfile.TemporaryDirectory(prefix="uak-guard-bound-") as tmp:
+        runner = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
+        for test in TESTS:
+            if args.case and test.__name__ != args.case:
+                continue
+            t = time.monotonic()
+            try:
+                print("PASS %s (%s; %.1f s)" % (test.__name__, test(runner), time.monotonic() - t), flush=True)
+            except (Failure, AssertionError, subprocess.TimeoutExpired, OSError) as exc:
+                ok_all = False
+                print("FAIL %s (%s)" % (test.__name__, str(exc)[:6000]), flush=True)
+    print("GUARD_READ_BOUND_RESULT %s (%d guard calls)" % ("PASS" if ok_all else "FAIL", COUNT[0]))
+    return 0 if ok_all else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
