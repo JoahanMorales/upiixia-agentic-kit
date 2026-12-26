@@ -1,6 +1,8 @@
 # measured 2026-12-26 51874289692
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 66.3 s (51874289692), macos 105.2 s (51874289692), windows 70.0 s (51859094158)
+# before the scenes ran three at a time, the largest times were linux 66.3 s (51874289692), macos 105.2 s (51874289692), windows 70.0 s (51859094158)
 # UAK-450: estimated, not measured by CI yet: 150 s here (6-core ARM) x 1.25; Windows runs two cases, 28 s here x 7.1 x 1.25.
 # Write them from the run with scripts/ci_timings.py --write.
-ci 132
+# ci is an estimate until CI measures it again: macOS 105.2 s x 1.25 = 132, times the ratio measured here
+# (6-core ARM: 58 s against 114 s, 0.51) and about a tenth more; Windows still runs one scene at a time
+ci 80
 windows 88
