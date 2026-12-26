@@ -180,9 +180,10 @@ def one_command_gets_one_question(r):
 
 
 def a_reading_without_an_answer_is_refused(r):
-    """The awk of the rule of the dynamic word gives nothing (status 0), a word that is no answer, or fails, or the one that reads a tag's
-    message again fails: refused, never let through. The stand-in is first on PATH, in this test's folder; any other awk of the guard is
-    the real one (only the first gets DW_BASE, only the second holds u005cr).
+    """The awk of the rule of the dynamic word gives nothing (status 0), a word that is no answer, or fails, the one that reads a tag's
+    message again gives nothing or fails, or the one that keeps the words of a long command gives nothing: refused, never let through.
+    The stand-in is first on PATH, in this test's folder; any other awk of the guard is the real one (only the first gets DW_BASE, only
+    the second holds u005cr, only the third is the program NR % 2 == 0, run past SHORT characters, which UAK_TEST_SHORT=0 makes any).
     Not on Windows: Git's bash.exe puts its own folders before PATH, so the stand-in is never the awk that runs (CI, 2026-12-26)."""
     if os.name == "nt":
         return "0 answers; SKIPPED: Git's bash.exe puts its own programs before a stand-in on PATH"
@@ -191,13 +192,15 @@ def a_reading_without_an_answer_is_refused(r):
     expect(real.startswith("/"), "no awk on this machine: %r" % real)
     at.mkdir()
     path = "%s:%s" % (at.as_posix(), r.env["PATH"])
+    cut = ("dynamic_word", 'x=git; "$x" push origin feat/a', "[ \"$*\" != 'NR % 2 == 0' ]")
     word, tag = ("dynamic_word", "x=git; $x push origin feat/a", "[ -z \"${DW_BASE+x}\" ]"), \
                 ("tag_notes", 'git tag -a v1 -m "by a' + B + 't b"', "case \"$*\" in *u005cr*) false;; esac")
     for (rule, cmd, other), body, want in ((word, "exit 0", "block:other"), (word, "echo 1; exit 0", "block:other"), (word, "exit 3", "block:other"),
-                                           (word, "exec %s \"$@\"" % real, "allow"), (tag, "exit 3", "block:other"), (tag, "exec %s \"$@\"" % real, "allow")):
+                                           (word, "exec %s \"$@\"" % real, "allow"), (tag, "exit 3", "block:other"), (tag, "exec %s \"$@\"" % real, "allow"),
+                                           (tag, "exit 0", "block:other"), (cut, "exit 0", "block:other"), (cut, "exec %s \"$@\"" % real, "allow")):
         (at / "awk").write_text("#!/bin/sh" + NL + "%s || { %s; }" % (other, body) + NL + "exec %s \"$@\"" % real + NL, encoding="utf-8", newline=NL)
         (at / "awk").chmod(0o755)
-        forms.PATHS["awk-gone"] = {"PATH": path}
+        forms.PATHS["awk-gone"] = dict({"PATH": path}, **({"UAK_TEST_SHORT": "0"} if other == cut[2] else {}))
         got = guard(r, d, cmd, path="awk-gone")
         expect(forms.answer(*got) == want and (want == "allow" or "guard_rule_%s returned status 1" % rule in got[2]),
                "%s, an awk that does %r: expected %s, got %r" % (rule, body, want, got))
