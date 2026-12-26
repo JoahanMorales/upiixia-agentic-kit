@@ -6175,3 +6175,15 @@ UAK_HUMAN=NAME bash .uak/bin/uak plan docs/plans/v71-urgent.md
 - **Acceptance:**
   - What landed with an approved task and was not in its approved commit is recorded as unreviewed on the gated path too
 - **Verify:** `python3 kit/.uak/tests/test_integrate_base_merges.py && python3 kit/.uak/tests/test_integrate_unreviewed.py && python3 kit/.uak/tests/test_integrate_on_main.py`
+
+## UAK-502 · Small texts of the kit that said something untrue, and two places that let something through (follow-up of UAK-457)
+
+- **Type:** follow-up
+- **Priority:** P1
+- **Depends on:** UAK-457
+- **Follow-up of:** UAK-457
+- **Paths:** kit/.uak/bin/tokens#publish_rows, kit/.uak/bin/lib/review-merge.sh#rm_gate_log, kit/.uak/tests/test_claims_no_local_paths.py, kit/.uak/tests/timings/test_claims_no_local_paths.txt, kit/.uak/bin/tokens#coverage,#new:root_id, kit/.uak/tests/test_v43.py#merge_gate_finds_venv_and_explains_scope, kit/.uak/tests/test_gate_reasons_way_out.py#MAIN_GATE_LOG, install.sh#block:blackbox-text
+- **Freeze-Allowed:** no
+- **Acceptance:**
+  - Small texts of the kit that said something untrue, and two places that let something through
+- **Verify:** `python3 kit/.uak/tests/test_claims_no_local_paths.py`

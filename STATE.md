@@ -1,8 +1,8 @@
 # STATE
 
 Phase: execution
-Updated: 1798277411
-AVAILABLE: (17; last 12) ... UAK-410 UAK-411 UAK-460 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-488 UAK-500 UAK-330 UAK-378 
+Updated: 1798277418
+AVAILABLE: (18; last 12) ... UAK-411 UAK-460 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-488 UAK-500 UAK-501 UAK-330 UAK-378 
 CLAIMED: UAK-347 
 BLOCKED: -
 REVIEW: UAK-494 UAK-499 
@@ -16,11 +16,11 @@ UAK-499 | REVIEW | codex-mac | until 1798362596
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798263427 | UAK-499 | Remember only refused close controls while busy and enable them on the next idle render. Preserve the running phase owner. | Why: The close button stayed d
 - 1798270581 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-473 Paths: kit/.uak/bin/guard#check_bash,#guard_rules,#guard_rule_environment_dump,#new:GUARD_BOUND,#new:gu
 - 1798275599 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-471 Paths: README.md, docs/DASHBOARD.md, kit/.uak/docs/BLACKBOX.md, kit/.uak/docs/CLI.md#row:bb, kit/.uak/d
 - 1798277403 | UAK-500 | follow-up of UAK-443 by joahanmorales-11: bb and tokens --publish write to the branch claims-box only, whatever links the branch holds | Why: same Paths, n
 - 1798277411 | UAK-501 | follow-up of UAK-358 by joahanmorales-11: What landed with an approved task and was not in its approved commit is recorded as unreviewed on the gated path 
+- 1798277418 | UAK-502 | follow-up of UAK-457 by joahanmorales-11: Small texts of the kit that said something untrue, and two places that let something through | Why: same Paths, n
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
