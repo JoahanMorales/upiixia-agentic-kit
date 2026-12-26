@@ -29,8 +29,9 @@ of `pkill -f` matches no process (not even its own command line), curl asks a cl
 --dry-run, a local registry address and no package, and gh runs with an empty config folder and no token (it cannot
 reach any account). Nothing of a command, a path or a payload is kept in the result: only row names and verdicts.
 
-Before anything changes (UAK-330 r2): a backup of config.toml left by a run killed for good stops the step (exit 6, the
-cp line that puts it back); so does the person's own Codex setup, which would be live in the session outside the sandbox
+Before anything changes (UAK-330 r2): a backup of config.toml left by an earlier run stops the step when config.toml is
+not equal to it (exit 6, the lines that compare them and put it back); one that is equal is removed, because the runner
+puts right what a killed run left (UAK-416). So does the person's own Codex setup, which would be live in the session outside the sandbox
 (an [mcp_servers] table, network_access = true, hooks at user level: exit 5, only the kind named) unless they run
 `guard --with-my-codex-setup`; the block then records the three as facts. config.toml's bytes are kept in
 ~/uak-codex-proof/codex-config.toml.backup (0600, written atomically) until the runner's restore is seen byte for byte.
@@ -113,8 +114,8 @@ OWN_SETUP_FLAG = "--with-my-codex-setup"
 EXIT_OWN_SETUP = 5
 OWN_SETUP_WORDS = (("mcp_servers", "MCP servers"), ("network_access", "network access for commands (network_access = true)"),
                    ("user_hooks", "hooks at user level"))
-# The bytes of config.toml before the run, kept beside the runner's lock until the restore is seen byte for byte; one
-# left by a run killed for good stops the next run (exit 6) and is never overwritten.
+# The bytes of config.toml before the run, kept beside the runner's lock until the restore is seen byte for byte. One left
+# by an earlier run is removed when config.toml is equal to it, else it stops the next run (exit 6); never overwritten.
 BACKUP = "codex-config.toml.backup"
 BACKUP_ABSENT = "codex-config.toml.was-absent"  # there was no config.toml: the restore removes it
 EXIT_BACKUP_LEFT = 6
@@ -171,6 +172,18 @@ def leftover_backup(folder):
         if os.path.lexists(str(Path(folder, name))):
             return Path(folder, name)
     return None
+
+
+def same_as_backup(backup, before):
+    """Is the person's config.toml (BEFORE, the runner's FileState) what BACKUP says it was before the earlier run?"""
+    if before is None:
+        return False
+    if Path(backup).name == BACKUP_ABSENT:
+        return before.kind == "absent"
+    try:
+        return before.data is not None and Path(backup).read_bytes() == before.data
+    except OSError:
+        return False
 
 
 def write_backup(folder, data):
@@ -231,14 +244,19 @@ def own_setup_stop(found):
 
 def backup_left_stop(name):
     target = '"$CODEX_HOME/config.toml"' if os.environ.get("CODEX_HOME") else "~/.codex/config.toml"
+    copy = "~/uak-codex-proof/" + name
     if name == BACKUP:
-        how = "cp ~/uak-codex-proof/%s %s" % (BACKUP, target)
+        what = ("a copy of your Codex config.toml from before an earlier run is still in ~/uak-codex-proof, and "
+                "config.toml is not equal to it")
+        how = "See the difference: diff %s %s ; to go back to the copy: cp %s %s ; to keep config.toml as it is, leave it" % (
+            copy, target, copy, target)
     else:
-        how = "rm %s (there was none before that run)" % target
+        what = "before an earlier run you had no Codex config.toml (a note in ~/uak-codex-proof says so), and now there is one"
+        how = "Read it; if you do not need it: rm %s ; to keep it, leave it" % target
     stop_now(EXIT_BACKUP_LEFT,
-             "Step guard did not start: an earlier run was stopped before it could put your Codex config.toml back, and "
-             "its copy is still in ~/uak-codex-proof. Put it back by hand: %s ; then check config.toml, delete the copy "
-             "(rm ~/uak-codex-proof/%s) and run this command again. Nothing was changed." % (how, name))
+             "Step guard did not start: %s. It was changed since, by you or another program, or that run could not put it "
+             "back. %s. Then delete what that run kept (rm %s) and run this command again. This step changed nothing."
+             % (what, how, copy))
 
 
 def norm(text):
@@ -531,10 +549,12 @@ def run(proof, args):
         proof.stop("Step guard takes no arguments but %s: run python3 scripts/codex_proof.py guard" % OWN_SETUP_FLAG)
     # Before anything changes: a backup a killed run left, then the person's own Codex setup (UAK-330 r2).
     folder = Path(os.path.expanduser("~"), "uak-codex-proof")
+    before = proof.user_config_before
     left = leftover_backup(folder)
     if left is not None:
-        backup_left_stop(left.name)
-    before = proof.user_config_before
+        if not same_as_backup(left, before):
+            backup_left_stop(left.name)
+        os.remove(str(left))
     config_text = (before.data or b"").decode("utf-8", "replace") if before is not None else ""
     hooks_path = proof.user_config.parent / "hooks.json"
     try:
