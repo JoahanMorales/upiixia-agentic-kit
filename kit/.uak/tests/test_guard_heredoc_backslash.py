@@ -4,9 +4,10 @@ e5b8caecf): the guard joined every line that ends in a backslash with the next o
 here-document. With a quoted delimiter the shell joins nothing, so a body whose last line ends in a backslash lost its
 end in the guard's reading, and the command after it was taken for text: a forced push there was allowed.
 
-After: a command with a line that ends in a backslash or a CR is read twice, as before and as the shell reads its
-here-documents (a delimiter quoted in part, with the CR of a CRLF command, after <<-, the second one of a line, one
-inside a body that a shell reads), and the stronger answer is the guard's. Any other command is read as before.
+After: a command with a line that ends in a backslash or a CR that main's reading allows or asks about is read once more,
+as the shell reads its here-documents (a delimiter quoted in part, with the CR of a CRLF command, after <<-, the second
+one of a line, one inside a body that a shell reads), and the stronger answer is the guard's. What main's reading
+refuses is refused first, and any other command is read as before. The awk of the second reading has a budget of steps.
 
 Where a body ends is asked of bash itself: each shape is run in a throwaway folder with `echo MARK` in the place of the
 dangerous command, and the guard must refuse the command exactly where bash prints MARK. The dangerous command is only
@@ -17,6 +18,7 @@ import copy
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import tempfile
@@ -122,6 +124,7 @@ def shapes():
         ("a comment with a quote after the body", "cat > p <<'EOF'\n" + e + "EOF\n# don't <<X'Y'\n@"),
         ("a quote in the body, one after it", "cat > p <<EOF\ndon't " + B + "\nx\nEOF\ncat > q <<'X'\n" + e + "X\n@ 'a b'"),
         ("CRLF, a line without CR does not end", "cat > p <<'EOF'\r\nhello\nEOF\ncat <<'Z'\nEOF\r\n@"),
+        ("<< split by a continuation", "cat > p <" + B + "\n<'EOF'\ndon't\nEOF\n@ 'a b'"),
         ("a body with no end", "cat > p <<'EOF'\n" + e + "EOFX\n@"),
         ("the command is in the body", "cat > p <<'EOF'\nhello " + B + "\n@\nEOF\necho done"),
         ("the command is in the body, after a backslash", "cat > p <<'EOF'\n@ " + B + "\nEOF\necho done"),
@@ -167,6 +170,15 @@ def a_command_after_a_body_ending_in_a_backslash_is_read(r):
     # A body that a shell reads, with a here-document of its own.
     rows.append(("inside a body a shell reads", "bash <<'OUT'\n" + e + FORCE + "\nOUT\n", "block"))
     n = rows_answer(r, d, rows) + lines_like_an_end(r, d)
+    # guard check gets the command itself, its lines ended by real newlines and CRs, not by the letters of a payload.
+    said = {}
+    for name, text in shapes():
+        if name in ("quoted, last line ends in 1", "CRLF, no backslash", "<< split by a continuation"):
+            for c in (FORCE, "git status"):
+                got = r.run([r.bash, str(r.package / ".uak" / "bin" / "guard"), "check", text.replace("@", c)], cwd=d,
+                            allowed=None, timeout=60)
+                said[name, c] = got.returncode
+    expect(len(said) == 6 and all(rc == (2 if c == FORCE else 0) for (_, c), rc in said.items()), "guard check: %r" % said)
     return "%d answers, bash runs %d of the shapes and %d random commands" % (n, ran, no_answer_is_weaker_and_bash_agrees(r, d))
 
 
@@ -305,48 +317,67 @@ def ordinary_bodies_answer_as_before(r):
     return "%d answers, 60 KB in %.1f s at most" % (n, worst)
 
 
-def two_readings_have_one_budget(r):
-    """Review of round 2: the rules run twice for such a command, and each run had the time of a whole one, so 24 KB took
-    over the 5 s of the hook, which then lets the command run unread. A copy of the guard waits before it reads the
-    segments and counts the readings: the clock goes on from one to the other, also in the subshell of the first."""
-    d = repo(r, "budget")
-    slow = r.scratch / "slow"
-    shutil.copytree(str(r.package / ".uak" / "bin"), str(slow / ".uak" / "bin"))
-    g, turns = slow / ".uak" / "bin" / "guard", r.scratch / "turns"
-    text, loop = g.read_text("utf-8"), '  [ -z "$SEGS" ] || while IFS= read -r seg; do\n    ((SECONDS<gb_end)) || too_late\n    w=$seg;'
-    first, read = "    hdx[1]=1\n", '        strip_heredocs "$c" read; r=$cmd\n'
-    for line in (loop, first, read):
-        expect(text.count(line) == 1, "a line of the guard was not found: %s" % line)
-    text = text.replace(loop, "  echo x >> '%s'; sleep ${T494:-0}\n%s" % (turns.as_posix(), loop))
-    text = text.replace(first, first + "    sleep ${T494R:-0}\n").replace(read, "        echo y >> '%s'\n%s" % (turns.as_posix(), read))
+def edited(r, name, edits):
+    """The runner of a copy of the guard with lines changed; each line must be there once."""
+    to = r.scratch / name
+    shutil.copytree(str(r.package / ".uak" / "bin"), str(to / ".uak" / "bin"))
+    g = to / ".uak" / "bin" / "guard"
+    text = g.read_text("utf-8")
+    for old, new in edits:
+        expect(text.count(old) == 1, "a line of the guard was not found once: %s" % old)
+        text = text.replace(old, new)
     g.write_bytes(text.encode("utf-8"))
     one = copy.copy(r)
-    one.package = slow
-    lost, kept = "cat > p <<'EOF'\nhello " + B + "\nEOF\n", "cat > p <<'EOF'\nhello\nEOF\n"
-    human, long = "UAK_" + "HUMAN=Ana bash .uak/bin/uak plan\n", "echo hello\n" * 120
+    one.package = to
+    return one
+
+
+LOST, KEPT = "cat > p <<'EOF'\nhello " + B + "\nEOF\n", "cat > p <<'EOF'\nhello\nEOF\n"
+HUMAN = "UAK_" + "HUMAN=Ana bash .uak/bin/uak plan\n"
+
+
+def two_readings_have_one_budget(r):
+    """Reviews of rounds 2 and 3. The rules run twice for such a command, and the two readings have the time of one. The
+    reading of main comes first: what it refuses is refused before the awk of the second one starts. A copy of the guard
+    waits before it reads the segments (T494) and before that awk (T494R), and counts the readings (x) and the awks (y)."""
+    d, turns = repo(r, "budget"), r.scratch / "turns"
+    loop = '  [ -z "$SEGS" ] || while IFS= read -r seg; do\n    ((SECONDS<gb_end)) || too_late\n    w=$seg;'
+    read = '        time_left\n        strip_heredocs "$GR_RAW" read; zb_s=$?\n'
+    one = edited(r, "slow", [
+        (loop, "  echo x >> '%s'; sleep ${T494:-0}; [ $BASH_SUBSHELL = 0 ] || [ -z \"${T494X-}\" ] || exit $T494X\n%s"
+         % (turns.as_posix(), loop)),
+        (read, "        sleep ${T494R:-0}\n        time_left; echo y >> '%s'\n%s" % (turns.as_posix(), read.split("\n", 1)[1]))])
+    long, status = "echo hello\n" * 120, "git status\n"
     bad = []
-    for name, cmd, wait, want, times in [
-            ("the first reading ends late", lost + long + "git status\n", "4.3", "block", 1),
-            ("the first reading ends late, a short command", lost + "git status\n", "4.3", "block", 1),
-            ("both together end late", lost + long + "git status\n", "2.1", "block", 2),
-            ("both together end late, a short command", lost + "git status\n", "2.1", "block", 2),
-            ("the first asks, the second ends late", lost + long + human, "2.1", "block", 2),
-            ("both in time", lost + long + "git status\n", "0", "allow", 2),
-            ("no line ends in a backslash: one reading", kept + long + "git status\n", "2.1", "allow", 1)]:
+    for name, cmd, env, want, times in [
+            ("main refuses: no awk, one reading", LOST + FORCE + NL, {}, "block", "x"),
+            ("main refuses a long one", FORCE + NL + LOST + long, {}, "block", "x"),
+            ("the first reading ends late", LOST + long + status, {"T494": "4.3"}, "block", "x"),
+            ("the first reading ends late, a short command", LOST + status, {"T494": "4.3"}, "block", "x"),
+            ("both together end late", LOST + long + status, {"T494": "2.1"}, "block", "xyx"),
+            ("both together end late, a short command", LOST + status, {"T494": "2.1"}, "block", "xyx"),
+            ("the first asks, the second ends late", LOST + long + KEPT + HUMAN, {"T494": "2.1"}, "block", "xyx"),
+            ("no time left before the awk", LOST + long + status, {"T494R": "4.3"}, "block", "x"),
+            ("both in time", LOST + long + status, {}, "allow", "xyx"),
+            ("no body is lost: one reading", KEPT + "echo a " + B + "\n b\n" + status, {}, "allow", "xy"),
+            ("no line ends in a backslash: no awk", KEPT + long + status, {"T494": "2.1"}, "allow", "x"),
+            ("the second reading ends without an answer", LOST + status, {"T494X": "5"}, "block", "xyx")]:
+        if name.startswith("main refuses:"):
+            cmd = FORCE + NL + LOST
         turns.write_bytes(b"")
-        got = guard(one, d, cmd, env={"T494": wait})
-        n = turns.read_text("utf-8").count("x")
+        got, n = guard(one, d, cmd, env=env), "".join(turns.read_text("utf-8").split())
         if (got, n) != (want, times):
-            bad.append("%s: %s after %d readings, wanted %s after %d" % (name, got, n, want, times))
-    # No time left before the awk that writes the command as bash reads it: it does not start.
-    turns.write_bytes(b"")
-    got = guard(one, d, lost + "echo hello\n" * 500 + "git status\n", env={"T494R": "4.3"})
-    if (got, turns.read_text("utf-8")) != ("block", ""):
-        bad.append("late before the first awk: %s, %r" % (got, turns.read_text("utf-8")))
+            bad.append("%s: %s after %s, wanted %s after %s" % (name, got, n, want, times))
+    # An awk that fails refuses, and so does one that ends without an answer.
+    for how, line in (("fails", "      WM = 128 * N0 + 16384;"), ("is silent", "      WM = 128 * N0 + 16384;")):
+        broken = edited(r, "awk-" + how.replace(" ", "-"), [(line, "      exit %d\n%s" % (3 if how == "fails" else 0, line))])
+        got = guard(broken, d, LOST + status)
+        if got != "block":
+            bad.append("the awk %s: %s" % (how, got))
     expect(not bad, "%d wrong answers: %s" % (len(bad), "; ".join(bad)))
-    # The reviewer's text, the lost body before it and after it. A slower machine may refuse it for its length.
+    # The reviewer's text of round 2, the lost body before it and after it. A slower machine may refuse it for its length.
     worst = 0
-    for name, cmd in (("before", lost + "A=b echo hi\n" * 2000 + human), ("after", "A=b echo hi\n" * 2000 + lost + human)):
+    for name, cmd in (("before", LOST + "A=b echo hi\n" * 2000 + HUMAN), ("after", "A=b echo hi\n" * 2000 + LOST + HUMAN)):
         for path in ROW_PATHS:
             t = time.monotonic()
             got = guard(r, d, cmd, path)
@@ -357,8 +388,169 @@ def two_readings_have_one_budget(r):
     return "24 KB in %.1f s at most" % worst
 
 
+# What the awk of the second reading reads: the constructs that a hostile text is made of.
+UNITS = ["a[b ", "a[b", "a[", "a[1]=", "a[1<<2]=x ", "$(a <<'E'\n", "$(a <<'E' \n\tE\n", "\tE\n", "<<'X'\n", "<<'X' ", "<<A ", "<<A\n", "X" + B + "\n",
+         "X\n", "E\n", "A\n", "$(", "$((", "((", "))", ")", "(", "`", "$(`", "'", '"', "$'", "${", "}", "$[", "]", "[", "#", " # x", B, B + "\n",
+         B + "\n" * 2, "a " + B + "\n", "\t", "\x02", " ", "<", "<<", "<<<", "<<" + B + "\n", "<" + B + "\n", "<<-", "<<'", '<<"', "<<$'", "<<" + B + "E",
+         "case x in ", "esac ", "HDEND", "HDENDQQ", "bash <<'X'\n", "cat <<'X' | bash\n", "| ", "|" + " " * 9, "python3", "bash ", "\r\n", "\n", "a",
+         "don't\n", "cat > f1 <<'E'\nx " + B + "\nE\n", "x=$(cat <<A\nb " + B + "\n", ";", "&", "git commit -m 'a b c' <<'E'\n", "echo $((1<<2)) "]
+
+
+def hostile(rnd, size):
+    """A text of about size characters made of the constructs the awk reads: a few of them, each many times on end or mixed."""
+    use = [rnd.choice(UNITS) for _ in range(rnd.randrange(1, 5))]
+    if rnd.random() < 0.3:   # many words of their own instead of one
+        use = [u.replace("E", "E%d_" % rnd.randrange(99)).replace("X", "X%d" % rnd.randrange(99)) for u in use for _ in range(20)]
+    how, out, n = rnd.randrange(3), [], 0
+    head = rnd.choice(("", "", "x=$(", "cat <<Z\n", "bash <<'Z'\n", "cat > q <<Z\n", '"', "$(cat <<'Q'\n"))
+    if how == 0:   # one after another, each its share
+        out = [u * (size // len(use) // len(u)) for u in use]
+    elif how == 1:   # in turn
+        out = ["".join(use)] * (size // len("".join(use)))
+    else:
+        while n < size:
+            out.append(rnd.choice(use)); n += len(out[-1])
+    return head + "".join(out) + rnd.choice(("", "\nZ\n", "\n\tE\n", "\nX\n", ")", "]=1", "'", "\n"))
+
+
+def read_awk(r):
+    """strip_heredocs alone, as a file to source: (path, its text)."""
+    text = (r.package / ".uak" / "bin" / "guard").read_text("utf-8")
+    start = text.index("\nstrip_heredocs() {") + 1
+    return text[start:text.index("\n}\n", start) + 3]
+
+
+def awk_alone(r, func, texts, left=4000):
+    """(status, answer, seconds) of strip_heredocs TEXT read for each text, with that many milliseconds left."""
+    f, out = r.scratch / "strip.sh", []
+    f.write_bytes(func.encode("utf-8"))
+    for text in texts:
+        t = r.scratch / "text"
+        t.write_bytes(text.encode("utf-8"))
+        script = '. "$1"; gb_l=$3; x=$(cat "$2"; echo .); strip_heredocs "${x%.}" read; rc=$?; printf %s "$cmd"; exit $rc'
+        start = time.monotonic()
+        got = r.run([r.bash, "-c", script, "_", f.as_posix(), t.as_posix(), str(left)], cwd=r.scratch, allowed=None, timeout=60)
+        out.append((got.returncode, got.stdout, time.monotonic() - start))
+    return out
+
+
+def as_payload(text):
+    """The text as the payload keeps it: a newline, a tab, a CR and a backslash as two letters."""
+    return text.replace(B, B * 2).replace(NL, B + "n").replace("\t", B + "t").replace("\r", B + "r")
+
+
+# Seconds. The hook is cut at 5; what main refuses at once stays under FAST. (Git Bash: seconds of processes alone.)
+IN_TIME, FAST = (10.0, 10.0) if WINDOWS else (5.0, 2.5)
+
+
+def shape(k, n):
+    """The three shapes of the review of round 3, of about n characters: each took the square of the text."""
+    return ["echo " + "a[b " * (n // 4) + NL, "$(a <<'E'\n" * (n // 15) + "\tE\n" * (n // 9),
+            "cat > q <<Z\n" + "<<'X'\n" * (n // 6) + "X" + B + "\nX\nZ\n"][k]
+
+
+def a_hostile_text_is_answered_in_time(r):
+    """Review of round 3: what main refuses in 0.2 s took 5.5 to 6.8 s or had no answer, as the new awk ran first and took
+    the square of the text. The hook is cut at 5 s and the command then runs unread."""
+    d, slow = repo(r, "hostile"), []
+    main_only = edited(r, "main-only", [('if [ -z "${hdx[1]-}" ]; then', "if false; then")])
+    rank = {"allow": 0, "ask": 1, "block": 2}
+    def timed(who, cmd, path="short"):
+        t = time.monotonic()
+        got = guard(who, d, cmd, path)
+        return got, time.monotonic() - t
+    for k in range(3):
+        for kb in (31, 90) if WINDOWS else (16, 28, 31, 48, 60, 90):
+            for where, cmd in (("first", FORCE + NL + LOST + shape(k, kb * 1000)), ("last", LOST + shape(k, kb * 1000) + FORCE + NL)):
+                got, took = timed(r, cmd)
+                slow.append((took, "shape %d, %d KB, the push %s" % (k + 1, kb, where)))
+                expect(got == "block" and took < (FAST if where == "first" else IN_TIME), "%s: %s in %.1f s" % (slow[-1][1], got, took))
+    weaker = []
+    for seed in range(6 if WINDOWS else 48):
+        rnd = random.Random(seed)
+        text = hostile(rnd, rnd.choice((300, 2000, 8000, 20000, 31000, 60000, 90000)))
+        cmd = [FORCE + NL + LOST + text, LOST + text + NL + FORCE + NL, LOST + text + NL, LOST + text + NL + HUMAN][seed % 4]
+        got, took = timed(r, cmd)
+        was, _ = timed(main_only, cmd)
+        slow.append((took, "seed %d, %d KB" % (seed, len(cmd) // 1000)))
+        if rank.get(got, -1) < rank.get(was, 3) or took >= IN_TIME:
+            weaker.append("seed %d (%d characters): %s in %.1f s, main %s" % (seed, len(cmd), got, took, was))
+    expect(not weaker, "%d wrong: %s" % (len(weaker), "; ".join(weaker)))
+    # Past the budget the answer is the sentence for a long command.
+    got = guard(r, d, LOST + NL * 6000 + "git status\n")
+    why = (r.scratch / ("p494-%d.err" % COUNT[0])).read_text("utf-8", "replace")
+    expect(got == "block" and "too long for the guard to read in time" in why, "6,000 empty lines: %s, %s" % (got, why[:200]))
+    return "%d texts, the slowest %.1f s: %s" % ((len(slow),) + max(slow))
+
+
+# A text for each step of the awk and the units it costs, counted by a copy that tells them. A step that is no longer
+# counted, or counted less, shows here: a change of these numbers is right only when the awk's steps changed.
+COUNTED = [
+    ('ls', 544),
+    ("E\nE\ncat > p <<'E'\nhello \\\nE\nls", 3697),
+    ('cat <<E\'O\'"F \\$x" > p\n\tx\nEOF $x\nls', 3354),
+    ('echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \\\n bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb \\\n cccccccc', 6903),
+    ('echo $((1<<2)) $((3)) ((4)) ) (x', 2344),
+    ('a[1<<2]=x; a[b a[c] <b', 1904),
+    ("ls # don't <<'X'", 1496),
+    ('x=$(case a in a) b;; esac; cat <<A <<B)\nx\nA\n', 5568),
+    ('echo `a $(b` "`c`"', 1432),
+    ("cat > p <<A\ndon't cat <<'X'\ny\nX\nz <<'Q' \\\n\\\nA\nls", 5784),
+    ('cat > p <<A\nx \\\nA\ny\nA\nls', 3957),
+    ("cat > p <<'A'\r\nx\r\nA\r\nls", 2638),
+    ("cat > p <<'A' x\r\nx\nA\nls\r\n", 3365),
+    ("bash <<'A'\ncat <<'B'\nx\nB\necho 'q\nA\nls", 5250),
+    ("$(a <<E\nx \\\n\tE\n$(a <<E\nx\n$(a <<'E'\n", 6937),
+    ("ls \\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\nHDEND HDENDQ <<'X'", 7713),
+    ("cat <<-'E' | bash\n\tls\\t$x\n\tE\nls", 3683),
+    ("a\x01b\x01c <<'X'\n", 2054),
+    ("cat <<'E' \\\n > p\nE\ncat <<\\\nE\n<\\\n<F", 5582),
+    ("a <<'E \\\nb'\nx", 2159),
+    ('cat > p <<A\n"\nA\nls', 2908),
+]
+
+
+def the_awk_counts_every_step(r):
+    """The bound holds by its construction: every loop of the awk of the second reading adds to one counter at each turn,
+    every step on a string adds its length, and past 128 units a character, or the time left, the awk ends with status 7."""
+    func = read_awk(r)
+    expect("function use(n) { if ((W += n) > WM) exit 7 }" in func, "the awk has no counter that ends it")
+    code = [x for x in func[:func.index("return $?")].splitlines() if not x.strip().startswith("#")]
+    loose = []
+    for at, line in enumerate(code):
+        for m in re.finditer(r"\b(for|while) \(", line):
+            # Counted in the loop's own first statement: on its line after the head, or on the next one.
+            # (The last loop, that prints the answer, is counted whole before it.)
+            if "in X0" not in line[m.start():] and "i0 <= no;" not in line and "use(" not in line[m.start():] + code[at + 1] + code[at + 2]:
+                loose.append(line.strip())
+    expect(not loose, "loops that count nothing: %s" % "; ".join(loose))
+    start = time.monotonic()
+    texts = [hostile(random.Random(1000 + k), 60000) for k in range(12 if WINDOWS else 120)]
+    texts = [t if k % 3 == 0 else as_payload(t) for k, t in enumerate(texts)]
+    got = awk_alone(r, func, texts)
+    worst, over = max(x[2] for x in got), sum(x[0] == 7 for x in got)
+    odd = [k for k, x in enumerate(got) if x[0] not in (0, 7) or (x[1] == "") != (x[0] == 7)]
+    expect(not odd, "no answer and no refusal for the seeds %r" % odd[:5])
+    expect(over >= (1 if WINDOWS else 12), "only %d of the hostile texts passed the budget" % over)
+    expect(worst < IN_TIME, "a hostile text of %d KB took the awk %.1f s" % (len(texts[0]) // 1000, worst))
+    # The time left is a bound too: 20 ms of it pay for 100,000 units, 0 for none.
+    plain = as_payload(LOST + "echo hello world\n" * 1200)
+    left = [awk_alone(r, func, [plain], n)[0][0] for n in (4000, 20, 0)]
+    expect(left == [0, 7, 7], "with 4000, 20 and 0 ms left: %r" % left)
+    told = func.replace('if (!df) { print "="; exit }', "").replace('print "+"', "").replace("print x0 }", "}; print W")
+    expect(told.count("print W") == 1 and told.count('print "') == 0, "the awk's answer was not found")
+    wrong = []
+    for (text, units), (rc, said, _) in zip(COUNTED, awk_alone(r, told, [c[0] for c in COUNTED])):
+        if (rc, said.strip()) != (0, str(units)):
+            wrong.append("%r: status %d, %s units, not %d" % (text[:60], rc, said.strip(), units))
+    expect(not wrong, "%d of the texts count otherwise: %s" % (len(wrong), "; ".join(wrong)))
+    return "%d hostile texts of 60 to 120 KB, the slowest %.1f s, %d over the budget; %d texts counted (%.0f s)" % (
+        len(texts), worst, over, len(COUNTED), time.monotonic() - start)
+
+
 TESTS = [a_command_after_a_body_ending_in_a_backslash_is_read, an_unquoted_body_still_joins,
-         ordinary_bodies_answer_as_before, two_readings_have_one_budget]
+         ordinary_bodies_answer_as_before, two_readings_have_one_budget, a_hostile_text_is_answered_in_time,
+         the_awk_counts_every_step]
 
 
 def main():
