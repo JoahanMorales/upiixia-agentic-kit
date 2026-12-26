@@ -181,7 +181,7 @@ EOF2
     case "$name" in uak-*) _add=;; esac
     for _d in .uak/stacks/*/skills/"$name"; do [ ! -d "$_d" ] || _add=; done
     if [ -n "$_add" ]; then way="To bring it back, run: bash .uak/bin/uak skill add $name"
-    elif in_git; then way="Make this removal a commit of its own: git revert of that commit brings the skill back as it was last committed. If Git stops at $rec (it changed since), leave only the other names in it."
+    elif in_git; then way="Make this removal a commit of its own: git revert of that commit brings the skill back as it was last committed. If Git stops at $rec (it changed since), leave only the names that stay out."
     else way="To bring it back, take its line out of that file, commit your changes, then $again"; fi
     printf 'skill: %s is in %s: install.sh does not place it again. %s\n' "$name" "$rec" "$way"
   }

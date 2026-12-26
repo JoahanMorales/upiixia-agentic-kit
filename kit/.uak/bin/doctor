@@ -196,7 +196,7 @@ $removed
 " in *"
 $en
 "*) true;; *) false;; esac; then ok "external skills: $en removed by your team (.uak/skills-removed)"
-    else warn "external skills: $en missing (offline or no git at install); landings use landing-story alone. Install it: bash .uak/bin/uak start --update (or bash install.sh --update TARGET from the kit clone)"; fi
+    else warn "external skills: $en missing (offline or no git at install); landings use landing-story alone. To fetch it, run the kit's installer again with --update and the same options this project was installed with"; fi
   done < .uak/settings/external-skills.tsv
 fi
 # Kit files an update could not replace because the team edited them.

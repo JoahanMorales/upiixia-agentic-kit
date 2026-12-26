@@ -2039,7 +2039,62 @@ rm_gate_log() {
   dst="$dir/gate-$ID-$1-$NOW.log"; cp "$src" "$dst" 2>/dev/null || return 0
   # What the gate did with node_modules explains most "command not found" in a candidate.
   [ ! -s "$TXROOT/gate-node.log" ] || { printf '\n--- node_modules for the candidate\n'; cat "$TXROOT/gate-node.log"; } >> "$dst" 2>/dev/null
-  # The reason is published on claims, so the quoted line names no folder of this machine (UAK-457: a virtualenv's "…/bin/python3:
+  common=$(cd "$ROOT" 2>/dev/null && CDPATH= cd -- "$(git rev-parse --git-common-dir 2>/dev/null)" && pwd -P) || common=
+  # The cause, not the kit's own summary line ("PRODUCT_FAIL: adapter exit=127"): a "not found" first, then the last
+  # error line that is not a kit verdict. Why (Hacktoberfest): 4 gate reasons quoted only "adapter exit=N". The names are
+  # replaced before the cut, so no half path stays; if that fails (RC), no line is shown.
+  for n in 1 2 3 4; do
+    line=$(grep -Ev '^[[:space:]]*$' "$dst" | {
+      if [ "$n" = 1 ]; then grep -Ei 'command not found|: not found|SDK location not found|no such file|cannot find|is not recognized'
+      elif [ "$n" = 2 ]; then grep -Ev '^[[:space:]]*[A-Z][A-Z0-9_]*(_FAIL|_PASS|_RESULT|_SKIP)([: ]|$)' | grep -Ei 'error|fail|not found|no module|exit'
+      elif [ "$n" = 3 ]; then grep -Ei 'error|fail|not found|no module|exit'
+      else cat; fi; } | tail -n 1 | LC_ALL=C tr '\r' ' ')
+    [ -n "$line" ] || continue
+    line=$(rm_no_folders "$line" 2>/dev/null) || { rc=$?; break; }
+    line=$(printf '%s\n' "$line" | cut -c 1-140)
+    [ -z "$line" ] || break
+  done
+  # Added after the line was chosen: these are the gate's words, not the project's.
+  [ ! -s "$TXROOT/gate-files.log" ] || { printf '\n--- Gate-Files for the candidate\n'; cat "$TXROOT/gate-files.log"; } >> "$dst" 2>/dev/null
+  # The line is the project's text (its smoke, a Verify, a generator: what an agent or a test prints), and every gate
+  # reason that quotes a log takes it from here (smoke, Verify, generated files, the train), so it is cleaned here once,
+  # by the kit's one cleaner of untrusted text (lib/untrusted.sh, uak_clean; no cut: the line is cut at 140 above, as on
+  # main): a control byte, a bad byte or a hidden character is one "?", a tab a space (CR and LF are spaces already:
+  # one_line), as the terminal and the queue file must show no escape. Then a backtick becomes a quote, as a pair on the
+  # card marks the gate's own command (noPath, without_paths keep it whole); "(log: " loses its colon, and a "(log" that
+  # only colons follow to the end of the line gets a ")" after it, as the kit's note gives it a space (UAK-328: after the
+  # cut and the cleaner, which add, drop and cut characters), as both readers drop a "(log: …)" note up to its ")" and a
+  # copied one would hide what follows, the way out included; "|" a "/" (the queue's separator, as on main). The kit's
+  # own note is added after. Why (review of UAK-261, round 3): a generator's
+  # line that was one pair starting "bash .uak/bin/uak " reached the "needs a human" card as the gate's command.
+  # A line with none of these, and none of the folders above, comes out byte for byte as on main (a differential against main's printf pins it). The
+  # cleaner refuses (exit 3) under an awk that reads characters, and any failure of it (or of its file) shows a fixed
+  # text instead of the line, never the raw line; every caller is a red verdict already, which stays red.
+  if [ -z "$rc" ] && line=$( { . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" && one_line "$line" | uak_clean 0; } 2>/dev/null); then
+    line=$(printf '%s' "$line" | LC_ALL=C tr '|`' "/'" | LC_ALL=C sed 's/(log: /(log /g;s/(log\(:*\)$/(log)\1/')
+  else
+    rc=${rc:-$?}
+    case "$rc" in
+      3) line="the last error line is not shown: this machine's awk reads characters, not bytes, so the kit cannot clean it";;
+      *) line="the last error line is not shown: the kit's cleaner of untrusted text failed (exit $rc)";;
+    esac
+  fi
+  # The note goes to the queue, the inbox and the worklog on claims: the path from the main checkout (`.git/uak-out/FILE`, or
+  # `.git/worktrees/NAME/uak-out/FILE` when the gate ran in a worktree), never the absolute one, which names the person's
+  # home folder (UAK-457). A git folder with another name or place (a submodule, --separate-git-dir) is not called .git.
+  dir=$(cd "$dir" 2>/dev/null && pwd -P) || dir=
+  case "$common" in
+    */.git) case "$dir" in "$common"/*) dst=".git${dir#"$common"}/${dst##*/}";; *) dst="<git folder>/uak-out/${dst##*/}";; esac;;
+    *) dst="<git folder>/uak-out/${dst##*/}";;
+  esac
+  printf ': %s (log: %s)' "$line" "$dst"
+}
+# TEXT (one line of a gate log) with each folder of this machine replaced by the word that stands for it, and cleaned. Fails,
+# and the caller shows nothing of it, when the kit's cleaner does.
+rm_no_folders() { # TEXT
+  local common= main= name= folders= p= as= q= w= n= names= tab=$'\t' nl=$'\n'
+  # The reason is published on claims, so a text of a gate log that it quotes (a line, the name of a missing
+  # command) names no folder of this machine (UAK-457: a virtualenv's "…/bin/python3:
   # No module named x" held a home folder). FOLDERS: one "WORD<TAB>PATH" per line, the word that stands for the path: the main
   # checkout `.`, its -wt `../NAME-wt`, this person's home `~` (HOME, the account's own when HOME is another or not set, and
   # Windows' USERPROFILE), the temporary folder `<tmp>`; each as the shell has it, as it resolves, and as Windows writes it.
@@ -2108,55 +2163,7 @@ rm_gate_log() {
         for (k = 1; k <= N; k++) if ((m = match_at(k, i)) > e) { e = m; best = k }
         if (e) { o = o word[best]; i = e } else { o = o c; i++ } }
       printf "%s\n", o }'
-  # The cause, not the kit's own summary line ("PRODUCT_FAIL: adapter exit=127"): a "not found" first, then the last
-  # error line that is not a kit verdict. Why (Hacktoberfest): 4 gate reasons quoted only "adapter exit=N". The names are
-  # replaced before the cut, so no half path stays; if that fails (RC), no line is shown.
-  for n in 1 2 3 4; do
-    line=$(grep -Ev '^[[:space:]]*$' "$dst" | {
-      if [ "$n" = 1 ]; then grep -Ei 'command not found|: not found|SDK location not found|no such file|cannot find|is not recognized'
-      elif [ "$n" = 2 ]; then grep -Ev '^[[:space:]]*[A-Z][A-Z0-9_]*(_FAIL|_PASS|_RESULT|_SKIP)([: ]|$)' | grep -Ei 'error|fail|not found|no module|exit'
-      elif [ "$n" = 3 ]; then grep -Ei 'error|fail|not found|no module|exit'
-      else cat; fi; } | tail -n 1 | LC_ALL=C tr '\r' ' ')
-    [ -n "$line" ] || continue
-    line=$( { . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" &&
-      printf '%s\n%s' "$line" "$folders" | LC_ALL=C awk "$UAK_CLEAN_AWK$names"; } 2>/dev/null) || { rc=$?; break; }
-    line=$(printf '%s\n' "$line" | cut -c 1-140)
-    [ -z "$line" ] || break
-  done
-  # Added after the line was chosen: these are the gate's words, not the project's.
-  [ ! -s "$TXROOT/gate-files.log" ] || { printf '\n--- Gate-Files for the candidate\n'; cat "$TXROOT/gate-files.log"; } >> "$dst" 2>/dev/null
-  # The line is the project's text (its smoke, a Verify, a generator: what an agent or a test prints), and every gate
-  # reason that quotes a log takes it from here (smoke, Verify, generated files, the train), so it is cleaned here once,
-  # by the kit's one cleaner of untrusted text (lib/untrusted.sh, uak_clean; no cut: the line is cut at 140 above, as on
-  # main): a control byte, a bad byte or a hidden character is one "?", a tab a space (CR and LF are spaces already:
-  # one_line), as the terminal and the queue file must show no escape. Then a backtick becomes a quote, as a pair on the
-  # card marks the gate's own command (noPath, without_paths keep it whole); "(log: " loses its colon, and a "(log" that
-  # only colons follow to the end of the line gets a ")" after it, as the kit's note gives it a space (UAK-328: after the
-  # cut and the cleaner, which add, drop and cut characters), as both readers drop a "(log: …)" note up to its ")" and a
-  # copied one would hide what follows, the way out included; "|" a "/" (the queue's separator, as on main). The kit's
-  # own note is added after. Why (review of UAK-261, round 3): a generator's
-  # line that was one pair starting "bash .uak/bin/uak " reached the "needs a human" card as the gate's command.
-  # A line with none of these, and none of the folders above, comes out byte for byte as on main (a differential against main's printf pins it). The
-  # cleaner refuses (exit 3) under an awk that reads characters, and any failure of it (or of its file) shows a fixed
-  # text instead of the line, never the raw line; every caller is a red verdict already, which stays red.
-  if [ -z "$rc" ] && line=$( { . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" && one_line "$line" | uak_clean 0; } 2>/dev/null); then
-    line=$(printf '%s' "$line" | LC_ALL=C tr '|`' "/'" | LC_ALL=C sed 's/(log: /(log /g;s/(log\(:*\)$/(log)\1/')
-  else
-    rc=${rc:-$?}
-    case "$rc" in
-      3) line="the last error line is not shown: this machine's awk reads characters, not bytes, so the kit cannot clean it";;
-      *) line="the last error line is not shown: the kit's cleaner of untrusted text failed (exit $rc)";;
-    esac
-  fi
-  # The note goes to the queue, the inbox and the worklog on claims: the path from the main checkout (`.git/uak-out/FILE`, or
-  # `.git/worktrees/NAME/uak-out/FILE` when the gate ran in a worktree), never the absolute one, which names the person's
-  # home folder (UAK-457). A git folder with another name or place (a submodule, --separate-git-dir) is not called .git.
-  dir=$(cd "$dir" 2>/dev/null && pwd -P) || dir=
-  case "$common" in
-    */.git) case "$dir" in "$common"/*) dst=".git${dir#"$common"}/${dst##*/}";; *) dst="<git folder>/uak-out/${dst##*/}";; esac;;
-    *) dst="<git folder>/uak-out/${dst##*/}";;
-  esac
-  printf ': %s (log: %s)' "$line" "$dst"
+  . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" && printf '%s\n%s' "$1" "$folders" | LC_ALL=C awk "$UAK_CLEAN_AWK$names"
 }
 # Merge-Smoke: affected (PROJECT.md on the base): the gate hands the project's smoke only the test files that name a changed
 # file or were changed themselves (UAK_SMOKE_TESTS, honoured by .uak/bin/smoke); lint, the project smoke and Verify still
@@ -2332,9 +2339,10 @@ rm_prepare_candidate() {
   # cleaned as rm_gate_log cleans a line (the kit's cleaner, lib/untrusted.sh: a control byte, bad byte or hidden
   # character is one "?", a tab a space; then no pair, no "(log: ", a ")" after a "(log" that only colons follow to its end:
   # UAK-328) and trimmed of spaces at its ends, so an ordinary name keeps its bytes. Why (CI of UAK-261, round 4): the newline turned into a space and test_v59's sentence broke.
+  # A name that is a path of this machine is shown as rm_gate_log shows one (rm_no_folders: ~/bin/x): the reason is published.
   # The verdict reads the raw name: a name the cleaning would empty, or a cleaner that fails (exit 3 under an awk that
   # reads characters), still refuses, with a fixed text in place of the name.
-  missing=$(rm_verify_missing); shown=; [ -z "$missing" ] || { shown=$( { . "$UAK_BIN/lib/untrusted.sh" && printf '%s' "$missing" | uak_clean 0; } 2>/dev/null) && shown=$(printf '%s\n' "$shown" | LC_ALL=C tr "$tick" "'" | LC_ALL=C sed 's/^ *//;s/ *$//;s/(log: /(log /g;s/(log\(:*\)$/(log)\1/') || shown=; }
+  missing=$(rm_verify_missing); shown=; [ -z "$missing" ] || { shown=$( { shown=$(rm_no_folders "$missing") && . "$UAK_BIN/lib/untrusted.sh" && printf '%s' "$shown" | uak_clean 0; } 2>/dev/null) && shown=$(printf '%s\n' "$shown" | LC_ALL=C tr "$tick" "'" | LC_ALL=C sed 's/^ *//;s/ *$//;s/(log: /(log /g;s/(log\(:*\)$/(log)\1/') || shown=; }
   [ -z "$missing" ] || {
     [ -n "$shown" ] || { RM_REASON="Verify passed while a command was missing on this machine (its name is not shown: the kit could not clean it): a negated check passes for any code. Install it, or change Verify to grep -E (uak plan FILE --amend)"; return 1; }
     RM_REASON="Verify passed while $shown was missing on this machine: a negated check (! $shown …) passes for any code. Install $shown, or change Verify to grep -E (uak plan FILE --amend)"; return 1;

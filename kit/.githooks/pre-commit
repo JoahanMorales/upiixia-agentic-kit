@@ -32,23 +32,28 @@ has_task() {
   [ -f "$root/.uak/TASKS.md" ] &&
   LC_ALL=C grep -E '^## [A-Z][A-Z0-9]*-[0-9]{3,} ' "$root/.uak/TASKS.md" | LC_ALL=C grep -Eqv '^## [A-Z][A-Z0-9]*-[0-9]{3,} +((·|—|–|-|:) *)?<[^<>]*>[[:space:]]*$'
 }
+# What is staged, in one word of awk: `kit`, or `work` for a file outside the kit's own paths. Any other answer (awk is missing,
+# failed or was stopped: its exit code does not say so everywhere, 1 is also "no" and BusyBox ends 1 on an error) refuses too.
+kind=
 gd=$(git rev-parse --git-dir 2>/dev/null) && common=$(git rev-parse --git-common-dir 2>/dev/null) || gd=
 if [ -n "$gd" ] && git rev-parse -q --verify HEAD >/dev/null 2>&1 &&
    [ "$(git symbolic-ref -q --short HEAD 2>/dev/null)" = "${UAK_BASE:-main}" ] &&
    [ "$(cd "$gd" && pwd -P)" = "$(cd "$common" && pwd -P)" ] &&
    [ ! -f "$gd/MERGE_HEAD" ] && [ ! -f "$gd/CHERRY_PICK_HEAD" ] && [ ! -d "$gd/rebase-merge" ] && [ ! -d "$gd/rebase-apply" ] &&
-   { read_pilot; [ -n "$pilot$pilot_long" ] || has_task; } &&
+   { read_pilot; [ -n "$pilot$pilot_long" ] || has_task; } && {
    # Only product work is refused: a commit of the backlog, the project file or a kit install/update (all of it under
    # the kit's own paths) stays on main. Why (v6.0.1 CI): the solo marathon flow commits its plan on main.
-   staged | awk '
+   kind=$(staged | awk '
      /^(\.uak|\.claude|\.agents|\.codex|\.cursor|\.gemini|\.githooks)\// { next }
      /^\.github\/(workflows\/uak\.yml|pull_request_template\.md)$/ { next }
      /^(AGENTS\.md|CLAUDE\.md|GEMINI\.md|IDEA\.md|\.mcp\.json|\.gitignore|\.gitattributes)$/ { next }
-     { found = 1; exit } END { exit !found }'; then
+     { found = 1; exit } END { print (found ? "work" : "kit") }') || :
+   [ "$kind" != kit ]; }; then
   if [ "${UAK_DIRECT_MAIN:-}" = 1 ]; then
     printf '%s %s %s\n' "$(date +%s 2>/dev/null)" "${UAK_AGENT:-${UAK_HUMAN:-human}}" "${UAK_BASE:-main}" >> "$common/uak-direct-main.log" 2>/dev/null || true
   else
     printf '%s\n' "main takes work through tasks: bash .uak/bin/wt new ID (or a human: UAK_DIRECT_MAIN=1 git commit … for a hotfix)" >&2
+    [ "$kind" = work ] || printf '%s\n' "pre-commit: awk did not say whether the staged files are product work or the kit's own, so this commit is refused as product work" >&2
     [ -z "$pilot_bad" ] || printf '%s\n' "Pilot-Paths in .uak/PROJECT.md is not applied, so this covers the whole repository$pilot_bad" >&2
     exit 1
   fi
