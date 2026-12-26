@@ -86,6 +86,11 @@ def refused(b, folder, mode, oid, name, word):
     if folder != "tokens":
         pending = b.common / ("uak-blackbox.pending" if folder == "blackbox" else "uak-ledger.pending")
         expect(pending.is_file() and pending.stat().st_size > 0, what + "what waits is kept")
+        # The hooks' flush meets the same entry and has nobody to tell: silent, and nothing is lost or written.
+        waits = pending.read_bytes()
+        quiet = b.w.bb(1, "flush", "--quiet", TMPDIR=str(b.temp))
+        expect(quiet.stdout + quiet.stderr == "" and pending.read_bytes() == waits, what + "flush --quiet is silent and keeps it: " + both(quiet))
+        b.untouched(what + "flush --quiet: ")
         pending.write_bytes(b"")
     (b.common / "uak-blackbox.pending").write_bytes(b"")
     b.git("update-ref", "refs/heads/" + BOX, tip)
@@ -121,6 +126,7 @@ def an_honest_branch_gets_what_it_got(r):
     w, clone = b.w, b.w.f.clones[1]
     b.entry("120000", b.blob(os.fsencode(b.own)), "elsewhere")
     b.entry("100755", b.blob(b"- an old line\n"), "blackbox/" + b.names["blackbox"])
+    expect(w.one("blackbox", 0).startswith("# Black box \u00b7 blackbox/"), "a new file has its head: " + w.one("blackbox", 0))
     before, tip = b.git("ls-tree", "-r", BOX).splitlines(), b.git("rev-parse", BOX)
     for key, value in (("user.name", "Ana P\u00e9rez"), ("user.email", "ana@example.com")):
         r.g(clone, "config", key, value)
