@@ -1,0 +1,13 @@
+# kit-a200
+Agent: kit-a200
+Started: 1798285869
+Events: 1
+Events-Since-Checkpoint: 1
+Checkpoints: 0
+Sessions: 1
+Last-Checkpoint: 0
+Human: JoahanMorales
+Last-Session: kit-a200-1798285868
+Updated: 1798285869
+Machine: 89398
+Machine-Seen: 1798285869
