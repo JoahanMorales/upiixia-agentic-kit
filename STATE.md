@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798314542
+Updated: 1798314586
 AVAILABLE: UAK-333 UAK-345 UAK-390 UAK-395 UAK-410 UAK-473 UAK-474 UAK-475 UAK-488 UAK-330 
 CLAIMED: UAK-504 
 BLOCKED: -
@@ -20,11 +20,11 @@ UAK-504 | CLAIMED | joahanmorales-11 | until 1798328838
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798301296 | deadline abandoned/UAK-411.rejected/1798297691 | ABANDONED | UAK-411 abandoned: owner kit-a197 not seen for 102 min; Claim kept, nothing released.
 - 1798305293 | allow | JoahanMorales | test change: UAK-502 | Why: Three sentences that three existing tests quote are false and this task makes them true: test_blackbox_wording_in
 - 1798314391 | UAK-504 | follow-up of UAK-503 by joahanmorales-11: The design picker's test: the time macOS measured after UAK-503 | Why: same Paths, no scope change
 - 1798314412 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-504 Paths: kit/.uak/tests/test_merge_train.py, kit/.uak/tests/test_merge_one_commit_less.py, kit/.uak/tests
 - 1798314542 | allow | JoahanMorales | test change: UAK-504 | Why: One number in the table MEASURED_MACOS_S of test_ci_shards.py follows a measurement: test_design_pick took 21.3 s
+- 1798314586 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-504 | Why: scope or criteria fixed before review
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.

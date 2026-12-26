@@ -4363,3 +4363,15 @@ No test is new. The cases this task keeps true already exist on main and the han
 - **Acceptance:** kit/.uak/tests/timings/test_design_pick.txt holds what `python3 scripts/ci_timings.py --run 51965180926 --write test_design_pick` writes (ci 27, windows 28, with its two comment lines)., In kit/.uak/tests/test_ci_shards.py only the number of `"test_design_pick"` in `MEASURED_MACOS_S` changes, to the whole seconds that run measured on macOS; no other entry, case or assertion changes., test_ci_shards, test_ci_timings and test_ci_tiers pass; no job count, bound or margin changes., Why no test first: no behaviour changes; a number in a table follows a measurement.
 - **Verify:** `python3 kit/.uak/tests/test_ci_shards.py && python3 kit/.uak/tests/test_ci_timings.py && python3 kit/.uak/tests/test_ci_tiers.py`
 - **Next step:** the maintainer writes it from the run named above
+## UAK-504 · The design picker's test: the time macOS measured after UAK-503
+
+- **Type:** chore
+- **Priority:** P0
+- **Estimate:** 30 min
+- **Depends on:** UAK-503
+- **Paths:** kit/.uak/tests/test_ci_shards.py#MEASURED_MACOS_S, kit/.uak/tests/timings/test_design_pick.txt
+- **Reads:** kit/.uak/tests/test_ci_timings.py, scripts/ci_timings.py, kit/.uak/tests/test_design_pick.py
+- **Test-First:** no
+- **Acceptance:** kit/.uak/tests/timings/test_design_pick.txt holds what `python3 scripts/ci_timings.py --run 51965180926 --write test_design_pick` writes (ci 27, windows 28, with its two comment lines)., In kit/.uak/tests/test_ci_shards.py only the entry `"test_design_pick"` leaves `MEASURED_MACOS_S`: that table anchors the slow files to what CI measured, within 15 %, and this file is no longer one of them (21 s measured, and the rule's entry of 27 s, the measure x 1.25, can never sit within 15 % of it). No other entry, case or assertion changes., test_ci_shards, test_ci_timings and test_ci_tiers pass; no job count, bound or margin changes., Why no test first: no behaviour changes; a number in a table follows a measurement.
+- **Verify:** `python3 kit/.uak/tests/test_ci_shards.py && python3 kit/.uak/tests/test_ci_timings.py && python3 kit/.uak/tests/test_ci_tiers.py`
+- **Next step:** the maintainer writes it from the run named above
