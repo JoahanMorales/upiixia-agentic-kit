@@ -1863,10 +1863,178 @@ rm_gate_node() {
   done
   return 0
 }
+# `Gate-Files: PATH, PATH` in the base's PROJECT.md (UAK-460): git-ignored files a smoke or a Verify needs (local.properties,
+# .env), each COPIED into the candidate, mode 600, from the owner's worktree, else from the main checkout, only while the smoke
+# or the Verify runs: a generator never sees them, as what it writes is committed. Never a link: a Verify is the branch's
+# code, and through a link it would write the person's own file. The copy is made from one of the gate's own ($TXROOT/
+# gate-files.d), which rm_gate_hide reads afterwards: the person or the Verify can change the file meanwhile.
+# $TXROOT/gate-files lists what is in (PATH<TAB>THE GATE'S COPY), gate-files.log says it for the kept log: a path, never content.
+# Skipped, with a line there: a path that is absolute, climbs or is Git's or the gate's own; one tracked or not ignored in
+# the candidate; one absent, a folder, a device or a pipe (never opened), over 1 MB, or a link that leads out of the two
+# checkouts (one inside them is followed: `wt new` leaves one). The list is read from the base only (never the branch).
+rm_gate_files() {
+  local tab=$'\t' list= p= at= w= real= src= why= top= dst= here= common= n= from= snap= k=0 link=
+  : > "$TXROOT/gate-files"; : > "$TXROOT/gate-files.log"; rm -rf "$TXROOT/gate-files.d"
+  uak_cfg_var "$TXROOT/merge-engine-project" Gate-Files -; list=$CFG
+  [ "$list" != - ] || return 0
+  top=$(cd "$RM_BUILD" && pwd -P) && (umask 077; mkdir -p "$TXROOT/gate-files.d") || {
+    printf 'Gate-Files: skipped: the gate could not make its folder for them\n' > "$TXROOT/gate-files.log"; return 0; }
+  common=$(cd "$RM_MAIN" 2>/dev/null && CDPATH= cd -- "$(git rev-parse --git-common-dir 2>/dev/null)" && pwd -P) || common=
+  # The Worktree on claims is text anyone can push: only a worktree of this repository is read.
+  at=$(field "${RECORD:-}" Worktree 2>/dev/null) || at=
+  here=$( [ -n "$common" ] && [ -n "$at" ] && [ -e "$at/.git" ] && cd "$at" 2>/dev/null && pwd -P) || here=
+  [ -z "$here" ] || [ "$(cd "$here" && CDPATH= cd -- "$(git rev-parse --git-common-dir 2>/dev/null)" && pwd -P)" = "$common" ] || here=
+  printf '%s\n' "$list" | tr ',' '\n' > "$TXROOT/gate-files.want"
+  while IFS= read -r p || [ -n "$p" ]; do
+    p=${p#"${p%%[!$tab ]*}"}; p=${p%"${p##*[!$tab ]}"}
+    [ -n "$p" ] || continue
+    why= src= link= dst="$RM_BUILD/$p"
+    case "/$(printf '%s' "$p" | tr 'A-Z' 'a-z')/" in
+      //*|/[a-z]:*|*\\*|*[[:cntrl:]]*) why='not a path from the top of the project';;
+      *[!/]//) why='it is a folder: name each file';;
+      */../*|*/./*|*//*) why='not a plain path';;
+      */.git/*|*/.uak-env/*) why='a file of Git or of the gate';;
+    esac
+    if [ -n "$why" ]; then :
+    elif [ -n "$(git -C "$RM_BUILD" --literal-pathspecs ls-files -- "$p" 2>/dev/null | head -n 1)" ]; then why='it is tracked, so the candidate has its own'
+    elif ! real=$(cd "$(dirname "$dst")" 2>/dev/null && pwd -P); then why='its folder is not in the candidate'
+    elif case "$real/" in "$top"/*) false;; esac; then why='its folder leads out of the candidate'
+    elif [ -e "$dst" ] || [ -L "$dst" ]; then why='the candidate has something there'
+    elif ! git -C "$RM_BUILD" check-ignore -q -- "$p" 2>/dev/null; then why='Git does not ignore it in the candidate'
+    else
+      why='no such file in the worktree of the owner or in the main checkout'
+      for w in "$here" "$RM_MAIN"; do
+        [ -n "$w" ] || continue
+        if [ ! -f "$w/$p" ]; then
+          if [ -d "$w/$p" ]; then why='it is a folder: name each file'
+          elif [ -e "$w/$p" ]; then why='it is not a regular file'
+          elif [ -L "$w/$p" ]; then why='it is a link that leads to no file'; fi
+          continue
+        fi
+        # Where the file really is: `wt new` leaves a link to the main checkout's .env in a worktree.
+        real="$w/$p"; n=0
+        while [ -L "$real" ] && [ "$n" -lt 9 ]; do
+          n=$((n + 1)); from=$(readlink "$real")
+          case "$from" in /*) real=$from;; *) real="$(dirname "$real")/$from";; esac
+        done
+        real="$(cd "$(dirname "$real")" 2>/dev/null && pwd -P)/$(basename "$real")"
+        case "$real" in
+          "$common"/*) ;;
+          "${here:-$RM_MAIN}"/*|"$RM_MAIN"/*) [ -L "$real" ] || { src=$real; [ ! -L "$w/$p" ] || link=' (of the file its link leads to)'; break; };;
+        esac
+        why='it leads out of the checkout'
+      done
+      if [ -n "$src" ]; then
+        k=$((k + 1)); snap="$TXROOT/gate-files.d/$k"; why=
+        # Read once, and no more than the bound. `set -C`: written to a new file only, never through something already there.
+        if ! (umask 077; set -C; head -c 1048577 "$src" > "$snap") 2>/dev/null; then why='it could not be read'
+        elif [ "$(wc -c < "$snap")" -gt 1048576 ]; then rm -f "$snap"; why='it is larger than 1 MB'
+        else
+          # Listed first: what is in the candidate is always in the list, also when the gate is stopped here.
+          printf '%s\t%s\n' "$p" "$snap" >> "$TXROOT/gate-files"
+          (umask 077; set -C; cat "$snap" > "$dst") 2>/dev/null || why='it could not be copied'
+        fi
+      fi
+    fi
+    if [ -n "$why" ]; then printf 'Gate-Files: %s skipped: %s\n' "$(rm_reason_text "$p")" "$why"
+    else printf 'Gate-Files: %s is in the candidate, a copy%s\n' "$(rm_reason_text "$p")" "$link"; fi >> "$TXROOT/gate-files.log"
+  done < "$TXROOT/gate-files.want"
+  return 0
+}
+# Takes the copies out again: never what a link the Verify left there leads to, and nothing outside the candidate.
+rm_gate_files_out() {
+  local p= src= top= real=
+  top=$(cd "$RM_BUILD" 2>/dev/null && pwd -P) || return 0
+  while IFS=$'\t' read -r p src; do
+    real=$(cd "$(dirname "$RM_BUILD/$p")" 2>/dev/null && pwd -P) || continue
+    case "$real/" in "$top"/*) rm -f "$RM_BUILD/$p";; esac
+  done < "$TXROOT/gate-files"
+  return 0
+}
+# FILE (a log of the gate's temp folder) without the text of the Gate-Files: a Verify can print its .env, and a red gate keeps
+# its log and copies a line of it to claims. `[hidden]` takes the place of: a whole line of such a file; the value of KEY=VALUE,
+# KEY: VALUE or a quoted one from 4 characters (not true, false, null, none); the password of an address; a word with a digit
+# from 6; and any 12 characters in a row of a value or of a line with no key. What a program encodes first (base64) or a value
+# under 4 characters cannot be known. Fails, and the caller shows nothing of the log, when a file cannot be read, is over
+# 64 KB, or awk fails.
+rm_gate_hide() { # FILE
+  local p= src=
+  [ -s "$TXROOT/gate-files" ] && [ -s "$1" ] || return 0
+  while IFS=$'\t' read -r p src; do
+    [ -r "$src" ] && [ "$(wc -c < "$src")" -le 65536 ] || return 1
+  done < "$TXROOT/gate-files"
+  UAK_GH_LIST="$TXROOT/gate-files" LC_ALL=C awk '
+    function exact(s) { if (length(s) >= 4 && !(s in F)) { F[s] = 1; L[++nf] = s } }
+    function runs(s, i) { for (i = 1; i + 11 <= length(s); i++) G[substr(s, i, 12)] = 1 }
+    function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+    function value(s, q) {
+      s = trim(s); sub(/,$/, "", s); q = substr(s, 1, 1)
+      if ((q == "\"" || q == sq) && length(s) > 1 && substr(s, length(s)) == q) s = substr(s, 2, length(s) - 2)
+      if (tolower(s) ~ /^(true|false|null|none)$/) return
+      exact(s); runs(s)
+    }
+    function learn(s, v, n, i, w) {
+      sub(/\r$/, "", s); s = trim(s); if (s == "") return
+      exact(s)
+      if (match(s, /^(export[ \t]+)?["\47]?[A-Za-z_][A-Za-z0-9_.-]*["\47]?[ \t]*[=:]/)) {
+        v = substr(s, RLENGTH + 1); value(v); if (match(v, /[ \t]#/)) value(substr(v, 1, RSTART - 1))
+      } else runs(s)
+      v = s
+      while (match(v, /:[ \t]*"[^"]*"/)) { w = substr(v, RSTART + 1, RLENGTH - 1); v = substr(v, RSTART + RLENGTH); value(w) }
+      v = s
+      while (match(v, /:\/\/[^\/@: \t]*:[^@ \t]*@/)) {
+        w = substr(v, RSTART + 3, RLENGTH - 4); v = substr(v, RSTART + RLENGTH); exact(substr(w, index(w, ":") + 1)) }
+      n = split(s, W, /[ \t=,;"\47]+/)
+      for (i = 1; i <= n; i++) if (length(W[i]) >= 6 && W[i] ~ /[0-9]/) exact(W[i])
+    }
+    BEGIN {
+      sq = sprintf("%c", 39); list = ENVIRON["UAK_GH_LIST"]
+      while ((got = (getline l < list)) > 0) {
+        f = substr(l, index(l, "\t") + 1)
+        while ((r = (getline s < f)) > 0) learn(s)
+        if (r < 0) { bad = 1; exit 4 }
+        close(f)
+      }
+      if (got < 0) { bad = 1; exit 4 }
+    }
+    {
+      n = length($0); hit = 0
+      for (k = 1; k <= nf; k++) {
+        p = 1
+        while ((i = index(substr($0, p), L[k])) > 0) {
+          p += i - 1; for (j = p; j < p + length(L[k]); j++) M[j] = NR
+          p += length(L[k]); hit = 1
+        }
+      }
+      for (i = 1; i + 11 <= n; i++) if (substr($0, i, 12) in G) { for (j = i; j < i + 12; j++) M[j] = NR; hit = 1 }
+      if (!hit) { print; next }
+      out = ""; from = 1; on = 0
+      for (i = 1; i <= n + 1; i++) {
+        now = (i <= n && M[i] == NR)
+        if (now && !on) { out = out substr($0, from, i - from) "[hidden]"; on = 1 }
+        else if (!now && on) { from = i; on = 0 }
+      }
+      print out (on ? "" : substr($0, from))
+    }
+    END { if (bad) exit 4 }' "$1" > "$TXROOT/gate-hidden" 2>/dev/null && mv -f "$TXROOT/gate-hidden" "$1"
+}
+# REASON, for a red smoke or Verify whose copied log line says that this machine lacks a tool or a file: it starts with
+# `ENV:` and says who can go on. Any other REASON comes back as it is. Why (UAK-460): of 57 gate refusals in eight projects 20
+# were a red smoke or Verify, several of them a missing SDK, tool or Node, and read as red code.
+rm_env_reason() { # REASON GATE-LOG-TEXT
+  local line=${2%' (log: '*}
+  if printf '%s\n' "$line" | LC_ALL=C grep -Eiq 'command not found|: not found|SDK location not found|is not recognized'; then
+    printf "ENV: the gate's machine lacks it; the owner runs uak merge %s on a machine that has it, or add the file to Gate-Files. " "$ID"
+  fi
+  printf '%s' "$1"
+}
 # Keeps a failed gate log (the temp dir is deleted) and returns ": last error line (log: PATH)", PATH from the main checkout.
 # Why (MLB, Codex): "merge smoke failed without exposing the diagnostic log".
 rm_gate_log() {
   local src="$TXROOT/gate-$1.log" dir= dst= line= rc= common= main= name= folders= p= as= q= w= n= names= tab=$'\t' nl=$'\n'
+  # Before anything of the log leaves the gate's temp folder.
+  rm_gate_hide "$src" && rm_gate_hide "$TXROOT/gate-node.log" || {
+    printf ': the log is not kept and no line of it is shown: the kit could not check it for text of the Gate-Files'; return 0; }
   dir="$(git -C "$ROOT" rev-parse --absolute-git-dir 2>/dev/null)/uak-out"; mkdir -p "$dir" 2>/dev/null || return 0
   dst="$dir/gate-$ID-$1-$NOW.log"; cp "$src" "$dst" 2>/dev/null || return 0
   # What the gate did with node_modules explains most "command not found" in a candidate.
@@ -1945,7 +2113,7 @@ rm_gate_log() {
   # replaced before the cut, so no half path stays; if that fails (RC), no line is shown.
   for n in 1 2 3 4; do
     line=$(grep -Ev '^[[:space:]]*$' "$dst" | {
-      if [ "$n" = 1 ]; then grep -Ei 'command not found|: not found|no such file|cannot find|is not recognized'
+      if [ "$n" = 1 ]; then grep -Ei 'command not found|: not found|SDK location not found|no such file|cannot find|is not recognized'
       elif [ "$n" = 2 ]; then grep -Ev '^[[:space:]]*[A-Z][A-Z0-9_]*(_FAIL|_PASS|_RESULT|_SKIP)([: ]|$)' | grep -Ei 'error|fail|not found|no module|exit'
       elif [ "$n" = 3 ]; then grep -Ei 'error|fail|not found|no module|exit'
       else cat; fi; } | tail -n 1 | LC_ALL=C tr '\r' ' ')
@@ -1955,6 +2123,8 @@ rm_gate_log() {
     line=$(printf '%s\n' "$line" | cut -c 1-140)
     [ -z "$line" ] || break
   done
+  # Added after the line was chosen: these are the gate's words, not the project's.
+  [ ! -s "$TXROOT/gate-files.log" ] || { printf '\n--- Gate-Files for the candidate\n'; cat "$TXROOT/gate-files.log"; } >> "$dst" 2>/dev/null
   # The line is the project's text (its smoke, a Verify, a generator: what an agent or a test prints), and every gate
   # reason that quotes a log takes it from here (smoke, Verify, generated files, the train), so it is cleaned here once,
   # by the kit's one cleaner of untrusted text (lib/untrusted.sh, uak_clean; no cut: the line is cut at 140 above, as on
@@ -2149,10 +2319,11 @@ rm_prepare_candidate() {
       post=$(printf '%s' "$fill, then a human commits .uak/bin/smoke-project and .uak/bin/.smoke-project.provenance to $BASE and pushes them; uak merge $ID then runs it" | tr "$tick" "'")
       RM_REASON="$pre$tick$sg$tick$post$note"
     fi
+    RM_REASON=$(rm_env_reason "$RM_REASON" "$gl")
     return 1; }
   verify=$(rm_task_value Verify); verify=$(printf '%s\n' "$verify" | sed 's/^`//;s/`$//')
   [ -n "$verify" ] || { RM_REASON='Missing runnable Verify'; return 1; }
-  rm_run_verify "$verify" || { RM_REASON="Verify / acceptance red$(rm_gate_log verify)"; rm_gate_stop; return 1; }
+  rm_run_verify "$verify" || { gl=$(rm_gate_log verify); RM_REASON=$(rm_env_reason "Verify / acceptance red$gl" "$gl"); rm_gate_stop; return 1; }
   rm_gate_stop
   # Green while a command was missing: a negated check (`! rg …`) passes for any code. Why (HackADA): rg was not on
   # every machine, and a Verify meant to fail on the old brand name passed wherever it was missing.
@@ -2179,13 +2350,20 @@ rm_prepare_candidate() {
 # The project's smoke and a task's Verify on the gate's checkout, with the gate's environment (one place for the single
 # merge and the train). The project's commands run with the caller's SSH settings, not uak's (lib/net.sh, uak_caller_ssh).
 rm_run_smoke() {
-  (cd "$RM_BUILD" && { uak_caller_ssh 2>/dev/null || :; } && unset UAK_SMOKE_TESTS UAK_SMOKE_GATE_NONE UAK_TASK UAK_SESSION UAK_AGENT UAK_AGENT_HUMAN && { [ -z "${RM_SMOKE_TESTS:-}" ] || export UAK_SMOKE_TESTS="$RM_SMOKE_TESTS"; } && { [ -z "${RM_SMOKE_NONE:-}" ] || export UAK_SMOKE_GATE_NONE="$RM_SMOKE_NONE"; } && PATH="$RM_GATE_PATH" UAK_MAIN_CHECKOUT="$RM_MAIN" UAK_PORT="$RM_GATE_PORT" bash .uak/bin/smoke) > "$TXROOT/gate-smoke.log" 2>&1
+  local rc=0
+  rm_gate_files
+  (cd "$RM_BUILD" && { uak_caller_ssh 2>/dev/null || :; } && unset UAK_SMOKE_TESTS UAK_SMOKE_GATE_NONE UAK_TASK UAK_SESSION UAK_AGENT UAK_AGENT_HUMAN && { [ -z "${RM_SMOKE_TESTS:-}" ] || export UAK_SMOKE_TESTS="$RM_SMOKE_TESTS"; } && { [ -z "${RM_SMOKE_NONE:-}" ] || export UAK_SMOKE_GATE_NONE="$RM_SMOKE_NONE"; } && PATH="$RM_GATE_PATH" UAK_MAIN_CHECKOUT="$RM_MAIN" UAK_PORT="$RM_GATE_PORT" bash .uak/bin/smoke) > "$TXROOT/gate-smoke.log" 2>&1 || rc=$?
+  rm_gate_files_out; return "$rc"
 }
 rm_run_verify() {
-  local verify=$1
-  (cd "$RM_BUILD" && { uak_caller_ssh 2>/dev/null || :; } && PATH="$RM_GATE_PATH" UAK_MAIN_CHECKOUT="$RM_MAIN" UAK_PORT="$RM_GATE_PORT" bash -c "$verify" < /dev/null) > "$TXROOT/gate-verify.log" 2>&1
+  local verify=$1 rc=0
+  rm_gate_files
+  (cd "$RM_BUILD" && { uak_caller_ssh 2>/dev/null || :; } && PATH="$RM_GATE_PATH" UAK_MAIN_CHECKOUT="$RM_MAIN" UAK_PORT="$RM_GATE_PORT" bash -c "$verify" < /dev/null) > "$TXROOT/gate-verify.log" 2>&1 || rc=$?
+  rm_gate_files_out; return "$rc"
 }
 rm_verify_missing() {
+  # The name goes into the reason: the line of a Gate-Files file that a shell took for a command is hidden first.
+  if grep -Eq ': command not found$' "$TXROOT/gate-verify.log"; then rm_gate_hide "$TXROOT/gate-verify.log" || { printf 'a command'; return 0; }; fi
   grep -E ': command not found$' "$TXROOT/gate-verify.log" | head -n 1 | sed 's/: command not found$//;s/.*: //'
 }
 # The merge of one task on the gate's checkout and every check of it that does not run the project: approved commit,
@@ -2636,7 +2814,7 @@ rm_human_hint() {
      { [ -n "${RM_CI_REQ:-}" ] || [ -n "$(printf '%s' "${RM_ENGINE_CHECKS:-}" | tr -d ' \t,*')" ]; }; then
     case "${RM_QUEUE_REASON:-}" in
       *'could not be read'*|*'cannot land: Merge-Engine ci needs'*) ;;
-      'Verify / acceptance red'*|'Smoke red'*|'Verify passed while'*|'Scope check failed'*|'New file outside Paths'*|\
+      'Verify / acceptance red'*|'Smoke red'*|'ENV: '*|'Verify passed while'*|'Scope check failed'*|'New file outside Paths'*|\
       'Region claim on'*|'Shared resource/CI needs a human'*|'Candidate validation failed'*|'Atomic publish failed'*|\
       'Queue wait exhausted'*|'Process interrupted'*|"Merge-Engine ci: the train's candidate"*) land=yes;;
     esac
@@ -2928,10 +3106,12 @@ rm_train_test() {
   return 0
 }
 rm_train_job() { # $1 job, $2 its task: one run, green or red
-  local verify= missing=
+  local verify= missing= RECORD=$RECORD
   if [ "$1" = smoke ]; then rm_run_smoke; return $?; fi
   verify=$(ID=$2; rm_task_value Verify); verify=$(printf '%s\n' "$verify" | sed 's/^`//;s/`$//')
   [ -n "$verify" ] || { printf 'Missing runnable Verify\n' > "$TXROOT/gate-verify.log"; return 1; }
+  # The files of Gate-Files come from the worktree of this task's owner, not of the train's first (UAK-460).
+  RECORD=$(ID=$2; task_file)
   rm_run_verify "$verify" || { rm_gate_stop; return 1; }
   rm_gate_stop
   missing=$(rm_verify_missing)
@@ -2959,6 +3139,7 @@ rm_train_local() {
   done
   RM_TRAIN_GREEN=$lo; RM_TRAIN_CULPRIT=$(rm_nth "$hi" $RM_TRAIN_IDS)
   RM_TRAIN_WHY="$job failed on the candidate with $( [ "$lo" -eq 0 ] && printf 'nothing before it' || printf '%s before it' "$(rm_nth_list "$lo" $RM_TRAIN_IDS)")${lines:+: $lines}"
+  RM_TRAIN_WHY=$(ID=$RM_TRAIN_CULPRIT; rm_env_reason "$RM_TRAIN_WHY" "$lines")
 }
 rm_nth_list() { local n=$1; shift; printf '%s\n' "$@" | head -n "$n" | tr '\n' ' ' | sed 's/ $//'; }
 # The claims side of the train: one transaction each, under the merge lock.
