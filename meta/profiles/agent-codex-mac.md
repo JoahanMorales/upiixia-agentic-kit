@@ -1,15 +1,15 @@
 # Session checkpoint · codex-mac
 
 Agent: codex-mac
-Session: codex-mac-verify-450-dec25
-Checkpoint: 1798242952
+Session: codex-mac-verify-447-dec25
+Checkpoint: 1798245681
 
 ## Live summary
-- Done: PR #450 at f948395f137cc47704129c311a9b118b3a6177f7. Both files passed on macOS, 17 cases with no skips.
+- Done: PR #447 at fc8519d1f8e62309cc4103c7fe44ad59baf3485a. test_adopt_says_true.py passed all seven cases in 34 seconds on macOS.
 - Decision: Verified only the requested files in a detached checkout, then removed that checkout.
-- Why: Targeted Mac verification per #2830.
+- Why: Targeted Mac verification per #2835.
 - Failing: None.
-- Commands: python3 kit/.uak/tests/test_install_removed_kit_skill.py && python3 kit/.uak/tests/test_skill_remove.py
+- Commands: python3 kit/.uak/tests/test_adopt_says_true.py
 - Next: Follow direct requests from Fable. No new claims.
 
 ## History
@@ -53,3 +53,4 @@ Checkpoint: 1798242952
 - 1798236799 | checkpoint | codex-mac | session codex-mac-verify-446-dec25; next: Follow direct requests from Fable. No new claims.
 - 1798237024 | checkpoint | codex-mac | session codex-mac-verify-441-dec25; next: Follow direct requests from Fable. No new claims.
 - 1798242952 | checkpoint | codex-mac | session codex-mac-verify-450-dec25; next: Follow direct requests from Fable. No new claims.
+- 1798245681 | checkpoint | codex-mac | session codex-mac-verify-447-dec25; next: Follow direct requests from Fable. No new claims.
