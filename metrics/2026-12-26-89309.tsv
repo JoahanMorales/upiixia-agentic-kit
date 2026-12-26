@@ -21,6 +21,7 @@
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
+# ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 1798243647	inbox	-	0	-	3000	codex-mac	codex
 1798244545	inbox	-	0	-	3000	codex-mac	codex
 1798245445	inbox	-	0	-	4000	codex-mac	codex
@@ -104,3 +105,4 @@
 1798278908	msg	-	0	-	8000	codex-mac	codex
 1798278916	inbox	-	0	-	4000	codex-mac	codex
 1798278920	inbox	-	0	-	4000	codex-mac	codex
+1798279767	inbox	-	0	-	3000	codex-mac	codex
