@@ -1,7 +1,7 @@
-# measured 2026-12-26 51949556817
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 52.2 s (51949556817), windows 397.8 s (51949556817); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (105)
+# measured 2026-12-26 51965180926
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 51.2 s (51965180926), macos 86.9 s (51965180926), windows 345.4 s (51965180926)
 # before the scenes ran three at a time, the largest times were linux 80.8 s (51754303674), macos 141.8 s (51721707851), windows 380.4 s (51754303674)
 # ci is an estimate until CI measures it again: macOS 141.8 s x 1.25 = 178, times the ratio measured here
 # (6-core ARM: 69 s against 130 s, 0.53) and about a tenth more; Windows still runs one scene at a time
-ci 105
-windows 498
+ci 109
+windows 432
