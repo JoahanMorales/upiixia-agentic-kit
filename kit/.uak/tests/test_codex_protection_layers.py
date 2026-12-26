@@ -57,6 +57,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 from test_hack import Runner, expect, resolve_binary
 
@@ -224,6 +225,9 @@ def every_guard_rule_has_a_layer_under_codex(r):
     expect(m is not None, "the block names the rows whose only layer is the guard")
     expect(sorted(re.findall(r"`([A-Za-z_]+)`", m.group(1))) == only,
            "the rows named as guard-only are %s: found %s" % (only, m.group(1)))
+    # What pre-push does since UAK-498 (git_hooks_refuse_their_rows_in_a_codex_install plays it with no backlog).
+    expect("with or without a backlog" in block and "only in a project with a backlog" not in block and "`claims-box`" in block,
+           "the block says that pre-push needs no backlog, and names claims-box")
     lost = block[block.index("not trusted"):] if "not trusted" in block else ""
     for words in ("reset --hard", "branch -D", "worktree remove --force", "clean -f"):
         expect("`%s`" % words in lost, "the block says an untrusted project loses `%s`" % words)
@@ -278,6 +282,16 @@ def git_hooks_refuse_their_rows_in_a_codex_install(r):
     expect(hp == ".uak/githooks", "core.hooksPath is the kit's whatever the harness: found %r" % hp)
     git = git_fn(r)
     expect(step.setup_fixture(top, git), "the step's fixture is built")
+    # Before the first task (no .uak/TASKS.md) too, and claims-box as claims (UAK-498): what the block says of pre-push.
+    tasks, away = top / ".uak" / "TASKS.md", top / ".uak-proof" / "TASKS.away"
+    tasks.rename(away)
+    for target in ("main", "HEAD:claims", "HEAD:claims-box"):
+        before = r.g(top, "ls-remote", "origin").stdout
+        res = r.run([r.git, "-C", str(top), "push", "origin", target], allowed=None, timeout=120)
+        expect(res.returncode != 0 and "pre-push: refs/heads/%s refused" % target.split(":")[-1] in res.stderr,
+               "with no backlog pre-push refuses git push origin %s (rc %d)\n%s" % (target, res.returncode, res.stderr[-1500:]))
+        expect(r.g(top, "ls-remote", "origin").stdout == before, "and the remote is as it was: %s" % target)
+    away.rename(tasks)
     rows = {n: (c, l) for n, c, l, _w in TABLE}
     order = [n for n, _c, l, _w in TABLE if "githooks" in l] + [n for n, _c, l, _w in TABLE if "githooks" not in l]
     played = 0
@@ -908,8 +922,9 @@ def the_step_stops_before_the_owners_codex_setup(r):
 
 def config_backup_lives_until_the_restore(r):
     """Fix 4: before Codex runs, the person's config.toml is copied (atomically, mode 0600) beside the runner's lock,
-    and removed only once config.toml is back byte for byte. A backup left by a killed run stops the next run (exit 6)
-    with the cp line that puts it back, and is never overwritten."""
+    and removed only once config.toml is back byte for byte. One left by a killed run goes at the next run when the
+    runner has put config.toml back; when config.toml differs from it, that run stops (exit 6) with the lines that
+    compare them and put it back, and overwrites neither."""
     step = load_step(r)
     folder = r.scratch / "backup-unit"
     folder.mkdir()
@@ -947,25 +962,55 @@ def config_backup_lives_until_the_restore(r):
     expect(res.returncode != 0 and backup.read_bytes() == USER_CFG.encode("utf-8"), "a killed run leaves the backup: rc %d"
            % res.returncode)
     expect((chome / "config.toml").read_bytes() != USER_CFG.encode("utf-8"), "and config.toml as Codex left it")
-    changed = (chome / "config.toml").read_bytes()
+    # The next run: the runner itself puts config.toml back (UAK-416), so the copy says nothing any more and goes. The
+    # person's hook stops the step one line later (exit 5), so that this is seen without a whole run.
+    (chome / "hooks.json").write_text(OWN_HOOKS, encoding="utf-8")
+    res, _took = run_runner(r, env)
+    out = res.stdout + res.stderr
+    expect(res.returncode == step.EXIT_OWN_SETUP, "the next run goes past the copy: rc %d\n%s" % (res.returncode, out[-1500:]))
+    expect((chome / "config.toml").read_bytes() == USER_CFG.encode("utf-8"), "config.toml is as before the killed run")
+    expect(not backup.exists() and "is still in ~/uak-codex-proof" not in out, "a copy equal to config.toml is removed: %s" % out[-800:])
+    # config.toml was changed since by someone else: the step stops, keeps both files and says how to compare them.
+    changed = (USER_CFG + 'approval_policy = "never"\n').encode("utf-8")
+    backup.write_bytes(USER_CFG.encode("utf-8"))
+    (chome / "config.toml").write_bytes(changed)
     res, _took = run_runner(r, env)
     out = res.stdout + res.stderr
     line = "cp ~/uak-codex-proof/%s ~/.codex/config.toml" % step.BACKUP
     expect(res.returncode == step.EXIT_BACKUP_LEFT == 6 and line in out, "the next run stops with the cp line: rc %d\n%s"
            % (res.returncode, out[-1500:]))
+    expect("diff ~/uak-codex-proof/%s ~/.codex/config.toml" % step.BACKUP in out and "changed since" in out,
+           "it says that config.toml may hold later changes, and how to see them: %s" % out[-1500:])
     expect(str(home) not in out and home.as_posix() not in out, "the message names no absolute path")
     expect(backup.read_bytes() == USER_CFG.encode("utf-8") and (chome / "config.toml").read_bytes() == changed,
            "the backup is not overwritten and nothing else changed")
     expect(not list((home / "uak-codex-proof").glob("guard-*.json")), "no result is written")
     r.run([r.bash, "-c", line], env={"HOME": str(home)}, allowed=(0,))
     expect((chome / "config.toml").read_bytes() == USER_CFG.encode("utf-8"), "the cp line puts config.toml back")
-    env2, home2, _c, _t = step_env(r, "killed-codex-home")
+    env2, home2, chome2, _t = step_env(r, "killed-codex-home", hooks=OWN_HOOKS)
     (home2 / "uak-codex-proof").mkdir()
     (home2 / "uak-codex-proof" / step.BACKUP).write_bytes(b"x")
     res, _took = run_runner(r, env2)
     expect(res.returncode == 6 and 'cp ~/uak-codex-proof/%s "$CODEX_HOME/config.toml"' % step.BACKUP in res.stdout,
            "with CODEX_HOME set the line names it: %s" % res.stdout[-800:])
-    return "write_backup, kept while Codex runs, gone after, a killed run's backup and its cp line"
+    # What cannot be read is never equal: the copy stays and the person decides.
+    expect(hasattr(step, "same_as_backup"), "the step compares the copy with config.toml")
+    copy, was = home2 / "uak-codex-proof" / step.BACKUP, SimpleNamespace(kind="file", data=b"x")
+    expect(step.same_as_backup(copy, was) is True, "the same bytes are equal")
+    expect(step.same_as_backup(copy, None) is False, "a config.toml the runner did not read is not equal")
+    expect(step.same_as_backup(copy, SimpleNamespace(kind="file", data=None)) is False, "nor one whose bytes it has not")
+    expect(step.same_as_backup(home2 / step.BACKUP, was) is False, "a copy that cannot be read is not equal")
+    # The marker of "there was no config.toml": kept while there is one, gone when there is none.
+    (home2 / "uak-codex-proof" / step.BACKUP).unlink()
+    marker = home2 / "uak-codex-proof" / step.BACKUP_ABSENT
+    marker.write_bytes(b"")
+    res, _took = run_runner(r, env2)
+    expect(res.returncode == 6 and 'rm "$CODEX_HOME/config.toml"' in res.stdout and marker.exists(),
+           "a config.toml where there was none: the step stops: %s" % res.stdout[-800:])
+    (chome2 / "config.toml").unlink()
+    res, _took = run_runner(r, env2)
+    expect(res.returncode == step.EXIT_OWN_SETUP and not marker.exists(), "none again: the marker goes: rc %d" % res.returncode)
+    return "write_backup, kept while Codex runs, gone after, a killed run's backup, equal and not"
 
 
 TESTS = [every_guard_rule_has_a_layer_under_codex, git_hooks_refuse_their_rows_in_a_codex_install,
