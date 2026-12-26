@@ -19,6 +19,9 @@ candidate did not have (2026-12-16).
                                        shows no line at all
   an_interrupted_gate_leaves_no_file   stopped while the Verify runs: the gate's folder is gone and the person's file is not
 
+On Windows the file keeps what that system can answer differently (331 s whole, run 51932298057): the copy and the landing, the
+paths refused, the train, a file with CRLF in a log and the words of cmd.exe; each case says what it leaves to the others.
+
 Real Git, a local bare remote. Standard library only. Run: python3 kit/.uak/tests/test_gate_files_and_env.py [--case NAME]."""
 import argparse
 import os
@@ -140,6 +143,17 @@ def unit(r, text, *args, allowed=(0,)):
 
 
 def a_missing_tool_is_an_env_reason(r):
+    got = unit(r, r'''
+for l in "x: Command not found" "'vite' is not recognized as an internal or external command" "SDK location not found. Define it" \
+  "error: file not found in the list" "3 tests failed"; do rm_env_reason RED ": $l (log: a: not found)"; echo; done
+rm_train_test() { RM_TRAIN_JOB='Verify of HACK-007' RM_TRAIN_LINES='sh: 1: vite: not found (log: x)'; return 1; }
+RM_TRAIN_IDS=HACK-007; rm_train_local; printf '%s\n' "$RM_TRAIN_WHY"
+''').splitlines()
+    want = [LACKS % "HACK-001" + "RED"] * 3 + ["RED"] * 2 + [
+        LACKS % "HACK-007" + "Verify of HACK-007 failed on the candidate with nothing before it: sh: 1: vite: not found (log: x)"]
+    expect(got == want, "the lines that name a missing tool, and a train: %r" % got)
+    if os.name == "nt":
+        return "the words of each shell, and a train (the two merges run on Linux and macOS: the same code, 60 s here)"
     f = project(r, "gf-tool", "uakfixturetool --check")
     merge(f)
     said = reason(f)
@@ -152,15 +166,6 @@ def a_missing_tool_is_an_env_reason(r):
     merge(f, 1000050)
     said = reason(f)
     expect(said.startswith("Smoke red or product unverified: error: 1 test failed (log: "), "an ordinary red is as it was: %r" % said)
-    got = unit(r, r'''
-for l in "x: Command not found" "'vite' is not recognized as an internal or external command" "SDK location not found. Define it" \
-  "error: file not found in the list" "3 tests failed"; do rm_env_reason RED ": $l (log: a: not found)"; echo; done
-rm_train_test() { RM_TRAIN_JOB='Verify of HACK-007' RM_TRAIN_LINES='sh: 1: vite: not found (log: x)'; return 1; }
-RM_TRAIN_IDS=HACK-007; rm_train_local; printf '%s\n' "$RM_TRAIN_WHY"
-''').splitlines()
-    want = [LACKS % "HACK-001" + "RED"] * 3 + ["RED"] * 2 + [
-        LACKS % "HACK-007" + "Verify of HACK-007 failed on the candidate with nothing before it: sh: 1: vite: not found (log: x)"]
-    expect(got == want, "the lines that name a missing tool, and a train: %r" % got)
     return "Verify, smoke, train"
 
 
@@ -236,6 +241,8 @@ rm_gate_files; mv "$RM_BUILD/sub" "$RM_BUILD/was"; ln -s "$RM_MAIN/sub" "$RM_BUI
 
 
 def a_verify_cannot_write_the_persons_file(r):
+    if os.name == "nt":
+        return "not on Windows (one copy for every system, and no modes to keep there)"
     writes = ('ls -l .env local.properties | cut -c 1-10 > "$UAK_MAIN_CHECKOUT/modes"; for x in .env local.properties; do '
               'echo changed >> $x; echo changed > $x; chmod 666 $x; done; grep -q changed .env')
     f = project(r, "gf-write", writes, "Gate-Files: .env, local.properties\n")
@@ -270,7 +277,7 @@ def a_train_reads_the_worktree_of_each_owner(r):
     (tx / "merge-engine-project").write_text("Gate-Files: a.env\n", encoding="utf-8")
     for n in ("1", "2"):
         r.g(main, "worktree", "add", "-q", "--detach", base / ("w" + n))
-        (base / ("w" + n) / "a.env").write_text("owner-%s\n" % n, encoding="utf-8")
+        (base / ("w" + n) / "a.env").write_bytes(b"owner-%s\n" % n.encode())
         (tx / ("tasks/HACK-00%s.md" % n)).write_text("Worktree: %s\nVerify: cat a.env; env | grep ^RECORD=; true\n" % (base / ("w" + n)).as_posix(), encoding="utf-8")
     got = unit(r, r'''. "$UAK_BIN/lib/tx.sh"; TXROOT=$2 TX=$2 RM_BUILD=$3 RM_MAIN=$4 ROOT=$4 BACKLOG= RM_GATE_PATH=$PATH RM_GATE_PORT=1; RECORD=$(task_file)
 rm_train_job "Verify of HACK-002" HACK-002 || echo red; cat "$TXROOT/gate-verify.log"; [ "$RECORD" = "$(task_file)" ] && echo kept''', tx, cand, main)
@@ -293,6 +300,8 @@ def no_content_leaves_the_gate(r):
     expect(said.startswith("Verify / acceptance red: error: PIN is not [hidden] (log: "), "the line, without the value: %r" % said)
     expect("error: first" in kept_log(f) and "error: password [hidden] refused" in kept_log(f), "the rest of the log is there: " + kept_log(f))
     nothing(out, "a Verify that prints it")
+    if os.name == "nt":
+        return "a file with CRLF (the four other merges run on Linux and macOS: the same code, 80 s here)"
     # A shell that runs a line of the file names it as a missing command.
     ran = 'bash -c "$(sed -n \'s/^PIN=//p\' .env)"; true'
     tasks = (f.seed / ".uak/TASKS.md").read_text(encoding="utf-8")
