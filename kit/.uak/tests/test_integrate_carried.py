@@ -18,7 +18,8 @@ from test_integrate_outside import approve, commit_file, integrate, integrate_hu
 from test_integrate_unreviewed import marathon
 
 OTHER = ["OTHER: not reviewed"]  # commits only: a merge commit is named when a person changed it
-HAND = re.compile(r"NOTE integrate HACK-001: merged on main and not what Git makes of its two sides by itself [^:]*: (.*)")
+HAND = re.compile(r"NOTE integrate HACK-001: (?:in the history of main and not what Git makes of its parents by itself|"
+                  r"on main in one commit with files that the approved commit does not have)[^:]*: (.*)")
 
 
 def main_head(r, f):
@@ -190,9 +191,12 @@ def a_branch_moved_to_main_after_its_merge_is_credited(r):
 ASK = r"""set -u; set -o pipefail
 UAK_BIN=$1 TX=$2 TXROOT=$3 ID=HACK-001 BASE=main PR_URL=https://example.invalid/pull/1 BACKLOG=$3/TASKS.md
 . "$UAK_BIN/lib/core.sh"; . "$UAK_BIN/lib/review-merge.sh"; . "$UAK_BIN/lib/done.sh"
-printf '## HACK-00%s A task\n' 1 2 9 > "$BACKLOG"
+printf '## HACK-00%s A task\n' 1 9 > "$BACKLOG"
+mkdir "$TX/tasks"; : > "$TX/tasks/HACK-002.md"
 say() { printf 'SAY %s\n' "$*"; }
 declare -F integrate_name_landed > /dev/null || { echo "done.sh does not tell what landed"; exit 0; }
+# A Git from 2.38 on where the two sides conflict: it prints the tree, with the marks in it, and fails.
+[ -z "${NEW_GIT:-}" ] || git() { case " $* " in *' merge-tree -h '*) echo --write-tree;; *' merge-tree --write-tree '*) echo "$NEW_GIT"; return 1;; *) command git "$@";; esac; }
 integrate_name_landed "$4" "$5"
 printf 'CARRIED=%s\n' "$INT_CARRIED"
 """
@@ -410,6 +414,14 @@ def row_main_taken_and_pushed_as_main(s):  # the contract: unreviewed, all its c
     return s.git("rev-parse", "feat/hack-001"), (["HACK-009: other work"], [])
 
 
+def row_moved_to_main_after_its_merge(s):  # "merge on GitHub, then pull main"
+    s.main("docs/a.txt")
+    s.land()
+    s.task()
+    s.git("merge", "-q", "--ff-only", "main")
+    return s.git("rev-parse", "feat/hack-001"), CREDITED
+
+
 def row_landed_in_parts(s):  # the contract too
     s.land()
     s.main("docs/b.txt")
@@ -573,6 +585,15 @@ def row_conflict_taken_from_the_task(s):
     return one_side(s, "--theirs")
 
 
+def row_conflict_committed_with_its_marks(s):
+    s.main("src/one.txt", text="main's words\n")
+    s.git("checkout", "-q", "main")
+    s.merge("feat/hack-001", msg=PR, allowed=(1,))
+    s.git("commit", "-q", "-a", "-m", PR)
+    s.env = {"NEW_GIT": s.git("rev-parse", "HEAD^{tree}")}
+    return s.sha, ([], [PR])
+
+
 def row_mains_file_put_back(s):
     s.main("docs/readme.txt", text="main's new text\n")
     s.land()
@@ -613,7 +634,39 @@ def row_octopus_with_one_file(s):
     s.git("checkout", "-q", "-b", "feat/hack-002", "main")
     s.commit("docs/both.txt", "HACK-002: a line", "\n".join(text[:-1] + ["two"]) + "\n")
     octopus(s, "feat/hack-001", "feat/hack-002")
+    s.env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "merge.verifySignatures", "GIT_CONFIG_VALUE_0": "true"}
     return s.sha, CREDITED
+
+
+def cut(s, commit, *gone):
+    """The clone was cut at the commit: what is under it is not here."""
+    (s.dir / ".git" / "shallow").write_text(commit + "\n", encoding="utf-8")
+    for one in gone:
+        (s.dir / ".git" / "objects" / one[:2] / one[2:]).unlink()
+
+
+def row_a_clone_cut_under_the_task(s):
+    root = s.git("rev-parse", "main")
+    text = ["line %d" % n for n in range(1, 40)]
+    s.git("checkout", "-q", "main")
+    base = s.commit("docs/both.txt", "HACK-009: a file", "\n".join(text) + "\n")
+    s.git("checkout", "-q", "-B", "feat/hack-001", "main")
+    s.sha = s.commit("docs/both.txt", "HACK-001: a line", "\n".join(["mine"] + text[1:]) + "\n")
+    s.main("docs/both.txt", text="\n".join(text[:-1] + ["main's"]) + "\n")
+    s.land()
+    s.git("reflog", "expire", "--expire=now", "--all")
+    cut(s, base, root)
+    return s.sha, CREDITED
+
+
+def row_a_clone_cut_over_the_task(s):
+    """The clone does not know that the commit of the second merge follows the approved one: nothing is proven."""
+    s.land()
+    x = late(s, msg="polish")
+    s.main("docs/b.txt")
+    s.land(msg="Merge again")
+    cut(s, x)
+    return s.sha, ([], [])
 
 
 def row_union_of_the_project(s):
@@ -626,6 +679,10 @@ def row_union_of_the_project(s):
     s.sha = s.commit("docs/log.txt", "HACK-001: a line", "start\nmine\n")
     s.main("docs/log.txt", text="start\nmain's\n")
     s.land()
+    home = s.dir.parent / (s.name + "-home")
+    home.mkdir()
+    (home / ".gitconfig").write_text("[merge]\n\tverifySignatures = true\n", encoding="utf-8")
+    s.env = {"HOME": str(home), "GIT_CONFIG_GLOBAL": str(home / ".gitconfig")}
     return s.sha, CREDITED
 
 
@@ -662,6 +719,8 @@ def what_landed_is_told_apart(r):
         named, hand = NAMED.search(out.stdout), HAND.search(out.stdout)
         got = tuple([n.split(" ", 1)[1] for n in found.group(k).split("; ")] if found else [] for found, k in ((named, 2), (hand, 1)))
         carried = re.search(r"^CARRIED=(.*)$", out.stdout, re.M)
+        if want == ([], []) and "nothing is credited" not in out.stdout:
+            carried = None
         if want == CREDITED and carried and carried.group(1) == "yes" and got == ([], []) and "NOTE" not in out.stdout:
             continue
         if want != CREDITED and carried and carried.group(1) == "" and got == want:
