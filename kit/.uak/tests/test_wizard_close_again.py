@@ -6,6 +6,7 @@ import os
 import shutil
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 import test_setup_feedback as feedback
@@ -27,6 +28,12 @@ def a_refused_close_can_be_pressed_again(root, browser, locale):
             runner.check_entered.clear()
             page = context.new_page()
             page.set_default_timeout(12000)
+            # Finishing a check starts team and dashboard requests. A single request can run several
+            # Git commands, with gaps where working() is false but the next command has yet to start.
+            pending = set()
+            page.on("request", lambda req: pending.add(req) if "/api/" in req.url else None)
+            page.on("requestfinished", lambda req: pending.discard(req))
+            page.on("requestfailed", lambda req: pending.discard(req))
             try:
                 # Hold the real check until the browser has received the refusal, independent of machine speed.
                 assert planning.post(srv, "/api/check", {})[0] == 202
@@ -50,9 +57,13 @@ def a_refused_close_can_be_pressed_again(root, browser, locale):
             planning.wait_idle(srv)
             page.wait_for_selector("#check:not([aria-busy])", state="attached")
             assert close.is_enabled(), "Close the wizard is still disabled after the check ended"
+            deadline = time.monotonic() + 30
+            while pending or srv.working():
+                assert time.monotonic() < deadline, "the wizard still has requests or background work after 30 s"
+                page.evaluate("() => new Promise(requestAnimationFrame)")
             with page.expect_response("**/api/close") as accepted:
                 close.click()
-            assert accepted.value.status == 200 and srv.close_asked, "the second click closed the wizard"
+            assert accepted.value.status == 200 and srv.close_asked, "second close returned %d" % accepted.value.status
             page.wait_for_selector('.screen[data-on][data-screen="closed"]')
 
 
@@ -77,6 +88,18 @@ def other_buttons_keep_their_state():
     assert result[0] == [True, "true", None, True], "the running check keeps its own button: %r" % result
     assert result[1:4] == [False, None, False], "the finished check and close button are available: %r" % result
     assert result[4:] == ["true", "idea-text", "Save the idea first.", False], result
+
+    # A 409 on a different action must not let the close recovery enable that action.
+    refused = feedback.run_page("""
+        state.phase = "checking";
+        var approve = el("approve-publish");
+        await action(approve, async function () { throw Object.assign(Error("Busy"), {status: 409}); });
+        var during = approve.disabled;
+        state.phase = "ready";
+        drawPhaseButtons(state, "checking");
+        return [during, approve.disabled];
+    """)
+    assert refused == [True, True], "a refused publish still needs its own approval: %r" % refused
 
 
 def main():
