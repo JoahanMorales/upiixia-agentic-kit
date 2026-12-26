@@ -236,6 +236,7 @@ def gate_quoted_line_names_no_folder_of_this_machine(r):
         (home, "error " + ("/home/%s/a " % U) * 60, ("error " + "~/a " * 60)[:140]),
         ("HOME=", "error /usr/lib//x \\ & % 100%2 a//b C:/ C:\\ ~ /", None),
         ("HOME=/", "error /usr/lib/x /", None),
+        ("HOME=/c", "error C:/x /c/z /c", None),
         ("HOME=C:/ USERPROFILE='C:\\'", "error C:/x C:\\y /c/z", None),
     ]
     if person.count("/") > 1:  # the account's own home folder, when HOME is not set or says another

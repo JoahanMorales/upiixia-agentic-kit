@@ -1899,7 +1899,8 @@ rm_gate_log() {
   # longest match wins (the checkout lies in the home folder). after(): a name that goes on is another folder (/home/ana in
   # /home/anabel, /home/ana-old, /home/ana.bak); a typographic quote or a final "." ends it. A path of two parts or more is
   # replaced wherever it stands (-I/home/ana/i, /mnt/c/Users/ana); one of a single part (/tmp, /root) only where a path
-  # starts, so src/tmp/x stays. It stops past the 140 characters that the cut keeps: a long line costs no more.
+  # starts, so src/tmp/x stays; a root (/, C:/, Git Bash's /c) stands for no folder. It stops past the 140 characters that
+  # the cut keeps: a long line costs no more.
   names='
     function dec(i,   h) { h = substr(s, i + 1, 2); W = 1
       if (substr(s, i, 1) == "%" && h ~ /^[0-9A-Fa-f][0-9A-Fa-f]$/ && h != "00") { W = 3; return substr(UAK_BYTES, uak_hex(toupper(h)), 1) }
@@ -1929,6 +1930,7 @@ rm_gate_log() {
     NR == 1 { s = $0; next }
     { t = index($0, "\t"); w = substr($0, 1, t - 1); p = substr($0, t + 1)
       gsub(/\\/, "/", p); gsub(/\/\/*/, "/", p); sub(/\/$/, "", p)
+      if (p ~ /^\/[A-Za-z]$/) next
       if (p ~ /^\/./) add(w, p, 0)
       else if (p ~ /^[A-Za-z]:\/./) { add(w, p, 1); add(w, "/" tolower(substr(p, 1, 1)) substr(p, 3), 1) } }
     END { if (UAK_BAD) exit UAK_BAD
