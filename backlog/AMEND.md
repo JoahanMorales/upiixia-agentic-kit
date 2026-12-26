@@ -4236,3 +4236,16 @@ No test is new. The cases this task keeps true already exist on main and the han
 - **Tests:** the_doc_says_what_clean_really_removes, no_place_says_anonymous_without_the_commit_sentence, the_choice_that_turns_it_on_says_who_the_commit_names, both_languages_say_it, the_rule_is_written_once_in_blackbox_md
 - **Verify:** `python3 kit/.uak/tests/test_blackbox_wording.py && python3 kit/.uak/tests/test_setup_language.py && python3 kit/.uak/tests/test_setup_guide.py && python3 scripts/gen_pages.py --check`
 - **Next step:** the paragraph "**Never recorded:**" of kit/.uak/docs/BLACKBOX.md (line 15): the rule goes right after it, then each place of the list takes its words from there
+## UAK-500 · bb and tokens --publish write to the branch claims-box only, whatever links the branch holds
+
+- **Type:** bug
+- **Priority:** P0
+- **Estimate:** 2 h
+- **Depends on:** UAK-443, UAK-457
+- **Paths:** kit/.uak/bin/lib/box.sh, kit/.uak/bin/bb, kit/.uak/bin/tokens, kit/.uak/tests/test_box_branch_links.py, kit/.uak/tests/timings/test_box_branch_links.txt
+- **Reads:** kit/.uak/bin/lib/tx.sh, kit/.uak/tests/test_tokens_pause_said.py, kit/.uak/tests/test_box_branch_writers.py
+- **Test-First:** yes
+- **Acceptance:** What was seen: `bb` (add, flush) and `tokens --publish` check the branch out into a temporary folder and write their file there. With a link in the place of `blackbox`, `metrics`, `tokens` or of one file, put there by anyone who can push to the branch, the kit writes over a person's own file; with `tokens` linked it also says "published" and nothing was., After: the branch is not checked out. The one old file is read from Git's objects and the commit is made without a working folder, so no link of the branch exists on the disk. A folder that is not a plain folder, or a file that is not a plain file (a link, a submodule, a file in the place of a folder), is refused with one line that names it and says to remove it from that branch; nothing is written anywhere; `bb flush --quiet` stays silent, and the lines wait., The honest case publishes the same files, modes, author and message as before., `tokens --publish` twice in one minute pushes nothing the second time and says so, keeping its first words "published to"., No line of an existing test changes.
+- **Tests:** nothing_is_written_through_a_link, no_other_entry_is_taken_for_a_folder_or_a_file, an_honest_branch_gets_what_it_got, published_is_said_of_a_push_only
+- **Verify:** `python3 kit/.uak/tests/test_box_branch_links.py`
+- **Next step:** `publish` in kit/.uak/bin/bb and `publish_rows` in kit/.uak/bin/tokens; patches and notes are with the maintainer
