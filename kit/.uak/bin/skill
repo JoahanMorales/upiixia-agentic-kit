@@ -89,6 +89,15 @@ write_record() {
   why="it could not be written: space or permissions in .uak"; return 1
 }
 ext_row() { [ -f .uak/settings/external-skills.tsv ] && tr -d '\r' < .uak/settings/external-skills.tsv | awk -F '\t' -v n="$name" '$1 == n { print $5; exit }'; }
+# in_git: does Git have what this removal takes out, so that a revert of its commit brings it back? Every folder of $present
+# is in the last commit, and the record is not a file that Git ignores.
+in_git() {
+  for base in $present; do [ -n "$(git ls-tree HEAD -- "$base/$name" 2>/dev/null)" ] || return 1; done
+  ! git check-ignore -q -- "$rec" 2>/dev/null
+}
+# The installer's command is described and never built: no file records the options a project was installed with, and each
+# guess at them dropped or added something of the team's (UAK-434, three rounds).
+again="run the kit's installer again with --update and the same options this project was installed with."
 # left_now: the folders of $present still on the disk (" PATH" each), read now.
 left_now() {
   _left=
@@ -167,8 +176,14 @@ EOF2
     left_now
     if [ -n "$_left" ]; then report_left "not every folder of it could be removed"; quit 1; fi
     printf 'skill: %s removed from%s%s. Commit the removal and %s.\n' "$name" "$(printf '%s' "$present" | sed 's/ /, /g; s/^,//')" "${edited:+ (edited files included: --force)}" "$rec"
-    if [ -n "$pinned" ]; then printf 'skill: %s is in %s: install.sh --update will not fetch it again; uak skill add %s brings it back.\n' "$name" "$rec" "$name"
-    else printf 'skill: kept out of the external skills only: an update still places the skills your mode and stack install by themselves; one you added with uak skill add stays out.\n'; fi
+    # `skill add` copies the skills of the kit's library; an external one, one of a stack, or a phase skill, only the installer places.
+    _add=yes; [ -z "$pinned" ] || _add=
+    case "$name" in uak-*) _add=;; esac
+    for _d in .uak/stacks/*/skills/"$name"; do [ ! -d "$_d" ] || _add=; done
+    if [ -n "$_add" ]; then way="To bring it back, run: bash .uak/bin/uak skill add $name"
+    elif in_git; then way="Make this removal a commit of its own: git revert of that commit brings the skill back as it was last committed. If Git stops at $rec (it changed since), leave only the other names in it."
+    else way="To bring it back, take its line out of that file, commit your changes, then $again"; fi
+    printf 'skill: %s is in %s: install.sh does not place it again. %s\n' "$name" "$rec" "$way"
   }
   skill_remove
   exit 0
@@ -191,7 +206,7 @@ elif [ -n "$(ext_row)" ]; then
   # an external skill is fetched by the installer (pinned commit, tree checked), not copied from the kit
   take_lock
   unrecord || die "$name is still in $rec: it cannot be changed ($why); nothing was changed"
-  printf 'skill: %s is an external skill: it is no longer in %s. Run uak start --update to fetch it.\n' "$name" "$rec"
+  printf 'skill: %s is an external skill: it is no longer in %s. Commit your changes, then, to fetch the skill, %s\n' "$name" "$rec" "$again"
   exit 0
 else
   ver=$(tr -d '\r\n ' < .uak/VERSION 2>/dev/null) || ver=
