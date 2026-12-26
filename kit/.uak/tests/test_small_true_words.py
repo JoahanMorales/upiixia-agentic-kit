@@ -5,14 +5,18 @@
                                         bb and tokens push to, and the row does not say that a path is published
   doctor_names_a_way_that_exists        a missing external skill: the text names no `uak start --update` (there is none), and what
                                         it says, done, brings the skill; `uak skill remove` says which names stay in its record
-  help_names_every_option_of_adopt      `install.sh --help` has every option lib/adopt.sh takes, --pilot too
+  help_names_every_option_of_adopt      `install.sh --help` and the usage of lib/adopt.sh have every option its parser takes, read from
+                                        the arms of its `case`; the two that change nothing are in neither, each with its reason
   a_failed_awk_opens_no_base            pre-commit on the base: with an awk that fails (exit 2, or 1 as BusyBox's), is killed or
                                         says nothing, the commit is refused; the kit's own files still commit with a good one
   a_missing_command_names_no_folder     a green Verify whose missing command is a path of this machine: the published reason has
-                                        `~/…`, never the home folder
+                                        `~/…`, never the home folder, and "?" for an escape byte or a hidden character
+  an_adoption_obeys_no_blackbox_and_solo   `--adopt` with the two options ends as a plain install with them: PROJECT.md, what is said, and
+                                        nothing on claims-box after `bb add` and `bb flush` (without them it arrives); --update too
 
 Real Git, local remotes only. Run: python3 kit/.uak/tests/test_small_true_words.py [--case NAME]."""
 import argparse
+import os
 import re
 import shutil
 import tempfile
@@ -26,6 +30,7 @@ from test_hack import Runner, expect, resolve_binary
 from test_tokens_coverage import remove_tree
 from test_v43 import push_main
 
+WINDOWS = os.name == "nt"
 DOCTOR = ("external skills: %s missing (offline or no git at install); landings use landing-story alone. To fetch it, run the kit's "
           "installer again with --update and the same options this project was installed with" % NAME)
 
@@ -65,16 +70,33 @@ def doctor_names_a_way_that_exists(r):
     return "fetched by what it says; skill remove"
 
 
+# Taken by the parser and named in no help, as each changes nothing in an adoption. They are taken because the command of a plain
+# update (`install.sh --update --mode marathon --terminal TARGET`) also reaches an adopted project.
+UNNAMED = {"--mode": "marathon is the only mode adoption installs, with or without it; any other value is refused",
+           "--terminal": "it answers the question at the end of a plain install, which an adoption does not ask"}
+
+
 def help_names_every_option_of_adopt(r):
     text = r.run([r.bash, str(r.package.parent / "install.sh"), "--help"], cwd=r.scratch).stdout
-    usage = re.search(r"(?m)^USAGE='(.*)'$", (r.package / ".uak/bin/lib/adopt.sh").read_text(encoding="utf-8")).group(1)
-    options = sorted(set(re.findall(r"--[a-z-]+", usage)))
+    source = (r.package / ".uak/bin/lib/adopt.sh").read_text(encoding="utf-8")
+    usage = re.search(r"(?m)^USAGE='(.*)'$", source).group(1)
+    parser = source.split("\nad_opts=()\n", 1)[1].split("\n  esac\ndone\n", 1)[0].rsplit('\n  case "$1" in\n', 1)[1]
+    arms = {}
+    for names, does in re.findall(r"(?m)^    (-[^)\s]*)\) *(.*)$", parser):
+        arms.update({n: does for n in names.split("|") if n.startswith("--") and n != "--"})
+    expect({"--pilot", "--stack", "--solo", "--terminal"} <= set(arms) and len(arms) > 14, "the arms of the parser: %s" % sorted(arms))
     line = [l for l in text.splitlines() if "install.sh --adopt" in l]
-    expect("--pilot" in options and len(options) > 6, "the options of lib/adopt.sh: %s" % options)
-    expect(len(line) == 1, "one line of the usage is the adoption's: %s" % line)
-    lost = [o for o in options if not re.search(re.escape(o) + r"(?![\w-])", line[0])]
-    expect(not lost, "the usage does not name %s: %s" % (lost, line))
-    return "%d options" % len(options)
+    expect(len(line) == 1, "one line of the help is the adoption's: %s" % line)
+    for where, shown in (("the help", line[0]), ("USAGE", usage)):
+        named = set(re.findall(r"--[a-z-]+", shown))
+        expect(named == set(arms) - set(UNNAMED) - {"--help"}, "%s: not named %s; named and not taken, or doing nothing: %s" % (
+            where, sorted(set(arms) - set(UNNAMED) - {"--help"} - named), sorted(named - set(arms) | named & set(UNNAMED))))
+    # The reasons above, held.
+    expect(arms["--terminal"] == "shift;;", "--terminal does nothing: " + arms["--terminal"])
+    out = r.run([r.bash, str(r.package.parent / "install.sh"), "--adopt", "--mode", "sprint", str(r.scratch)], cwd=r.scratch, allowed=(2,))
+    expect("adoption installs marathon" in said(out), "--mode sprint is refused: " + said(out))
+    expect(re.search(r"(?m)^ +marathon\) ;;$", parser), "--mode marathon changes nothing")
+    return "%d options" % len(named)
 
 
 def a_failed_awk_opens_no_base(r):
@@ -110,8 +132,9 @@ def a_missing_command_names_no_folder(r):
     tasks = (f.seed / ".uak/TASKS.md").read_text(encoding="utf-8")
     was = 'test "$(cat src/value-1.txt)" = ready-HACK-001'
     expect(tasks.count(was) == 1, "the fixture's Verify")
-    # What bash writes for a name with a slash is another sentence, so the line comes from a tool of the project.
-    push_main(f, {".uak/TASKS.md": tasks.replace(was, 'echo "bash: line 1: $HOME/bin/uakfixturetool: command not found"')}, "A Verify with a tool")
+    # What bash writes for a name with a slash is another sentence, so the line comes from a tool of the project. An escape byte
+    # and a zero-width space (U+200B) are in the name: the reason is shown on a terminal and published.
+    push_main(f, {".uak/TASKS.md": tasks.replace(was, r"""printf 'bash: line 1: %s/bin/uak\033fixture\342\200\213tool: command not found\n' "$HOME" """.strip())}, "A Verify with a tool")
     r.g(f.worktrees[0], "merge", "-q", "--no-edit", "origin/main")
     tip = rm.ready(f, 0, "HACK-001")
     rm.judge(f)
@@ -120,15 +143,89 @@ def a_missing_command_names_no_folder(r):
         "UAK_AGENT": "agent-1", "UAK_NOW": "1000030", "UAK_REMOTE": "origin", "UAK_HUMAN": "", "HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1"})
     queue = r.g(f.remote, "show", "claims:queue/HACK-001.md").stdout
     reason = re.search(r"(?m)^Reason: (.*)$", queue).group(1)
-    want = "Verify passed while ~/bin/uakfixturetool was missing on this machine: a negated check (! ~/bin/uakfixturetool …) passes for any code. Install ~/bin/uakfixturetool, "
+    want = "Verify passed while NAME was missing on this machine: a negated check (! NAME …) passes for any code. Install NAME, ".replace(
+        "NAME", "~/bin/uak?fixture?tool")
     expect(reason.startswith(want), "the reason: %r %s" % (reason, said(out)[-600:]))
     for path in ("queue/HACK-001.md", "inbox/log.md"):
-        expect("qzxwanda" not in r.g(f.remote, "show", "claims:" + path).stdout, "%s names the home folder" % path)
+        text = r.g(f.remote, "show", "claims:" + path).stdout
+        expect("qzxwanda" not in text, "%s names the home folder" % path)
+        expect("\033" not in text and "\u200b" not in text, "%s holds an escape byte or a hidden character" % path)
     return "~/bin/…"
 
 
+SOLO = "  + .uak/PROJECT.md: Review-Mode: claims (--solo: agents review each other on claims; GitHub never lets you approve your own PR)"
+STILL = "--no-blackbox could not change .uak/PROJECT.md, so the black box is still on."
+
+
+def an_adoption_obeys_no_blackbox_and_solo(r):
+    def project(name):
+        d, bare = r.scratch / name / "proyecto año", r.scratch / name / "remote.git"
+        d.mkdir(parents=True)
+        r.g(r.scratch, "init", "-q", "--bare", bare)
+        r.g(d, "init", "-q", "-b", "main")
+        for key, value in (("user.name", "t"), ("user.email", "t@example.invalid"), ("commit.gpgsign", "false")):
+            r.g(d, "config", key, value)
+        (d / "README.md").write_text("# team\n", encoding="utf-8")
+        r.g(d, "add", "-A")
+        r.g(d, "commit", "-q", "-m", "first")
+        r.g(d, "remote", "add", "origin", bare.as_posix())
+        r.g(d, "push", "-q", "origin", "main")
+        return d, bare
+
+    def installer(d, *args):
+        return said(r.run([r.bash, str(r.package.parent / "install.sh"), "--adopt", "--harness", "claude", "--no-mcp", "--no-check", *args, str(d)],
+                          cwd=r.scratch, env={"UAK_EXTERNAL_SKILLS": "off", "UAK_BLACKBOX": ""})).replace("\r\n", "\n").splitlines()
+
+    def box(d, bare):
+        """The folders of claims-box on the remote after a refused command, a note and a flush."""
+        env = {"UAK_AGENT": "probe-1", "UAK_BLACKBOX": "", "UAK_REMOTE": "origin"}
+        r.run([r.bash, ".uak/bin/uak", "status", "--task", "NOPE-1"], cwd=d, env=env, allowed=None)
+        r.run([r.bash, ".uak/bin/uak", "bb", "add", "friction", "a note of the fixture"], cwd=d, env=env)
+        r.run([r.bash, ".uak/bin/uak", "bb", "flush"], cwd=d, env=env)
+        out = r.g(bare, "ls-tree", "--name-only", "claims-box", allowed=(0, 128))
+        return set(out.stdout.split()) & {"blackbox", "metrics"}
+
+    on, bare = project("adopt-on")
+    out = installer(on)
+    settings = (on / ".uak/PROJECT.md").read_bytes()
+    expect(b"\nBlackbox: on\n" in settings and b"\nReview-Mode: gh\n" in settings, "without the options PROJECT.md is the template's")
+    expect(not [l for l in out if "lack box" in l or "--solo" in l], "and nothing is said of them: %s" % out)
+    expect(box(on, bare) == {"blackbox", "metrics"}, "without the options both folders arrive: %s" % box(on, bare))
+
+    off, bare = project("adopt-off")
+    out = installer(off, "--no-blackbox", "--solo")
+    want = settings.replace(b"\nBlackbox: on\n", b"\nBlackbox: off\n").replace(b"\nReview-Mode: gh\n", b"\nReview-Mode: claims\n")
+    expect((off / ".uak/PROJECT.md").read_bytes() == want, "the two lines of PROJECT.md, and no other, are the options'")
+    expect(out.count("Black box: off.") == 1 and out.count(SOLO) == 1 and STILL not in out, "both are said: %s" % out)
+    expect(not box(off, bare), "nothing reaches claims-box: %s" % box(off, bare))
+    expect(".uak/PROJECT.md" in (off / ".uak/installed-files.txt").read_text(encoding="utf-8").splitlines(), "PROJECT.md is in the record")
+    if WINDOWS:
+        return "adoption (its update is tried on Linux and macOS only, for time: the same lines run)"
+
+    # --adopt --update, on a PROJECT.md the team wrote its own way: only the two values change.
+    team = b"# ours\n" + settings.replace(b"\nBlackbox: on\n", b"\n- **Blackbox:** `on`\n") + b"own line\n"
+
+    def update(text, *args):
+        (on / ".uak/PROJECT.md").write_bytes(text)
+        r.g(on, "add", "-A")
+        r.g(on, "commit", "-q", "--allow-empty", "-m", "kit", "--no-verify")
+        return installer(on, "--update", *args), (on / ".uak/PROJECT.md").read_bytes()
+
+    (on / ".uak/PROJECT.md").chmod(0o600)
+    out, now = update(team, "--no-blackbox", "--solo")
+    expect(now == team.replace(b"`on`", b"`off`").replace(b"\nReview-Mode: gh\n", b"\nReview-Mode: claims\n"), "update: the two values: %r" % now)
+    expect((on / ".uak/PROJECT.md").stat().st_mode & 0o777 == 0o600, "update: its mode is kept")
+    expect(out.count("Black box: off.") == 1 and out.count(SOLO) == 1, "update: both are said: %s" % out)
+    expect([l for l in out if l.startswith("Updated the kit in ") and "of the team was changed but .uak/PROJECT.md (the options given)" in l], "update: %s" % out)
+    # A NUL byte (a file in UTF-16 has them): the plain install leaves such a file alone and says so.
+    out, now = update(team + b"\0\n", "--no-blackbox")
+    expect(now == team + b"\0\n" and out.count(STILL) == 1 and "Black box: off." not in out, "update: not changed, and said: %s" % out)
+    expect([l for l in out if l.startswith("Updated the kit in ") and "PROJECT.md" not in l], "update: nothing of the team's changed: %s" % out)
+    return "adoption and update"
+
+
 TESTS = [the_black_box_is_on_claims_box, doctor_names_a_way_that_exists, help_names_every_option_of_adopt, a_failed_awk_opens_no_base,
-         a_missing_command_names_no_folder]
+         a_missing_command_names_no_folder, an_adoption_obeys_no_blackbox_and_solo]
 
 
 def main():
