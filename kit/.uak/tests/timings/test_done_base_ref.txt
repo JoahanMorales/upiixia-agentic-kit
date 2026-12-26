@@ -1,4 +1,6 @@
 # rule: Linux local 114 s x 1.25 (run 51296061535 measured 49 s for the version before, 80 s locally)
 # Windows an estimate until CI measures it: 17 s locally with its skips x 7.1 (193 s against 27 s in that run) x 1.25
-ci 143
+# ci is an estimate until CI measures it again: macOS 180 s x 1.25 = 225, times the ratio measured here
+# (6-core ARM: 68 s against 156 s, 0.44) and about a tenth more; Windows still runs one scene at a time
+ci 110
 windows 151

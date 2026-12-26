@@ -1,3 +1,5 @@
 # Estimate: the per-case times of run 51778363327 for the moved cases, plus four new ones, until CI measures it.
-ci 205
+# ci is an estimate until CI measures it again: the entry before, 205 (macOS 157 s x 1.25 = 197), times the ratio measured here
+# (6-core ARM: 46 s against 120 s, 0.38) and about a tenth more; Windows still runs one scene at a time
+ci 95
 windows 460
