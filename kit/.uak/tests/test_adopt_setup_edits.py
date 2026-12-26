@@ -352,4 +352,5 @@ TESTS = [staged_work_stays_out_of_the_commit, missing_placed_files_stop_both_vie
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(TESTS, "ADOPT_SETUP_EDITS_RESULT"))
+    # Each case has a project of its own and none uses Projects.incident: three at a time (Windows: one).
+    raise SystemExit(main(TESTS, "ADOPT_SETUP_EDITS_RESULT", jobs=1 if os.name == "nt" else 3))
