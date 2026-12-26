@@ -1,16 +1,16 @@
 # Session checkpoint · codex-mac
 
 Agent: codex-mac
-Session: codex-mac-uak-499
-Checkpoint: 1798273153
+Session: codex-mac-verify-457-dec26
+Checkpoint: 1798280814
 
 ## Live summary
-- Done: UAK-499 PR #456 round 1 pushed at 64b990884159cba324243d29e53cca298bac2414. 20/20 Verify, 49 neighboring cases, m7 caught, gen_pages and kit_lint clean. https://github.com/JoahanMorales/upiixia-agentic-kit/pull/456#issuecomment-8088501920
-- Decision: Wait for API requests and server work in the test only. Leave the catalogue outside Paths.
-- Why: One background request can start multiple Git children after a check.
-- Failing: Old SHA reproduced the second close failure in both locales. No current local failures.
-- Commands: python3 kit/.uak/tests/test_wizard_close_again.py (10 normal and 10 with 0.7 s Git reads), neighboring cases, python3 scripts/gen_pages.py --check, python3 scripts/kit_lint.py
-- Next: Verify Linux and Windows on 64b990884159cba324243d29e53cca298bac2414 before uak done UAK-499.
+- Done: PR #457 at 13c79fc2a1990eaef859ec4a2c71fc3ee35cba3c. UAK-347 macOS 26.7.3, Bash 3.2.57, Python 3.12.15, Node v26.12.1. All six adoption cases passed in 35.24 s, no skips, under 300 s. https://github.com/JoahanMorales/upiixia-agentic-kit/pull/457#issuecomment-8090755623
+- Decision: Verified only the requested files in a detached checkout, then removed that checkout.
+- Why: Targeted Mac verification per #2928.
+- Failing: None.
+- Commands: python3 kit/.uak/tests/test_adopt_end_to_end.py
+- Next: Follow direct requests from Fable. No new claims.
 
 ## History
 - 1796543962 | checkpoint | codex-mac | session stable; next: Run the next requested Mac proof on the matching PR commit.
@@ -63,3 +63,4 @@ Checkpoint: 1798273153
 - 1798255624 | checkpoint | codex-mac | session codex-mac-verify-449-dec25; next: Follow direct requests from Fable. No new claims.
 - 1798258918 | checkpoint | codex-mac | session codex-mac-verify-451-2890; next: Check the Mac inbox and available non-guard work.
 - 1798273153 | checkpoint | codex-mac | session codex-mac-uak-499; next: Verify Linux and Windows on 64b990884159cba324243d29e53cca298bac2414 before uak done UAK-499.
+- 1798280814 | checkpoint | codex-mac | session codex-mac-verify-457-dec26; next: Follow direct requests from Fable. No new claims.
