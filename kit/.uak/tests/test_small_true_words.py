@@ -13,7 +13,6 @@
 
 Real Git, local remotes only. Run: python3 kit/.uak/tests/test_small_true_words.py [--case NAME]."""
 import argparse
-import os
 import re
 import shutil
 import tempfile
@@ -82,14 +81,17 @@ def a_failed_awk_opens_no_base(r):
     f = with_hook(r, "stw-awk", count=1)
     clone, shim, real = f.clones[0], f.base / "bin", shutil.which("awk")
     shim.mkdir()
-    path = os.pathsep.join([str(shim), r.env.get("PATH", os.environ["PATH"])])
+    # The stand-in goes first on PATH inside the hook's bash (BASH_ENV): on Windows git puts its own usr/bin, with its awk,
+    # before the PATH it is given.
+    first = f.base / "first.bash"
+    first.write_text('PATH="$(cd "%s" && pwd):$PATH"\n' % shim.as_posix(), encoding="utf-8", newline="\n")
     head = r.g(clone, "rev-parse", "HEAD").stdout
     for name, end in (("2", "exit 2"), ("1", "exit 1"), ("killed", "kill -9 $$"), ("silent", "exit 0")):
         # Only the program that reads the staged files fails; every other awk of the hook is the real one.
         (shim / "awk").write_text('#!/bin/sh\ncase "$*" in *pull_request_template*) cat > /dev/null; %s;; esac\nexec "%s" "$@"\n' % (end, Path(real).as_posix()),
                                   encoding="utf-8", newline="\n")
         (shim / "awk").chmod(0o755)
-        out = commit_in(r, clone, "notes.txt", name + "\n", env={"UAK_DIRECT_MAIN": "", "PATH": path})
+        out = commit_in(r, clone, "notes.txt", name + "\n", env={"UAK_DIRECT_MAIN": "", "BASH_ENV": first.as_posix()})
         expect(out.returncode != 0 and "main takes work through tasks" in said(out), "awk %s: refused: rc %d %s" % (name, out.returncode, said(out)[-400:]))
         expect("awk did not say whether" in said(out), "awk %s: it says why: %s" % (name, said(out)[-400:]))
         expect(r.g(clone, "rev-parse", "HEAD").stdout == head, "no commit was made")
