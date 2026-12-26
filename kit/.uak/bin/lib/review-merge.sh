@@ -1863,21 +1863,98 @@ rm_gate_node() {
   done
   return 0
 }
-# Keeps a failed gate log (the temp dir is deleted) and returns ": last error line (log: PATH)".
+# Keeps a failed gate log (the temp dir is deleted) and returns ": last error line (log: PATH)", PATH from the main checkout.
 # Why (MLB, Codex): "merge smoke failed without exposing the diagnostic log".
 rm_gate_log() {
-  local src="$TXROOT/gate-$1.log" dir= dst= line= rc=
+  local src="$TXROOT/gate-$1.log" dir= dst= line= rc= common= main= name= folders= p= as= q= w= n= names= tab=$'\t' nl=$'\n'
   dir="$(git -C "$ROOT" rev-parse --absolute-git-dir 2>/dev/null)/uak-out"; mkdir -p "$dir" 2>/dev/null || return 0
   dst="$dir/gate-$ID-$1-$NOW.log"; cp "$src" "$dst" 2>/dev/null || return 0
   # What the gate did with node_modules explains most "command not found" in a candidate.
   [ ! -s "$TXROOT/gate-node.log" ] || { printf '\n--- node_modules for the candidate\n'; cat "$TXROOT/gate-node.log"; } >> "$dst" 2>/dev/null
+  # The reason is published on claims, so the quoted line names no folder of this machine (UAK-457: a virtualenv's "…/bin/python3:
+  # No module named x" held a home folder). FOLDERS: one "WORD<TAB>PATH" per line, the word that stands for the path: the main
+  # checkout `.`, its -wt `../NAME-wt`, this person's home `~` (HOME, the account's own when HOME is another or not set, and
+  # Windows' USERPROFILE), the temporary folder `<tmp>`; each as the shell has it, as it resolves, and as Windows writes it.
+  common=$(cd "$ROOT" 2>/dev/null && CDPATH= cd -- "$(git rev-parse --git-common-dir 2>/dev/null)" && pwd -P) || common=
+  main=$(cd "$ROOT" 2>/dev/null && pwd -P) || main=$ROOT
+  case "$common" in */.git) main=${common%/.git};; esac
+  name=${main##*/}
+  for p in "$ROOT" "${ROOT%-wt/*}"; do
+    [ "$(CDPATH= cd -- "$p" 2>/dev/null && pwd -P)" != "$main" ] || folders="$folders.$tab$p$nl../$name-wt$tab$p-wt$nl"
+  done
+  for p in ".$tab$main" "../$name-wt$tab$main-wt" "~$tab${HOME:-}" "~$tab$(unset HOME; printf '%s' ~)" "~$tab${USERPROFILE:-}" \
+    "<tmp>$tab${TMPDIR:-}" "<tmp>$tab${TMP_BASE:-}" "<tmp>$tab${TMP:-}" "<tmp>$tab${TEMP:-}" "<tmp>$tab/tmp"; do
+    as=${p%%"$tab"*} p=${p#*"$tab"}
+    [ -n "$p" ] || continue
+    folders="$folders$as$tab$p$nl"
+    q=$(CDPATH= cd -- "$p" 2>/dev/null && pwd -P) || continue
+    [ "$q" != / ] || continue
+    folders="$folders$as$tab$q$nl"
+    command -v cygpath > /dev/null 2>&1 || continue
+    for n in -m -ms -ml; do w=$(cygpath "$n" "$q" 2>/dev/null) && folders="$folders$as$tab$w$nl"; done
+  done
+  # NAMES (awk, after the kit's cleaner, whose byte table it uses): the first line read is the text, the others are FOLDERS.
+  # A path is compared as text, byte by byte, never as a pattern. A "/" of it is a run of "/" or "\" in the text (escaped
+  # in JSON or by Python), a byte may be written %XX (a file: URL), and a drive letter's path is compared in any case. The
+  # longest match wins (the checkout lies in the home folder). after(): a name that goes on is another folder (/home/ana in
+  # /home/anabel, /home/ana-old, /home/ana.bak); a typographic quote or a final "." ends it. A path of two parts or more is
+  # replaced wherever it stands (-I/home/ana/i, /mnt/c/Users/ana); one of a single part (/tmp, /root) only where a path
+  # starts, so src/tmp/x stays; a root (/, C:/, Git Bash's /c) stands for no folder. It stops past the 140 characters that
+  # the cut keeps: a long line costs no more.
+  names='
+    function dec(i,   h) { h = substr(s, i + 1, 2); W = 1
+      if (substr(s, i, 1) == "%" && h ~ /^[0-9A-Fa-f][0-9A-Fa-f]$/ && h != "00") { W = 3; return substr(UAK_BYTES, uak_hex(toupper(h)), 1) }
+      return substr(s, i, 1) }
+    function after(i,   c, b) {
+      while ((c = dec(i)) ~ /^[.@+-]$/) i += W
+      if (c == "") return 0
+      if (c ~ /[A-Za-z0-9_]/ || (W == 3 && c == " ")) return 1
+      b = index(UAK_BYTES, c)
+      return b >= 195 && b != 226 && b != 239 && !(b == 227 && index(UAK_BYTES, dec(i + W)) == 128) }
+    function starts(i,   t, c) { t = (i > 12) ? substr(s, i - 12, 12) : substr(s, 1, i - 1)
+      sub(/\033\[[0-9;]*m$/, "", t)
+      if (t == "" || substr(t, length(t) - 2, 2) == "\342\200") return 1
+      c = substr(t, length(t), 1)
+      return t !~ /:[\/\\]$/ && c !~ /[A-Za-z0-9_.@+~*?})-]/ && index(UAK_BYTES, c) < 128 }
+    function match_at(k, i,   j, m, c, d) { m = length(path[k])
+      if (single[k] && !starts(i)) return 0
+      for (j = 1; j <= m; j++) { d = substr(path[k], j, 1); c = substr(s, i, 1)
+        if (d == "/") { if (c != "/" && c != "\\") return 0
+          i++; if (j > 1) while ((c = substr(s, i, 1)) == "/" || c == "\\") i++ }
+        else if (c == d || (drive[k] && tolower(c) == tolower(d))) i++
+        else if (c == "%" && dec(i) == d) i += 3
+        else return 0 }
+      return after(i) ? 0 : i }
+    function add(w, p, d) { if (p in seen) return
+      seen[p] = 1; path[++N] = p; word[N] = w; drive[N] = d; single[N] = (p ~ /^([A-Za-z]:)?\/[^\/]*$/) }
+    NR == 1 { s = $0; next }
+    { t = index($0, "\t"); w = substr($0, 1, t - 1); p = substr($0, t + 1)
+      gsub(/\\/, "/", p); gsub(/\/\/*/, "/", p); sub(/\/$/, "", p)
+      if (p ~ /^\/[A-Za-z]$/) next
+      if (p ~ /^\/./) add(w, p, 0)
+      else if (p ~ /^[A-Za-z]:\/./) { add(w, p, 1); add(w, "/" tolower(substr(p, 1, 1)) substr(p, 3), 1) } }
+    END { if (UAK_BAD) exit UAK_BAD
+      n = length(s); o = ""
+      for (i = 1; i <= n; ) { c = substr(s, i, 1); b = index(UAK_BYTES, c); e = 0
+        if (length(o) > 1000 && (b < 128 || b > 191)) break
+        for (k = 1; k <= N; k++) if ((m = match_at(k, i)) > e) { e = m; best = k }
+        if (e) { o = o word[best]; i = e } else { o = o c; i++ } }
+      printf "%s\n", o }'
   # The cause, not the kit's own summary line ("PRODUCT_FAIL: adapter exit=127"): a "not found" first, then the last
-  # error line that is not a kit verdict. Why (Hacktoberfest): 4 gate reasons quoted only "adapter exit=N".
-  line=$(grep -Ev '^[[:space:]]*$' "$dst" | grep -Ei 'command not found|: not found|no such file|cannot find|is not recognized' | tail -n 1 | cut -c 1-140)
-  [ -n "$line" ] || line=$(grep -Ev '^[[:space:]]*$' "$dst" | grep -Ev '^[[:space:]]*[A-Z][A-Z0-9_]*(_FAIL|_PASS|_RESULT|_SKIP)([: ]|$)' |
-    grep -Ei 'error|fail|not found|no module|exit' | tail -n 1 | cut -c 1-140)
-  [ -n "$line" ] || line=$(grep -Ev '^[[:space:]]*$' "$dst" | grep -Ei 'error|fail|not found|no module|exit' | tail -n 1 | cut -c 1-140)
-  [ -n "$line" ] || line=$(grep -Ev '^[[:space:]]*$' "$dst" | tail -n 1 | cut -c 1-140)
+  # error line that is not a kit verdict. Why (Hacktoberfest): 4 gate reasons quoted only "adapter exit=N". The names are
+  # replaced before the cut, so no half path stays; if that fails (RC), no line is shown.
+  for n in 1 2 3 4; do
+    line=$(grep -Ev '^[[:space:]]*$' "$dst" | {
+      if [ "$n" = 1 ]; then grep -Ei 'command not found|: not found|no such file|cannot find|is not recognized'
+      elif [ "$n" = 2 ]; then grep -Ev '^[[:space:]]*[A-Z][A-Z0-9_]*(_FAIL|_PASS|_RESULT|_SKIP)([: ]|$)' | grep -Ei 'error|fail|not found|no module|exit'
+      elif [ "$n" = 3 ]; then grep -Ei 'error|fail|not found|no module|exit'
+      else cat; fi; } | tail -n 1 | LC_ALL=C tr '\r' ' ')
+    [ -n "$line" ] || continue
+    line=$( { . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" &&
+      printf '%s\n%s' "$line" "$folders" | LC_ALL=C awk "$UAK_CLEAN_AWK$names"; } 2>/dev/null) || { rc=$?; break; }
+    line=$(printf '%s\n' "$line" | cut -c 1-140)
+    [ -z "$line" ] || break
+  done
   # The line is the project's text (its smoke, a Verify, a generator: what an agent or a test prints), and every gate
   # reason that quotes a log takes it from here (smoke, Verify, generated files, the train), so it is cleaned here once,
   # by the kit's one cleaner of untrusted text (lib/untrusted.sh, uak_clean; no cut: the line is cut at 140 above, as on
@@ -1889,18 +1966,26 @@ rm_gate_log() {
   # copied one would hide what follows, the way out included; "|" a "/" (the queue's separator, as on main). The kit's
   # own note is added after. Why (review of UAK-261, round 3): a generator's
   # line that was one pair starting "bash .uak/bin/uak " reached the "needs a human" card as the gate's command.
-  # A line with none of these comes out byte for byte as on main (a differential against main's printf pins it). The
+  # A line with none of these, and none of the folders above, comes out byte for byte as on main (a differential against main's printf pins it). The
   # cleaner refuses (exit 3) under an awk that reads characters, and any failure of it (or of its file) shows a fixed
   # text instead of the line, never the raw line; every caller is a red verdict already, which stays red.
-  if line=$( { . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" && one_line "$line" | uak_clean 0; } 2>/dev/null); then
+  if [ -z "$rc" ] && line=$( { . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" && one_line "$line" | uak_clean 0; } 2>/dev/null); then
     line=$(printf '%s' "$line" | LC_ALL=C tr '|`' "/'" | LC_ALL=C sed 's/(log: /(log /g;s/(log\(:*\)$/(log)\1/')
   else
-    rc=$?
+    rc=${rc:-$?}
     case "$rc" in
       3) line="the last error line is not shown: this machine's awk reads characters, not bytes, so the kit cannot clean it";;
       *) line="the last error line is not shown: the kit's cleaner of untrusted text failed (exit $rc)";;
     esac
   fi
+  # The note goes to the queue, the inbox and the worklog on claims: the path from the main checkout (`.git/uak-out/FILE`, or
+  # `.git/worktrees/NAME/uak-out/FILE` when the gate ran in a worktree), never the absolute one, which names the person's
+  # home folder (UAK-457). A git folder with another name or place (a submodule, --separate-git-dir) is not called .git.
+  dir=$(cd "$dir" 2>/dev/null && pwd -P) || dir=
+  case "$common" in
+    */.git) case "$dir" in "$common"/*) dst=".git${dir#"$common"}/${dst##*/}";; *) dst="<git folder>/uak-out/${dst##*/}";; esac;;
+    *) dst="<git folder>/uak-out/${dst##*/}";;
+  esac
   printf ': %s (log: %s)' "$line" "$dst"
 }
 # Merge-Smoke: affected (PROJECT.md on the base): the gate hands the project's smoke only the test files that name a changed
