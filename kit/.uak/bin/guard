@@ -4976,7 +4976,9 @@ guard_rule_environment_dump() {
 # Read on gr_words, the word found as check_bash finds it: after NAME=VALUE, the prefix words and their options; a segment
 # that is a $ alone is the start of a substitution, and the segments after it are read as its continuation. The next word
 # that is no option (nor a $ word) must be push or commit, so $PY push.py main and $x diff main pass.
-# HONEST LIMIT: a dynamic subcommand (git $sub), an alias, a function, a ref that is itself dynamic after such a word.
+# HONEST LIMIT: a dynamic subcommand (git $sub), an alias, a function, a ref that is itself dynamic after such a word;
+# and $x after a prefix with a value of its own, a program not in the list or a redirection (timeout 5 $x push origin main,
+# env -u A, nice -n 5, xargs, doas, setsid, stdbuf -o0, a leading >o), which pass as they do before $x reset --hard.
 # Cost: a few cases for a command with no $ or backtick beside push or commit; else gr_words and one awk, linear.
 guard_rule_dynamic_word() {
   local dw_o=
@@ -4993,7 +4995,6 @@ guard_rule_dynamic_word() {
   dw_o=$(printf '%s\n' "$GR_WORDS" | DW_BASE=${UAK_BASE:-main} awk '
     BEGIN { B = ENVIRON["DW_BASE"]; PRE = "^(command|exec|env|nice|nohup|time|sudo|builtin|then|do|else|elif|if|while|until|[{]|!|(ba|z|da|k)?sh|eval)$" }
     function base(x) { sub(/^.*:/, "", x); sub(/^[+]/, "", x); sub(/^refs\/heads\//, "", x); return x == "main" || x == "master" || x == "claims" || x == B }
-    hit { next }
     { d = 0; v = ""
       for (i = 1; i <= NF; i++) {
         x = $i
@@ -5006,7 +5007,7 @@ guard_rule_dynamic_word() {
             if (!sub_) next
             d = 1
           }
-          if (x == "-C" || x == "-c" || x == "--git-dir" || x == "--work-tree" || x == "--namespace") { i++; continue }
+          if (x == "-C" || x == "-c" || x == "--git-dir" || x == "--work-tree" || x == "--namespace" || x == "--config-env" || x == "--super-prefix") { i++; continue }
           if (x ~ /^-/ || index(x, "$")) continue
           if (x != "push" && x != "commit") next
           v = x; continue
@@ -5034,7 +5035,7 @@ guard_rule_tag_notes() {
   local tn_t=${ctw-$GR_RAW} tn_a= CT= cmd=
   case "$tn_t" in *git*) ;; *) return 0;; esac
   case "$tn_t" in *tag*|*notes*) ;; *) return 0;; esac
-  case "$tn_t" in *[Bb][Yy]*|*[Gg][Ee][Nn][Ee][Rr]*|*[Ss][Ee][Ss][Ss]*|*-*F*|*--fi*|*'\u'*) ;; *) case "$GR_RAW" in *'\u'*) ;; *) return 0;; esac;; esac
+  case "$tn_t" in *[Bb][Yy]*|*[Gg][Ee][Nn][Ee][Rr]*|*[Ss][Ee][Ss][Ss]*|*-*F*|*--fi*) ;; *) case "$GR_RAW" in *'\u'*) ;; *) return 0;; esac;; esac
   [ -f "$here/lib/trailers.sh" ] && . "$here/lib/trailers.sh" || return 0   # (as check_bash does for a commit)
   fits message "$GR_RAW"   # (UAK-485: before each reading, as check_bash asks for a commit)
   norm_cmd "$GR_RAW"; ((SECONDS<gb_end)) || too_late; commit_text "$cmd"

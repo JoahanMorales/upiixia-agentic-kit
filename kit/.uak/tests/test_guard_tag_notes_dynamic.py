@@ -35,7 +35,7 @@ PUSHES = [
     "$(echo git) push origin main", "`echo git` push origin main", "$(command -v git) -C sub push origin main", "x=git; A=1 $x push origin main",
     "x=git; cd sub && $x push origin 'main'", "x=git; nohup $x push origin main", "x=git; if true; then $x push origin main; fi",
     "x=git; $x push " + B + NL + " origin main", "x=git; bash -c '$x push origin main'", "x=git" + NL + "$x push origin main",
-    "x=git; $x push origin feat/a main; ls", "x=git; $x push origin +main", "x=git; $x -c a=b push origin main", "x=git; $x --git-dir .git push origin main",
+    "x=git; $x push origin feat/a main; ls", "x=git; bash -c '$x push origin +main'", "x=git; $x -c a=b push origin main", "x=git; $x --git-dir .git push origin main",
     "x=git; $x --work-tree d push origin main", "x=git; $x --namespace n push origin main", "x=git; $x --config-env a=b push origin main",
     "x=git; $x --super-prefix a push origin main", "x=git; $x push -o ci.skip origin main",
 ]
@@ -123,9 +123,9 @@ def refused(r, name, rows, verb):
 
 def an_ai_line_in_a_tag_message_is_refused(r):
     n = int(refused(r, "t411-tag", TAGS, "git tag -a v1").split()[0])
-    # A letter of the line written as \\u in the command: no "by" stands in it as typed, nor once its backslashes are dropped.
+    # A letter of the line written as \u in the command: the text as typed holds no "by", and the escape alone has it read.
     d, spelt = r.scratch / "t411-tag", LINE.replace("-By", "-" + B + "u0042y")
-    return "%d answers" % (n + each_path(r, d, [("git tag -a v1 -m $'%s'" % spelt, "block:other"), ("git tag -a v1 -m $'%su0041na'" % B, "allow")]))
+    return "%d answers" % (n + each_path(r, d, [("git tag -a v1 -m '%s'" % spelt, "block:other"), ("git tag -a v1 -m '%su0041na'" % B, "allow")]))
 
 
 def an_ai_line_in_a_note_is_refused(r):
@@ -180,20 +180,24 @@ def one_command_gets_one_question(r):
 
 
 def a_reading_without_an_answer_is_refused(r):
-    """The awk of the rule of the dynamic word gives nothing (status 0), a word that is no answer, or fails: refused, never let through. The
-    stand-in is first on PATH, in this test's folder; any other awk of the guard is the real one (only that one gets DW_BASE)."""
+    """The awk of the rule of the dynamic word gives nothing (status 0), a word that is no answer, or fails, or the one that reads a tag's
+    message again fails: refused, never let through. The stand-in is first on PATH, in this test's folder; any other awk of the guard is
+    the real one (only the first gets DW_BASE, only the second holds u005cr)."""
     d, at, n = repo(r, "t411-noawk"), r.scratch / "t411-awk", 0
     real = r.run([r.bash, "-c", "command -v awk"]).stdout.strip()
     expect(real.startswith("/"), "no awk on this machine: %r" % real)
     at.mkdir()
     path = "%s%s%s" % (at if os.name == "nt" else at.as_posix(), os.pathsep, r.env["PATH"])
-    for body, want in (("exit 0", "block:other"), ("echo 1; exit 0", "block:other"), ("exit 3", "block:other"), ("exec %s \"$@\"" % real, "allow")):
-        (at / "awk").write_text("#!/bin/sh" + NL + "[ -z \"${DW_BASE+x}\" ] || { %s; }" % body + NL + "exec %s \"$@\"" % real + NL, encoding="utf-8", newline=NL)
+    word, tag = ("dynamic_word", "x=git; $x push origin feat/a", "[ -z \"${DW_BASE+x}\" ]"), \
+                ("tag_notes", 'git tag -a v1 -m "by a' + B + 't b"', "case \"$*\" in *u005cr*) false;; esac")
+    for (rule, cmd, other), body, want in ((word, "exit 0", "block:other"), (word, "echo 1; exit 0", "block:other"), (word, "exit 3", "block:other"),
+                                           (word, "exec %s \"$@\"" % real, "allow"), (tag, "exit 3", "block:other"), (tag, "exec %s \"$@\"" % real, "allow")):
+        (at / "awk").write_text("#!/bin/sh" + NL + "%s || { %s; }" % (other, body) + NL + "exec %s \"$@\"" % real + NL, encoding="utf-8", newline=NL)
         (at / "awk").chmod(0o755)
         forms.PATHS["awk-gone"] = {"PATH": path}
-        got = guard(r, d, "x=git; $x push origin feat/a", path="awk-gone")
-        expect(forms.answer(*got) == want and (want == "allow" or "guard_rule_dynamic_word returned status 1" in got[2]),
-               "an awk that does %r: expected %s, got %r" % (body, want, got))
+        got = guard(r, d, cmd, path="awk-gone")
+        expect(forms.answer(*got) == want and (want == "allow" or "guard_rule_%s returned status 1" % rule in got[2]),
+               "%s, an awk that does %r: expected %s, got %r" % (rule, body, want, got))
         n += 1
     return "%d answers" % n
 
