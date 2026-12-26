@@ -6,7 +6,7 @@
 - Why: The focused checks cover the task contract. Fable asked to put UAK-470 first and use GitHub for the complete suites.
 - Failing: No focused failures. Package completion pending.
 - Commands: Task Verify, focused regressions and python3 scripts/kit_lint.py. Branch and hooks checked.
-- Next: Another agent reviews https://github.com/JoahanMorales/upiixia-agentic-kit/pull/398; run .uak/bin/smoke
+- Next: Integrated in main: unknown (recorded by JoahanMorales)
 
 ## History
 - 1798093236 | CLAIMED | codex-mac | claim; next: Write the focused tests, reproduce the reported defect, check the fix and use the serial Mac queue.; lessons shown #15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
@@ -22,3 +22,4 @@
 - 1798202724 | REVIEW | kit-r1 | review; reject; SHA 1626472afc5b944124f1eea132bbe2c25507e4d7; reviewer kit-r1; cause failure-path-not-handled (checks green) | Harness: claude-code | Model: claude-opus-5-6
 - 1798211229 | REVIEW | kit-a167 | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/398; evidence: on 90f6fd6d0e043f231bc9b1fd2b9337d7541a33fc: python3 kit/.uak/tests/test_wt_repair.py PASS (18 of 18; RED_OK at 0093abd before the code, 6 cases red) and test_wt_resume_claim.py PASS (3 of 3); test_worktree_identity, test_wt_refused_identity, test_claim_ahead, test_wt_review, test_libraries_set_u, test_docs_v71_rows, test_hint_words PASS; 11 cases also run under bash 3.2.57 in a container; nine mutations each turn a case red; kit_lint PASS; CI run 51796528438 · red at 0093abd: FAIL a_checkout_that_stayed_outside_is_repaired_too (Failure: Expected: one line names the checkout outside and what its; reviewer: - | Harness: claude-code | Model: claude-opus-5-6
 - 1798211853 | REVIEW | kit-r1 | review; approve; SHA 90f6fd6d0e043f231bc9b1fd2b9337d7541a33fc; reviewer kit-r1 (checks green) | Harness: claude-code | Model: claude-opus-5-6
+- 1798275531 | INTEGRATED | JoahanMorales | integrate; recorded by JoahanMorales; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/398; merged unknown; proof ancestry; Merge-Commit unknown: no merge of UAK-361 on main: the first commit with this tip is another task's merge and none names UAK-361 | Harness: unknown | Model: unknown
