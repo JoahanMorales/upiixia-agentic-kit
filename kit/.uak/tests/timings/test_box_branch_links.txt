@@ -1,4 +1,4 @@
-# measured 2026-12-26 on this file with four cases: Linux 13 s, Windows 100 s (by the rule 17 and 126); macOS not measured.
-# A fifth case and a flush more make it 1.28 times longer here (28 s to 36 s): both entries by that factor.
-ci 22
-windows 162
+# An estimate, not a measure of this file: CI measured 17 s (Linux) and 122 s (Windows) on 2026-12-26 with five cases; the six
+# of now share one pair of clones and take 0.77 of that time here (39 s to 30 s): 13 s and 94 s, by the rule 17 and 118.
+ci 17
+windows 118
