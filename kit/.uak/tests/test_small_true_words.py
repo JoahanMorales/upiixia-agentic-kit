@@ -192,8 +192,6 @@ def an_adoption_obeys_no_blackbox_and_solo(r):
     expect(out.count("Black box: off.") == 1 and out.count(SOLO) == 1 and STILL not in out, "both are said: %s" % out)
     expect(not box(off, bare), "nothing reaches claims-box: %s" % box(off, bare))
     expect(".uak/PROJECT.md" in (off / ".uak/installed-files.txt").read_text(encoding="utf-8").splitlines(), "PROJECT.md is in the record")
-    if WINDOWS:
-        return "one adoption with both (without them, and --update: on Linux and macOS only, for time: an adoption takes a minute here)"
 
     on, bare = project("adopt-on")
     out = installer(on)
@@ -202,6 +200,9 @@ def an_adoption_obeys_no_blackbox_and_solo(r):
            "the options change those two lines of PROJECT.md and no other")
     expect(not [l for l in out if "lack box" in l or "--solo" in l], "without the options nothing is said of them: %s" % out)
     expect(box(on, bare) == {"blackbox", "metrics"}, "without the options both folders arrive: %s" % box(on, bare))
+
+    if WINDOWS:
+        return "adoption (--update on Linux and macOS only: that part uses file modes and stand-ins on PATH, which are POSIX here)"
 
     # --adopt --update, on a PROJECT.md the team wrote its own way: only the two values change.
     team = b"# ours\n" + settings.replace(b"\nBlackbox: on\n", b"\n- **Blackbox:** `on`\n") + b"own line\n"
