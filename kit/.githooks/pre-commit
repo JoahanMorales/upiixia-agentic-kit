@@ -47,7 +47,7 @@ if [ -n "$gd" ] && git rev-parse -q --verify HEAD >/dev/null 2>&1 &&
      /^(\.uak|\.claude|\.agents|\.codex|\.cursor|\.gemini|\.githooks)\// { next }
      /^\.github\/(workflows\/uak\.yml|pull_request_template\.md)$/ { next }
      /^(AGENTS\.md|CLAUDE\.md|GEMINI\.md|IDEA\.md|\.mcp\.json|\.gitignore|\.gitattributes)$/ { next }
-     { found = 1; exit } END { print (found ? "work" : "kit") }') || :
+     { found = 1; exit } END { print (found ? "work" : "kit") }')
    [ "$kind" != kit ]; }; then
   if [ "${UAK_DIRECT_MAIN:-}" = 1 ]; then
     printf '%s %s %s\n' "$(date +%s 2>/dev/null)" "${UAK_AGENT:-${UAK_HUMAN:-human}}" "${UAK_BASE:-main}" >> "$common/uak-direct-main.log" 2>/dev/null || true

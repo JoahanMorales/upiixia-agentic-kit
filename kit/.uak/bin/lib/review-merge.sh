@@ -2089,8 +2089,9 @@ rm_gate_log() {
   esac
   printf ': %s (log: %s)' "$line" "$dst"
 }
-# TEXT (one line of a gate log) with each folder of this machine replaced by the word that stands for it, and cleaned. Fails,
-# and the caller shows nothing of it, when the kit's cleaner does.
+# TEXT (one line of a gate log) with each folder of this machine replaced by the word that stands for it. Not cleaned:
+# a control byte or a hidden character outside those folders stays, and the caller cleans what it shows (uak_clean). Fails when
+# the kit's cleaner cannot be loaded or its awk fails; the caller then shows nothing of the text.
 rm_no_folders() { # TEXT
   local common= main= name= folders= p= as= q= w= n= names= tab=$'\t' nl=$'\n'
   # The reason is published on claims, so a text of a gate log that it quotes (a line, the name of a missing

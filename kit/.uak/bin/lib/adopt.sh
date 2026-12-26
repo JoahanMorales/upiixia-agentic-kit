@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# adopt.sh (UAK-335): `bash install.sh --adopt [--pilot PATHS] [--harness …] [--no-mcp] [--check-timeout S|--no-check]
-# [--update] TARGET` installs marathon into a project that already exists and changes no file that was there. Bash 3.2+,
-# Git, POSIX tools, Python 3.8+.
+# adopt.sh (UAK-335): `bash install.sh --adopt [--pilot PATHS] [--harness …] [--stack NAME] [--skills …] [--no-mcp|--mcp]
+# [--no-blackbox] [--solo] [--check-timeout S|--no-check] [--update] TARGET` installs marathon into a project that already
+# exists and changes no file that was there. Bash 3.2+, Git, POSIX tools, Python 3.8+.
 # install.sh's block `adopt` hands its arguments here; `install.sh --update TARGET` of a project with .uak/ADOPTED too.
 #
 # Why (2026-12-15, main 0349420e1): the plain installer, run on a team's repository, appended 13 lines to its .gitignore,
@@ -43,6 +43,11 @@
 # --update (a project with .uak/ADOPTED): the engine folders are replaced as the plain update does (local patches saved,
 # UAK-259, and said); a file adoption placed is replaced only when its bytes are still the sha recorded in
 # .uak/adopt/installed.sha, else it is the team's and the new version is a proposal; the proposals are written again.
+# --no-blackbox and --solo each change one value of .uak/PROJECT.md. The plain installer changes it in the clone, and the
+# clone's PROJECT.md is not the project's: an adoption writes its own (adopt_write.py) and an update keeps the team's. So
+# the value is changed in the file the writer made, and an update takes the clone's file, which is the team's own with
+# those values changed by the plain update. What is said at the end is read from the project, not from the option (UAK-502:
+# both options were accepted and lost, and the project published its black box).
 # installed-files.txt and installed.sha list a path only while its file has the bytes the kit wrote there.
 # UAK_ADOPT_FAIL_AT=copy:N stops the run after N copied files, =patch|config|check|write|adopted after that step (the
 # tests' interruption).
@@ -85,8 +90,8 @@ ad_end_job() { # INT or TERM while the check runs: the launcher ends the group a
   kill -KILL "$ad_job" 2>/dev/null; wait "$ad_job" 2>/dev/null; ad_job=
 }
 
-USAGE='Usage: bash install.sh --adopt [--pilot PATHS] [--harness claude,codex,cursor,gemini] [--no-mcp|--mcp] [--check-timeout SECONDS|--no-check] [--update] TARGET'
-ad_update=no ad_target= ad_pilot= ad_harness=claude,codex,cursor,gemini ad_bound=300 ad_nocheck=no
+USAGE='Usage: bash install.sh --adopt [--pilot PATHS] [--harness claude,codex,cursor,gemini] [--stack NAME] [--skills ai,tdd,taste] [--no-mcp|--mcp] [--no-blackbox] [--solo] [--check-timeout SECONDS|--no-check] [--update] TARGET'
+ad_update=no ad_target= ad_pilot= ad_harness=claude,codex,cursor,gemini ad_bound=300 ad_nocheck=no ad_box= ad_solo= ad_but=
 ad_opts=()
 while [ "$#" -gt 0 ]; do
   case "$1" in --mode|--stack|--skills|--harness|--pilot|--check-timeout)
@@ -106,7 +111,9 @@ while [ "$#" -gt 0 ]; do
     --pilot) ad_pilot=$2; shift 2;;
     --harness) ad_harness=$2; ad_opts+=(--harness "$2"); shift 2;;
     --stack|--skills) ad_opts+=("$1" "$2"); shift 2;;
-    --no-mcp|--mcp|--no-blackbox|--solo) ad_opts+=("$1"); shift;;
+    --no-mcp|--mcp) ad_opts+=("$1"); shift;;
+    --no-blackbox) ad_box=off; ad_opts+=("$1"); shift;;
+    --solo) ad_solo=yes; ad_opts+=("$1"); shift;;
     -h|--help) ad_say "$USAGE"; exit 0;;
     --) shift; [ "$#" -eq 1 ] || ad_refuse "one TARGET after -- ($USAGE)"; ad_target=$1; shift;;
     -*) ad_refuse "$(ad_clean "$1") is not an option of adoption ($USAGE)";;
@@ -1246,7 +1253,7 @@ ad_pyrun warnings "$ad_work/untracked" "$ad_work/placed.before" "$ad_hooks" > "$
   ad_refuse "untracked names could not be checked: nothing was written"
 
 # 5. The project is written from here on. .uak/ADOPTING first: it says an adoption is under way and lists what it placed.
-ad_stop() { ad_say "adopt: stopped: $1. Nothing of the team's was changed; run the same command again to finish the adoption." >&2; exit 1; }
+ad_stop() { ad_say "adopt: stopped: $1. Nothing of the team's was changed$ad_but; run the same command again to finish the adoption." >&2; exit 1; }
 ad_failat() { [ "${UAK_ADOPT_FAIL_AT:-}" != "$1" ] || ad_stop "UAK_ADOPT_FAIL_AT=$1"; }   # the tests' interruption after a step
 if [ "$ad_update" = no ] && [ "$ad_resume" = no ]; then
   [ -d "$tp/.uak" ] || mkdir -p "$tp/.uak" || ad_stop "the folder .uak could not be made"
@@ -1525,6 +1532,10 @@ if [ "$ad_update" = no ]; then
       "- The project's own check: $ad_unv; the gate has no product check until a person runs \`bash .uak/bin/uak init-smoke --command 'THE COMMAND'\`." ||
       ad_stop "the report could not say that the project's own check is UNVERIFIED"
   fi
+  # --no-blackbox and --solo, in the PROJECT.md just written (its lines are those of the kit's own template).
+  ad_value() { sed "s/^$1\$/$2/" "$ad_work/w4/.uak/PROJECT.md" > "$ad_work/project.new" && cp "$ad_work/project.new" "$ad_work/w4/.uak/PROJECT.md"; }
+  [ -z "$ad_box" ] || ad_value 'Blackbox: on' 'Blackbox: off' || ad_stop "--no-blackbox could not be written to .uak/PROJECT.md"
+  [ -z "$ad_solo" ] || ad_value 'Review-Mode: gh' 'Review-Mode: claims' || ad_stop "--solo could not be written to .uak/PROJECT.md"
   for ad_n in PROJECT.md MAP.md OWNERS.md ADOPTION.md; do
     if [ ! -e "$tp/.uak/$ad_n" ] && [ ! -L "$tp/.uak/$ad_n" ]; then
       ad_new "$ad_work/w4/.uak/$ad_n" ".uak/$ad_n" || ad_stop ".uak/$ad_n could not be written"
@@ -1545,6 +1556,14 @@ if [ "$ad_update" = no ]; then
     ad_jadd .uak/ADOPTED "$ad_work/ADOPTED"
   fi
   ad_failat adopted
+elif [ -n "$ad_box$ad_solo" ] && [ -f "$tp/.uak/PROJECT.md" ] && ! cmp -s "$ad_c/.uak/PROJECT.md" "$tp/.uak/PROJECT.md"; then
+  # The clone's file: the team's, with the values the plain update changed for these options. Written beside it and moved
+  # over it, so a full disk leaves the team's file whole. Its mode is kept, but for a read-only file, which its
+  # owner can write after --solo (as after a plain update).
+  ad_t=$tp/.uak/PROJECT.md.uak-adopt.$$
+  if { cp -p "$tp/.uak/PROJECT.md" "$ad_t" && chmod u+w "$ad_t" && cat "$ad_c/.uak/PROJECT.md" > "$ad_t" && mv -f "$ad_t" "$tp/.uak/PROJECT.md"; } 2>/dev/null; then
+    ad_but=" but .uak/PROJECT.md (the options given)"
+  else rm -f "$ad_t"; fi
 fi
 
 # 9. Git decides which of the installed files it ignores. Use its real rules, including nested .gitignore files.
@@ -1598,6 +1617,7 @@ if [ "$ad_update" = yes ]; then
   # only lines that passed kit_file (a path the kit makes, plainly inside, no link, the recorded sha). A line the team
   # wrote by hand with the kit's own path and its own sha cannot be told apart from the kit's (see step 2).
   # What the plain update saved under .uak/local-patches (UAK-259) before it put the kit's engine folders back.
+  ad_none="file of the team was changed$ad_but"
   ad_lp=$(cut -d "$ad_sep" -f1 "$ad_work/want.s" | sed -n 's|^\.uak/local-patches/\([^/]*\)/.*|\1|p' | LC_ALL=C sort -u | sed -n 1p)
   if [ -n "$ad_lp" ]; then
     ad_lpq=$(ad_clean "$ad_lp")
@@ -1610,9 +1630,9 @@ if [ "$ad_update" = yes ]; then
       [ "$ad_lpn" -le 10 ] || ad_list="$ad_list and $((ad_lpn - 10)) more (all in that folder)"
       ad_say "  ! $ad_lpn file(s) of the kit's engine folders (.uak/bin, docs, modes, templates, settings, stacks) were changed or added here: the update put the kit's version in their place and saved yours first in .uak/local-patches/$ad_lpq/: $ad_list"
     fi
-    ad_say "Updated the kit in $qt: the files of the kit's engine folders you had changed or added were replaced by the kit's (yours are saved in .uak/local-patches/$ad_lpq/); no other file of the team was changed; $ad_np proposal(s) in .uak/adopt/proposed.patch."
+    ad_say "Updated the kit in $qt: the files of the kit's engine folders you had changed or added were replaced by the kit's (yours are saved in .uak/local-patches/$ad_lpq/); no other $ad_none; $ad_np proposal(s) in .uak/adopt/proposed.patch."
   else
-    ad_say "Updated the kit in $qt: no file of the team was changed; $ad_np proposal(s) in .uak/adopt/proposed.patch."
+    ad_say "Updated the kit in $qt: no $ad_none; $ad_np proposal(s) in .uak/adopt/proposed.patch."
   fi
 else
   ad_say "Adopted $qt: no file that was there was changed ($(sed -n '/^[^#]/p' "$ad_work/installed-files.txt" | wc -l | tr -d ' ') new files, $ad_np proposal(s))."
@@ -1621,6 +1641,20 @@ fi
 if [ -s "$ad_work/warnings" ]; then
   ad_say "Only you decide"
   cat "$ad_work/warnings"
+fi
+# The two options, by what the project's file says now. --solo: the plain installer's own line, when it changed the value.
+if [ -n "$ad_solo" ]; then
+  ad_n=$(. "$ad_kit/.uak/bin/lib/config.sh"; uak_cfg "$tp/.uak/PROJECT.md" Review-Mode)
+  if [ "$ad_n" = claims ]; then grep -F ' (--solo: ' "$ad_work/install.out"
+  else ad_say "  ! --solo could not change .uak/PROJECT.md: Review-Mode is $(ad_clean "${ad_n:-not set}")"; fi
+fi
+if [ -n "$ad_box" ]; then
+  # Asked of the kit's bin/bb, as the plain installer does; UAK_BLACKBOX is one person's own switch and is left out.
+  case "$(cd "$tp" && UAK_BLACKBOX= bash "$ad_kit/.uak/bin/bb" status 2>/dev/null < /dev/null)" in
+    "BB: off "*) ad_say "Black box: off.";;
+    *) ad_say "Black box: on (what it publishes: .uak/docs/BLACKBOX.md). Turn off: commit 'Blackbox: off' in .uak/PROJECT.md."
+      ad_say "--no-blackbox could not change .uak/PROJECT.md, so the black box is still on.";;
+  esac
 fi
 ad_say "Next: cd $qt && bash .uak/bin/uak start"
 exit 0

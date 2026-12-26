@@ -5,7 +5,7 @@
 #   ... --mode M [--wizard|--terminal] TARGET        answer the end-of-install question (browser or terminal) beforehand
 #   bash install.sh --mode sprint|marathon [--stack fastapi-react|nextjs|django|go|expo|python-data|ai-agent|spring-boot|none]
 #                   [--harness claude,codex,cursor,gemini] [--skills ai,tdd,taste] [--no-blackbox] [--no-mcp|--mcp] [--solo] [--with-tests] [--update [--no-check]] TARGET
-#   bash install.sh --adopt [--pilot PATHS] [--harness claude,codex,cursor,gemini] [--no-mcp|--mcp] [--check-timeout SECONDS|--no-check] [--update] TARGET
+#   bash install.sh --adopt [--pilot PATHS] [--harness claude,codex,cursor,gemini] [--stack NAME] [--skills ai,tdd,taste] [--no-mcp|--mcp] [--no-blackbox] [--solo] [--check-timeout SECONDS|--no-check] [--update] TARGET
 # --adopt installs the kit into a project that already exists and changes no file that was there. --pilot PATHS: tasks may write
 # only there (comma-separated, a folder ends in /: server/,web/); without it, in the whole repository.
 # Never overwrites your files: if AGENTS.md, CLAUDE.md, settings.json… already exist and differ,

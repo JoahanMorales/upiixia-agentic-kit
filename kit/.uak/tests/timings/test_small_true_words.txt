@@ -1,3 +1,3 @@
-# an estimate from a local run on a loaded 6-core ARM machine, to be measured on CI.
-ci 40
-windows 120
+# an estimate: Windows 105 s in run 51994118419 and one adoption more (about 65 s), x 1.25; ci from a local run, for macOS.
+ci 90
+windows 212
