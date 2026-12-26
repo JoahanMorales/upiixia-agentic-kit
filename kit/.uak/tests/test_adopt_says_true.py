@@ -421,7 +421,7 @@ def a_missing_module_is_named(w):
         answer = ask(command, said, code)
         if answer != {"command": command, "result": "red", "exit": code}:
             bad.append("%s, which said %r, is red, it says %s" % (command, said, answer))
-    expect(not bad, "%d of them: %s" % (len(bad), " || ".join(bad)))
+    expect(not bad, "%d answers are not as expected:\n%s" % (len(bad), " || ".join(bad)))
     for name in ("said", "code"):
         (d / name).unlink()
     # Without the file of what it said, and with a program the reader lists, it answers as before.
