@@ -4992,6 +4992,7 @@ guard_rule_dynamic_word() {
   gr_words
   ((SECONDS<gb_end)) || too_late
   fits later "$GR_WORDS"
+  [ -n "$GR_WORDS" ] || return 1   # (the awk of gr_words ended well and printed nothing: not read, so refused)
   dw_o=$(printf '%s\n' "$GR_WORDS" | DW_BASE=${UAK_BASE:-main} awk '
     BEGIN { B = ENVIRON["DW_BASE"]; PRE = "^(command|exec|env|nice|nohup|time|sudo|builtin|then|do|else|elif|if|while|until|[{]|!|(ba|z|da|k)?sh|eval)$" }
     function base(x) { sub(/^.*:/, "", x); sub(/^[+]/, "", x); sub(/^refs\/heads\//, "", x); return x == "main" || x == "master" || x == "claims" || x == B }
@@ -5029,6 +5030,8 @@ guard_rule_dynamic_word() {
 # Read: git tag, and git notes add, append and edit, with -m, --message, -F, --file and --trailer. What commit_text does
 # not read is not read here either. Not covered: gh api -f body= and gh pr create --body "$(cat f)" (CI reads the pull
 # request's text).
+# HONEST LIMIT: commit_text takes an awk of its own that fails or prints nothing as "no line", since the hook reads a
+# commit again; for a tag or a note nothing does, so there it passes.
 # Cost: a few cases for a command without git and tag or notes, or with nothing that can hold such a line (by, generated,
 # session, a file, an escape); else what commit_text costs, once, twice with a \t or \r in the payload.
 guard_rule_tag_notes() {
@@ -5044,6 +5047,7 @@ guard_rule_tag_notes() {
     if [ -z "$CT" ]; then
       # \t and \r as the letters the shell reads (gi\t is git), as check_bash reads a commit again.
       tn_a=$(printf '%s' "$GR_RAW" | awk 'BEGIN { RS = "\001"; ORS = "" } { gsub(/\\\\n/, " "); gsub(/\\\n/, " "); gsub(/\t/, " "); gsub(/\\r/, "\\u005cr"); print }') || return 1
+      [ -n "$tn_a" ] || return 1   # (it ended well and printed nothing: not read, so refused)
       ((SECONDS<gb_end)) || too_late
       fits message "$tn_a"; commit_text "$tn_a"
     fi;;
