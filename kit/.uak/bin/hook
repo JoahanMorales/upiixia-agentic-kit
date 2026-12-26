@@ -494,12 +494,13 @@ start_detached() { # LIMIT ONKILL CMD...
   ( trap '' HUP; UAK_FG_LOG=; start_limited "$@" ) < /dev/null &
 }
 # NAME SECONDS CMD...: for work that has no cached copy of its own (pace, map build): one live worker at a time, and
-# none within SECONDS of the last start, so ten session starts in ten seconds run it once. A builtin-only claim (a
-# no-clobber create): the foreground pays no process for it. The file .at keeps the start time, .running the worker.
+# none within SECONDS of the last start, so ten session starts in ten seconds run it once. The lock is written to a
+# temporary name and hard-linked into place: the link is the claim (it fails when another start holds the lock), and the
+# lock is published with its whole mark, never empty. The file .at keeps the start time, .running the worker.
 # A lock is "PID SINCE LIMIT": live while SINCE is a usable time less than the worker's limit plus 30 s ago (the limit kills
 # the worker, so a lock older than that is a crash's). The hook that took it exits long before its worker does, so its
-# PID says nothing. A bad, missing or future time is stale, never "now". An empty file is read again: its owner is
-# writing it right now.
+# PID says nothing. A bad, missing or future time is stale, never "now". An empty file is read again: an older hook may
+# be between creating and writing it.
 start_once_live() { # LOCK
   local pid= since= life= n=0
   while [ "$n" -lt 200 ]; do
@@ -528,12 +529,15 @@ start_once_mine() { # LOCK MARK: the lock still holds what this start wrote (ano
 }
 start_once() {
   local name=$1 gap=$2 lock="$gd/uak-once.$1.running" at="$gd/uak-once.$1.at" guard="$gd/uak-once.$1.reclaim" g=
-  local mark=
+  local mark= tmp=
   shift 2
   start_limit_value
   mark="$$ $NOW $LIM"
+  tmp="$lock.$$"
   start_once_recent "$at" "$gap" && return 0
-  if ! ( set -C; printf '%s\n' "$mark" > "$lock" ) 2>/dev/null; then
+  printf '%s\n' "$mark" > "$tmp" 2>/dev/null
+  if ! ln "$tmp" "$lock" 2>/dev/null; then
+    rm -f "$tmp" 2>/dev/null
     start_once_live "$lock" && return 0
     # One reclaimer at a time, and it judges the lock again under the guard: a lock another start took after our first
     # read is live and stays (before UAK-185 two starts removed each other's lock and both ran the job).
@@ -547,17 +551,19 @@ start_once() {
     fi
     if start_once_live "$lock"; then rm -f "$guard"; return 0; fi
     rm -f "$lock"
-    ( set -C; printf '%s\n' "$mark" > "$lock" ) 2>/dev/null || { rm -f "$guard"; return 0; }
+    printf '%s\n' "$mark" > "$tmp" 2>/dev/null
+    ln "$tmp" "$lock" 2>/dev/null || { rm -f "$tmp" "$guard"; return 0; }
     rm -f "$guard"
   fi
-  # Our write may have gone to a file another start has since replaced; and another start may have finished the job
-  # between our first look and the lock.
-  start_once_mine "$lock" "$mark" || return 0
-  if start_once_recent "$at" "$gap"; then rm -f "$lock"; return 0; fi
+  # Our link may have lost to a lock another start published after our first look; and another start may have finished
+  # the job between our first look and the lock.
+  start_once_mine "$lock" "$mark" || { rm -f "$tmp"; return 0; }
+  if start_once_recent "$at" "$gap"; then rm -f "$lock" "$tmp"; return 0; fi
   printf '%s\n' "$NOW" > "$at" 2>/dev/null
   (
     trap '' HUP
     UAK_FG_LOG=
+    rm -f "$tmp" 2>/dev/null   # the hard link published the mark; the temporary name is this start's own
     trap '! start_once_mine "$lock" "$mark" || rm -f "$lock"' EXIT
     start_limited "$@"
   ) < /dev/null > /dev/null 2>&1 &
