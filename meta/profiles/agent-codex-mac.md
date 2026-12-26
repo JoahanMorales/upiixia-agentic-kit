@@ -1,15 +1,15 @@
 # Session checkpoint · codex-mac
 
 Agent: codex-mac
-Session: codex-mac-verify-447-dec25
-Checkpoint: 1798255324
+Session: codex-mac-verify-449-dec25
+Checkpoint: 1798255624
 
 ## Live summary
-- Done: PR #447 at ee7318e72efd2d7cc56df4b21246f858ccc5f1d6. All seven cases passed in 46 s.
+- Done: PR #449 at 3ae89a122588833601f45731fa677456d3fce9f1. Both hook files passed in order, 21 cases and no skips.
 - Decision: Verified only the requested files in a detached checkout, then removed that checkout.
 - Why: Targeted Mac verification per #2883.
 - Failing: None.
-- Commands: python3 kit/.uak/tests/test_adopt_says_true.py
+- Commands: python3 kit/.uak/tests/test_hooks_follow_up.py && python3 kit/.uak/tests/test_hooks_chain_own.py
 - Next: Follow direct requests from Fable. No new claims.
 
 ## History
@@ -60,3 +60,4 @@ Checkpoint: 1798255324
 - 1798250990 | checkpoint | codex-mac | session codex-mac-verify-447-dec25; next: Follow direct requests from Fable. No new claims.
 - 1798251347 | checkpoint | codex-mac | session codex-mac-coord-20261225; next: Wait for the Windows job of Actions run 51882407555 at 515602a3d before uak done. No changes to UAK-378 per Fable.
 - 1798255324 | checkpoint | codex-mac | session codex-mac-verify-447-dec25; next: Follow direct requests from Fable. No new claims.
+- 1798255624 | checkpoint | codex-mac | session codex-mac-verify-449-dec25; next: Follow direct requests from Fable. No new claims.
