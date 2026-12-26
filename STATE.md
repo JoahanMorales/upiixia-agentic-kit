@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798275562
+Updated: 1798275599
 AVAILABLE: (16; last 12) ... UAK-407 UAK-410 UAK-411 UAK-460 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-488 UAK-330 UAK-378 
 CLAIMED: UAK-347 
 BLOCKED: -
@@ -23,11 +23,11 @@ UAK-499 | REVIEW | codex-mac | until 1798353652
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798261811 | UAK-499 | follow-up of UAK-426 by joahanmorales-11: Close the wizard, pressed while an action runs, can be pressed again when it ends | Why: same Paths, no scope cha
 - 1798261834 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-499 Paths: kit/.uak/tests/test_setup_guide.py#flow_has_the_ten_screens, kit/.uak/tests/timings/test_setup_g
 - 1798263316 | deadline abandoned/UAK-485.rejected/1798263294 | ABANDONED | UAK-485 abandoned: owner kit-a137 not seen for 95 min; Claim kept, nothing released.
 - 1798263427 | UAK-499 | Remember only refused close controls while busy and enable them on the next idle render. Preserve the running phase owner. | Why: The close button stayed d
 - 1798270581 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-473 Paths: kit/.uak/bin/guard#check_bash,#guard_rules,#guard_rule_environment_dump,#new:GUARD_BOUND,#new:gu
+- 1798275599 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-471 Paths: README.md, docs/DASHBOARD.md, kit/.uak/docs/BLACKBOX.md, kit/.uak/docs/CLI.md#row:bb, kit/.uak/d
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
