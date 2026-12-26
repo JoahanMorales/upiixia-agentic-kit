@@ -57,6 +57,7 @@ Windows runs a_conflict_names_both_tasks and one_task_is_merged_as_today only (t
 result line says what it skipped); they run on Linux and macOS.
 Standard library only. Run: python3 kit/.uak/tests/test_merge_train.py [--case NAME]."""
 import argparse
+import concurrent.futures
 import os
 import re
 import shutil
@@ -1102,6 +1103,7 @@ def killed(r, f, index, task, now, n):
     (f.remote / "arm").write_text(str(n), encoding="utf-8")
     env = r.env.copy()
     env.update({"UAK_AGENT": "agent-%d" % (index + 1), "UAK_NOW": str(now), "UAK_REMOTE": "origin", "UAK_HUMAN": ""})
+    env["TMPDIR"] = str(r.scratch)  # a SIGKILLed merge leaves its hack.* folders: here they go with the scene
     p = subprocess.Popen([r.bash, ".uak/bin/uak", "merge", task], cwd=str(f.worktrees[index]), env=env,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     deadline, hit = time.monotonic() + 300, False
@@ -1869,24 +1871,25 @@ CASES = [a_conflict_names_both_tasks, approved_tasks_land_in_one_candidate, the_
 
 # Windows is about six times slower at spawning git and bash than Linux: the two short scenes keep the file under 300 s.
 WINDOWS_SET = ("a_conflict_names_both_tasks", "one_task_is_merged_as_today")
+# The scenes run three at a time: each has a Runner, a folder, remotes and a `gh` stand-in of its own, and its clock is
+# UAK_NOW. These run first, with nothing beside them: the first compares the seconds of two merges, the second bounds the
+# seconds of a read that hangs, the third prints its own SKIP line.
+ALONE = (one_task_is_merged_as_today, a_forge_answer_cut_short_is_unread, the_templates_match_the_real_gh)
 
 
 def main():
-    global FILES, PACKAGE
+    global PACKAGE
     parser = argparse.ArgumentParser()
     parser.add_argument("--case")
     parser.add_argument("--package", type=Path, default=PACKAGE)
+    parser.add_argument("--jobs", type=int, default=1 if WINDOWS else 3, help="independent scenes at once")
     args = parser.parse_args()
     PACKAGE = args.package.resolve()
     failed = 0
-    for case in CASES:
-        if args.case and case.__name__ != args.case:
-            continue
-        if WINDOWS and not args.case and case.__name__ not in WINDOWS_SET:
-            continue
+
+    def one(case):
+        """(passed, its line) of one scene, in a folder of its own that is gone when it ends."""
         scratch = Path(tempfile.mkdtemp(prefix="uak-train-"))
-        if case is a_conflict_names_both_tasks:
-            FILES = dict(FILES)
         t0 = time.monotonic()
         try:
             r = runner(scratch)
@@ -1895,12 +1898,21 @@ def main():
                 r.fixture = lambda name, paths=None, count=4, **kw: orig(
                     name, paths=dict(paths, **{"HACK-002": FILES["HACK-002"] + ", " + FILES["HACK-001"]}), count=count, **kw)
             said = case(r)
-            print("PASS %s (%.0fs): %s" % (case.__name__, time.monotonic() - t0, said), flush=True)
+            return True, "PASS %s (%.0fs): %s" % (case.__name__, time.monotonic() - t0, said)
         except Failure as e:
-            failed += 1
-            print("FAIL %s (%.0fs): %s" % (case.__name__, time.monotonic() - t0, str(e)[:6000]), flush=True)
+            return False, "FAIL %s (%.0fs): %s" % (case.__name__, time.monotonic() - t0, str(e)[:6000])
         finally:
             rmtree(scratch)
+
+    cases = [c for c in CASES if (not args.case or c.__name__ == args.case)
+             and (not WINDOWS or args.case or c.__name__ in WINDOWS_SET)]
+    done = {case: one(case) for case in cases if case in ALONE}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+        running = {case: pool.submit(one, case) for case in cases if case not in ALONE}
+        for case in cases:  # the lines in the order of CASES
+            ok, line = done[case] if case in done else running[case].result()
+            failed += not ok
+            print(line, flush=True)
     skipped = len(_skips)
     why = ["%s (no live forge)" % s for s in _skips]
     if WINDOWS and not args.case:

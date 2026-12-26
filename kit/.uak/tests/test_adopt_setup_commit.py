@@ -4,6 +4,7 @@ Only a verified, fixed setup command runs. Paths supplied by a fixture never bec
 The cases about later edits, records and submodules are in test_adopt_setup_edits.py, which uses the fixtures here.
 """
 import argparse
+import concurrent.futures
 import json
 import os
 import re
@@ -412,24 +413,29 @@ TESTS = [placed_txt_lists_what_the_run_created_and_nothing_else, the_printed_lin
          ignored_placed_files_do_not_break_the_line, an_edit_after_an_update_is_committed]
 
 
-def main(tests=TESTS, label="ADOPT_SETUP_COMMIT_RESULT"):
+def main(tests=TESTS, label="ADOPT_SETUP_COMMIT_RESULT", jobs=1):
+    """`jobs`: cases at once. One here: some cases read and change the same project (Projects.incident)."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--case", choices=[t.__name__ for t in tests], action="append")
+    parser.add_argument("--jobs", type=int, default=jobs, help="independent cases at once")
     args = parser.parse_args()
     failed = 0
     with tempfile.TemporaryDirectory(prefix="uak-place-") as tmp:
         projects = Projects(Path(tmp).resolve(), args.package.resolve())
-        for test in tests:
-            if args.case and test.__name__ not in args.case:
-                continue
+
+        def one(test):
             then = time.monotonic()
             try:
                 test(projects)
-                print("PASS %s (%.2fs)" % (test.__name__, time.monotonic() - then), flush=True)
+                return True, "PASS %s (%.2fs)" % (test.__name__, time.monotonic() - then)
             except Exception as exc:
-                failed += 1
-                print(f"FAIL {test.__name__} ({type(exc).__name__}: {exc})", flush=True)
+                return False, f"FAIL {test.__name__} ({type(exc).__name__}: {exc})"
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+            for ok, line in pool.map(one, [t for t in tests if not args.case or t.__name__ in args.case]):
+                failed += not ok
+                print(line, flush=True)
     print("%s %s failed=%d" % (label, "FAIL" if failed else "PASS", failed))
     return int(bool(failed))
 

@@ -323,7 +323,7 @@
               ["Coding tools", tools.map(function (t) { return names[t] || t; }).join(", ")],
               ["Team", choices.solo ? "One human, independent agent reviewers" : "Multiple collaborators"],
               ["Technology preset", el("stack").selectedOptions[0].textContent],
-              ["Kit diagnostics", choices.blackbox ? "On · stored on your coordination branch" : "Off"],
+              ["Kit diagnostics", choices.blackbox ? "On · stored on the branch claims-box" : "Off"],
             ];
           el("summary").replaceChildren();
           rows.forEach(function (row) {

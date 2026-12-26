@@ -291,3 +291,9 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-amend-412-later-lines.md`](v71-amend-412-later-lines.md) | v7.1 amend: UAK-412 also reads code that starts on a later line | written 2026-12-24 |
 | [`v71-amend-412-no-assigns.md`](v71-amend-412-no-assigns.md) | v7.1 amend: UAK-412 gives back `assigns` | written 2026-12-25 |
 | [`v71-amend-485-assigns.md`](v71-amend-485-assigns.md) | v7.1 amend: UAK-485 makes two steps of `assigns` linear | written 2026-12-25 |
+| [`v71-amend-471-without-guide.md`](v71-amend-471-without-guide.md) | v7.1 amend: UAK-471 starts without the guide | written 2026-12-26 |
+| [`v71-amend-471-with-guide.md`](v71-amend-471-with-guide.md) | v7.1 amend: UAK-471 takes the guide back | written 2026-12-26 |
+| [`v71-amend-471-looks-like.md`](v71-amend-471-looks-like.md) | v7.1 amend: UAK-471 says "what looks like a secret" | written 2026-12-26 |
+| [`v71-amend-503-three-at-a-time.md`](v71-amend-503-three-at-a-time.md) | v7.1 amend: UAK-503, the slowest test files finish sooner | written 2026-12-26 |
+| [`v71-amend-503-paths.md`](v71-amend-503-paths.md) | v7.1 amend: UAK-503, its ten test files named one by one | written 2026-12-26 |
+| [`v71-amend-407-security-whole.md`](v71-amend-407-security-whole.md) | v7.1 amend: UAK-407 holds SECURITY.md whole | written 2026-12-26 |
