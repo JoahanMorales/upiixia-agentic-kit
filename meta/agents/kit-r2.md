@@ -1,12 +1,12 @@
 # kit-r2
 Agent: kit-r2
 Started: 1795297749
-Events: 298
-Events-Since-Checkpoint: 298
+Events: 299
+Events-Since-Checkpoint: 299
 Checkpoints: 0
 Sessions: 1
 Last-Checkpoint: 0
 Last-Session: stable
-Updated: 1798297152
+Updated: 1798297691
 Machine: 89398
-Machine-Seen: 1798297152
+Machine-Seen: 1798297691
