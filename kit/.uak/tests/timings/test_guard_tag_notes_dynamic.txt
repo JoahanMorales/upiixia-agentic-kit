@@ -1,5 +1,4 @@
-# measured 2026-12-26 51972010843
-# that run: linux 17 s, windows 118 s (its one failed case, about 1 s, is skipped there since)
-# rule: max x 1.25 rounded up, never less than max + 2 s
-ci 22
-windows 148
+# measured 2026-12-26 51977494955
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 16.7 s (51977494955), macos 38.8 s (51977494955), windows 120.6 s (51977494955)
+ci 49
+windows 151
