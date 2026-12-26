@@ -3043,7 +3043,7 @@ Not deployed yet. When your app is online, add its link under More.
           }
         }
         function closeWizard(button) {
-          action(button, async function () {
+          return action(button, async function () {
             await api("close", {});
             closedWizard = true;
             gone = true;
@@ -3051,7 +3051,7 @@ Not deployed yet. When your app is online, add its link under More.
             show("closed", true);
             drawJourney();
             try { window.close(); } catch (e) {}
-          });
+          }, { closing: true });
         }
         function error(message) {
           // The dashboard hides the setup panel: show the failure where the person is looking.
@@ -3109,10 +3109,12 @@ Not deployed yet. When your app is online, add its link under More.
         // Every request: the busy label in its button while it runs, then a result line next to it (UI-018). An
         // operation that goes on in the background keeps its button busy; render says how it ended. fn() returning
         // false reports by itself (a check reports what it found).
-        async function action(button, fn) {
+        async function action(button, fn, options) {
           if (requestBusy) return;
           requestBusy = true;
-          lastButton = (button && button.id) || "";
+          // Closing does not start a phase. Keep the running action's owner and its result line.
+          var closing = options && options.closing;
+          if (!closing) lastButton = (button && button.id) || "";
           button.disabled = true;
           setBusy(button, true);
           el("error").hidden = true;
@@ -3125,8 +3127,12 @@ Not deployed yet. When your app is online, add its link under More.
             atField = !!(e.body && e.body.field && fieldError(fieldInput(e.body.field, button), e.message));
           } finally {
             requestBusy = false;
-            button.disabled =
-              step === 4 && isBusy(state.phase);
+            button.disabled = step === 4 && isBusy(state.phase);
+            if (closing && failure && failure.status === 409) {
+              if (button.disabled) refusedCloses.add(button);
+              if (UAKWorkspace.language() === "es")
+                failure.message = "Hay una acción en curso. Cierra el asistente cuando termine.";
+            }
             var running = isBusy(state.phase) && phaseOwner(state.phase) === button;
             if (!running) setBusy(button, false);
             // The reason is under its field already: the result line only points there (said once, A-F15).
@@ -3253,6 +3259,7 @@ Not deployed yet. When your app is online, add its link under More.
           approving: ["approve-publish"],
           registering: ["team-register"],
         };
+        var refusedCloses = new Set();
         var lastButton = "",
           checkBefore = null,
           pointAfterCheck = false,
@@ -3334,6 +3341,11 @@ Not deployed yet. When your app is online, add its link under More.
         }
         // While a background operation runs, the button that started it stays busy; when it ends it says how.
         function drawPhaseButtons(data, previous) {
+          // UAK-499: only the close controls refused during this operation wait for the next idle status.
+          if (!isBusy(data.phase)) {
+            refusedCloses.forEach(function (button) { button.disabled = false; });
+            refusedCloses.clear();
+          }
           Object.keys(PHASE_BUTTONS).forEach(function (phase) {
             var owner = phaseOwner(phase);
             PHASE_BUTTONS[phase].forEach(function (id) {
