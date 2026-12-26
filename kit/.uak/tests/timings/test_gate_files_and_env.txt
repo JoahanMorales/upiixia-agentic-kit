@@ -1,4 +1,6 @@
+# measured 2026-12-26 51937811445
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 79.5 s (51937811445), windows 176.4 s (51937811445); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (80)
 # UAK-460, from run 51932298057 (2026-12-26): Linux 51 s, every case; Windows 331 s, every case but one.
 # Since then Windows leaves out whole merges that Linux runs: about 140 s by the times of its cases, x 1.25; to be measured again.
-ci 80
-windows 175
+ci 100
+windows 221

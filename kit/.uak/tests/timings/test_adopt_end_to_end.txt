@@ -1,3 +1,5 @@
+# measured 2026-12-26 51928909674
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 28.6 s (51928909674), windows 58.2 s (51928909674); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (95)
 # estimate 2026-12-25: not measured in CI yet (58 to 72 s on the 6-core Jetson, loaded; ci x 1.25 and rounded up; Windows is a guess, three of six cases run there)
 ci 95
-windows 170
+windows 73

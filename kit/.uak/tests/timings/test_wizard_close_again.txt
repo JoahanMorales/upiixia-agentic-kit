@@ -1,3 +1,5 @@
+# measured 2026-12-26 51920762130
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 8.0 s (51920762130), windows 0.4 s (51920762130); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (22)
 # Estimates for two browser contexts, two local projects and a Node scenario.
 ci 22
-windows 18
+windows 3
