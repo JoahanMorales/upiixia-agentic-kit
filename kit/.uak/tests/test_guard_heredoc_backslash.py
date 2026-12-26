@@ -515,7 +515,9 @@ COUNTED = [
     ("cat > p <<A\ndon't cat <<'X'\ny\nX\nz <<'Q' \\\n\\\nA\nls", 5784),
     ('cat > p <<A\nx \\\nA\ny\nA\nls', 3957),
     ("cat > p <<'A'\r\nx\r\nA\r\nls", 2638),
+    ("cat > p <<'A'\nx\nA\nls", 2592),
     ("cat > p <<'A' x\r\nx\nA\nls\r\n", 3365),
+    ("cat > p <<'A' x\nx\nA\nls\n", 3333),
     ("bash <<'A'\ncat <<'B'\nx\nB\necho 'q\nA\nls", 5250),
     ("$(a <<E\nx \\\n\tE\n$(a <<E\nx\n$(a <<'E'\n", 6937),
     ("ls \\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\nHDEND HDENDQ <<'X'", 7713),
@@ -560,12 +562,14 @@ def the_awk_counts_every_step(r):
     told = func.replace('if (!df) { print "="; exit }', "").replace('print "+"', "").replace("print x0 }", "}; print W")
     expect(told.count("print W") == 1 and told.count('print "') == 0, "the awk's answer was not found")
     wrong = []
-    for (text, units), (rc, said, _) in zip(COUNTED, awk_alone(r, told, [c[0] for c in COUNTED])):
+    # The awk of Git Bash drops a CR before a newline as it reads: there the rows with one are the rows after them.
+    pins = [c for c in COUNTED if not (WINDOWS and "\r\n" in c[0])]
+    for (text, units), (rc, said, _) in zip(pins, awk_alone(r, told, [c[0] for c in pins])):
         if (rc, said.strip()) != (0, str(units)):
             wrong.append("%r: status %d, %s units, not %d" % (text[:60], rc, said.strip(), units))
     expect(not wrong, "%d of the texts count otherwise: %s" % (len(wrong), "; ".join(wrong)))
     return "%d hostile texts of 60 to 120 KB, the slowest %.1f s, %d over the budget; %d texts counted (%.0f s)" % (
-        len(texts), worst, over, len(COUNTED), time.monotonic() - start)
+        len(texts), worst, over, len(pins), time.monotonic() - start)
 
 
 TESTS = [a_command_after_a_body_ending_in_a_backslash_is_read, an_unquoted_body_still_joins,
