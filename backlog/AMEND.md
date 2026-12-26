@@ -4351,3 +4351,15 @@ No test is new. The cases this task keeps true already exist on main and the han
 - **Acceptance:** Nine test files run the scenes that share nothing three at a time (one at a time on Windows), each in its own temporary folder and environment, and print their lines in the old order: test_merge_train, test_merge_one_commit_less, test_merger_role, test_integrate_unreviewed, test_inbox_mark_local, test_done_base_ref, test_adopt_setup_edits (with the `main` it shares with test_adopt_setup_commit, which stays at one), test_done_gate_preview, test_merge_push_reason. Scenes that race on purpose or share a folder stay alone., No scene, input or assertion is removed or changed: the same test names and the same number of result lines as before; a scene that fails still fails the file with its own message; nothing is left behind, also after a red run. The only existing lines that change are the loop of `main` in each file and the few helper lines that made a scene depend on another (a counter under a lock, a copy of a shared table)., The design picker (kit/.uak/bin/lib/gallery_pick.py) starts without a reverse DNS lookup, as lib/setup.py and lib/design_round.py already do; what it serves and refuses does not change (test_design_pick passes unchanged)., The timing files of the changed tests hold estimates until the first full CI run, and are then corrected with its measured times; test_ci_shards, test_ci_timings and test_ci_tiers pass., Why no test first: nothing the kit does changes; the proof is the same result lines before and after, and product mutations that turn each file red before and after with the same message.
 - **Verify:** `python3 kit/.uak/tests/test_ci_shards.py && python3 kit/.uak/tests/test_ci_timings.py && python3 kit/.uak/tests/test_merger_role.py && python3 kit/.uak/tests/test_design_pick.py`
 - **Next step:** patches and notes are with the maintainer
+## UAK-504 · The design picker's test: the time macOS measured after UAK-503
+
+- **Type:** chore
+- **Priority:** P0
+- **Estimate:** 30 min
+- **Depends on:** UAK-503
+- **Paths:** kit/.uak/tests/test_ci_shards.py#MEASURED_MACOS_S, kit/.uak/tests/timings/test_design_pick.txt
+- **Reads:** kit/.uak/tests/test_ci_timings.py, scripts/ci_timings.py, kit/.uak/tests/test_design_pick.py
+- **Test-First:** no
+- **Acceptance:** kit/.uak/tests/timings/test_design_pick.txt holds what `python3 scripts/ci_timings.py --run 51965180926 --write test_design_pick` writes (ci 27, windows 28, with its two comment lines)., In kit/.uak/tests/test_ci_shards.py only the number of `"test_design_pick"` in `MEASURED_MACOS_S` changes, to the whole seconds that run measured on macOS; no other entry, case or assertion changes., test_ci_shards, test_ci_timings and test_ci_tiers pass; no job count, bound or margin changes., Why no test first: no behaviour changes; a number in a table follows a measurement.
+- **Verify:** `python3 kit/.uak/tests/test_ci_shards.py && python3 kit/.uak/tests/test_ci_timings.py && python3 kit/.uak/tests/test_ci_tiers.py`
+- **Next step:** the maintainer writes it from the run named above
