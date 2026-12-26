@@ -210,6 +210,7 @@ def the_way_back_of_an_adopted_project_works(r):
             expect(has(d, "stack-django") == list(BASES), "the adoption placed it: %s" % skills(d))
             command = way_back(r, uak(r, d, "skill", "remove", "stack-django"), "stack-django", OUT % ("stack-django", REC) + "take its line out of that file, commit that, then run: ")
     expect(not has(d, "stack-django"), "an update of an adopted project keeps it out: %s" % skills(d))
+    expect("--mode" not in command, "no mode is named: adoption refuses any but its own, whatever PROJECT.md says: " + command)
     unlist(r, d, "stack-django")
     pasted(r, d, command, UAK_EXTERNAL_SKILLS="off")
     expect(has(d, "stack-django") == list(BASES), "%s: back: %s" % (command, skills(d)))
