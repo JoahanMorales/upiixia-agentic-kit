@@ -10,9 +10,10 @@ FACTS is one object:
   proposals   [{file, what, command?}]: what adoption proposes and does not apply; `command` is the one line that applies
               it, else `git apply .uak/adopt/proposed.patch`
   all         the one line that applies every proposal at once (a string) or null
-  check       {command, result, exit?, tool?, for?, note?}: UAK-337; result is pass, red, missing-tool or none
+  check       {command, result, exit?, tool?, note?}: UAK-337; result is pass, red, missing-tool or none; with
+              exit and tool, it ran and its last lines say that tool was not found
   unjudged    the answer of `adopt_read.py --unjudged`, when check is none: with it (and what READER could not read) the
-              report says "found and not run" or "not everything was read" in place of "no test command"
+              report names what looks like a test and was not run; it never says that the project has no test
   ci          UAK-338's answer (an object; `exception` may hold the command for a false positive)
   secrets     [{path, line, rule}]: findings of the scan, never a value
 It writes ROOT/.uak/PROJECT.md (from templates/PROJECT.adopt.md), MAP.md, OWNERS.md (the template's header, no row) and
@@ -50,11 +51,15 @@ KEPT = {
     ".claude/CLAUDE.md": "kept as it is",
 }
 RESULTS = {"pass": "it passes on HEAD, and it is now the gate's product check",
-           "red": "it is red on HEAD (exit %s): the adapter is written, nothing calls it green",
-           "missing-tool": "its tool is not on this machine: nothing was run and no adapter was written",
-           "none": "the project has no test command: the gate checks secrets and syntax only until a person runs init-smoke"}
-NOT_FOUND = ("it ended with exit 127 on HEAD, which a shell gives when a program is not found, so nothing says that a test "
-             "failed: the adapter is written, nothing calls it green")
+           "red": ("it is red on HEAD (exit %s), which a failing test gives and so does something it needs that is missing: the adapter "
+                   "is written, nothing calls it green"),
+           "missing-tool": "its tool was not found on this machine: its command was not run and no adapter was written",
+           "none": ("adoption recognised no test command it can run, which does not say that the project has none: the gate checks "
+                    "secrets and syntax only until a person runs init-smoke")}
+# It ran, and its last lines name what was not found (UAK-496). No more is known: not that no test failed, nor who lacks it.
+NOT_PASSED = "it did not pass on HEAD (exit %s): the adapter is written, nothing calls it green"
+LACKS = ("; its last lines say that %s was not found, and something else may have failed too: install it or correct its name, "
+         "then run the check again")
 
 
 class Refused(Exception):
@@ -262,6 +267,8 @@ def map_md(reader, facts, rows, every_proposal):
         L.append("| none found | 0 | none | none | none |")
     if below:
         L += ["", CELL_CANNOT, ""] + below
+    if not all(m["test"] for m in rows):
+        L += ["", "none under Test command says that adoption recognised none it can show, not that the folder has none."]
     L += ["", "## Shared files", "", "Each needs one writer. Once a task owns one, add its row to .uak/OWNERS.md (TASK-ID is that task).", ""]
     shared = strings(reader, "shared", "READER")
     for s in shared:
@@ -280,12 +287,12 @@ def map_md(reader, facts, rows, every_proposal):
     L += ["", "## Proposed pilot", ""]
     p, passed = pilot_proposal(rows)
     if p:
-        L += ["A proposal, not a decision: %s, the smallest module that has a test command (%d files, %s)." % (
+        L += ["A proposal, not a decision: %s, the smallest module with a test command adoption recognised and a path Pilot-Paths can hold (%d files, %s)." % (
                   code(p["path"], "the pilot"), p["files"], code(p["test"], "a test command")),
               "To adopt it, set %s in .uak/PROJECT.md." % code("Pilot-Paths: " + p["path"], "the pilot line")]
     else:
-        L += ["Adoption found no module with both a test command it knows how to run and a path Pilot-Paths can hold, so no pilot "
-              "is proposed. Add one test command, then choose a module."]
+        L += ["Adoption recognised no module with both a test command it can show and a path Pilot-Paths can hold, so no pilot is "
+              "proposed. A person may choose a folder all the same: `Pilot-Paths` in .uak/PROJECT.md."]
     if passed:
         L += ["%d module(s) with a test command were passed over: a Pilot-Paths value cannot hold their path (a comma, a "
               "backtick, a space or an asterisk at the start, a space at the end)." % passed]
@@ -303,11 +310,6 @@ def owners_md(template):
     return template[:j + 1]
 
 
-def is_red(check):
-    """The project's test ran and failed. Exit 127 is the shell's word for a program that is not there, not a red test."""
-    return isinstance(check, dict) and check.get("result") == "red" and check.get("exit") != 127
-
-
 def in_pilot(pilot, where):
     """Whether what is run in the folder WHERE may be the pilot's: in it, or at the top, which may be for any part."""
     parts = [p.strip() for p in pilot.split(",")]
@@ -315,7 +317,7 @@ def in_pilot(pilot, where):
 
 
 def not_judged(reader, facts):
-    """Why "no test command" would not be true: each test that was found and not run, as words, best first (UAK-496)."""
+    """What adoption saw that is, or looks like, a test and did not run, each as a clause of its own, best first (UAK-496)."""
     pilot, out = the_pilot(facts), []
 
     def plain(v):
@@ -326,10 +328,8 @@ def not_judged(reader, facts):
     for t in objects(reader, "tests", "READER"):   # adoption knows the command and did not choose it
         if not in_pilot(pilot, t.get("where")):
             continue
-        if t.get("hidden") is True or not plain(t.get("command")):
-            out.append("a test command that holds a value adoption does not show or cannot write")
-        else:
-            out.append("%s, which adoption cannot tell to be the test of the pilot alone" % show(t["command"]))
+        what = "a command that holds a value adoption does not show or cannot write" if t.get("hidden") is True or not plain(t.get("command")) else show(t["command"])
+        out.append(what + " was recognised, was not chosen and was not run")
     seen = facts.get("unjudged") if isinstance(facts.get("unjudged"), dict) else {}
     for f in seen.get("found") or []:
         if not in_pilot(pilot, f.get("where")):
@@ -338,17 +338,33 @@ def not_judged(reader, facts):
         at = f["from"] if plain(f.get("from")) else "a file of the project"
         kind = f.get("kind")
         if kind == "long":
-            out.append("a test command in %s, longer than the 2000 characters adoption reads" % at)
+            out.append("a command in %s, longer than the 2000 characters adoption reads, looks like a test and was not run" % at)
         elif kind == "command":
-            out.append("%s in %s, which looks like a test and is not a command adoption knows how to run" % (name, at) if name else
-                       "a command in %s, which looks like a test and holds a value adoption does not show" % at)
+            out.append("%s in %s looks like a test and was not run" % (name or "a command that holds a value adoption does not show", at))
         elif kind == "script":
-            out.append("%s in %s, which has the name of a test and is not a command adoption knows how to run" % (name or "a script", at))
+            out.append("%s in %s is named like a test and was not run" % (name or "a script", at))
         elif kind == "mention":
-            out.append("%s names a test, and adoption could not tell what runs it" % at)
+            out.append("a word in %s may name a test, and what runs it was not recognised" % at)
+        elif kind == "unread":
+            out.append("not all of %s was read" % at)
         elif kind == "file":
-            out.append("%s is a file that looks like a test, and adoption found no command that runs it" % (name or "one"))
+            out.append("%s looks like a file of tests, and no command that runs it was recognised" % (name or "one file"))
     return out
+
+
+def ci_not_judged(reader, facts):
+    """The CI's jobs (else its files), whose other steps may run the tests under a name that says nothing (./ci.sh), or ""."""
+    names = []
+    for c in objects(reader, "ci", "READER"):
+        at = one_line(c.get("file"), "READER.ci.file") if c.get("file") else "a CI file"
+        jobs = [j for j in c.get("jobs") or [] if isinstance(j, dict)]
+        names += ["job %s of %s" % (code(j.get("name") or j.get("id"), "a job name"), at) for j in jobs] or [at]
+    seen = facts.get("unjudged") if isinstance(facts.get("unjudged"), dict) else {}
+    names += strings(seen, "ci", "FACTS.unjudged")
+    if not names:
+        return ""
+    more = " and %d more" % (len(names) - 3) if len(names) > 3 else ""
+    return "; steps of the CI that were not recognised as a test were not judged: " + ", ".join(names[:3]) + more
 
 
 def not_read(reader, facts):
@@ -373,24 +389,23 @@ def check_line(facts, reader):
         raise Refused("FACTS.check.command is not a command: %s" % shown(c))
     say = RESULTS[check["result"]]
     if check["result"] == "none":
-        found, part = not_judged(reader, facts), not_read(reader, facts)
+        # What a reader did not recognise may be there all the same: this never says that the project has no test.
+        found, part, ci = not_judged(reader, facts), not_read(reader, facts), ci_not_judged(reader, facts)
+        if the_pilot(facts) != "-":   # another part may have one
+            say = say.replace("the project has", "it has").replace("it can run", "it can run for the pilot " + code(the_pilot(facts), "the pilot"))
         if found or part:
-            what = "no test command was found, and not everything was read (%s)" % part
-            if found:
-                what = "found and not run: " + found[0] + (" (and %d more)" % (len(found) - 1) if len(found) > 1 else "")
-            return ("- The project's own check: UNVERIFIED: %s; the gate has no product check until a person runs "
-                    "`bash .uak/bin/uak init-smoke --command 'THE COMMAND'`." % what)
-    if check["result"] == "missing-tool" and check.get("tool"):
+            what = say.rsplit(", which does not say", 1)[0]
+            what += "; " + found[0] + (" (and %d more)" % (len(found) - 1) if len(found) > 1 else "") if found else ", and not everything was read (%s)" % part
+            return ("- The project's own check: UNVERIFIED: %s%s; the gate has no product check until a person runs "
+                    "`bash .uak/bin/uak init-smoke --command 'THE COMMAND'`." % (what, ci))
+        say += ci
+    e = check.get("exit")
+    ran = check["result"] == "red" or (check["result"] == "missing-tool" and e is not None)
+    if ran:
+        say = (say if check["result"] == "red" else NOT_PASSED) % ("code not given" if e is None else str(count(e, "FACTS.check.exit")))
+    if check["result"] in ("red", "missing-tool") and check.get("tool"):
         name = code(check["tool"], "FACTS.check.tool")
-        where = " for " + code(check["for"], "FACTS.check.for") if check.get("for") else ""
-        say = say.replace("its tool is", "its %s %s is" % ("module" if where else "tool", name)).replace("machine", "machine" + where)
-    elif check["result"] == "none" and check.get("note") and the_pilot(facts) != "-":
-        say = say.replace("the project", "the pilot " + code(the_pilot(facts), "the pilot"))   # another part may have one
-    elif check["result"] == "red" and not is_red(check):
-        say = NOT_FOUND
-    elif check["result"] == "red":
-        e = check.get("exit")
-        say = say % ("code not given" if e is None else str(count(e, "FACTS.check.exit")))
+        say = say + LACKS % name if ran else say.replace("its tool", "its tool " + name)
     return "- The project's own check%s: %s." % ("" if c in (None, "") else " " + code(c, "FACTS.check.command"), say)
 
 
@@ -438,6 +453,7 @@ def adoption_md(reader, facts, rows, props, shown_props, left_out):
     elif facts.get("all") is not None:
         L.append("- everything in the patch at once, apply: " + code(facts["all"], "FACTS.all"))
     secrets = secret_lines(facts)
+    check = facts["check"] if isinstance(facts.get("check"), dict) else {}
     pilot = code(the_pilot(facts), "the pilot")
     if facts.get("pilot") == "-":
         pilot += ", chosen (`Pilot-Chosen: yes`)"
@@ -449,8 +465,10 @@ def adoption_md(reader, facts, rows, props, shown_props, left_out):
           "- the pilot (`Pilot-Paths` in .uak/PROJECT.md; `-` is the whole repository): now " + pilot,
           "- each proposal%s: apply it or leave it" % (" (above and in .uak/MAP.md)" if shown_props < len(props) else " above"),
           "- a secret finding: rotate it, or except it if it is a false positive" if secrets else "- a secret finding: none to decide",
-          "- a red own check: fix the test or keep working without the gate's product check"
-          if is_red(facts.get("check")) else "- a red own check: none"]
+          "- a red own check: fix the test or what it needs, or keep working without the gate's product check"
+          if check.get("result") == "red" else
+          "- the own check, which did not pass: install what its last lines say was not found (%s) or correct its name, or keep working without the gate's product check"
+          % code(check["tool"], "FACTS.check.tool") if check.get("exit") is not None and check.get("tool") else "- a red own check: none"]
     L += ["", "## Next", "", "`bash .uak/bin/uak start`"]
     return "\n".join(L) + "\n"
 

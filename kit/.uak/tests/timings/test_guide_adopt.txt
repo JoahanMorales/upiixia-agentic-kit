@@ -1,0 +1,4 @@
+# measured 2026-12-25 in run 51860676979: Linux 18.5 s; Windows 191 s with three adoptions, two of them since: 191 x 2/3 x 1.25
+# macOS not measured: ci is the larger of the Linux rule (24) and the entry before (60)
+ci 60
+windows 160

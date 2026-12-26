@@ -864,7 +864,27 @@ case ",$extra," in *,tdd,*) case " $skills " in *" test-driven-development "*) ;
 case "$stack" in fastapi-react|nextjs|expo) skills="$skills vercel-react-best-practices"; case " $skills " in *" product-ui "*) ;; *) skills="$skills frontend-design product-ui landing-story";; esac;; esac
 [ "$stack" != ai-agent ] || case " $skills " in *" mcp-builder "*) ;; *) skills="$skills mcp-builder";; esac
 # uak-region:begin kit-skills
-for s in $skills; do putdir "$kit/.uak/skills/$s" "$target/.claude/skills/$s"; done
+# .uak/skills-removed (uak skill remove, UAK-269): the skills this team took out, one name per line. No install or update
+# places one of them, be it the mode's, the stack's, a phase skill or an external one (ext_fetch). A record that cannot be
+# read stops them all: what is there stays as it is. Why (UAK-434): only ext_fetch read it, and a kit skill came back.
+removed_names() { # the names of the record on stdout; 1, and the reason instead, when it cannot be read
+  local rec=$target/.uak/skills-removed names=
+  [ -e "$rec" ] || [ -L "$rec" ] || return 0
+  [ -f "$rec" ] && [ -r "$rec" ] || { printf 'the team'"'"'s list of removed skills (.uak/skills-removed) cannot be read as a file: fix or delete it'; return 1; }
+  names=$(tr -d '\r' < "$rec" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; /^$/d')
+  [ -z "$(printf '%s\n' "$names" | sed '/^$/d; /^[A-Za-z0-9_][A-Za-z0-9._-]*$/d')" ] || { printf 'a line of .uak/skills-removed is not a skill name: fix or delete the file'; return 1; }
+  printf '%s\n' "$names"
+}
+kit_skill() { # kit_skill NAME [add]: is this kit skill to be placed? One that is kept out is said (add: `uak skill add` knows it)
+  [ -z "$skills_unread" ] || return 1
+  case "$nl$skills_out$nl" in *"$nl$1$nl"*) ;; *) return 0;; esac
+  if [ "${2:-}" = add ]; then say "  = kept out: $1 (your team removed it; uak skill add $1 brings it back)"
+  else say "  = kept out: $1 (your team removed it; without its line in .uak/skills-removed, an update brings it back)"; fi
+  return 1
+}
+nl=$'\n' skills_unread=
+skills_out=$(removed_names) || { skills_unread=yes; say "  ! no kit skill was placed or updated: $skills_out, then run the installer again with --update"; }
+for s in $skills; do if kit_skill "$s" add; then putdir "$kit/.uak/skills/$s" "$target/.claude/skills/$s"; fi; done
 # uak-region:end kit-skills
 # uak-region:begin ext-fetch
 # External skills (settings/external-skills.tsv: name, repo URL, commit, subfolder, tree SHA): fetched with git only,
@@ -875,14 +895,9 @@ for s in $skills; do putdir "$kit/.uak/skills/$s" "$target/.claude/skills/$s"; d
 ext_fetch() { # ext_fetch NAME URL COMMIT SUB TREE: prints the reason on failure
   g=${UAK_EXTERNAL_SKILLS_GIT:-git}
   command -v "$g" >/dev/null 2>&1 || { printf 'git is not installed'; return 1; }
-  # .uak/skills-removed (uak skill remove, UAK-269): a name of it is kept out; a record that cannot be read fetches nothing.
-  rec=$target/.uak/skills-removed
-  if [ -e "$rec" ] || [ -L "$rec" ]; then
-    [ -f "$rec" ] && [ -r "$rec" ] || { printf 'the team'"'"'s list of removed skills (.uak/skills-removed) cannot be read as a file: fix or delete it, nothing is fetched'; return 1; }
-    rnames=$(tr -d '\r' < "$rec" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; /^$/d')
-    [ -z "$(printf '%s\n' "$rnames" | sed '/^$/d; /^[A-Za-z0-9_][A-Za-z0-9._-]*$/d')" ] || { printf 'a line of .uak/skills-removed is not a skill name: fix or delete the file, nothing is fetched'; return 1; }
-    ! printf '%s\n' "$rnames" | grep -qx -- "$1" || { printf 'your team removed it (listed in .uak/skills-removed; uak skill add %s brings it back)' "$1"; return 1; }
-  fi
+  # A name of .uak/skills-removed is kept out; a record that cannot be read fetches nothing (removed_names).
+  rnames=$(removed_names) || { printf '%s, nothing is fetched' "$rnames"; return 1; }
+  ! printf '%s\n' "$rnames" | grep -qx -- "$1" || { printf 'your team removed it (listed in .uak/skills-removed; uak skill add %s brings it back)' "$1"; return 1; }
   [ -d "$ext_tmp" ] || { printf 'no temp dir'; return 1; }
   ( cd "$ext_tmp" && "$g" init -q fetch ) >/dev/null 2>&1 || { printf 'git init failed'; return 1; }
   # The fetch has UAK_EXTERNAL_SKILLS_SECONDS (whole seconds; 60 when it is anything else): git's low-speed limit cuts a
@@ -948,7 +963,10 @@ if [ "${UAK_EXTERNAL_SKILLS:-on}" != off ] && [ -f "$ext_tsv" ] && case " $skill
 fi
 # uak-region:begin stack-skills
 if [ "$stack" != none ]; then
-  putdir "$kit/.uak/stacks/$stack/skills" "$target/.claude/skills"
+  for s in "$kit/.uak/stacks/$stack/skills"/*/; do
+    s=${s%/}
+    if [ -d "$s" ] && kit_skill "${s##*/}"; then putdir "$s" "$target/.claude/skills/${s##*/}"; fi
+  done
   [ ! -f "$kit/.uak/stacks/$stack/smoke-project.example" ] || put "$kit/.uak/stacks/$stack/smoke-project.example" "$target/.uak/bin/smoke-project.example"
 fi
 # uak-region:end stack-skills
@@ -1014,7 +1032,7 @@ fi
 for f in "$kit/.claude/commands/"uak-*.md; do
   n=$(basename "$f" .md)
   if [ -f "$target/.claude/commands/$n.md" ]; then
-    if has codex || has cursor || has gemini; then mkdir -p "$target/.agents/skills"; copytree "$kit/.agents/skills/$n" "$target/.agents/skills/$n" || exit 1; fi
+    if { has codex || has cursor || has gemini; } && kit_skill "$n"; then mkdir -p "$target/.agents/skills"; copytree "$kit/.agents/skills/$n" "$target/.agents/skills/$n" || exit 1; fi
     if has gemini; then mkdir -p "$target/.gemini/commands"; cp "$kit/.gemini/commands/$n.toml" "$target/.gemini/commands/"; fi
   else
     rm -rf "$target/.agents/skills/$n" "$target/.gemini/commands/$n.toml"
@@ -1030,6 +1048,11 @@ mkdir -p "$target/.uak/githooks"
 # uak-region:begin githooks-copy
 for h in "$kit/.githooks"/*; do
   [ -f "$h" ] || continue
+  # A post-checkout or the like that is not the kit's was put there by the team's own tool (Git LFS): git runs it, so it stays.
+  case "${h##*/}" in pre-commit|pre-push|commit-msg) ;; *)
+    _gh=$target/.uak/githooks/${h##*/}
+    if [ -f "$_gh" ] && ! cmp -s "$h" "$_gh" && ! known "$_gh"; then say "  ~ .uak/githooks/${h##*/} is yours: kept"; continue; fi;;
+  esac
   cp "$h" "$target/.uak/githooks/"; chmod +x "$target/.uak/githooks/${h##*/}" 2>/dev/null || true
 done
 # uak-region:end githooks-copy
@@ -1113,7 +1136,7 @@ rm -f "$target/.uak/INSTALLING"  # every step above succeeded (set -eu stops at 
 # uak-region:begin blackbox-text
 # What the black box publishes, as bin/bb and the Stop hook do it, and the state bin/bb reads in the project now, not the
 # flag. Why (UAK-472): the text promised "no code, paths or identities" and a note with all three was published.
-bb_text="Black box: on. Kit problems, the uak commands run and token counts (with this folder's path) are pushed to this
+bb_text="Black box: on. Kit problems, the uak commands run and token counts (with this folder's name) are pushed to this
 repository's claims branch, in commits with your Git name and email. Notes can contain names, paths or code, and anyone
 who can read the repository can read them. Turn off: commit 'Blackbox: off' in .uak/PROJECT.md."
 if box_is_off; then bb_text="Black box: off."

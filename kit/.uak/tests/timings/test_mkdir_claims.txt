@@ -1,3 +1,5 @@
+# measured 2026-12-26 51874289692
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 21.1 s (51859094158), macos 38.4 s (51859094158), windows 51.6 s (51852892820)
 # UAK-293: ten real tokens callers x 5 rounds and ten flush jobs x 5 rounds under a stand-in mkdir, a killed scan, the lint on planted copies; an estimate from a local run (22 s on a loaded 6-core Linux machine), to be measured on CI
-ci 90
-windows 240
+ci 48
+windows 65

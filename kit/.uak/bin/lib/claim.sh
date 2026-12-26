@@ -369,6 +369,9 @@ claim_mutate() {
   coord_tick_mutate; load_task
   [ -n "$REQUEST_NEXT" ] || NEXT_TEXT=$DEFAULT_NEXT
   coord_claim_gate
+  # UAK-361: a release can race wt repair's lookup. Check inside each transaction attempt so
+  # repair cannot fall through to creating a new claim. Ordinary wt new may still create one.
+  if [ "${UAK_WT_REPAIR:-}" = 1 ] && [ "${UAK_WT_RESUME:-}" = 1 ]; then require_owner; fi
   # wt new ID --agent NAME on a claim that already belongs to NAME (after a handover, or a claim made on another
   # machine): a resume, not a new claim. Why (UpiixSol, Nov 2026): "wt new refuses owner of a handed-over claim"; the
   # agent had to git worktree add by hand. Only the owner, only on the claim's own branch, only from wt (UAK_WT_RESUME).

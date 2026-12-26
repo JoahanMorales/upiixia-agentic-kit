@@ -1451,8 +1451,7 @@ if [ "$ad_update" = no ]; then
     if { [ -e "$tp/$ad_n" ] || [ -L "$tp/$ad_n" ]; } && ! ad_mine "$ad_n"; then ad_smoke_ok=no; fi
   done
   if [ "$(ad_f runnable)" = 0 ] && [ "$ad_hidden" = 0 ] && [ ! -e "$tp/.uak/bin/smoke-project" ] && [ ! -L "$tp/.uak/bin/smoke-project" ]; then
-    # No test command the kit runs (UAK-496). The writer says that there is none only when nothing looks like a test and all
-    # that could hold one was read.
+    # No test command was recognised (UAK-496). The writer says that, and what it saw and did not judge: never that there is none.
     printf '{"command":null,"result":"none"}\n' > "$ad_work/check.json"
   elif [ "$(ad_f runnable)" != 0 ] && [ "$ad_nocheck" = yes ]; then
     ad_unv="UNVERIFIED: not run (\`--no-check\`)"
@@ -1474,12 +1473,12 @@ if [ "$ad_update" = no ]; then
           ad_names="${ad_names:+$ad_names, }$ad_n";;
       esac
     done
-    ad_say "  ~ the project's own test command runs now, for at most $ad_bound s (--check-timeout), with a reduced environment: $ad_names and CI=1"
+    ad_say "  ~ the project's own check: if a test command was recognised for it and its program is on PATH, that command runs now, for at most $ad_bound s (--check-timeout), with a reduced environment: $ad_names and CI=1"
     ad_rc=0
     # The launcher builds the environment itself from these names (env -i with VAR=value words would have Git Bash
     # rewrite every value that looks like a path list when it starts a Windows program).
     ad_bounded "$ad_bound" "$ad_work/check.json" "$ad_work/check.err" "$ad_work/check.status" "$(printf '%s' "$ad_names" | sed 's/, /,/g')" \
-      "$BASH" "$ad_lib/adopt_checks.sh" "$tp" "$ad_work/reader.run.json" $ad_pilot1 || ad_rc=$?
+      "$BASH" "$ad_lib/adopt_checks.sh" "$tp" "$ad_work/reader.run.json" "${ad_pilot1:--}" "$ad_work/check.err" || ad_rc=$?
     ad_smoke_rec
     sed "s|^adopt_checks: running the project's own test command, it ends when it ends (no time bound here): |adopt_checks: the project's own test command (at most $ad_bound s): |" "$ad_work/check.err" >&2
     ad_how=$(sed -n 's/^how=//p' "$ad_work/check.status" 2>/dev/null | tr -d '\r')
@@ -1503,9 +1502,14 @@ if [ "$ad_update" = no ]; then
         unknown) ad_say "  ~ anything the project's test left running after it ended was ended with its process group, as far as Windows lets it be found (no job: a process whose parent had ended is out of reach; nothing could be checked)";;
       esac
     fi
-    case "$ad_rc:$(sed -n 's/.*"result": *"\([a-z-]*\)".*/\1/p' "$ad_work/check.json")" in
+    ad_n=$(sed -n 's/.*"result": *"\([a-z-]*\)".*/\1/p' "$ad_work/check.json")
+    ad_ran="your project's test ran"
+    if [ "$ad_n" = missing-tool ] && grep -q '"exit": ' "$ad_work/check.json"; then
+      ad_n=red ad_ran="the project's test command was started"   # and its last lines say what was not found (UAK-496)
+    fi
+    case "$ad_rc:$ad_n" in
       *:kept) ad_say "  ~ .uak/bin/smoke-project was already there: kept, not run";;
-      124:*|*:pass|*:red) ad_say "  ~ your project's test ran with a reduced environment ($ad_names and CI=1): no other variable of this shell reached it; it still ran as you, in your home, so the files under your home were readable by it";;
+      124:*|*:pass|*:red) ad_say "  ~ $ad_ran with a reduced environment ($ad_names and CI=1): no other variable of this shell reached it; it still ran as you, in your home, so the files under your home were readable by it";;
     esac
   fi
   ad_failat check

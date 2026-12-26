@@ -277,6 +277,16 @@ utc_time() { awk -v t="$1" 'BEGIN { s = t % 86400; z = (t - s) / 86400 + 719468;
   yoe = int((doe - int(doe / 1460) + int(doe / 36524) - int(doe / 146096)) / 365); doy = doe - (365 * yoe + int(yoe / 4) - int(yoe / 100))
   mp = int((5 * doy + 2) / 153); d = doy - int((153 * mp + 2) / 5) + 1; m = (mp < 10) ? mp + 3 : mp - 9; y = yoe + era * 400 + (m <= 2)
   printf "%04d-%02d-%02d %02d:%02d:%02d UTC", y, m, d, int(s / 3600), int((s % 3600) / 60), s % 60 }'; }
+# A folder as the published file names it: `NAME #1a2b3c4d`, its own name and the first 8 hex digits of the hash Git gives
+# its absolute path, so two folders of one name differ and nobody reads a home folder on the branch (UAK-457). The digits
+# tell folders apart, they do not hide the path: who guesses it can hash the guess and confirm it. C:\x and C:/x are hashed
+# as /c/x: Git Bash's pwd says the one, a task's Worktree the other.
+root_id() { # ABSOLUTE-PATH
+  local p=${1//\\//} h=
+  case "$p" in [A-Za-z]:/*) p="/$(printf '%s' "${p%%:*}" | tr 'A-Z' 'a-z')${p#?:}";; esac
+  h=$(printf '%s' "$p" | git -C "$top" hash-object --stdin) || return 1
+  printf '%s #%s' "${p##*/}" "${h:0:8}"
+}
 publish_rows() {
   local url ok=1 rel attempt who mail heads=
   PUB_WHY= PUB_UNREACHED=no
@@ -307,7 +317,7 @@ publish_rows() {
     fi
     mkdir -p "$tmp/repo/tokens"
     { printf '# Tokens · machine %s · updated %s · last %s days\n\n' "$(machine)" "$(date -u +%Y-%m-%dT%H:%MZ)" "$since"
-      printf 'Root: %s\nRoot: %s-wt\n' "$main" "$main"
+      printf 'Root: %s\nRoot: %s\n' "$(root_id "$main")" "$(root_id "$main-wt")"
       printf 'task | harness | model | scope | sessions | input | cache_write | cache_read | output | step\n\n'
       sed 's/|/ | /g; s/^/- /' "$1"; } > "$tmp/repo/$rel"
     git -C "$tmp/repo" add "$rel"
@@ -361,7 +371,7 @@ team_rows() {
 # from 1 of 3 Macs and read 100 % "main"; nobody could tell the other two had never published.
 # Sets COV_PUBLISHED, COV_TOTAL and COV_TEXT (empty when every machine reported).
 coverage() {
-  local f h legacy=no pubs=' ' unrep_hosts= unrep_dirs= w d npub=0 nh=0 nd=0
+  local f h legacy=no pubs=' ' unrep_hosts= unrep_dirs= w d npub=0 nh=0 nd=0 ids='|' in='|' out='|'
   COV_PUBLISHED=0 COV_TOTAL=0 COV_TEXT=; : > "$tmp/roots"
   for f in "$tmp"/tokens/*.md; do
     [ -f "$f" ] || continue
@@ -374,11 +384,22 @@ coverage() {
     case "$pubs$unrep_hosts" in *" $h "*) ;; *) unrep_hosts="$unrep_hosts$h "; nh=$((nh + 1));; esac
   done
   if [ "$legacy" = no ] && [ "$npub" -gt 0 ]; then
+    while IFS= read -r d; do ids="$ids$d|"; done < "$tmp/roots"
     for f in "$tmp"/tasks/*.md; do
       [ -f "$f" ] || continue
       w=$(sed -n 's/^Worktree: //p' "$f" | head -n 1); case "$w" in ''|-) continue;; esac
       case "$w" in /*|[A-Za-z]:*) ;; *) continue;; esac
+      # A full path, as a kit before UAK-457 published it.
       while IFS= read -r d; do case "$w" in "$d"|"$d"/*) continue 2;; esac; done < "$tmp/roots"
+      # Else the worktree or a folder above it, by root_id. Only a folder with a published name is hashed, and once.
+      d=${w//\\//}
+      while :; do
+        case "$ids" in *"|${d##*/} #"*)
+          case "$in$out" in *"|$d|"*) ;; *) case "$ids" in *"|$(root_id "$d")|"*) in="$in$d|";; *) out="$out$d|";; esac;; esac
+          case "$in" in *"|$d|"*) continue 2;; esac;;
+        esac
+        case "$d" in */*) d=${d%/*};; *) break;; esac
+      done
       d=${w%/*}
       case "$unrep_dirs|" in *"|$d|"*) ;; *) unrep_dirs="$unrep_dirs|$d"; nd=$((nd + 1));; esac
     done

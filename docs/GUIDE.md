@@ -57,6 +57,29 @@ command that claims the first task.
 In Claude Code, the first time in a folder: run `claude` there once and accept the trust question, or Claude Code
 ignores the repository's settings and an agent started without a window stops at its first command.
 
+<!-- uak-region:begin adopt -->
+## Adopt an existing project
+
+```bash
+bash ~/.uak-kit/install.sh --adopt --pilot server/ .
+git add --pathspec-from-file=.uak/adopt/placed.txt && git commit --pathspec-from-file=.uak/adopt/placed.txt -m 'chore: uak setup' && git push -u origin HEAD:main
+[ ! -f .uak/adopt/proposed.patch ] || git apply .uak/adopt/proposed.patch   # optional: the proposals
+bash .uak/bin/uak adopt issues
+UAK_HUMAN=yourname bash .uak/bin/uak plan .uak/adopt/issues-plan.md
+bash .uak/bin/uak start
+```
+
+Run it in the top folder of a repository with a commit and no uncommitted change to a tracked file. The installer changes no
+file the project already has. It adds the kit's; `.uak/ADOPTION.md` lists what it would change in yours: proposals
+(`.uak/adopt/proposed.patch`, if any) and merges by hand. Read it, then apply the patch and commit what it changed, or leave
+it. Your Git hooks keep running (the installer prints how to add the kit's); the test command it finds runs once, 5 minutes at
+most. `--pilot` names the folders tasks may write (`Pilot-Paths` in `.uak/PROJECT.md`). `uak start` prints the commit line: it
+takes only the files in `.uak/adopt/placed.txt`, all the kit's. On another branch or a protected `main`, do what `uak start`
+says. `uak adopt issues` reads up to 30 open issues with `gh` into a draft and publishes nothing. A person fills `Paths`,
+`Tests` and `Verify` of the sections to keep in `.uak/adopt/issues-plan.md`, takes `DRAFT` out of their headings, deletes the
+rest and publishes with `uak plan` (`yourname` is recorded). `uak start` then names what the first claim still needs.
+<!-- uak-region:end adopt -->
+
 ## When nothing can be claimed yet
 
 The first claim needs the kit pushed to `main` (agents read `main`'s copy, not yours), an approved plan, and a

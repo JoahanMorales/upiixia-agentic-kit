@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# adopt_checks.sh ROOT READER.json [PILOT]: the project's own test command becomes the product smoke. Bash 3.2+.
+# adopt_checks.sh ROOT READER.json [PILOT [ERR]]: the project's own test command becomes the product smoke. Bash 3.2+.
 # Why (v7.1, UAK-337): a project the kit is adopted into has its own tests, but nothing on the install path wrote
 # .uak/bin/smoke-project, so the merge gate sent every pull request to the human ("has no .uak/bin/smoke-project") and
 # `init-smoke` asked for a web app's boot command. The team's test command is the check; the kit's `init-smoke --command`
@@ -16,11 +16,15 @@
 # One JSON line on stdout, for UAK-336's facts (every other word goes to stderr):
 #   {"command":"npm test","result":"pass"}                     adapter written, provenance Product-Result: PASS
 #   {"command":"…","result":"red","exit":1}                    the command fails on HEAD: adapter written, provenance UNVERIFIED
-#   {"command":"…","result":"missing-tool","tool":"pytest"}    the tool is not on this machine (the reader listed it, or ac_probe
-#                                                              below found it): not run, no adapter. A Python module has
-#                                                              "for":"python3" too, the interpreter that does not have it
-#   {"command":null,"result":"none","note":"…"}                no test command the kit runs: no adapter; the gate checks secrets and syntax only
+#   {"command":"…","result":"missing-tool","tool":"pytest"}    the reader listed the tool as missing: not run, no adapter
+#   {"command":"…","result":"missing-tool","tool":"pytest","exit":1}
+#                                                              it ran, did not pass, and its last lines say that this was not found (ac_why below):
+#                                                              as with red, adapter written, provenance UNVERIFIED. Only for a check with one part
+#   {"command":"…","result":"red","exit":127,"tool":"jest"}    the same for one with more parts (A && B, npm workspaces, a pre script): another
+#                                                              part may have failed too, so it is red, with the name as a hint
+#   {"command":null,"result":"none","note":"…"}                no test command was recognised: no adapter; the gate checks secrets and syntax only
 #   {"command":null,"result":"kept","note":"…"}                a manual .uak/bin/smoke-project exists: left as it is, not run
+# ERR is the file this run's stderr goes to, which holds what the check said; without it a failed check is only red.
 # Exit 0 when the line is printed; 2 for a wrong call or a file that cannot be read. Nothing is written but the adapter and
 # its provenance file, and only through `uak init-smoke`.
 # A library when sourced (test_libraries_set_u loads every lib/*.sh): the work runs only when the file is executed.
@@ -28,9 +32,9 @@ adopt_checks_main() {
 set -u
 ac_py=python3
 "$ac_py" -c 'import sys' >/dev/null 2>&1 || ac_py=python
-ac_usage() { printf '%s\n' 'Usage: adopt_checks.sh ROOT READER.json [PILOT]' >&2; return 2; }
-[ "$#" -ge 2 ] && [ "$#" -le 3 ] || { ac_usage; return 2; }
-ac_root=$1 ac_reader=$2 ac_pilot=${3:-}
+ac_usage() { printf '%s\n' 'Usage: adopt_checks.sh ROOT READER.json [PILOT [ERR]]' >&2; return 2; }
+[ "$#" -ge 2 ] && [ "$#" -le 4 ] || { ac_usage; return 2; }
+ac_root=$1 ac_reader=$2 ac_pilot=${3:-} ac_err=${4:-}
 [ -d "$ac_root" ] || { printf 'adopt_checks: %s is not a folder.\n' "$ac_root" >&2; return 2; }
 [ -f "$ac_reader" ] || { printf 'adopt_checks: %s is not a file.\n' "$ac_reader" >&2; return 2; }
 ac_root=$(CDPATH= cd -- "$ac_root" && pwd) || return 2
@@ -95,235 +99,172 @@ if cmd:
 print(cmd or "-")
 print(tool)
 print(dropped[0] if dropped and not cmd else "")'
-# probe ROOT COMMAND: what the command needs and this machine does not have, before it runs (UAK-496: `python3 -m pytest`
-# with no pytest was called red, for only the first word was looked up). It reads the command, and the package.json script an
-# npm, pnpm or yarn command names, and looks each program up; for `python3 -m X` it asks that interpreter whether it finds X. It
-# prints the name and, for a module, the interpreter, one per line; nothing when all is there OR when it cannot tell (a $,
-# an ||, an if, an option it does not know, a step before that may install the rest): the command then runs, as before.
-ac_probe='import glob, json, os, re, shlex, shutil, subprocess, sys
-class Unknown(Exception):
-    pass
-BUILTINS = set("echo printf true false test [ exit pwd umask ulimit type command wait".split())
-KEYWORDS = set("if then else elif fi for while until do done case esac function select time ! { } [[ . source eval exec export set unset alias "
-               "trap read shift return local declare typeset readonly let hash jobs bg fg kill pushd popd dirs shopt enable builtin getopts caller : #".split())
-MAKES = set("install i ci add sync setup build bootstrap deps prepare update venv ensurepip make sh bash zsh bundle docker".split())
-QUIET = ("-s", "--silent", "-q", "--quiet", "--if-present")
-def above(cwd):
-    out, at = [], os.path.abspath(cwd)
+# why ROOT COMMAND ERR FROM EXIT: the program or module that the last lines of a FAILED check say was not found, then `one` or
+# `many` (the parts of the check), one per line; nothing when they do not say it for certain, and the check is then red
+# (UAK-496: `python3 -m pytest` with no pytest was called red; three versions that looked for the program before the run each
+# called one missing that was there). It is no more than what was said: a test of another part may have failed before (npm goes
+# on after a workspace that fails), and which interpreter or folder lacks it is not known. ERR holds, from byte FROM, what the
+# check said; its last 16 KB are read, by expressions that do not go back over them. It runs nothing. The words count only as the last ones
+# said (what npm, pnpm or yarn adds after them aside), from the shell, Python or npm itself, about a program or module that the
+# command, or a package.json script it names, starts by that name in a chain of && alone.
+ac_why='import glob, json, os, re, shlex, shutil, sys
+root, command, err, start, rc = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5])
+NPM, PLAIN = {"npm", "npx", "pnpm", "yarn"}, r"[A-Za-z0-9@_][A-Za-z0-9@._+/-]{0,99}"
+def steps(text):
+    # The words of each step of A && B. With any other operator the last words said may not be of the step that failed.
+    text = re.sub(r"\d?>&\d", " ", text)
+    if re.search(r"[|;&\n`]|\$\(", text.replace("&&", " ")):
+        return []
+    out = []
+    for part in text.split("&&"):
+        try:
+            words = shlex.split(part)
+        except ValueError:
+            return []
+        while words and re.match(r"[A-Za-z_][A-Za-z0-9_]*=", words[0]):
+            words = words[1:]
+        out += [words] if words else []
+    return out
+def packages():
+    for depth in ("", "*", os.path.join("*", "*")):
+        for path in sorted(glob.glob(os.path.join(glob.escape(root), depth, "package.json"))):
+            if "node_modules" in os.path.relpath(path, root).split(os.sep):
+                continue
+            try:
+                with open(path, encoding="utf-8-sig") as f:
+                    table = json.load(f)["scripts"]
+                yield os.path.dirname(path), dict((k, v) for k, v in table.items() if isinstance(v, str))
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                continue
+def started():
+    # (folder, words) of each step of the command and of the scripts it names, their pre and post scripts too.
+    texts, tables = [(root, command)], None
+    for folder, text in texts:   # it grows
+        for words in steps(text):
+            if words[0] == "cd" and len(words) == 2:
+                folder = os.path.join(folder, words[1])
+            yield folder, words
+            if NPM & set(words):
+                tables = list(packages()) if tables is None else tables
+                named = set(words) | ({"test"} if {"t", "tst"} & set(words) else set())
+                named |= set(pre + n for n in named for pre in ("pre", "post"))
+                texts += [(at, table[k]) for at, table in tables for k in sorted(named & set(table)) if (at, table[k]) not in texts]
+def only(folder, text, depth=0):
+    # (folder, words) of the one part the check has, or None: it has more, or that cannot be told.
+    parts = []
+    for words in steps(text):
+        if words[0] == "cd" and len(words) == 2:
+            folder = os.path.join(folder, words[1])
+        else:
+            parts.append(words)
+    if len(parts) != 1 or depth > 9:
+        return None
+    words = parts[0]
+    if words[0] == "npx" or words[0] not in NPM:
+        return folder, words
+    rest = [w for w in words[1:words.index("--") if "--" in words else None] if w not in ("-s", "--silent")]
+    if words[0] == "npm" and rest[:1] == ["--prefix"] and len(rest) > 1:
+        folder, rest = os.path.join(folder, rest[1]), rest[2:]
+    rest = rest[1:] if rest[:1] in (["run"], ["run-script"]) else rest
+    if words[0] != "npm":
+        rest = rest[:1]   # pnpm and yarn give the script what follows its name
+    name = "test" if rest in (["t"], ["tst"]) else rest[0] if len(rest) == 1 else ""
+    folder = os.path.normpath(folder)
+    table = dict((os.path.normpath(at), t) for at, t in packages()).get(folder, {})
+    try:
+        with open(os.path.join(folder, ".npmrc"), "rb") as f:
+            several = b"workspace" in f.read(65536)
+    except OSError:
+        several = False
+    if several or name not in table or "pre" + name in table or "post" + name in table:
+        return None
+    return only(folder, table[name], depth + 1)
+def there(name, folder):
+    places = [os.environ.get("PATH", "")]
     while True:
-        out.append(os.path.join(at, "node_modules"))
-        if os.path.dirname(at) == at:
-            return out
-        at = os.path.dirname(at)
-def look(word, env, bins):
-    return shutil.which(word, path=os.pathsep.join(bins + [env.get("PATH", "")]))
-def segments(command):
-    if "$" in command or "`" in command:
-        raise Unknown
-    lex = shlex.shlex(command, posix=True, punctuation_chars=True)
-    lex.whitespace_split, lex.commenters = True, ""
-    try:
-        words = list(lex)
-    except ValueError:
-        raise Unknown
-    out = [[]]
-    for w in words:
-        if w in ("&&", ";", "|"):
-            out.append([])
-        elif w and all(c in "();<>&|" for c in w) and not ("<" in w or ">" in w):
-            raise Unknown
-        else:
-            out[-1].append(w)
-    return [s for s in out if s]
-def assignments(words, env):
-    while words and re.match(r"[A-Za-z_][A-Za-z0-9_]*=", words[0]):
-        name, _, value = words[0].partition("=")
-        if name.upper() == "PATH":
-            raise Unknown
-        env[name] = value
-        words = words[1:]
-    return words
-def module(words):
-    # (the options before -m, the module), or None when Python is given a file or -c.
-    before = []
-    while words:
-        w = words[0]
-        if w in ("-W", "-X"):
-            before, words = before + words[:2], words[2:]
-        elif re.match(r"-[A-Za-z0-9]", w) and w[1] not in "WX" and "c" not in w.split("m")[0] and "m" in w:
-            flags, _, name = w.partition("m")
-            name = name or (words[1] if len(words) > 1 else "")
-            return before + ([flags] if flags != "-" else []), name
-        elif w.startswith("-") and w != "-" and w != "-c":
-            before, words = before + [w], words[1:]
-        else:
+        places.insert(0, os.path.join(folder, "node_modules", ".bin"))
+        if os.path.dirname(folder) == folder:
+            return shutil.which(name, path=os.pathsep.join(places))
+        folder = os.path.dirname(folder)
+def shell_lacks(name):
+    # 127 is the exit code of a program not found, in every language of the shell; pnpm gives 1 for it, and so does cmd.
+    n, last = re.escape(name), said[-1]
+    cut = [x.strip() for x in re.split("[:\uff1a]", last)]   # sh: [line 1:] NAME: not found
+    if len(cut) > 3 and cut[1] != name and re.search(r"\d", cut[1]):
+        del cut[1]
+    if len(cut) > 2 and re.fullmatch(r"(\S*/)?(ba|da)?sh", cut[0]) and cut[1] == name and cut[2]:
+        return rc == 127 or ("ELIFECYCLE" in added and last.endswith("not found"))
+    if re.fullmatch(r"(zsh:\d+: )?command not found: " + n, last):
+        return rc == 127
+    return re.fullmatch("[\x22\x27]" + n + "[\x22\x27] (is not recognized as an internal or external command,\noperable program or batch file[.]"
+                        "|no se reconoce como un comando interno o externo,\nprograma o archivo por lotes ejecutable[.])", "\n".join(said[-2:])) is not None
+def python_lacks(module, folder):
+    if any(os.path.exists(os.path.join(folder, *module.split(".")) + end) for end in ("", ".py")):
+        return None   # it is in the project: the words are of a run of it elsewhere
+    m = re.fullmatch(r"(.*[\\/])?(python|pypy)[\w.-]*: (No module named (?P<a>[\w.]+)|Error while finding module specification for \x27(?P<b>[\w.]+)\x27 "
+                     r"\(ModuleNotFoundError: No module named \x27(?P<c>[\w.]+)\x27\))", said[-1], re.I)
+    if m and rc == 1 and module in (m.group("a"), m.group("b")) and (module + ".").startswith((m.group("a") or m.group("c")) + "."):
+        return m.group("a") or m.group("c")
+def module_of(words):
+    # The module of a step that starts Python with -m, or None.
+    for k, word in enumerate(words):
+        if re.fullmatch(r"(python|pypy)[\d.]*([.]exe)?|py", re.split(r"[\\/]", word)[-1]):
+            rest = words[k + 1:]
+            while rest and rest[0].startswith("-"):
+                m = re.fullmatch(r"-[A-Zabd-ln-z]*?m(.*)", rest[0]) if rest[0][1:2] not in ("W", "X") else None
+                if m:
+                    return m.group(1) or (rest[1] if len(rest) > 1 else None)
+                if re.match(r"-[A-Zabd-z]*c", rest[0]):
+                    return None
+                rest = rest[2 if rest[0] in ("-W", "-X") else 1:]
             return None
-    return None
-def has_module(python, options, name, cwd, env):
-    top = name.split(".")[0]
-    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", top):
-        raise Unknown
-    ask = "import importlib.util as u, sys; sys.exit(None if u.find_spec(\"%s\") else \"No module named %s\")" % (top, top)
-    try:
-        p = subprocess.run([python] + options + ["-c", ask], cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.PIPE, timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        raise Unknown
-    return not (p.returncode == 1 and ("No module named " + top) in p.stderr.decode("utf-8", "replace")), top
-def package(folder):
-    if any(os.path.isfile(os.path.join(os.path.dirname(p), n)) for p in above(folder) for n in (".pnp.cjs", ".pnp.js")):
-        raise Unknown   # Yarn without node_modules: it finds the tools by itself
-    try:
-        with open(os.path.join(folder, "package.json"), encoding="utf-8-sig") as f:
-            data = json.load(f)
-    except (OSError, ValueError):
-        raise Unknown
-    if not isinstance(data, dict):
-        raise Unknown
-    return data
-def npx(words, cwd, env):
-    while words and words[0] in QUIET + ("-y", "--yes", "--no", "--no-install", "--prefer-offline"):
-        words = words[1:]
-    m = re.fullmatch(r"((?:@[\w.-]+/)?[\w.-]+)(?:@[^/:]*)?", words[0]) if words else None
-    if not m or words[0].startswith("-"):
-        raise Unknown
-    name, places = m.group(1), above(cwd)
-    if look(name, env, [os.path.join(p, ".bin") for p in places]):
-        return None
-    caches = [env.get("npm_config_cache") or "", os.path.join(os.path.expanduser("~"), ".npm"), os.path.join(env.get("LOCALAPPDATA") or "", "npm-cache")]
-    for c in caches:   # what an earlier npx fetched is on this machine
-        places += glob.glob(os.path.join(glob.escape(c), "_npx", "*", "node_modules")) if c else []
-    if any(os.path.exists(os.path.join(p, *name.split("/"))) or os.path.exists(os.path.join(p, ".bin", name)) for p in places):
-        return None
-    return name, ""
-def scripts(tool, words, cwd, env, depth):
-    verb, name, spaces, every = "", "", [], False
-    while words:
-        w, words = words[0], words[1:]
-        option, joined, value = w.partition("=")
-        if w == "--":
-            break
-        if option in ("--prefix", "-C", "--dir", "--cwd", "-w", "--workspace"):
-            if not joined:
-                if not words:
-                    raise Unknown
-                value, words = words[0], words[1:]
-            if option in ("-w", "--workspace"):
-                if tool != "npm":
-                    raise Unknown
-                spaces.append(value)
-            else:
-                cwd = os.path.join(cwd, value)
-        elif w in ("-ws", "--workspaces"):
-            every = True
-        elif w in QUIET:
-            continue
-        elif w.startswith("-"):
-            if not verb:
-                raise Unknown
-        elif not verb:
-            verb = w
-            if w in ("test", "t", "tst"):
-                name = "test"
-            elif w not in ("run", "run-script"):
-                raise Unknown
-        elif not name:
-            name = w
-    if not name:
-        raise Unknown
-    folders = [cwd]
-    if every or spaces:
-        listed = package(cwd).get("workspaces")
-        listed = listed.get("packages") if isinstance(listed, dict) else listed
-        if not isinstance(listed, list) or not all(isinstance(x, str) for x in listed):
-            raise Unknown
-        found = [f for x in listed for f in sorted(glob.glob(os.path.join(glob.escape(cwd), x))) if os.path.isfile(os.path.join(f, "package.json"))]
-        same = lambda f, s: os.path.normpath(f) == os.path.normpath(os.path.join(cwd, s)) or package(f).get("name") == s
-        folders = found if every else [f for f in found if any(same(f, s) for s in spaces)]
-        if not folders:
-            raise Unknown
-    for folder in folders:
-        table = package(folder).get("scripts")
-        if not isinstance(table, dict) or not isinstance(table.get(name), str):
-            raise Unknown
-        for key in (["pre" + name] if tool == "npm" else []) + [name]:
-            if isinstance(table.get(key), str):
-                gone = judge(table[key], folder, dict(env), [os.path.join(p, ".bin") for p in above(folder)], depth + 1)
-                if gone:
-                    return gone
-    return None
-def judge(command, cwd, env, bins, depth):
-    if depth > 5:
-        raise Unknown
-    for words in segments(command):
-        here = dict(env)
-        words = assignments(words, here)
-        if not words:
-            env = here
-            continue
-        while words and words[0] in ("env", "cross-env"):
-            if not look(words[0], here, bins):
-                return words[0], ""
-            words = assignments(words[1:], here)
-        if not words or words[0] in KEYWORDS or words[0].startswith("-"):
-            raise Unknown
-        w = words[0]
-        if w == "cd":
-            cwd = os.path.join(cwd, words[1]) if len(words) == 2 else ""
-            if not os.path.isdir(cwd):
-                raise Unknown
-            continue
-        if w in BUILTINS:
-            continue
-        if "/" in w or os.sep in w:   # a file of the project, not a tool of the machine
-            found = os.path.join(cwd, w)
-            if not os.path.isfile(found):
-                raise Unknown
-        else:
-            found = look(w, here, bins)
-            if not found and re.search(r"[*?\[{~#]", w):   # the shell makes another word of it
-                raise Unknown
-            if not found:
-                return w, ""
-        kind = re.split(r"[\\/]", w)[-1]
-        gone = None
-        if re.fullmatch(r"(python|pypy)[0-9.]*|py", kind):
-            asked = module(words[1:])
-            if asked:
-                there, top = has_module(found, asked[0], asked[1], cwd, here)
-                gone = None if there else (top, w)
-        elif kind == "npx":
-            gone = npx(words[1:], cwd, here)
-        elif kind in ("npm", "pnpm", "yarn"):
-            gone = scripts(kind, words[1:], cwd, here, depth)
-        elif kind in ("make", "gmake"):   # -n: it prints the lines of the target and does not run them
-            at = words[2] if words[1:2] == ["-C"] and len(words) > 2 else ""
-            p = subprocess.run([found, "-n"] + words[1:], cwd=cwd, env=here, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
-            for line in p.stdout.decode("utf-8", "replace").replace("\\\n", " ").splitlines() if p.returncode == 0 else []:
-                if not re.match(r"g?make(\[[0-9]+\])?:", line):
-                    gone = gone or judge(line, os.path.join(cwd, at), dict(here), bins, depth + 1)
-        if gone:
-            return gone
-        if MAKES & set(words[:4]):
-            raise Unknown
-    return None
-try:
-    gone = judge(sys.argv[2], sys.argv[1], dict(os.environ), [], 0)
-except (Unknown, OSError, ValueError, subprocess.SubprocessError):
-    gone = None
-if gone and not any(ord(c) < 32 or ord(c) == 127 for c in gone[0] + gone[1]):
-    print(gone[0])
-    print(gone[1])'
-# emit RESULT COMMAND EXIT_OR_TOOL_OR_NOTE [INTERPRETER]: the one JSON line (escaped by json, never by hand).
+def npx_lacks(name):
+    n = re.escape(name) + r"@[^\x22\x27]*"
+    return ("code E404" in added and re.search(r"(?m)^npm (ERR!|error) 404 +\x27" + n + r"\x27 is not in ", added)) or \
+        re.search(r"(?m)^npm (ERR!|error) (npx )?canceled due to missing packages and no YES option: \[(.*, ?)?\x22" + n + r"\x22", added)
+with open(err, "rb") as f:
+    at = max(start, f.seek(0, 2) - 16384)
+    f.seek(at)
+    said = [x.rstrip() for x in f.read(16384).decode("utf-8", "replace").split("\n")][1 if at > start else 0:]   # a first line that is cut is no line
+end = "PRODUCT_UNVERIFIED: supplied command exited %d." % rc   # init-smoke says it after the check ends
+said = said[:len(said) - 1 - said[::-1].index(end)] if end in said else []
+all_steps, added = list(started()), []
+ours = r"npm (ERR!|error|WARN|warn|notice)( .*)?|error Command failed .*|info Visit https://yarnpkg.*|\s*(ELIFECYCLE|WARN)\s.*" if any(NPM & set(w) for _, w in all_steps) else ""
+while said and (not said[-1] or re.fullmatch(ours, said[-1])):
+    added.insert(0, said.pop())
+said, added = said or [""], "\n".join(added)
+one = only(root, command)
+def lacked(folder, words):
+    if re.fullmatch(PLAIN, words[0]) and "/" not in words[0] and shell_lacks(words[0]) and not there(words[0], folder):
+        return words[0]
+    module = module_of(words)
+    lacks = python_lacks(module, folder) if module else None
+    if lacks:
+        return lacks
+    if "npx" in words:
+        rest = words[words.index("npx") + 1:]
+        while rest and rest[0] in ("-y", "--yes", "--no", "--no-install", "-q", "--quiet", "-s", "--silent"):
+            rest = rest[1:]
+        m = re.fullmatch(r"((?:@[\w.-]+/)?[\w.-]+)(?:@[^/:]*)?", rest[0], re.A) if rest and rest[0][0] != "-" else None
+        if m and npx_lacks(m.group(1)):
+            return m.group(1)
+for folder, words in [one] if one else all_steps:
+    name = lacked(folder, words)
+    if name and re.fullmatch(PLAIN, name):
+        print(name + "\n" + ("one" if one else "many"))
+        break'
+# emit RESULT COMMAND EXIT_OR_TOOL_OR_NOTE [TOOL_OF_A_RED_OR_EXIT_OF_A_MISSING_ONE]: the one JSON line (escaped by json, never by hand).
 ac_emit='import json, sys
 result, cmd, extra = sys.argv[1], sys.argv[2], sys.argv[3]
 o = {"command": cmd or None, "result": result}
 if result == "red":
     o["exit"] = int(extra)
+    if len(sys.argv) > 4:
+        o["tool"] = sys.argv[4]
 elif result == "missing-tool":
     o["tool"] = extra
     if len(sys.argv) > 4:
-        o["for"] = sys.argv[4]
+        o["exit"] = int(sys.argv[4])
 elif extra:
     o["note"] = extra
 print(json.dumps(o, ensure_ascii=False))'
@@ -338,9 +279,9 @@ if [ -z "$ac_cmd" ]; then
   if [ -n "$ac_drop" ]; then
     ac_note="the reader listed a test command ($ac_drop) that cannot be used as it is written (a line break or a control character in it), so no product check was made: the gate checks secrets and syntax only until a person runs init-smoke with a real check"
   elif [ -n "$ac_pilot" ] && [ "$ac_pilot" != - ]; then
-    ac_note="the reader lists no test command that the kit runs for the pilot $ac_pilot, so no product check was made: the gate checks secrets and syntax only until a person runs init-smoke with a real check"
+    ac_note="the reader recognised no test command that the kit can run for the pilot $ac_pilot, so no product check was made: the gate checks secrets and syntax only until a person runs init-smoke with a real check"
   else
-    ac_note="the reader lists no test command of the project that the kit runs, so no product check was made: the gate checks secrets and syntax only until a person runs init-smoke with a real check"
+    ac_note="the reader recognised no test command that the kit can run, so no product check was made: the gate checks secrets and syntax only until a person runs init-smoke with a real check"
   fi
   printf '%s\n' "$ac_note" >&2
   "$ac_py" -c "$ac_emit" none '' "$ac_note"
@@ -358,15 +299,9 @@ if [ -e "$ac_adapter" ] && ! grep -Fqx '# UAK_PRODUCT_ADAPTER: generated-v2.1' "
   "$ac_py" -c "$ac_emit" kept '' "$ac_note"
   return 0
 fi
-ac_out=$("$ac_py" -c "$ac_probe" "$ac_root" "$ac_cmd" 2>/dev/null) || ac_out=
-ac_tool=$(printf '%s\n' "$ac_out" | sed -n '1p' | tr -d '\r')
-ac_for=$(printf '%s\n' "$ac_out" | sed -n '2p' | tr -d '\r')
-if [ -n "$ac_tool" ]; then
-  printf 'adopt_checks: %s is not on this machine%s, so %s was not run and no adapter was written.\n' "$ac_tool" "${ac_for:+ for $ac_for}" "$ac_cmd" >&2
-  "$ac_py" -c "$ac_emit" missing-tool "$ac_cmd" "$ac_tool" ${ac_for:+"$ac_for"}
-  return 0
-fi
 printf "adopt_checks: running the project's own test command, it ends when it ends (no time bound here): %s\n" "$ac_cmd" >&2
+ac_from=0
+[ ! -f "$ac_err" ] || ac_from=$(wc -c < "$ac_err" | tr -d ' ')
 # The kit's own init-smoke, from the root, as a person would run it: it writes the adapter and the provenance, runs the
 # command once, and leaves `Product-Result: UNVERIFIED` when the command fails.
 (cd "$ac_root" && bash .uak/bin/uak init-smoke --command "$ac_cmd") >&2 < /dev/null
@@ -374,7 +309,17 @@ ac_rc=$?
 if [ "$ac_rc" -eq 0 ] && grep -Fqx 'Product-Result: PASS' "$ac_root/.uak/bin/.smoke-project.provenance" 2>/dev/null; then
   "$ac_py" -c "$ac_emit" pass "$ac_cmd" ''
 elif [ -f "$ac_adapter" ] && [ "$ac_rc" -ne 0 ]; then
-  "$ac_py" -c "$ac_emit" red "$ac_cmd" "$ac_rc"
+  ac_out=
+  [ ! -f "$ac_err" ] || ac_out=$("$ac_py" -I -c "$ac_why" "$ac_root" "$ac_cmd" "$ac_err" "$ac_from" "$ac_rc" 2>/dev/null) || ac_out=
+  ac_tool=$(printf '%s\n' "$ac_out" | sed -n '1p' | tr -d '\r')
+  ac_parts=$(printf '%s\n' "$ac_out" | sed -n '2p' | tr -d '\r')
+  if [ -n "$ac_tool" ]; then
+    printf 'adopt_checks: the check did not pass (exit %s), and its last lines say that %s was not found; something else may have failed too.\n' "$ac_rc" "$ac_tool" >&2
+    if [ "$ac_parts" = one ]; then "$ac_py" -c "$ac_emit" missing-tool "$ac_cmd" "$ac_tool" "$ac_rc"
+    else "$ac_py" -c "$ac_emit" red "$ac_cmd" "$ac_rc" "$ac_tool"; fi
+  else
+    "$ac_py" -c "$ac_emit" red "$ac_cmd" "$ac_rc"
+  fi
 else
   printf 'adopt_checks: init-smoke ended with exit %s and no adapter.\n' "$ac_rc" >&2
   return 2
