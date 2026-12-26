@@ -10,7 +10,8 @@ FACTS is one object:
   proposals   [{file, what, command?}]: what adoption proposes and does not apply; `command` is the one line that applies
               it, else `git apply .uak/adopt/proposed.patch`
   all         the one line that applies every proposal at once (a string) or null
-  check       {command, result, exit?, tool?, for?, note?}: UAK-337; result is pass, red, missing-tool or none
+  check       {command, result, exit?, tool?, note?}: UAK-337; result is pass, red, missing-tool or none; with
+              exit and tool, it ran and its last lines say that tool was not found
   unjudged    the answer of `adopt_read.py --unjudged`, when check is none: with it (and what READER could not read) the
               report names what looks like a test and was not run; it never says that the project has no test
   ci          UAK-338's answer (an object; `exception` may hold the command for a false positive)
@@ -55,10 +56,10 @@ RESULTS = {"pass": "it passes on HEAD, and it is now the gate's product check",
            "missing-tool": "its tool was not found on this machine: its command was not run and no adapter was written",
            "none": ("adoption recognised no test command it can run, which does not say that the project has none: the gate checks "
                     "secrets and syntax only until a person runs init-smoke")}
-NOT_FOUND = ("it ended with exit 127 on HEAD, which a shell gives when a program is not found, so nothing says that a test "
-             "failed: the adapter is written, nothing calls it green")
-LACKS = ("it ended with exit %s on HEAD, and its tool was not found on this machine, so nothing says that a test failed: the "
-         "adapter is written, nothing calls it green")   # it ran and said so (UAK-496)
+# It ran, and its last lines name what was not found (UAK-496). No more is known: not that no test failed, nor who lacks it.
+NOT_PASSED = "it did not pass on HEAD (exit %s): the adapter is written, nothing calls it green"
+LACKS = ("; its last lines say that %s was not found, and something else may have failed too: install it or correct its name, "
+         "then run the check again")
 
 
 class Refused(Exception):
@@ -309,11 +310,6 @@ def owners_md(template):
     return template[:j + 1]
 
 
-def is_red(check):
-    """The project's test command ran and failed. Exit 127 is the shell's word for a program that is not there, not a red test."""
-    return isinstance(check, dict) and check.get("result") == "red" and check.get("exit") != 127
-
-
 def in_pilot(pilot, where):
     """Whether what is run in the folder WHERE may be the pilot's: in it, or at the top, which may be for any part."""
     parts = [p.strip() for p in pilot.split(",")]
@@ -403,18 +399,13 @@ def check_line(facts, reader):
             return ("- The project's own check: UNVERIFIED: %s%s; the gate has no product check until a person runs "
                     "`bash .uak/bin/uak init-smoke --command 'THE COMMAND'`." % (what, ci))
         say += ci
-    if check["result"] == "missing-tool" and check.get("tool"):
+    e = check.get("exit")
+    ran = check["result"] == "red" or (check["result"] == "missing-tool" and e is not None)
+    if ran:
+        say = (say if check["result"] == "red" else NOT_PASSED) % ("code not given" if e is None else str(count(e, "FACTS.check.exit")))
+    if check["result"] in ("red", "missing-tool") and check.get("tool"):
         name = code(check["tool"], "FACTS.check.tool")
-        if check.get("exit") is not None:
-            say = LACKS % count(check["exit"], "FACTS.check.exit")
-        say = say.replace("its tool", "its %s %s" % ("module" if check.get("for") else "tool", name))
-        if check.get("for"):
-            say = say.replace("on this machine", "by %s on this machine" % code(check["for"], "FACTS.check.for"))
-    elif check["result"] == "red" and not is_red(check):
-        say = NOT_FOUND
-    elif check["result"] == "red":
-        e = check.get("exit")
-        say = say % ("code not given" if e is None else str(count(e, "FACTS.check.exit")))
+        say = say + LACKS % name if ran else say.replace("its tool", "its tool " + name)
     return "- The project's own check%s: %s." % ("" if c in (None, "") else " " + code(c, "FACTS.check.command"), say)
 
 
@@ -462,6 +453,7 @@ def adoption_md(reader, facts, rows, props, shown_props, left_out):
     elif facts.get("all") is not None:
         L.append("- everything in the patch at once, apply: " + code(facts["all"], "FACTS.all"))
     secrets = secret_lines(facts)
+    check = facts["check"] if isinstance(facts.get("check"), dict) else {}
     pilot = code(the_pilot(facts), "the pilot")
     if facts.get("pilot") == "-":
         pilot += ", chosen (`Pilot-Chosen: yes`)"
@@ -474,7 +466,9 @@ def adoption_md(reader, facts, rows, props, shown_props, left_out):
           "- each proposal%s: apply it or leave it" % (" (above and in .uak/MAP.md)" if shown_props < len(props) else " above"),
           "- a secret finding: rotate it, or except it if it is a false positive" if secrets else "- a secret finding: none to decide",
           "- a red own check: fix the test or what it needs, or keep working without the gate's product check"
-          if is_red(facts.get("check")) else "- a red own check: none"]
+          if check.get("result") == "red" else
+          "- the own check, which did not pass: install what its last lines say was not found (%s) or correct its name, or keep working without the gate's product check"
+          % code(check["tool"], "FACTS.check.tool") if check.get("exit") is not None and check.get("tool") else "- a red own check: none"]
     L += ["", "## Next", "", "`bash .uak/bin/uak start`"]
     return "\n".join(L) + "\n"
 

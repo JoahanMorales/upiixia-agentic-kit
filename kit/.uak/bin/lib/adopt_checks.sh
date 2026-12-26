@@ -17,9 +17,11 @@
 #   {"command":"npm test","result":"pass"}                     adapter written, provenance Product-Result: PASS
 #   {"command":"…","result":"red","exit":1}                    the command fails on HEAD: adapter written, provenance UNVERIFIED
 #   {"command":"…","result":"missing-tool","tool":"pytest"}    the reader listed the tool as missing: not run, no adapter
-#   {"command":"…","result":"missing-tool","tool":"pytest","for":"python3","exit":1}
-#                                                              it ran, failed and said that it lacks this program (or module: "for" is the interpreter), see
-#                                                              ac_why below: as with red, adapter written, provenance UNVERIFIED
+#   {"command":"…","result":"missing-tool","tool":"pytest","exit":1}
+#                                                              it ran, did not pass, and its last lines say that this was not found (ac_why below):
+#                                                              as with red, adapter written, provenance UNVERIFIED. Only for a check with one part
+#   {"command":"…","result":"red","exit":127,"tool":"jest"}    the same for one with more parts (A && B, npm workspaces, a pre script): another
+#                                                              part may have failed too, so it is red, with the name as a hint
 #   {"command":null,"result":"none","note":"…"}                no test command was recognised: no adapter; the gate checks secrets and syntax only
 #   {"command":null,"result":"kept","note":"…"}                a manual .uak/bin/smoke-project exists: left as it is, not run
 # ERR is the file this run's stderr goes to, which holds what the check said; without it a failed check is only red.
@@ -97,12 +99,14 @@ if cmd:
 print(cmd or "-")
 print(tool)
 print(dropped[0] if dropped and not cmd else "")'
-# why ROOT COMMAND ERR FROM EXIT: the program or module a FAILED check says it lacks, then the interpreter that lacks it, one
-# per line; nothing when it does not say so for certain, and the check is then red (UAK-496: `python3 -m pytest` with no
-# pytest was called red; three versions that looked for the program before the run each called one missing that was there).
-# ERR holds, from byte FROM, what the check said. It runs nothing. The words count only as the last ones said (what npm, pnpm
-# or yarn adds after them aside), from the shell, Python or npm itself, about a program or module that the command, or a
-# package.json script it names, starts by that name in a chain of && alone: a test that prints such words says them of others.
+# why ROOT COMMAND ERR FROM EXIT: the program or module that the last lines of a FAILED check say was not found, then `one` or
+# `many` (the parts of the check), one per line; nothing when they do not say it for certain, and the check is then red
+# (UAK-496: `python3 -m pytest` with no pytest was called red; three versions that looked for the program before the run each
+# called one missing that was there). It is no more than what was said: a test of another part may have failed before (npm goes
+# on after a workspace that fails), and which interpreter or folder lacks it is not known. ERR holds, from byte FROM, what the
+# check said; its last 16 KB are read, by expressions that do not go back over them. It runs nothing. The words count only as the last ones
+# said (what npm, pnpm or yarn adds after them aside), from the shell, Python or npm itself, about a program or module that the
+# command, or a package.json script it names, starts by that name in a chain of && alone.
 ac_why='import glob, json, os, re, shlex, shutil, sys
 root, command, err, start, rc = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5])
 NPM, PLAIN = {"npm", "npx", "pnpm", "yarn"}, r"[A-Za-z0-9@_][A-Za-z0-9@._+/-]{0,99}"
@@ -145,6 +149,36 @@ def started():
                 named = set(words) | ({"test"} if {"t", "tst"} & set(words) else set())
                 named |= set(pre + n for n in named for pre in ("pre", "post"))
                 texts += [(at, table[k]) for at, table in tables for k in sorted(named & set(table)) if (at, table[k]) not in texts]
+def only(folder, text, depth=0):
+    # (folder, words) of the one part the check has, or None: it has more, or that cannot be told.
+    parts = []
+    for words in steps(text):
+        if words[0] == "cd" and len(words) == 2:
+            folder = os.path.join(folder, words[1])
+        else:
+            parts.append(words)
+    if len(parts) != 1 or depth > 9:
+        return None
+    words = parts[0]
+    if words[0] == "npx" or words[0] not in NPM:
+        return folder, words
+    rest = [w for w in words[1:words.index("--") if "--" in words else None] if w not in ("-s", "--silent")]
+    if words[0] == "npm" and rest[:1] == ["--prefix"] and len(rest) > 1:
+        folder, rest = os.path.join(folder, rest[1]), rest[2:]
+    rest = rest[1:] if rest[:1] in (["run"], ["run-script"]) else rest
+    if words[0] != "npm":
+        rest = rest[:1]   # pnpm and yarn give the script what follows its name
+    name = "test" if rest in (["t"], ["tst"]) else rest[0] if len(rest) == 1 else ""
+    folder = os.path.normpath(folder)
+    table = dict((os.path.normpath(at), t) for at, t in packages()).get(folder, {})
+    try:
+        with open(os.path.join(folder, ".npmrc"), "rb") as f:
+            several = b"workspace" in f.read(65536)
+    except OSError:
+        several = False
+    if several or name not in table or "pre" + name in table or "post" + name in table:
+        return None
+    return only(folder, table[name], depth + 1)
 def there(name, folder):
     places = [os.environ.get("PATH", "")]
     while True:
@@ -155,7 +189,10 @@ def there(name, folder):
 def shell_lacks(name):
     # 127 is the exit code of a program not found, in every language of the shell; pnpm gives 1 for it, and so does cmd.
     n, last = re.escape(name), said[-1]
-    if re.fullmatch(r"(\S*/)?(ba|da)?sh\s*[:\uff1a]\s*([^:\uff1a]*\d[^:\uff1a]*[:\uff1a]\s*)?" + n + r"\s*[:\uff1a]\s*\S.*", last):
+    cut = [x.strip() for x in re.split("[:\uff1a]", last)]   # sh: [line 1:] NAME: not found
+    if len(cut) > 3 and cut[1] != name and re.search(r"\d", cut[1]):
+        del cut[1]
+    if len(cut) > 2 and re.fullmatch(r"(\S*/)?(ba|da)?sh", cut[0]) and cut[1] == name and cut[2]:
         return rc == 127 or ("ELIFECYCLE" in added and last.endswith("not found"))
     if re.fullmatch(r"(zsh:\d+: )?command not found: " + n, last):
         return rc == 127
@@ -168,13 +205,27 @@ def python_lacks(module, folder):
                      r"\(ModuleNotFoundError: No module named \x27(?P<c>[\w.]+)\x27\))", said[-1], re.I)
     if m and rc == 1 and module in (m.group("a"), m.group("b")) and (module + ".").startswith((m.group("a") or m.group("c")) + "."):
         return m.group("a") or m.group("c")
+def module_of(words):
+    # The module of a step that starts Python with -m, or None.
+    for k, word in enumerate(words):
+        if re.fullmatch(r"(python|pypy)[\d.]*([.]exe)?|py", re.split(r"[\\/]", word)[-1]):
+            rest = words[k + 1:]
+            while rest and rest[0].startswith("-"):
+                m = re.fullmatch(r"-[A-Zabd-ln-z]*?m(.*)", rest[0]) if rest[0][1:2] not in ("W", "X") else None
+                if m:
+                    return m.group(1) or (rest[1] if len(rest) > 1 else None)
+                if re.match(r"-[A-Zabd-z]*c", rest[0]):
+                    return None
+                rest = rest[2 if rest[0] in ("-W", "-X") else 1:]
+            return None
 def npx_lacks(name):
     n = re.escape(name) + r"@[^\x22\x27]*"
     return ("code E404" in added and re.search(r"(?m)^npm (ERR!|error) 404 +\x27" + n + r"\x27 is not in ", added)) or \
         re.search(r"(?m)^npm (ERR!|error) (npx )?canceled due to missing packages and no YES option: \[(.*, ?)?\x22" + n + r"\x22", added)
 with open(err, "rb") as f:
-    f.seek(max(start, f.seek(0, 2) - 65536))
-    said = [x.rstrip() for x in f.read().decode("utf-8", "replace").split("\n")]
+    at = max(start, f.seek(0, 2) - 16384)
+    f.seek(at)
+    said = [x.rstrip() for x in f.read(16384).decode("utf-8", "replace").split("\n")][1 if at > start else 0:]   # a first line that is cut is no line
 end = "PRODUCT_UNVERIFIED: supplied command exited %d." % rc   # init-smoke says it after the check ends
 said = said[:len(said) - 1 - said[::-1].index(end)] if end in said else []
 all_steps, added = list(started()), []
@@ -182,33 +233,36 @@ ours = r"npm (ERR!|error|WARN|warn|notice)( .*)?|error Command failed .*|info Vi
 while said and (not said[-1] or re.fullmatch(ours, said[-1])):
     added.insert(0, said.pop())
 said, added = said or [""], "\n".join(added)
-for folder, words in all_steps:
+one = only(root, command)
+def lacked(folder, words):
     if re.fullmatch(PLAIN, words[0]) and "/" not in words[0] and shell_lacks(words[0]) and not there(words[0], folder):
-        print(words[0])
-        break
-    m = re.search(r"(?:^| )((?:[^ ]*[\\/])?(?:(?:python|pypy)[\d.]*(?:[.]exe)?|py))(?: -[WX] [^ ]+| -[^mc ][^ ]*)*? -[A-Za-z]*?m ?([A-Za-z_][A-Za-z0-9_.]*)(?: |$)", " ".join(words))
-    lacks = python_lacks(m.group(2), folder) if m else None
-    if lacks and re.fullmatch(r"[A-Za-z0-9_./\\:+-]+", m.group(1)):
-        print(lacks + "\n" + m.group(1))
-        break
+        return words[0]
+    module = module_of(words)
+    lacks = python_lacks(module, folder) if module else None
+    if lacks:
+        return lacks
     if "npx" in words:
         rest = words[words.index("npx") + 1:]
         while rest and rest[0] in ("-y", "--yes", "--no", "--no-install", "-q", "--quiet", "-s", "--silent"):
             rest = rest[1:]
         m = re.fullmatch(r"((?:@[\w.-]+/)?[\w.-]+)(?:@[^/:]*)?", rest[0], re.A) if rest and rest[0][0] != "-" else None
         if m and npx_lacks(m.group(1)):
-            print(m.group(1))
-            break'
-# emit RESULT COMMAND EXIT_OR_TOOL_OR_NOTE [EXIT [INTERPRETER]]: the one JSON line (escaped by json, never by hand).
+            return m.group(1)
+for folder, words in [one] if one else all_steps:
+    name = lacked(folder, words)
+    if name and re.fullmatch(PLAIN, name):
+        print(name + "\n" + ("one" if one else "many"))
+        break'
+# emit RESULT COMMAND EXIT_OR_TOOL_OR_NOTE [TOOL_OF_A_RED_OR_EXIT_OF_A_MISSING_ONE]: the one JSON line (escaped by json, never by hand).
 ac_emit='import json, sys
 result, cmd, extra = sys.argv[1], sys.argv[2], sys.argv[3]
 o = {"command": cmd or None, "result": result}
 if result == "red":
     o["exit"] = int(extra)
+    if len(sys.argv) > 4:
+        o["tool"] = sys.argv[4]
 elif result == "missing-tool":
     o["tool"] = extra
-    if len(sys.argv) > 5:
-        o["for"] = sys.argv[5]
     if len(sys.argv) > 4:
         o["exit"] = int(sys.argv[4])
 elif extra:
@@ -258,10 +312,11 @@ elif [ -f "$ac_adapter" ] && [ "$ac_rc" -ne 0 ]; then
   ac_out=
   [ ! -f "$ac_err" ] || ac_out=$("$ac_py" -I -c "$ac_why" "$ac_root" "$ac_cmd" "$ac_err" "$ac_from" "$ac_rc" 2>/dev/null) || ac_out=
   ac_tool=$(printf '%s\n' "$ac_out" | sed -n '1p' | tr -d '\r')
-  ac_for=$(printf '%s\n' "$ac_out" | sed -n '2p' | tr -d '\r')
+  ac_parts=$(printf '%s\n' "$ac_out" | sed -n '2p' | tr -d '\r')
   if [ -n "$ac_tool" ]; then
-    printf 'adopt_checks: %s was not found on this machine%s (exit %s).\n' "$ac_tool" "${ac_for:+ by $ac_for}" "$ac_rc" >&2
-    "$ac_py" -c "$ac_emit" missing-tool "$ac_cmd" "$ac_tool" "$ac_rc" ${ac_for:+"$ac_for"}
+    printf 'adopt_checks: the check did not pass (exit %s), and its last lines say that %s was not found; something else may have failed too.\n' "$ac_rc" "$ac_tool" >&2
+    if [ "$ac_parts" = one ]; then "$ac_py" -c "$ac_emit" missing-tool "$ac_cmd" "$ac_tool" "$ac_rc"
+    else "$ac_py" -c "$ac_emit" red "$ac_cmd" "$ac_rc" "$ac_tool"; fi
   else
     "$ac_py" -c "$ac_emit" red "$ac_cmd" "$ac_rc"
   fi

@@ -557,12 +557,12 @@ EOF2
       C adopt_check_red; HC adopt_check_adoption; HC adopt_check_again
       need "your own check is red on HEAD: the smoke provenance says UNVERIFIED, so nothing calls it green" \
            ".uak/ADOPTION.md has the command and what happened" \
-           "fix the test or the command, then: bash .uak/bin/uak init-smoke --command 'THE COMMAND'"
+           "fix the test, the command or what it needs, then: bash .uak/bin/uak init-smoke --command 'THE COMMAND'"
     else
       C adopt_check_unverified; HC adopt_check_adoption; HC adopt_check_again
       need "your own check is not verified on HEAD: the smoke provenance says UNVERIFIED, so nothing calls it green" \
            ".uak/ADOPTION.md has the command and what happened" \
-           "fix the test or the command, then: bash .uak/bin/uak init-smoke --command 'THE COMMAND'"
+           "fix the test, the command or what it needs, then: bash .uak/bin/uak init-smoke --command 'THE COMMAND'"
     fi
   fi
   _bt=$(printf '%s\n' "$main_tasks" | grep -c '^## [A-Z][A-Z0-9]*-[0-9]')

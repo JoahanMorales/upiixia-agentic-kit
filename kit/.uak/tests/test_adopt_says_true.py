@@ -398,7 +398,7 @@ def a_missing_module_is_named(w):
             bad.append("%s, which said %r: %s, it says %s" % (command, said, want, answer))
     # What it said is bounded before it is read: one long line, or a script with many options, does not hang the adoption.
     for command, said, code in ((TOOL, "sh: " + "9" * 65000, 127), (TOOL, "bash" + ": 9" * 20000, 127), ("npm run flags", "python3: No module named x\n", 1),
-                                (TOOL, "x" * 70000 + "\nsh: 1: " + "y" * 5000 + ": not found\n", 127)):
+                                (TOOL, "it says " + "/" * 900 + "sh: 1: %s: not found" % TOOL + "\n" * 15900, 127)):   # part of a line is no line
         started = time.monotonic()
         answer = ask(command, said, code)
         if answer != {"command": command, "result": "red", "exit": code} or time.monotonic() - started > 20:
@@ -432,7 +432,7 @@ def a_missing_module_is_named(w):
     # failed, nor who lacks it. A check with one part is not called red; one with more is, as on main.
     lacks = "its last lines say that `%s` was not found, and something else may have failed too: install it or correct its name, then run the check again"
     red_on = "it is red on HEAD (exit %d), which a failing test gives and so does something it needs that is missing: the adapter is written, nothing calls it green"
-    decide = "- the own check, which did not pass: what it lacks (`%s`) or the test, or keep working without the gate's product check"
+    decide = "- the own check, which did not pass: install what its last lines say was not found (`%s`) or correct its name, or keep working without the gate's product check"
     fix = "- a red own check: fix the test or what it needs, or keep working without the gate's product check"
     for i, (check, words, then) in enumerate((
             (ask(py + " -m " + gone), "`: it did not pass on HEAD (exit 1): the adapter is written, nothing calls it green; " + lacks % gone, decide % gone),

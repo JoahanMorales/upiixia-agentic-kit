@@ -1503,10 +1503,13 @@ if [ "$ad_update" = no ]; then
       esac
     fi
     ad_n=$(sed -n 's/.*"result": *"\([a-z-]*\)".*/\1/p' "$ad_work/check.json")
-    [ "$ad_n" != missing-tool ] || ! grep -q '"exit": ' "$ad_work/check.json" || ad_n=red   # it ran, and says what it lacks (UAK-496)
+    ad_ran="your project's test ran"
+    if [ "$ad_n" = missing-tool ] && grep -q '"exit": ' "$ad_work/check.json"; then
+      ad_n=red ad_ran="the project's test command was started"   # and its last lines say what was not found (UAK-496)
+    fi
     case "$ad_rc:$ad_n" in
       *:kept) ad_say "  ~ .uak/bin/smoke-project was already there: kept, not run";;
-      124:*|*:pass|*:red) ad_say "  ~ your project's test ran with a reduced environment ($ad_names and CI=1): no other variable of this shell reached it; it still ran as you, in your home, so the files under your home were readable by it";;
+      124:*|*:pass|*:red) ad_say "  ~ $ad_ran with a reduced environment ($ad_names and CI=1): no other variable of this shell reached it; it still ran as you, in your home, so the files under your home were readable by it";;
     esac
   fi
   ad_failat check

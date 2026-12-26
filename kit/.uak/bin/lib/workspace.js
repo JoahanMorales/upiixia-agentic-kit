@@ -1872,7 +1872,7 @@
     "adopt_check_red": {"en": "Your own check is failing on HEAD: the smoke provenance says UNVERIFIED, so nothing calls it green", "es": "Tu propia prueba está en rojo en HEAD: la procedencia del smoke dice «UNVERIFIED», así que nada la da por buena"},
     "adopt_check_unverified": {"en": "Your own check is not verified on HEAD: the smoke provenance says UNVERIFIED, so nothing calls it green", "es": "Tu propia prueba no está verificada en HEAD: la procedencia del smoke dice «UNVERIFIED», así que nada la da por buena"},
     "adopt_check_adoption": {"en": ".uak/ADOPTION.md has the command and what happened", "es": "En .uak/ADOPTION.md están el comando y lo que pasó"},
-    "adopt_check_again": {"en": "Fix the test or the command, then run: bash .uak/bin/uak init-smoke --command 'THE COMMAND'", "es": "Corrige la prueba o el comando y luego ejecuta: bash .uak/bin/uak init-smoke --command 'EL COMANDO'"},
+    "adopt_check_again": {"en": "Fix the test, the command or what it needs, then run: bash .uak/bin/uak init-smoke --command 'THE COMMAND'", "es": "Corrige la prueba, el comando o lo que le falta y luego ejecuta: bash .uak/bin/uak init-smoke --command 'EL COMANDO'"},
     "adopt_issues": {"en": "Import the team's issues: {command}", "es": "Importa los «issues» del equipo: {command}"},
     "adopt_issues_draft": {"en": "The team's issues are a draft, not a plan: {path}; a person fills it and publishes it with {command}", "es": "Los «issues» del equipo son un borrador, no un plan: {path}; una persona lo completa y lo publica con {command}"}
   };
