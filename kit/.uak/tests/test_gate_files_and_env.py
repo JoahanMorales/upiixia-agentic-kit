@@ -370,7 +370,7 @@ def main():
             note = test(runner)
             results.append((test.__name__, True, "%s, %.2fs" % (note, time.monotonic() - started)))
         except Exception as exc:  # noqa: BLE001
-            results.append((test.__name__, False, str(exc)[:2500]))
+            results.append((test.__name__, False, ("%s: %s" % (type(exc).__name__, exc))[:2500]))
     remove_tree(tmp)
     for name, ok, info in results:
         print(("PASS " if ok else "FAIL ") + name + " (" + info + ")")
