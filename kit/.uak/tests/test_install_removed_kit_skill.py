@@ -122,6 +122,22 @@ def unlist(r, d, *names):
     r.g(d, "commit", "-q", "--no-verify", "-m", "the record")
 
 
+def files(d, *but):
+    """The project's files and their bytes, without Git's, the record and the skills named in BUT."""
+    out = {}
+    for p in d.rglob("*"):
+        rel = p.relative_to(d)
+        if p.is_file() and rel.parts[0] != ".git" and rel.as_posix() != REC and not (rel.parts[1:2] == ("skills",) and rel.parts[2] in but):
+            out[rel.as_posix()] = p.read_bytes()
+    return out
+
+
+def same_files(before, after, label):
+    diff = ["%s %s" % ("+" if k not in before else "-" if k not in after else "~", k)
+            for k in sorted(set(before) | set(after)) if before.get(k) != after.get(k)]
+    expect(not diff, "%s: the skill alone comes back, not: %s" % (label, " ".join(diff[:40])))
+
+
 def has(d, name):
     return [base for base in BASES if (d / base / name / "SKILL.md").is_file()]
 
@@ -143,6 +159,7 @@ def remove_says_what_an_update_does(r):
     for path in (tsv, d / ".uak/settings/external-skills.tsv"):
         path.write_text(row(url, commit, tree) + "\n", encoding="utf-8", newline="\n")
     said = {}
+    before = files(d)
     for name in ("uak-demo", "stack-django"):
         said[name] = way_back(r, uak(r, d, "skill", "remove", name), name, OUT % (name, REC) + "take its line out of that file, commit that, then run: ")
     with (d / REC).open("ab") as f:
@@ -154,7 +171,37 @@ def remove_says_what_an_update_does(r):
     expect(has(d, "uak-demo") == [BASES[1]] and has(d, EXTERNAL) == list(BASES), "%s: both are back: %s" % (fetch, skills(d)))
     pasted(r, d, said["stack-django"], UAK_EXTERNAL_SKILLS="off")
     expect(has(d, "stack-django") == list(BASES), "%s: back: %s" % (said["stack-django"], skills(d)))
+    after = files(d, EXTERNAL)
+    for tree in (before, after):   # this case edited a kit file: an update saves it and puts the kit's back; and it lists the external skill
+        for path in [p for p in tree if p.startswith((".uak/local-patches/", ".uak/settings/external-skills.tsv", ".uak/installed-files.txt"))]:
+            del tree[path]
+    same_files(before, after, "claude and codex")
     return "five skills back by the printed commands"
+
+
+def the_printed_update_adds_no_other_file(r):
+    """A team keeps the harnesses, the MCP choice and the kit's tests it installed with; files of its own name no harness."""
+    rows = [("claude", ())]
+    if os.name != "nt":   # for time: Windows runs one harness here and two in the case above
+        rows.append(("claude,codex,cursor,gemini", ("--no-mcp", "--with-tests")))
+    for harness, more in rows:
+        d = repo(r, "with %d ñ" % len(harness.split(",")))
+        ours = {".mcp.json": '{"mcpServers": {"ours": {"command": "x"}}}\n'} if more else {".codex/config.toml": "# ours\n", ".cursor/rules/ours.mdc": "ours\n", ".gemini/ours.md": "ours\n"}
+        for path, text in ours.items():
+            (d / path).parent.mkdir(parents=True, exist_ok=True)
+            (d / path).write_text(text, encoding="utf-8", newline="\n")
+        install(r, d, "--harness", harness, *more)
+        before = files(d)
+        command = way_back(r, uak(r, d, "skill", "remove", "stack-django"), "stack-django", OUT % ("stack-django", REC) + "take its line out of that file, commit that, then run: ")
+        unlist(r, d, "stack-django")
+        pasted(r, d, command, UAK_EXTERNAL_SKILLS="off")
+        same_files(before, files(d), command)
+        if not more:
+            # Nothing of the kit says which: the reader fills it in, and the command as it is runs no install.
+            (d / ".claude/CLAUDE.md").unlink()
+            command = way_back(r, uak(r, d, "skill", "remove", "stack-django"), "stack-django", OUT % ("stack-django", REC))
+            expect(" --harness <those you use of claude,codex,cursor,gemini> " in command, "no harness to read: " + command)
+    return "%d installs" % len(rows)
 
 
 def the_kit_folder_is_printed_so_that_it_pastes(r):
@@ -178,18 +225,18 @@ def the_kit_folder_is_printed_so_that_it_pastes(r):
             (d / home / "install.sh").write_text('printf "%s\\n" "$@" > ran.txt\n', encoding="utf-8", newline="\n")
         r.g(d, "config", "uak.kitHome", home)
         command = printed()
-        if command != "bash " + word + "/install.sh --mode sprint --update .":
+        if command != "bash " + word + "/install.sh --mode sprint --harness claude,codex --stack django --update .":
             wrong.append("%r: %s" % (home, command))
         elif not word.startswith("<"):
             pasted(r, d, command)
-            if (d / "ran.txt").read_text(encoding="utf-8").split() != ["--mode", "sprint", "--update", "."]:
+            if (d / "ran.txt").read_text(encoding="utf-8").split() != ["--mode", "sprint", "--harness", "claude,codex", "--stack", "django", "--update", "."]:
                 wrong.append("%r ran otherwise: %s" % (home, command))
             (d / "ran.txt").unlink()
     expect(not wrong, "\n".join(wrong))
     env["UAK_KIT_HOME"] = "kit"   # it wins over uak.kitHome
     (d / ".uak/PROJECT.md").write_text("no mode\n", encoding="utf-8")
     command = printed()
-    expect(command == "bash ./kit/install.sh --mode <sprint or marathon> --update .", "no mode to read: " + command)
+    expect(command == "bash ./kit/install.sh --mode <sprint or marathon> --harness claude,codex --stack django --update .", "no mode to read: " + command)
     return "5 folders"
 
 
@@ -208,12 +255,14 @@ def the_way_back_of_an_adopted_project_works(r):
         pasted(r, d, "bash " + kit + " " + args, UAK_EXTERNAL_SKILLS="off")
         if "--adopt" in args:
             expect(has(d, "stack-django") == list(BASES), "the adoption placed it: %s" % skills(d))
+            before = files(d)
             command = way_back(r, uak(r, d, "skill", "remove", "stack-django"), "stack-django", OUT % ("stack-django", REC) + "take its line out of that file, commit that, then run: ")
     expect(not has(d, "stack-django"), "an update of an adopted project keeps it out: %s" % skills(d))
     expect("--mode" not in command, "no mode is named: adoption refuses any but its own, whatever PROJECT.md says: " + command)
     unlist(r, d, "stack-django")
     pasted(r, d, command, UAK_EXTERNAL_SKILLS="off")
     expect(has(d, "stack-django") == list(BASES), "%s: back: %s" % (command, skills(d)))
+    same_files(before, files(d), command)
     return "out after an update, back by the printed command"
 
 
@@ -259,7 +308,7 @@ def no_record_places_every_skill(r):
     return "%d and %d folders" % (len(have[BASES[0]]), len(have[BASES[1]]))
 
 
-TESTS = [a_removed_kit_skill_stays_out_on_update, remove_says_what_an_update_does, the_kit_folder_is_printed_so_that_it_pastes,
+TESTS = [a_removed_kit_skill_stays_out_on_update, remove_says_what_an_update_does, the_printed_update_adds_no_other_file, the_kit_folder_is_printed_so_that_it_pastes,
          the_way_back_of_an_adopted_project_works, an_unreadable_record_places_no_kit_skill, no_record_places_every_skill]
 
 
