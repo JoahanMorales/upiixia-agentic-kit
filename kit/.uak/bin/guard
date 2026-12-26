@@ -1839,8 +1839,8 @@ idioms() { # sets rcmd
 # alias, `eval`, a file that does not exist or is not a regular file (a FIFO, /dev/…), a relative file after any other
 # change of directory (a cd joined by ; || | or a newline, in ( ) or { }, with a variable, ~, - or an option, pushd,
 # popd, a sourced script) or under `git -C`/--git-dir/--work-tree, a file written by anything but cat or tee from a
-# heredoc, gh --fill (the commits' own messages), gh pr comment and review, git merge -m and git tag -m (the task names
-# git commit and gh pr create/edit), more than 8 literal cd in one command, a directory or a file name over 4 096
+# heredoc, gh --fill (the commits' own messages), gh pr comment and review, git merge -m (the tasks name git commit,
+# gh pr create/edit and, since UAK-411, git tag and git notes add, append and edit), more than 8 literal cd in one command, a directory or a file name over 4 096
 # bytes. A literal "\n" typed inside a message reads as a line break; a `cd x` is taken as x under the payload's cwd (a
 # CDPATH is not known here); `cd DIR` is one word as the shell reads it ("a b", 'a b', a\ b), and an unquoted
 # `cd a b` is no cd to a known folder (bash 5 refuses it, bash 3.2 goes to a).
@@ -2168,7 +2168,8 @@ commit_text() { # $1 the command (norm_cmd) → CT
       WROTE[ct_abs(v) ? v : ct_path(CDIR[CDD[c]], v)] = STDIN[c]
     }
     function ct_pre(o, full, min) { return length(o) >= min && o == substr(full, 1, length(o)) }
-    function ct_commit(c, k, n, gc,   x, o, v, hv, e, t, j, y, nm) {
+    # w (UAK-411): "" for git commit, "git tag " or "git notes " for those: where the line was, and their own options.
+    function ct_commit(c, k, n, gc, w,   x, o, v, hv, e, t, j, y, nm) {
       nm = 0
       while (k <= n) {
         x = W[c, k]; k++
@@ -2177,8 +2178,9 @@ commit_text() { # $1 the command (norm_cmd) → CT
           o = substr(x, 3); v = ""; hv = 0
           if ((e = index(o, "=")) > 0) { v = substr(o, e + 1); o = substr(o, 1, e - 1); hv = 1 }
           t = ""
-          if (ct_pre(o, "message", 1)) t = "m"; else if (ct_pre(o, "file", 3)) t = "F"; else if (ct_pre(o, "trailer", 2)) t = "T"
+          if (ct_pre(o, "message", 1)) t = "m"; else if (ct_pre(o, "file", w == "" ? 3 : 2)) t = "F"; else if (ct_pre(o, "trailer", 2)) t = "T"
           else if (!hv && o ~ /^(author|date|cleanup|fixup|squash|reuse-message|reedit-message|pathspec-from-file|template)$/) k++
+          else if (w != "" && !hv && o ~ /^(local-user|sort|format|points-at)$/) k++
           if (t == "") continue
           if (!hv) { if (k > n) return; v = W[c, k]; k++ }
         } else if (x ~ /^-./) {
@@ -2190,12 +2192,12 @@ commit_text() { # $1 the command (norm_cmd) → CT
           }
           if (t != "m" && t != "F") continue
         } else continue
-        if (t == "m") { nm++; ct_scan(nm > 1 ? "-m (number " nm ")" : "-m", v) }
-        else if (t == "F") ct_file(c, v, gc, "-F")
+        if (t == "m") { nm++; ct_scan(w (nm > 1 ? "-m (number " nm ")" : "-m"), v) }
+        else if (t == "F") ct_file(c, v, gc, w "-F")
         else {
           e = index(v, "="); j = index(v, ":")
           if (e && (!j || e < j)) v = substr(v, 1, e - 1) ": " substr(v, e + 1)
-          ct_scan("--trailer", v)
+          ct_scan(w "--trailer", v)
         }
       }
     }
@@ -2248,7 +2250,12 @@ commit_text() { # $1 the command (norm_cmd) → CT
           else if (x == "-c" || x == "--namespace" || x == "--config-env" || x == "--super-prefix") k++
           else if (x ~ /^--(git-dir|work-tree)=/) gc = 1
         }
-        if (k <= n && W[c, k] == "commit") ct_commit(c, k + 1, n, gc)
+        if (k <= n && W[c, k] == "commit") ct_commit(c, k + 1, n, gc, "")
+        else if (k <= n && W[c, k] == "tag") ct_commit(c, k + 1, n, gc, "git tag ")
+        else if (k <= n && W[c, k] == "notes") {
+          for (k++; k <= n && W[c, k] ~ /^-/; k++) if (W[c, k] == "--ref") k++
+          if (k <= n && W[c, k] ~ /^(add|append|edit)$/) ct_commit(c, k + 1, n, gc, "git notes ")
+        }
       } else if (b == "gh") {
         st = 0
         while (k <= n) {
@@ -4963,6 +4970,86 @@ guard_rule_environment_dump() {
   return 0
 }
 
+# UAK-411: a command word the guard cannot read ($x, $(…), a backtick) before what is refused after git: a push to the base
+# or the claims branch, a push that deletes or prunes, --no-verify (-n of commit) is asked, as check_bash asks a force
+# push, reset --hard, branch -D … after such a word. Why (follow-up 107, 2026-12-15): x=git; $x push origin main passed.
+# Read on gr_words, the word found as check_bash finds it: after NAME=VALUE, the prefix words and their options; a segment
+# that is a $ alone is the start of a substitution, and the segments after it are read as its continuation. The next word
+# that is no option (nor a $ word) must be push or commit, so $PY push.py main and $x diff main pass.
+# HONEST LIMIT: a dynamic subcommand (git $sub), an alias, a function, a ref that is itself dynamic after such a word.
+# Cost: a few cases for a command with no $ or backtick beside push or commit; else gr_words and one awk, linear.
+guard_rule_dynamic_word() {
+  local dw_o=
+  case "$GR_RAW" in *'$'*|*'`'*) ;; *) return 0;; esac
+  case "${ctw-$GR_RAW}" in *push*|*commit*) ;; *) return 0;; esac
+  # check_bash asked about such a word already: one question.
+  case "${dyn-}" in *'command word is dynamic'*) return 0;; esac
+  # UAK-485: each step first asks whether it fits in the time left. guard_rule_dump_time (a name before this one) has
+  # weighed the rule for dumps, which comes next, so it is asked again when this rule has taken its time.
+  [ -n "$GR_WREAD" ] || fits words "$GR_CMD"
+  gr_words
+  ((SECONDS<gb_end)) || too_late
+  fits later "$GR_WORDS"
+  dw_o=$(printf '%s\n' "$GR_WORDS" | DW_BASE=${UAK_BASE:-main} awk '
+    BEGIN { B = ENVIRON["DW_BASE"]; PRE = "^(command|exec|env|nice|nohup|time|sudo|builtin|then|do|else|elif|if|while|until|[{]|!|(ba|z|da|k)?sh|eval)$" }
+    function base(x) { sub(/^.*:/, "", x); sub(/^[+]/, "", x); sub(/^refs\/heads\//, "", x); return x == "main" || x == "master" || x == "claims" || x == B }
+    hit { next }
+    { d = 0; v = ""
+      for (i = 1; i <= NF; i++) {
+        x = $i
+        if (v == "") {
+          if (sub_ && i == 1 && x ~ /^-/) d = 1   # $(…) -C DIR push
+          if (!d) {
+            if (x ~ /^[A-Za-z_][A-Za-z0-9_]*=/ || x ~ PRE || x ~ /^-/) continue
+            if (x == "$") { sub_ = 1; d = 1; continue }
+            if (index(x, "$")) { d = 1; continue }
+            if (!sub_) next
+            d = 1
+          }
+          if (x == "-C" || x == "-c" || x == "--git-dir" || x == "--work-tree" || x == "--namespace") { i++; continue }
+          if (x ~ /^-/ || index(x, "$")) continue
+          if (x != "push" && x != "commit") next
+          v = x; continue
+        }
+        if (x ~ /^--no-ve/) { hit = 1; break }
+        if (v == "commit") { if (x ~ /^-[abdeginopqsvz]*n/) { hit = 1; break } continue }
+        if (x == "-o" || x == "--push-option" || x == "--repo" || x == "--receive-pack" || x == "--exec") { i++; continue }
+        if (x ~ /^-[A-Za-z]*d[A-Za-z]*$/ || x ~ /^--(del|prune)/ || x ~ /^:./ || (x !~ /^-/ && base(x))) { hit = 1; break }
+      } }
+    END { printf "%d.", hit }') || return 1
+  ((SECONDS<gb_end)) || too_late
+  ! declare -F guard_rule_dump_time >/dev/null || guard_rule_dump_time
+  case "$dw_o" in 0.) return 0;; 1.) ;; *) return 1;; esac
+  gr_ask "a command whose command word is dynamic (a variable, a substitution, a backtick) holds a refused pair (push to the base or the claims branch, push --delete, --no-verify): the guard cannot read which program runs. Run it only if the human asked for exactly this."
+}
+# UAK-411: a tag's message and a note, read as a commit's message is (commit_text, with the one list of lib/trailers.sh)
+# and refused with its sentence. Why (follow-up 86, 2026-12-15): git tag -a v1 -m and git notes add -m wrote a line that
+# names an AI tool, and nothing looks later: the commit-msg hook and CI read neither a tag's message nor a note.
+# Read: git tag, and git notes add, append and edit, with -m, --message, -F, --file and --trailer. What commit_text does
+# not read is not read here either. Not covered: gh api -f body= and gh pr create --body "$(cat f)" (CI reads the pull
+# request's text).
+# Cost: a few cases for a command without git and tag or notes, or with nothing that can hold such a line (by, generated,
+# session, a file, an escape); else what commit_text costs, once, twice with a \t or \r in the payload.
+guard_rule_tag_notes() {
+  local tn_t=${ctw-$GR_RAW} tn_a= CT= cmd=
+  case "$tn_t" in *git*) ;; *) return 0;; esac
+  case "$tn_t" in *tag*|*notes*) ;; *) return 0;; esac
+  case "$tn_t" in *[Bb][Yy]*|*[Gg][Ee][Nn][Ee][Rr]*|*[Ss][Ee][Ss][Ss]*|*-*F*|*--fi*|*'\u'*) ;; *) case "$GR_RAW" in *'\u'*) ;; *) return 0;; esac;; esac
+  [ -f "$here/lib/trailers.sh" ] && . "$here/lib/trailers.sh" || return 0   # (as check_bash does for a commit)
+  fits message "$GR_RAW"   # (UAK-485: before each reading, as check_bash asks for a commit)
+  norm_cmd "$GR_RAW"; ((SECONDS<gb_end)) || too_late; commit_text "$cmd"
+  ((SECONDS<gb_end)) || too_late
+  case "$GR_RAW" in *\\[tr]*)
+    if [ -z "$CT" ]; then
+      # \t and \r as the letters the shell reads (gi\t is git), as check_bash reads a commit again.
+      tn_a=$(printf '%s' "$GR_RAW" | awk 'BEGIN { RS = "\001"; ORS = "" } { gsub(/\\\\n/, " "); gsub(/\\\n/, " "); gsub(/\t/, " "); gsub(/\\r/, "\\u005cr"); print }') || return 1
+      ((SECONDS<gb_end)) || too_late
+      fits message "$tn_a"; commit_text "$tn_a"
+    fi;;
+  esac
+  [ -z "$CT" ] || block "this command would write a line that names an AI tool as a co-author or as the source of the work into a tag's message, a note or a commit message; the kit keeps those lines out of all three ('?' stands for a hidden or control character):$NL$CT${NL}Remove the line (from the message or the file named above) and run the command again. Nothing was written. Only a line that starts with such a trailer (Co-authored-by, Co-developed-by or Signed-off-by naming a tool, or Claude-Session), or that holds only \"Generated with\" a tool or a session link, is refused: a human co-author passes, and so does a sentence that mentions a tool."
+  return 0
+}
 check_prompt() {
   text=$1
   hit=
