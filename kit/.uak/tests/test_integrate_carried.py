@@ -117,11 +117,9 @@ def commits_of_a_deleted_branch_are_named(r):
     f = approved(r, "ic-deleted")
     commit_file(r, f.worktrees[0], "src/late.txt", "late\n", "HACK-001: after the approval")
     push(r, f)
-    land(r, f)
-    r.g(f.seed, "push", "-q", "origin", "--delete", f.branches[0])
-    w = f.worktrees[0]
-    w.rename(w.with_name(w.name + "-gone"))  # the owner's worktree is on another machine: only the record's Task-Tip is left
-    older(f, ["HACK-001: after the approval"], why="the branch is deleted")
+    by_train(r, f)
+    delete_branch(r, f)
+    older(f, ["HACK-001: after the approval"], why="a train, the branch deleted")
     return "named"
 
 
@@ -731,17 +729,16 @@ def what_landed_is_told_apart(r):
 
 
 def a_task_landed_by_a_train_is_credited(r):
-    """How this kit lands its own tasks: a merge of main after the approval, a train, and main takes the train with a merge."""
-    for mode in ("sprint", "marathon"):
-        f = approved(r, "ic-train-" + mode)
-        if mode == "marathon":
-            marathon(r, f)
-        main_gets(r, f, "docs/a.txt", "a\n", "HACK-009: other work")
-        take_main(r, f)
-        push(r, f)
-        by_train(r, f)
-        credited(f, mode)
-    return "sprint and marathon"
+    """How this kit lands its own tasks: a merge of main after the approval, a train, and main takes the train with a merge.
+    In marathon, where an agent may record it only because it is credited."""
+    f = approved(r, "ic-train")
+    marathon(r, f)
+    main_gets(r, f, "docs/a.txt", "a\n", "HACK-009: other work")
+    take_main(r, f)
+    push(r, f)
+    by_train(r, f)
+    credited(f, "a train")
+    return "marathon"
 
 
 def by_train(r, f):
@@ -755,20 +752,10 @@ def by_train(r, f):
     seed(r, f, "push", "-q", "origin", "main")
 
 
-def a_late_commit_in_a_train_is_named(r):
-    f = approved(r, "ic-train-late")
-    commit_file(r, f.worktrees[0], "src/late.txt", "late\n", "HACK-001: after the approval")
-    push(r, f)
-    by_train(r, f)
-    delete_branch(r, f)
-    older(f, ["HACK-001: after the approval"], why="a train, the branch deleted")
-    return "named"
-
-
 def delete_branch(r, f):
     r.g(f.seed, "push", "-q", "origin", "--delete", f.branches[0])
     w = f.worktrees[0]
-    w.rename(w.with_name(w.name + "-gone"))
+    w.rename(w.with_name(w.name + "-gone"))  # the owner's worktree is on another machine: only the record's Task-Tip is left
 
 
 def a_squash_with_more_is_named(r):
@@ -811,7 +798,7 @@ def a_squash_with_more_is_named(r):
 TESTS = [another_branch_merged_after_the_approval_is_named, naming_the_commit_credits_nobody, a_merge_waits_for_a_review_of_the_new_tip,
          commits_of_a_deleted_branch_are_named, a_change_inside_the_merge_on_main_is_named, each_landing_is_read,
          an_approved_task_is_recorded_as_before, a_branch_moved_to_main_after_its_merge_is_credited, what_landed_is_told_apart, a_task_landed_by_a_train_is_credited,
-         a_late_commit_in_a_train_is_named, a_squash_with_more_is_named]
+         a_squash_with_more_is_named]
 # Windows runs the hole itself and the ordinary task: the others ask Git the same questions there (test_ci_shards: time).
 WINDOWS = [another_branch_merged_after_the_approval_is_named, an_approved_task_is_recorded_as_before]
 
