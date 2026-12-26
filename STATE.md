@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798301242
+Updated: 1798301296
 AVAILABLE: UAK-333 UAK-345 UAK-390 UAK-395 UAK-410 UAK-473 UAK-474 UAK-475 UAK-488 UAK-500 UAK-502 UAK-330 
 CLAIMED: -
 BLOCKED: -
@@ -24,11 +24,11 @@ UAK-503 | REVIEW | kit-a200 | until 1798377772
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798285815 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-503 Paths: kit/.uak/tests/test_trailers_more_shapes.py#a_tag_of_megabytes_costs_no_more_than_its_text → k
-- 1798285844 | allow | JoahanMorales | test change: UAK-503 | Why: Nine test files: only the loop of main (it becomes a function that returns the result line, run by a pool of thre
-- 1798286160 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-471 | Why: scope or criteria fixed before review
 - 1798291362 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-503 Paths: kit/.uak/tests/test_merge_train merge_one_commit_less merger_role integrate_unreviewed inbox_mar
 - 1798291415 | deadline abandoned/UAK-501.rejected/1798286175 | ABANDONED | UAK-501 abandoned: owner kit-a195 not seen for 105 min; Claim kept, nothing released.
+- 1798301296 | deadline abandoned/UAK-494.rejected/1798297906 | ABANDONED | UAK-494 abandoned: owner kit-a148 not seen for 103 min; Claim kept, nothing released.
+- 1798301296 | deadline abandoned/UAK-378.rejected/1798297215 | ABANDONED | UAK-378 abandoned: owner kit-a196 not seen for 103 min; Claim kept, nothing released.
+- 1798301296 | deadline abandoned/UAK-411.rejected/1798297691 | ABANDONED | UAK-411 abandoned: owner kit-a197 not seen for 102 min; Claim kept, nothing released.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
