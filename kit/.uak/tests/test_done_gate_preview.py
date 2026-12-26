@@ -8,10 +8,12 @@ uak-out/smoke-affected in the main checkout's git dir) and merges the tip with t
 Real `uak done` in real projects with a bare remote. On a machine whose git is older than 2.38 a stand-in answers `merge-tree
 --write-tree` with a real merge in a throwaway clone, in the format of git 2.38; a second stand-in makes any git old."""
 import argparse
+import concurrent.futures
 import os
 import re
 import stat
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -25,6 +27,7 @@ SMOKE_LINE = ("The gate runs the product smoke (lint, types, tests) on this comm
 FIX = "merge origin/main into the branch first: the gate will refuse it"
 PROJECT = "Backlog-Approved: yes\nAutonomy: yes\nAuto-Merge: yes\nReview-Mode: claims\nEvents-Per-Session: 100\nCheckpoint-Percent: 60\nUI-Paths: web/\n"
 _n = [0]
+_LOCK = threading.Lock()  # for what the scenes share: the count of hand-ins (their clock) and the stand-ins of git
 
 NEW_GIT = r"""#!/usr/bin/env bash
 # Git 2.38's `merge-tree --write-tree --no-messages -z A B` for an older git: exit 0 and a tree, or exit 1, a tree and the
@@ -51,12 +54,17 @@ exec '@GIT@' "$@"
 
 def stand_in(r, name, text):
     d = r.scratch / name
+    with _LOCK:
+        make_stand_in(r, d, text)
+    return {"PATH": d.as_posix() + (";" if os.name == "nt" else ":") + r.env.get("PATH", "")}
+
+
+def make_stand_in(r, d, text):
     if not d.exists():
         d.mkdir()
         p = d / "git"
         p.write_text(text.replace("@GIT@", Path(r.git).as_posix()), encoding="utf-8", newline="\n")
         p.chmod(p.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-    return {"PATH": d.as_posix() + (";" if os.name == "nt" else ":") + r.env.get("PATH", "")}
 
 
 def git_version(r):
@@ -96,7 +104,8 @@ def lands(r, f, files):
 
 def hand_in(r, f, env=None):
     """`uak done` on the pushed tip: always accepted (this task refuses nothing); its output."""
-    _n[0] += 1
+    with _LOCK:
+        _n[0] += 1
     r.g(f.worktrees[0], "push", "-q", "origin", f.branches[0])
     out = run_as(f, 0, "done", "HACK-001", "--pr", "https://example.test/pull/1", "--evidence", "ok", "--no-red", "a text",
                  now=1000010 + 10 * _n[0], allowed=None, env=modern(r) if env is None else env)
@@ -307,23 +316,27 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--case", action="append")
+    parser.add_argument("--jobs", type=int, default=1 if os.name == "nt" else 3, help="independent scenes at once")
     args = parser.parse_args()
     fails = 0
     with tempfile.TemporaryDirectory(prefix="uak-gate-preview-") as tmp:
         runner = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
-        for test in TESTS:
-            if args.case and test.__name__ not in args.case:
-                continue
+
+        def one(test):
             if os.name == "nt" and test in NOT_ON_WINDOWS:
-                print("SKIP %s (Windows: the same branches run on Linux and macOS)" % test.__name__)
-                continue
+                return True, "SKIP %s (Windows: the same branches run on Linux and macOS)" % test.__name__
             started = time.monotonic()
             try:
                 note = test(runner)
-                print("PASS %s (%s, %.2fs)" % (test.__name__, note, time.monotonic() - started))
+                return True, "PASS %s (%s, %.2fs)" % (test.__name__, note, time.monotonic() - started)
             except Exception as exc:  # noqa: BLE001
-                fails += 1
-                print("FAIL %s (%s)" % (test.__name__, str(exc)[:2500]))
+                return False, "FAIL %s (%s)" % (test.__name__, str(exc)[:2500])
+
+        # Each scene has projects (remote, clones, claims) of its own: they run three at a time.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+            for ok, line in pool.map(one, [t for t in TESTS if not args.case or t.__name__ in args.case]):
+                fails += not ok
+                print(line, flush=True)
     print("DONE_GATE_PREVIEW_RESULT %s failed=%d" % ("PASS" if not fails else "FAIL", fails))
     return 1 if fails else 0
 

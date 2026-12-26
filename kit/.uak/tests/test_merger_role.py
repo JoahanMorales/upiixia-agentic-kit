@@ -15,6 +15,7 @@
 
 Real Git, a local bare remote. Windows runs the first and the last. Standard library only. Run: python3 kit/.uak/tests/test_merger_role.py [--case NAME]."""
 import argparse
+import concurrent.futures
 import os
 import sys
 import tempfile
@@ -260,18 +261,25 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--case", action="append")
+    parser.add_argument("--jobs", type=int, default=1 if os.name == "nt" else 3, help="independent scenes at once")
     args = parser.parse_args()
     failed = 0
     tests = [t for t in TESTS if not args.case or t.__name__ in args.case]
     with tempfile.TemporaryDirectory(prefix="uak-merger-") as tmp:
         r = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
-        for test in tests:
+
+        def one(test):
             t0 = time.monotonic()
             try:
-                print("PASS %s (%s, %.1fs)" % (test.__name__, test(r), time.monotonic() - t0), flush=True)
+                return True, "PASS %s (%s, %.1fs)" % (test.__name__, test(r), time.monotonic() - t0)
             except Exception as exc:  # noqa: BLE001
-                failed += 1
-                print("FAIL %s: %s" % (test.__name__, str(exc)[:3000]), flush=True)
+                return False, "FAIL %s: %s" % (test.__name__, str(exc)[:3000])
+
+        # Each scene has boards (remote, clones, claims) of its own, and the clock is UAK_NOW: they run three at a time.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+            for ok, line in pool.map(one, tests):
+                failed += not ok
+                print(line, flush=True)
     print("MERGER_ROLE_RESULT %s passed=%d failed=%d" % ("FAIL" if failed else "PASS", len(tests) - failed, failed))
     return 1 if failed else 0
 

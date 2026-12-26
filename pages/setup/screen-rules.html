@@ -8,7 +8,7 @@
 <details id="rules-advanced"><summary>Advanced</summary>
 <div class="field"><label class="field-label" for="rule-test-first">Tests before code</label><select id="rule-test-first"><option value="yes">Required</option><option value="warn">Warn only</option><option value="no">Off</option></select></div>
 <p class="hint">Who may review and how changes merge give authority: change them in .uak/PROJECT.md with a reviewed pull request, not here.</p>
-<label class="choice"><input type="checkbox" id="diagnostics" /><span><strong>Anonymous kit diagnostics</strong><small>Store filtered kit events on the coordination branch. A public repository makes these events public.</small></span></label>
+<label class="choice"><input type="checkbox" id="diagnostics" /><span><strong>Kit diagnostics</strong><small>Stores kit events, and the notes agents write about kit problems, on the branch claims-box of this repository, in commits with the Git name and email of this machine's checkout. A note can still hold names, file names or code. A public repository makes all of it public.</small></span></label>
 <label class="choice"><input type="checkbox" id="pacing" /><span><strong>Automatic usage pacing</strong><small>Adjust agent activity to your available usage allowance.</small></span></label>
 </details>
 <p class="field-error" id="rules-error" role="alert"></p>

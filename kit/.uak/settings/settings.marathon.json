@@ -257,7 +257,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"$CLAUDE_PROJECT_DIR/.uak/bin/guard\" prompt",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.uak/bin/guard\" prompt claude",
             "timeout": 5
           }
         ]
