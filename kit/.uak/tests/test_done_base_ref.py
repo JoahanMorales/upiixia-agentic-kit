@@ -4,6 +4,7 @@ tags and local branches first, so a local branch called `origin/main` changed bo
 another name had no base at all. And one changed file whose name Git quotes made any critique stale. The four named tests
 run `done` in a project with a bare remote; the tables call the two functions, one row per name or ref."""
 import argparse
+import concurrent.futures
 import os
 import tempfile
 from pathlib import Path
@@ -357,21 +358,25 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--case")
+    parser.add_argument("--jobs", type=int, default=1 if WINDOWS else 3, help="independent scenes at once")
     args = parser.parse_args()
     ok_all = True
     with tempfile.TemporaryDirectory(prefix="uak-done-base-") as tmp:
         runner = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
-        for test in TESTS:
-            if args.case and test.__name__ != args.case:
-                continue
+
+        def one(test):
             if WINDOWS and test in SLOW and not args.case:
-                print("SKIP %s (Windows, for time: %s)" % (test.__name__, SLOW[test]))
-                continue
+                return True, "SKIP %s (Windows, for time: %s)" % (test.__name__, SLOW[test])
             try:
-                print("PASS %s (%s)" % (test.__name__, test(runner)))
+                return True, "PASS %s (%s)" % (test.__name__, test(runner))
             except Exception as exc:  # noqa: BLE001
-                ok_all = False
-                print("FAIL %s (%s)" % (test.__name__, str(exc)[:3500]))
+                return False, "FAIL %s (%s)" % (test.__name__, str(exc)[:3500])
+
+        # Each scene has a repository, a transaction folder and a clock (UAK_NOW) of its own: they run three at a time.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+            for ok, line in pool.map(one, [t for t in TESTS if not args.case or t.__name__ == args.case]):
+                ok_all = ok_all and ok
+                print(line, flush=True)
     print("DONE_BASE_REF_RESULT " + ("PASS" if ok_all else "FAIL"))
     return 0 if ok_all else 1
 
