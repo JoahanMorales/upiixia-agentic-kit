@@ -832,9 +832,11 @@ def a_whole_text_costs_no_more_than_on_main(r):
         return lambda where, kit: cpu(r, [r.bash, kit / ".uak/bin/guard", "bash", "claude"], where, payload(where))
 
     blocked = lambda rc, text: rc == guard_test.BLOCK and AI in text
-    row("guard, commit -F - of 1,000 lines", guard("git commit -F - <<'EOF'\nfix\n\n" + flood + AI + "\nEOF"), blocked)
+    too_long = lambda rc, text: rc == guard_test.BLOCK and "this command is too long for the guard to read in time" in text   # UAK-485
+    row("guard, commit -F - of 1,000 lines", guard("git commit -F - <<'EOF'\nfix\n\n" + flood + AI + "\nEOF"), too_long)
+    row("guard, commit -F - of 60 lines", guard("git commit -F - <<'EOF'\nfix\n\n" + flood[:1017 * 60] + AI + "\nEOF"), blocked)
     row("guard, four files", guard("git commit" + "".join(" -F m%d.txt" % i for i in range(4))), blocked)
-    row("guard, a text and four files", guard("git commit -F - " + "".join(" -F m%d.txt" % i for i in range(4)) + " <<'EOF'\nfix\n\n" + flood[:100000] + "\nEOF"), blocked)
+    row("guard, a text and four files", guard("git commit -F - " + "".join(" -F m%d.txt" % i for i in range(4)) + " <<'EOF'\nfix\n\n" + flood[:80000] + "\nEOF"), blocked)
     for mix in MIXES:
         rows = ("Generated\twith a" + mix * (1000 // len(mix)) + "x\n") * 70
         for i in range(4):
@@ -842,7 +844,7 @@ def a_whole_text_costs_no_more_than_on_main(r):
                 put(where / ("d%d.txt" % i), "a subject\n\n" + rows + (AI + "\n" if i == 3 else ""))
         # 900 KB of text once: reading that much costs the guard over 3 s by itself, with main's program too.
         prose = "a line of an ordinary long message, sixty bytes of plain words\n" * (14000 if mix == ".:" else 10) + rows
-        row("guard, %s and four files of %r" % ("900 KB" if mix == ".:" else "a text", mix), guard("git commit -F - " + "".join(" -F d%d.txt" % i for i in range(4)) + " <<'EOF'\nfix\n\n" + prose + "EOF"), blocked)
+        row("guard, %s and four files of %r" % ("900 KB" if mix == ".:" else "a text", mix), guard("git commit -F - " + "".join(" -F d%d.txt" % i for i in range(4)) + " <<'EOF'\nfix\n\n" + prose + "EOF"), too_long if mix == ".:" else blocked)
     expect(not slow, "over 1 s more than main: " + ", ".join(slow))
     return ", ".join(said)
 

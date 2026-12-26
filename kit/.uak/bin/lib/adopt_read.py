@@ -126,6 +126,12 @@ Every path in the answer is relative to ROOT and written with "/"; no absolute p
 address is printed (a remote is reduced to `forge` and `slug`; a hooks folder outside ROOT is named "(outside the
 project)"). Exit 2 and a message on stderr when ROOT is not a folder.
 
+WHAT IS NOT JUDGED (UAK-496). `adopt_read.py --unjudged ROOT` prints {"found": [...], "ci": [...]}. `found` is what looks like
+a test and is not in `tests`: a help to the person, by a list of words, so that it is empty proves nothing (`npm run ci`,
+`./ci.sh` and `make` may run the tests). `ci` is the CI files that `ci` below does not list. Each of `found` has `kind` (command,
+long, script, file, mention, or unread for a file read in part), `name` (null when it is not plainly safe), `where` (as in `tests`) and `from` (the file it was read in).
+A command is one more that the CI runs, printed through the same filter as a test command, whole or not at all.
+
 THE CONTRACT (keys in this order; a key never goes missing, an unknown thing is "", null or []):
 
   version      1
@@ -157,7 +163,8 @@ THE CONTRACT (keys in this order; a key never goes missing, an unknown thing is 
                  path       "server/" (ends in "/"; "./" is the root)
                  files      how many code files it holds (a known code extension; at most 50000 files are read in all)
                  languages  the languages of those files, most files first, then by name:
-                            javascript typescript python go rust java kotlin ruby php csharp swift c cpp vue svelte
+                            javascript typescript python go rust java kotlin ruby php csharp swift c cpp vue svelte;
+                            shell only in a project with a file of none of these (see _languages)
                  stack      express, vite, nextjs, fastapi, django, go, spring-boot, expo or "" (from the folder's own
                             package.json dependencies, pyproject/requirements, go.mod, pom.xml, build.gradle; a folder
                             with no manifest of its own takes the root's)
@@ -269,6 +276,7 @@ LANGUAGES = {".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".
              ".go": "go", ".rs": "rust", ".java": "java", ".kt": "kotlin", ".kts": "kotlin", ".rb": "ruby",
              ".php": "php", ".cs": "csharp", ".swift": "swift", ".c": "c", ".h": "c", ".cc": "cpp", ".cpp": "cpp",
              ".hpp": "cpp", ".vue": "vue", ".svelte": "svelte"}
+SHELL = {".sh": "shell", ".bash": "shell"}
 AGENT_FILES = ("AGENTS.md", "CLAUDE.md", ".claude/settings.json", ".claude/CLAUDE.md", "GEMINI.md", ".cursor/rules/",
                ".github/copilot-instructions.md")
 GITLAB_RESERVED = ("stages", "variables", "default", "include", "workflow", "image", "services", "cache", "before_script",
@@ -1342,10 +1350,67 @@ def _tests_in(line, cur):
             command = ("cd %s && " % cur if cur else "") + part
             if len(command) > MAX_COMMAND:
                 _count("text")
+                _near("long", None, cur)
                 continue
             shown, hidden = _filtered(command)
             found.append((shown, cur, hidden))
+        elif getattr(_STATE, "near", None) is not None and _looks_like_a_test(part):
+            command = ("cd %s && " % cur if cur else "") + part
+            _near("long" if len(command) > MAX_COMMAND else "command", command, cur)
     return found, cur
+
+
+TEST_WORDS = frozenset("""test tests testing unittest unittests spec specs e2e pytest bats nox tox jest vitest mocha ava jasmine karma
+ cypress playwright rspec phpunit pest ctest minitest nose2 nosetests behave cucumber selenium gotestsum nextest junit coverage""".split())
+NO_TEST = frozenset("latest greatest contest fastest attest protest".split())
+# Programs that only name, read, move or check the form of a test's files.
+NOT_TESTERS = frozenset("""echo printf cd export set test [ [[ mkdir rm cp mv ls cat chmod tar zip git curl wget pip pip3 pipx apt apt-get apk
+ brew shellcheck shfmt eslint prettier ruff black flake8 isort mypy pylint codecov""".split())
+FETCHES = frozenset("install i ci add get restore download uninstall".split())
+
+
+def _test_word(text):
+    """True when a part of a word (split at what is no letter or digit) is one for a test: tests, run_tests, RunTests."""
+    return any(p in TEST_WORDS or re.match(r"test(s|suite|suites|runner|case|cases|all|unit|\d+)$", p) is not None
+               or (p.endswith(("test", "tests")) and p not in NO_TEST and p[:-1] not in NO_TEST)
+               for p in re.split(r"[^a-z0-9]+", text.lower()))
+
+
+def _looks_like_a_test(part, line=False):
+    """True when a shell part that is no test command of the contract still looks like one: by a word of it, or by what a
+    build tool does at that word (make check, mvn verify, gradle build). Not what only fetches, reads or names tests.
+    With `line` it is any line of a CI file, whose first word may be a key (unit-tests:) or a call (stage('Tests'))."""
+    bare = _bare(part[:MAX_COMMAND])
+    words = [bare[s:e].strip("'\"") for s, e in _chunks(bare)]
+    while words and words[0] in ("sudo", "env", "exec", "time", "if", "then", "!", "do", "-"):
+        words = words[1:]
+    if not words or words[0].startswith("#") or words[0] in NOT_TESTERS or (words[0] in ("bash", "sh") and "-n" in words[1:]):
+        return False
+    if not line and (words[0].endswith(":") or "(" in words[0]):
+        return False
+    head = words[0].rsplit("/", 1)[-1]
+    does = {"make": ("check",), "mvn": ("verify", "install"), "mvnw": ("verify", "install"), "gradle": ("check", "build"),
+            "gradlew": ("check", "build"), "rake": ("spec",)}.get(head, ())
+    for word in words:
+        if word in does or _test_word(word):
+            return True
+        if word in FETCHES:
+            return False
+    return False
+
+
+def _near(kind, name, where):
+    """Notes one thing that looks like a test (only under unjudged())."""
+    near = getattr(_STATE, "near", None)
+    if near is None:
+        return
+    if kind == "long" or name is None:
+        name = None
+    else:
+        shown, hidden = _filtered(name)
+        shown, caught = _backstop(shown)
+        name = None if hidden or caught or MARK in shown or any(ord(c) < 32 or ord(c) == 127 for c in shown) else shown
+    near.append({"kind": kind, "name": name, "where": where + "/" if where else ".", "from": getattr(_STATE, "source", None)})
 
 
 def _lines(text):
@@ -1535,11 +1600,12 @@ def _ci(root):
     if len(flows) > CAPS["ci"]:
         _count("lists", len(flows) - CAPS["ci"])  # not even read
     for name in flows[:CAPS["ci"]]:
+        _STATE.source = ".github/workflows/" + name
         add(".github/workflows/" + name, "github", _safe([], _github, _read(root, ".github/workflows/" + name)))
     for rel, kind, parser in ((".gitlab-ci.yml", "gitlab", _gitlab), (".circleci/config.yml", "circleci", None),
                               ("Jenkinsfile", "jenkins", None), ("azure-pipelines.yml", "azure", None)):
         if _is_file(root, rel):
-            text = _read(root, rel)
+            text, _STATE.source = _read(root, rel), rel
             add(rel, kind, _safe([], parser, text) if parser else [], None if parser else _safe([], _loose, text))
     return entries, tests
 
@@ -1731,12 +1797,18 @@ def _first_word(command):
     return words[0] if words else ""
 
 
+def _languages(files):
+    """The code extensions of this project. Shell scripts are its code only when it has no other (UAK-496): beside another
+    language they are its helpers, and scripts/ would be its smallest module, take the root's test and be the pilot proposed."""
+    return LANGUAGES if any(os.path.splitext(f)[1].lower() in LANGUAGES for f in files) else SHELL
+
+
 def _modules(root, files):
     """Each folder that holds code, as (path, [code files]); the root as "" when code sits directly in it."""
-    held = {}
+    held, known = {}, _languages(files)
     for rel in files:
         ext = os.path.splitext(rel)[1].lower()
-        if ext not in LANGUAGES:
+        if ext not in known:
             continue
         top = rel.split("/")[0] if "/" in rel else ""
         if top.startswith("."):
@@ -1903,11 +1975,12 @@ def _layout(root, files, ci_found):
     Pilot-Paths value). The files below a folder are counted with one sort and a binary search per folder."""
     package_manager = "pnpm" if _is_file(root, "pnpm-lock.yaml") else "npm"
     held = _modules(root, files)
-    order = sorted(f for f in files if os.path.splitext(f)[1].lower() in LANGUAGES)
-    names = sorted(set(LANGUAGES.values()))
+    known = _languages(files)
+    order = sorted(f for f in files if os.path.splitext(f)[1].lower() in known)
+    names = sorted(set(known.values()))
     sums = dict((lang, [0]) for lang in names)
     for f in order:
-        lang = LANGUAGES[os.path.splitext(f)[1].lower()]
+        lang = known[os.path.splitext(f)[1].lower()]
         for name in names:
             sums[name].append(sums[name][-1] + (name == lang))
 
@@ -1956,7 +2029,7 @@ def _layout(root, files, ci_found):
         else:
             counts = {}
             for f in held[""]:
-                lang = LANGUAGES[os.path.splitext(f)[1].lower()]
+                lang = known[os.path.splitext(f)[1].lower()]
                 counts[lang] = counts.get(lang, 0) + 1
         if not counts:
             continue
@@ -2067,15 +2140,99 @@ def read(root):
         _STATE.cut, _STATE.deadline = None, None
 
 
+OTHER_CI = (".travis.yml", "bitbucket-pipelines.yml", "appveyor.yml", ".appveyor.yml", ".drone.yml", ".woodpecker.yml", ".cirrus.yml",
+            ".buildkite/pipeline.yml", "codemagic.yaml")
+MAKEFILES = ("Makefile", "makefile", "GNUmakefile", "justfile", "Justfile", "Taskfile.yml", "Taskfile.yaml")
+TEST_FILES = ("noxfile.py", "tox.ini", "phpunit.xml", "phpunit.xml.dist")
+TEST_CODE = frozenset(LANGUAGES) | frozenset(SHELL) | frozenset(
+    ".bats .ps1 .bat .cmd .pl .t .feature .robot .ex .exs .scala .dart .lua .r .jl .hs .clj .zsh .fish .jsx .tsx .mts .cts".split())
+
+
+def _near_ci(root):
+    """What the CI files run or name that looks like a test and `tests` does not hold."""
+    near = _STATE.near
+    _ci(root)
+    for rel in OTHER_CI:
+        if _is_file(root, rel):
+            _STATE.source = rel
+            for command, where, _ in _loose(_read(root, rel)):
+                _near("command", command, where)
+    flows = [".github/workflows/" + n for n in _listdir(root, ".github/workflows") if n.endswith((".yml", ".yaml"))]
+    for rel in flows[:CAPS["ci"]] + [".gitlab-ci.yml", ".circleci/config.yml", "Jenkinsfile", "azure-pipelines.yml"] + list(OTHER_CI):
+        text = _read(root, rel)
+        if not text or any(n["from"] == rel for n in near):
+            continue
+        _STATE.source = rel
+        # A line that no reader of commands took: a job, a stage or a step named for its tests. A command of `tests` is no
+        # news here, and a line that only fetches a tool is none.
+        _STATE.near = None
+        known = _safe([], _loose, text)
+        _STATE.near = near
+        lines = [re.sub(r"^\s*(?:-\s+)?(?:name|run|script|stage)?\s*:?\s*", "", raw) for raw in _lines(text) if not raw.strip().startswith("#")]
+        if not known and any(_looks_like_a_test(line, True) for line in lines):
+            _near("mention", None, "")
+        elif len(text) >= MAX_FILE:
+            _near("unread", None, "")
+
+
+def _near_files(root):
+    """Scripts and make targets named for tests, then files that look like tests."""
+    files = [f for f in _files(root)[0] if not f.startswith(".")]   # not a tool's own folder, nor the kit's
+    for rel in files:
+        folder, _, name = rel.rpartition("/")
+        if name in ("package.json", "composer.json", "deno.json"):
+            data = _json(_read(root, rel))
+            table = data.get("tasks" if name == "deno.json" else "scripts") if isinstance(data, dict) else None
+            for key, value in (table.items() if isinstance(table, dict) else ()):
+                if _test_word(key) and not (key == "test" and (name == "package.json" or "no test specified" in str(value))):
+                    _STATE.source = rel
+                    _near("script", key, folder)
+        elif name in MAKEFILES:
+            for raw in _lines(_read(root, rel)):
+                target = re.match(r"(?:  )?([\w.-]+)\s*:(?!=)", raw)
+                if target and (_test_word(target.group(1)) or target.group(1) == "check") and target.group(1) != ".PHONY":
+                    _STATE.source = rel
+                    _near("script", target.group(1), folder)
+    for rel in files:
+        folder, _, name = rel.rpartition("/")
+        stem, ext = os.path.splitext(name)
+        if name in TEST_FILES or ext.lower() == ".bats" or (ext.lower() in TEST_CODE and (
+                _test_word(re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", stem)) or any(_test_word(p) for p in folder.split("/")))):
+            _STATE.source = rel if _path(rel) == rel else None
+            _near("file", rel, folder)
+
+
+def unjudged(root):
+    """The answer of WHAT IS NOT JUDGED, the CI's first. It raises no Exception: {"found": null} when it cannot tell."""
+    _STATE.cut, _STATE.deadline, _STATE.git_late, _STATE.remote_hidden = {}, None, False, False
+    _STATE.near, _STATE.source = [], None
+    try:
+        _near_ci(root)
+        _near_files(root)
+        for item in _STATE.near:
+            if item["from"] is not None and _backstop(_path(item["from"]))[0] != item["from"]:
+                item["from"] = None
+            if item["where"] != "." and _backstop(_path(item["where"]))[0] != item["where"]:
+                item["where"] = "."   # it may be anywhere: never said to be outside a pilot
+        return {"found": _STATE.near, "ci": [rel for rel in OTHER_CI if _is_file(root, rel)]}
+    except Exception:  # noqa: BLE001
+        return {"found": None}
+    finally:
+        _STATE.cut, _STATE.near = None, None
+
+
 def main(argv):
+    ask = read
+    if argv[1:2] == ["--unjudged"]:
+        ask, argv = unjudged, argv[:1] + argv[2:]
     if len(argv) != 2:
-        sys.stderr.write("usage: adopt_read.py ROOT\n")
+        sys.stderr.write("usage: adopt_read.py [--unjudged] ROOT\n")
         return 2
     if not os.path.isdir(argv[1]):
         sys.stderr.write("adopt_read: ROOT is not a folder\n")
         return 2
     try:
-        text = json.dumps(read(os.path.abspath(argv[1])), indent=2)
+        text = json.dumps(ask(os.path.abspath(argv[1])), indent=2)
     except Exception:  # noqa: BLE001 - an answer JSON cannot write: still one JSON object, and it says so
         text = json.dumps(_answer({"reader"}), indent=2)
     sys.stdout.write(text + "\n")

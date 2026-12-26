@@ -1,4 +1,6 @@
+# measured 2026-12-26 51874289692
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 85.5 s (51859094158), macos 149.9 s (51852892820), windows 98.6 s (51859094158)
 # UAK-446: an estimate from a local run (about 210 s for the whole file on a loaded 6-core ARM machine, x1.25), to be measured on CI;
 # Windows runs two of the five cases.
-ci 260
-windows 130
+ci 188
+windows 124

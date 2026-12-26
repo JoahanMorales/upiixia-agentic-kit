@@ -631,7 +631,7 @@ _R6_LINE_PROC = ["cat environ; bash <<EOF" + NL + "cd /proc/self" + NL + "EOF"]
 # 1.4 with a body of plain lines), 1.5 / 7 (the quadratic cut; 4.7 the line of 3000 commands read). Linux only.
 _R6_H = "bash <<EOF" + NL + "env" + NL + "EOF" + NL
 _R6_COST = [(_R6_H + "echo " + "x" * 60000, 4.0),
-            (_R6_H + "cat <<X" + NL + ("echo \"a b\" 'c' d" + NL) * 10000 + "X", 2.0), (_R6_H + "true; " * 3000, 3.0)]
+            (_R6_H + "cat <<X" + NL + ("echo \"a b\" 'c' d" + NL) * 3500 + "X", 2.0), (_R6_H + "true; " * 3000, 3.0)]
 
 
 def guard_copy(r, name, without=False):
