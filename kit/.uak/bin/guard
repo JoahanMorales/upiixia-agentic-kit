@@ -108,18 +108,24 @@ bt_marks() { # sets rs
 # reading below refuses; allowed there, the reading below answers, on the text as given, byte for byte as before. So no
 # answer can be weaker than without this. hdx[1]: the command was looked at (an array: the environment cannot set it).
 # Cost: a case for most commands; one awk for a command with such a line; the rules twice only when a body may be lost.
+# The two readings have one budget, the 4 s of check_bash's clock (UAK-485), whatever the length of the command: the clock
+# goes on in the subshell, a reading that finds no time left there ends it with status 2, and that is the answer here.
+# Why (review of round 2): 24 KB of A=b echo hi and a UAK_HUMAN took 3.6 s once and over the hook's 5 s twice. So a long
+# command with such a body may be refused as too long where the same text without it is answered.
 norm_cmd() { # sets cmd
   local c=$1 bs='\' r= a= b= i=0 j=0
   if [ -z "${hdx[1]-}" ]; then
     hdx[1]=1
     case "$c" in *'<<'*|*"<$bs$bs"n'<'*|*"<$bs"$'\n<'*)
       case "$c" in *"$bs$bs"n*|*"$bs"$'\n'*|*"${bs}r${bs}n"*|*$'\r'*)
+        fits words "$c"   # (that awk takes at most 20 us a character under bash 3.2, less than the step words)
         strip_heredocs "$c" read; r=$cmd
         case "$r" in =) r=;; +*) r=${r#+};; *) block "$swfail";; esac;;
       esac;;
     esac
     case "${JF-}" in *$'\002'*) r=;; esac   # a raw \002 cannot be told from the \t it stands for: one reading, as before
     if [ -n "$r" ]; then
+      [ "$gb_end" -le 4 ] || gb_end=4   # up to 1,000 characters check_bash sets no limit: for one reading
       b=$(hb_trap=; check_bash "$r"); j=$?
       case $j in 0|3) ;; 2) exit 2;; *) block "$swfail";; esac
       if [ "$j$b" != 0 ]; then
