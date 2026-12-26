@@ -1,13 +1,13 @@
 # kit-a192
 Agent: kit-a192
 Started: 1798277460
-Events: 1
-Events-Since-Checkpoint: 1
+Events: 2
+Events-Since-Checkpoint: 2
 Checkpoints: 0
 Sessions: 1
 Last-Checkpoint: 0
 Human: JoahanMorales
 Last-Session: kit-a192-1798277458
-Updated: 1798277460
+Updated: 1798285724
 Machine: 89398
-Machine-Seen: 1798277460
+Machine-Seen: 1798285724
