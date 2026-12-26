@@ -190,7 +190,7 @@ def the_block_names_kind_place_and_four_characters(ctx):
             expect(out.returncode == 2 and want in out.stderr, "%s %r: want %s in %r" % (how.__name__, text, want, out.stderr))
             leak = [secret[i:i + 5] for i in range(len(secret) - 4) if secret[i:i + 5] in out.stderr]
             expect(not leak, "%s printed part of the secret: %r" % (how.__name__, leak))
-    return "kind, line, column and four characters, from check-prompt and the hook"
+    return "kind, line and column, no piece of the secret, from check-prompt and the hook"
 
 
 def every_prompt_block_reaches_the_black_box(ctx):
@@ -781,9 +781,8 @@ def a_line_of_a_hook_message_is_read(ctx):
 
 
 def what_is_shown_is_clean(ctx):
-    """The message names the kind, the place and the first four characters of the match, which start at the kind's
-    prefix or key word: at most one character of a long token, none of a password. No control character reaches the
-    terminal, whatever surrounds the secret (read as bytes)."""
+    """The message names the kind, the line and the column, and not the first four characters of the match (UAK-303).
+    No control character reaches the terminal, whatever surrounds the secret (read as bytes)."""
     cases = [("the password is hunter_two", "pass"), ("la contraseña es Mexico_lindo", "cont"), ("CONTRASEÑA: Hunter2024!", "CONT"),
              ("DATABASE_URL=" + ADDRESSES[0], "post"), ("token " + JWT, JWT[:4]),
              ("x " + NPM, "npm_"), ("x " + HF, HF[:4]), ("x " + SENDGRID, SENDGRID[:4]), ("x " + XAPP, "xapp"),
@@ -805,7 +804,7 @@ def what_is_shown_is_clean(ctx):
         if out.returncode != 2 or bad:
             wrong.append("%r: rc %d, bytes %r in %r" % (text[:30], out.returncode, bad, out.stderr[:160]))
     expect(not wrong, "; ".join(wrong))
-    return "%d kinds show their prefix; messages with control bytes print none" % len(cases)
+    return "%d kinds show no character of the match; messages with control bytes print none" % len(cases)
 
 
 def timed_hook(ctx, text):
