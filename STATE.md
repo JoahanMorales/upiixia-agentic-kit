@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798305267
+Updated: 1798305293
 AVAILABLE: UAK-333 UAK-345 UAK-390 UAK-395 UAK-410 UAK-473 UAK-474 UAK-475 UAK-488 UAK-500 UAK-330 
 CLAIMED: UAK-502 
 BLOCKED: -
@@ -18,11 +18,11 @@ UAK-502 | CLAIMED | kit-a202 | until 1798319667
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798291362 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-503 Paths: kit/.uak/tests/test_merge_train merge_one_commit_less merger_role integrate_unreviewed inbox_mar
 - 1798291415 | deadline abandoned/UAK-501.rejected/1798286175 | ABANDONED | UAK-501 abandoned: owner kit-a195 not seen for 105 min; Claim kept, nothing released.
 - 1798301296 | deadline abandoned/UAK-494.rejected/1798297906 | ABANDONED | UAK-494 abandoned: owner kit-a148 not seen for 103 min; Claim kept, nothing released.
 - 1798301296 | deadline abandoned/UAK-378.rejected/1798297215 | ABANDONED | UAK-378 abandoned: owner kit-a196 not seen for 103 min; Claim kept, nothing released.
 - 1798301296 | deadline abandoned/UAK-411.rejected/1798297691 | ABANDONED | UAK-411 abandoned: owner kit-a197 not seen for 102 min; Claim kept, nothing released.
+- 1798305293 | allow | JoahanMorales | test change: UAK-502 | Why: Three sentences that three existing tests quote are false and this task makes them true: test_blackbox_wording_in
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
