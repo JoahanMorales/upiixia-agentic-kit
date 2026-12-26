@@ -114,14 +114,14 @@ SPLIT2 = [
     ("bash -c \"git diff -- a" + NL + "rg --p''re ./x b\"", "--pre"),
     # A redirection or a substitution in the middle ends none either.
     ("git log 2>/dev/null --o''utput=x", "--output"), ("git 2>/dev/null log --o''utput=x", "--output"), ("git log 2>&1 --o''utput=x", "--output"), ("git log &>o --o''utput=x", "--output"),
-    ("git log >|o --o''utput=x", "--output"), ("git log <i --o''utput=x", "--output"), ("git log $(echo a) --o''utput=x", "--output"),
+    ("git log >|o --o''utput=x", "--output"), ("git log>o --o''utput=x", "--output"), ("git log<i --o''utput=x", "--output"), ("git log --o''utput=x ${x//(/}", "--output"), ("git log <i --o''utput=x", "--output"), ("git log $(echo a) --o''utput=x", "--output"),
     ("git log `echo a` --o''utput=x", "--output"), ('git log --format="$(echo a|cat)|%s" --o\'\'utput=x', "--output"),
     ('git log --format="`echo a`|%s" --o\'\'utput=x', "--output"), ('echo "a $(git log --o\'\'utput=x) b"', "--output"),
     ('echo "a `git log --o\'\'utput=x` b"', "--output"), ("diff <(git log --o''utput=x) b", "--output"), ("echo `ls # a`; git log --o''utput=x", "--output"),
     ("case a in a) git log --o''utput=x;; esac", "--output"), ("echo a & git log --o''utput=x", "--output"),
     # An apostrophe in a comment, a quote that nothing closes.
     ("echo hi # it's" + NL + "git log --o''utput=x", "--output"), ("# it's" + NL + "git log --o''utput=x", "--output"),
-    ("# it's" + NL + "git log --o" + B + "utput=x", "--output"),
+    ("# a ` it's" + NL + "git log --o''utput=x", "--output"), ("# it's" + NL + "git log --o" + B + "utput=x", "--output"),
     # A here-document: its apostrophe is no quote of the command after it, and its end is found.
     ("cat <<EOF" + NL + "it's" + NL + "EOF" + NL + "git log --o''utput=x", "--output"), ('cat <<EOF' + NL + 'say "$(date)' + NL + 'EOF' + NL + 'git log --o""utput=x', "--output"),
     ("cat <<EOF" + NL + "$(git log --o''utput=x)" + NL + "EOF", "--output"), ("cat <<EOF" + NL + "# $(git log --o''utput=x)" + NL + "EOF", "--output"),
@@ -178,7 +178,7 @@ PASSES = [
     "git commit -m 'rg --hostname-bin ./x foo'", "echo 'rg --hostname-bin ./x' '-q'", "bash .uak/bin/uak msg \"use rg --hostname-bin with care\"",
     "git commit -F - <<'EOF'" + NL + "rg --hostname-bin ./x" + NL + "gh pr view 1 '-q' env" + NL + "EOF",
     "cargo build '-q'", "pytest '-q' tests", "pytest" + TAB + "-q", "docker run '-q' x " + JOIN + "-q y", "ls {-q,x}",
-    "git commit -m 'rg --hostname-bin'", 'git commit -m "rg --hostname-bin $(date)"', "git log --format='%h|%s' -5", "rg 'a|b' src | grep '-q' x",
+    "git commit -m 'rg --hostname-bin'", "git commit -m 'a" + NL + "rg" + NL + "--hostname-bin'", "git commit " + B + "-m 'a" + NL + "rg" + NL + "--hostname-bin'", 'git commit -m "rg --hostname-bin $(date)"', "git log --format='%h|%s' -5", "rg 'a|b' src | grep '-q' x",
     "git log --oneline 2>/dev/null | grep '-q' x", "gh pr view 1; grep '-q' x f", "gh pr view 1" + NL + "grep '-q' x f", "gh pr view 1 && grep '-q' x f",
     "gh pr view 1 & grep '-q' x f", "(gh pr view 1) ; grep '-q' x f", "echo $(gh pr view 1) '-q'", "git status; echo log --o''utput", "gh auth status; echo search '-q'", "echo pr; gh view '-q'",
     "cat <<'EOF'" + NL + TAB + "EOF" + NL + "git log --o''utput=x" + NL + "EOF", "gh pr view 1 --no-index" + NL + "grep '-q' x f",
@@ -222,6 +222,8 @@ def the_whole_command_is_read(r):
     d = repo(r, "t378-whole")
     n = each_path(r, d, [(cmd, "ask:?") for cmd, _o in SPLIT2])
     named(r, d, SPLIT2)
+    out = guard(r, d, "git log --o''utput=x; git log --" + B + "output=y")[1]
+    expect(out.count("--output of git log") == 1, "an option is named once: %s" % out[:300])
     return "%d answers" % n
 
 

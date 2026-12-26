@@ -4217,7 +4217,7 @@ guard_rule_asked_options() {
       while (hd <= nh) {
         if (HSKIP[hd]) {
           for (k = i; k <= n && !ends(k); k++) while (k <= n && C[k] != "\006") k++
-          if (k <= n) i = k; else HSKIP[hd] = 0
+          if (k <= n) i = k; else HSKIP[hd] = 0   # (no end: read, and not looked for again)
         }
         if (i > n || !ends(i)) return i
         while (d > low) shut()
@@ -4237,7 +4237,7 @@ guard_rule_asked_options() {
         c = C[i]
         if (c == b) { put(c blank(C[i + 1])); i += 2; continue }
         if (c == "$" && C[i + 1] == "(") { put(c); open("("); i += 2; continue }
-        if (c == "`") { if (d > low && KIND[d] == c) shut(); else { put("$"); open(c) } i++; continue }
+        if (c == "`") { if (KIND[d] == c) shut(); else { put("$"); open(c) } i++; continue }
         if (st && !(hd && c == "\006")) { if (c == D) { st = 0; put(c) } else put(plain(c)); i++; continue }
         if (c == q || c == D) {
           a = (c == q && C[i - 1] == "$")
@@ -4254,10 +4254,10 @@ guard_rule_asked_options() {
         if (c == "(") open(c)
         else if (c == ")" && d > low && KIND[d] == "(") shut()
         else if (c == "\006" && letter(i, "n", OPT)) put(b "n")
-        else if (c ~ /^\t/ && C[i - 1] ~ /[eis"\047]$/ && letter(i, "t", TEE)) put(b "t" (length(c) > 1 ? " " : ""))
+        else if (c ~ /^\t/ && C[i - 1] ~ /[eis"\047]$/ && letter(i, "t", TEE)) put(b "t" (length(c) > 1 ? " " : ""))   # (before most TABs no such letter: no call)
         else if (c == "<" || c == ">" || (c ~ /[&|]/ && C[i - 1] ~ /[<>]/) || (c == "&" && C[i + 1] == ">")) put(" ")
         else if (c ~ /[&;|)\006]/) { cut(); if (c == "\006" && nh) { st = 0; i = line(i + 1); continue } }
-        else if (c == "#" && !hd && (i == 1 || C[i - 1] ~ /[ \006&;|()]$/)) { while (i < n && C[i + 1] != "\006" && !(C[i + 1] == "`" && KIND[d] == "`" && d)) i++ }
+        else if (c == "#" && !hd && (i == 1 || C[i - 1] ~ /[ \006&;|()]$/)) { while (i < n && C[i + 1] != "\006" && !(C[i + 1] == "`" && KIND[d] == "`")) i++ }
         else put(blank(c))
         i++
       }
@@ -4329,7 +4329,7 @@ guard_rule_asked_options() {
       }
       if (i > n) return
       m = split(x, P, /[{},]/)
-      for (j = 1; j <= m; j++) if (P[j] ~ /^-/) try(P[j])
+      for (j = 1; j <= m; j++) try(P[j])
     }
     # ACT[1..na]: the commands this segment may hold (its program, or git or gh and a subcommand).
     function act(c) { if (!(c in IN)) { IN[c] = 1; ACT[++na] = c } }
