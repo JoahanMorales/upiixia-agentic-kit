@@ -9,6 +9,8 @@ that TODO pointed at a proposal that was not there; and every proposal had one c
   whole   adopted with `--pilot -`; its CI holds a command too long to read
   runner  its CI runs `bash tests/run.sh`, a test adoption does not know how to run
   long    --pilot web/, whose CI test is too long to read; server/ has one that is read
+  gone    its npm test names a program that is not there
+  odd     the same, and the name holds a character that turns the text around (U+202E)
 
 Real install.sh and Git, local bare remotes, throwaway folders, no network.
 Run: python3 kit/.uak/tests/test_adopt_says_true.py [--case NAME] [--package KIT]."""
@@ -51,6 +53,8 @@ PROJECTS = {
         "README.md": "# Long\n", "server/index.js": "exports.a = 1;\n", "web/app.js": "export const a = 1;\n",
         "server/package.json": json.dumps({"name": "server", "scripts": {"test": "node --test"}}) + "\n", "web/package.json": json.dumps({"name": "web"}) + "\n",
         ".github/workflows/ci.yml": CI % ("cd web && npm test -- " + "x" * 2500)}),
+    "gone": ("gone", [], {"README.md": "# Gone\n", "a.js": "1\n", "package.json": json.dumps({"name": "gone", "scripts": {"test": "uak-no-such-runner --ci"}}) + "\n"}),
+    "odd": ("odd", [], {"README.md": "# Odd\n", "a.js": "1\n", "package.json": json.dumps({"name": "odd", "scripts": {"test": "uak\u202eodd"}}) + "\n"}),
 }
 
 
@@ -178,7 +182,7 @@ def no_test_command_is_said(w):
     line = own_check(w.adopted("mono"))
     expect(not denied(line) and "adoption recognised no test command it can run for the pilot `web/`, which does not say that it has none: the gate checks" in line,
            "the pilot without a test: " + line)
-    expect("a test command recognised for it runs now if what it needs is found" in w.said["mono"] and "own test command runs now" not in w.said["mono"],
+    expect("if a test command was recognised for it and its program is on PATH, that command runs now" in w.said["mono"] and "own test command runs now" not in w.said["mono"],
            "nothing runs for this pilot, and nothing says that it does: " + w.said["mono"])
     return "four states"
 
@@ -264,75 +268,142 @@ def a_test_that_is_not_run_is_named(w):
     return "%d shapes" % (len(rows) + 8)
 
 
+# The kit's own init_smoke with nothing around it; with a file `said`, the command is not run: it "said" that and ended with `code`.
 UAK = """#!/usr/bin/env bash
-printf "%s\\n" "$3" >> ran
-printf "# UAK_PRODUCT_ADAPTER: generated-v2.1\\n" > .uak/bin/smoke-project
-printf "Product-Result: PASS\\n" > .uak/bin/.smoke-project.provenance
+ROOT=$PWD
+die() { printf '%%s\\n' "$1" >&2; exit 2; }
+printf '%%s\\n' "$3" >> ran
+. '%s'
+if [ -f said ]; then SMOKE_COMMAND="cat said >&2; exit $(cat code)"; else SMOKE_COMMAND=$3; fi
+init_smoke
 """
+HEAD = "\n> x@1.0.0 test\n> uak-no-such-runner --ci\n\n"
+E404 = ("npm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/%s - Not found\nnpm error 404\n"
+        "npm error 404  '%s' is not in this registry.\nnpm error 404\nnpm error 404 tarball, folder, http url, or git url.\n"
+        "npm error A complete log of this run can be found in: /home/a/.npm/_logs/0.log\n")
+RUNNER, TOOL = "uak-no-such-runner", "uak-no-such-tool"
+# (the command, what it said, its exit code, the program it lacks). Recorded from the programs named.
+SAID = [
+    (TOOL + " -q", "bash: line 1: %s: command not found\n" % TOOL, 127, TOOL),                       # bash 5
+    (TOOL + " -q", "bash: %s: command not found\n" % TOOL, 127, TOOL),                               # bash 3.2
+    (TOOL, "bash: l\u00ednea 1: %s: orden no encontrada\n" % TOOL, 127, TOOL),                       # bash in Spanish
+    (TOOL, "bash: ligne 1\u00a0: %s\u00a0: commande introuvable\n" % TOOL, 127, TOOL),               # bash in French
+    ("npm test", HEAD + "sh: 1: %s: not found\n" % RUNNER, 127, RUNNER),                             # npm 10, dash
+    ("npm test", HEAD + "sh: %s: command not found\n" % RUNNER, 127, RUNNER),                        # npm, sh of macOS (bash 3.2)
+    ("npm test", HEAD + "sh: line 1: %s: command not found\n" % RUNNER, 127, RUNNER),                # npm, sh that is bash 5
+    ("npm test", HEAD + "sh: %s: not found\n" % RUNNER, 127, RUNNER),                                # npm, busybox
+    ("npm test --silent", "sh: 1: %s: not found\n" % RUNNER, 127, RUNNER),
+    ("npm run all -- --ci", "\n> x@1.0.0 all\n> npm run test\n\n" + HEAD + "sh: 1: %s: not found\n" % RUNNER, 127, RUNNER),
+    ("npm run pre", "\n> x@1.0.0 prepre\n> uak-no-such-first\n\nsh: 1: uak-no-such-first: not found\n", 127, "uak-no-such-first"),
+    ("npm test --workspace packages/one", "sh: 1: uak-no-such-one: not found\nnpm error Lifecycle script `test` failed with error:\nnpm error code 127\n"
+     "npm error command failed\nnpm error command sh -c uak-no-such-one\n", 127, "uak-no-such-one"),
+    ("cd server && npm test", "sh: 1: uak-no-such-server: not found\nnpm ERR! Test failed.  See above for more details.\n", 127, "uak-no-such-server"),
+    ("npm test", HEAD + "'%s' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n" % RUNNER, 1, RUNNER),   # cmd
+    ("npm test", HEAD + "\"%s\" no se reconoce como un comando interno o externo,\r\nprograma o archivo por lotes ejecutable.\r\n" % RUNNER, 1, RUNNER),
+    ("pnpm test", HEAD + "sh: 1: %s: not found\n\u2009ELIFECYCLE\u2009 Test failed. See above for more details.\n" % RUNNER, 1, RUNNER),
+    ("yarn test", "$ %s --ci\n/bin/sh: 1: %s: not found\nerror Command failed with exit code 127.\ninfo Visit https://yarnpkg.com/en/docs/cli/run for documentation about this command.\n" % (RUNNER, RUNNER), 127, RUNNER),
+    ("npx uak-no-such", E404 % ("uak-no-such", "uak-no-such@*"), 1, "uak-no-such"),
+    ("npx --yes uak-no-such@2 run", (E404 % ("uak-no-such", "uak-no-such@2")).replace("npm error", "npm ERR!"), 1, "uak-no-such"),
+    ("npx -y @uak/no-such", E404 % ("@uak%2fno-such", "@uak/no-such@*"), 1, "@uak/no-such"),
+    ("npx --no uak-no-such", "npm error npx canceled due to missing packages and no YES option: [\"uak-no-such@2.0.0\"]\nnpm error A complete log\n", 1, "uak-no-such"),
+    ("npm run far", "\n> x@1.0.0 far\n> npx uak-no-such\n\n" + E404 % ("uak-no-such", "uak-no-such@*"), 1, "uak-no-such"),
+]
+# Commands that failed and did not say for certain that a program of theirs is missing: red, as before.
+RED = [
+    ("node t.js", "bash: other: command not found\n", 127), ("node t.js " + TOOL, "bash: line 1: %s: command not found\n" % TOOL, 127),
+    (TOOL, "bash: %s: command not found\n1 test failed\n" % TOOL, 127), (TOOL, "it says bash: %s: command not found\n" % TOOL, 127),
+    (TOOL, "bash: %s: command not found\n" % TOOL, 1), (TOOL + "; node t.js", "bash: %s: command not found\n" % TOOL, 127),
+    (TOOL + " || node t.js", "bash: %s: command not found\n" % TOOL, 127), ("./no.sh", "bash: line 1: ./no.sh: No such file or directory\n", 127),
+    ("local-tool", "bash: local-tool: command not found\n", 127),   # it is there: these are the words of a test
+    ("npm run words", "sh: 1: %s: not found\n" % RUNNER, 127), ("npm test", HEAD + "sh: 1: %s: not found\n1 failing\n" % RUNNER, 127),
+    ("npm test", HEAD + "sh: 1: %s: not found\n" % RUNNER, 1), ("npm test", HEAD + "sh: 1: other: not found\n", 127),
+    ("npm run local", "sh: 1: local-tool: not found\n", 127), ("npm test", HEAD + "1 failing\nnpm ERR! Test failed.  See above for more details.\n", 1),
+    ("npm run odd", "sh: 1: uak\u202eodd: not found\n", 127), ("npm run odd2", "sh: 1: uak\u0085odd: not found\n", 127), ("npm run odd3", "sh: 1: uak\u2028odd: not found\n", 127),
+    ("npx uak-no-such", E404 % ("dep", "dep@^1"), 1), ("npx uak-no-such", E404 % ("uak-no-such", "uak-no-such@*") + "1 failing\n", 1),
+    ("npx uak-no-such", "npm error code ENOTFOUND\nnpm error network request to https://registry.npmjs.org/uak-no-such failed\n", 1),
+    ("node t.js", E404 % ("uak-no-such", "uak-no-such@*"), 1),
+]
 
 
 def a_missing_module_is_named(w):
-    """The kit's init-smoke is a stand-in that only notes the command, so a row says whether the check was started."""
+    """The check runs as before; only what a FAILED one says for certain is called missing (a lookup before it was wrong three times)."""
     r, d = w.r, w.r.scratch / "a check"
     py = "python3" if shutil.which("python3") else "python"
-    scripts = {"test": "uak-no-such-runner --ci", "unit": "cross-env CI=1 uak-no-such-runner", "all": "npm run unit", "loop": "npm run loop",
-               "local": "local-tool && echo done", "echo": "echo ok", "pre": "echo ok", "prepre": "uak-no-such-first"}
-    write(d / "package.json", json.dumps({"name": "x", "scripts": scripts, "workspaces": ["packages/*"]}))
+    scripts = {"test": RUNNER + " --ci", "all": "npm run test", "far": "npx uak-no-such", "local": "local-tool", "words": "node t.js", "pre": "echo ok",
+               "prepre": "uak-no-such-first", "odd": "uak\u202eodd", "odd2": "uak\u0085odd", "odd3": "uak\u2028odd",
+               "gyp": "node-gyp --version && node -e 0", "own": "npx mycli"}
+    write(d / "package.json", json.dumps({"name": "x", "version": "1.0.0", "bin": {"mycli": "cli.js"}, "scripts": scripts, "workspaces": ["packages/*"]}))
+    write(d / "cli.js", "#!/usr/bin/env node\n", 0o755)
     write(d / "server/package.json", json.dumps({"name": "server", "scripts": {"test": "uak-no-such-server"}}))
-    write(d / "packages/one/package.json", json.dumps({"name": "one", "scripts": {"test": "uak-no-such-one"}}))
-    write(d / "pnp/package.json", json.dumps({"name": "pnp", "scripts": {"test": "uak-no-such-pnp"}}))
-    write(d / "pnp/.pnp.cjs", "")
-    write(d / "reader.json", "")
+    write(d / "packages/one/package.json", json.dumps({"name": "one", "version": "1.0.0", "scripts": {"test": "uak-no-such-one"}}))
     write(d / "src/inner_mod.py", "")
     write(d / "local_mod.py", "")
-    for name in ("types.py", "contextlib.py", "src/sitecustomize.py", "bin/python3"):   # code of the project that Python would take for its own
-        write(d / name, ("#!/bin/sh\n: > '%s'\nexit 1\n" if name == "bin/python3" else "open(%r, 'w').close()\n") % (d / "project-ran").as_posix(), 0o755)
-    write(d / ".uak/bin/uak", UAK, 0o755)
-    for name in ("local-tool", "cross-env"):
-        write(d / "node_modules/.bin" / name, "#!/bin/sh\n", 0o755)
-        write(d / "node_modules/.bin" / (name + ".cmd"), "@exit /b 0\n")
-    for name in ("npm", "npx", "yarn", "make", "gmake"):   # only looked up on PATH: a run of one leaves a file (make -n runs + lines)
-        write(r.scratch / "tools" / name, "#!/bin/sh\n: > '%s'\nexit 9\n" % (d / "project-ran").as_posix(), 0o755)
-        write(r.scratch / "tools" / (name + ".cmd"), "@type nul > \"%s\"\n@exit /b 9\n" % (d / "project-ran"))
-    env = {"PATH": str(r.scratch / "tools") + os.pathsep + r.env["PATH"], "PYTHONPATH": ""}
+    write(d / "local_pkg/__init__.py", "")
+    write(d / "needs_pkg/__init__.py", "import uak_no_such_module\n")
+    write(d / "fails.py", "import sys\nsys.stderr.write(sys.argv[1].replace('+', ' ').replace('|', chr(10)) + chr(10))\nsys.exit(int(sys.argv[2]))\n")
+    write(d / ".uak/bin/uak", UAK % (r.package / ".uak/bin/lib/smoke-init.sh").as_posix(), 0o755)
+    write(d / "node_modules/.bin/local-tool", "#!/bin/sh\n", 0o755)
+    write(d / "node_modules/.bin/local-tool.cmd", "@exit /b 0\n")
+    shutil.copytree(str(d / "node_modules/.bin"), str(r.scratch / "path-bin"))
+    env = {"PATH": str(r.scratch / "path-bin") + os.pathsep + r.env["PATH"], "PYTHONPATH": "", "CI": "1", "npm_config_offline": "true"}
+    adapter, marks = d / ".uak/bin/smoke-project", d / ".uak/bin/.smoke-project.provenance"
 
-    def ask(command, missing=()):
-        for n in ("ran", ".uak/bin/smoke-project", ".uak/bin/.smoke-project.provenance"):
-            if (d / n).exists():
-                (d / n).unlink()
-        write(d / "reader.json", json.dumps({"tests": [{"command": command, "where": ".", "source": "ci"}], "modules": [], "tools_missing": list(missing)}))
-        out = r.run([r.bash, str(r.package / ".uak/bin/lib/adopt_checks.sh"), str(d), str(d / "reader.json")], env=env, allowed=None)
-        expect(out.returncode == 0, "%s: rc %d %s" % (command, out.returncode, out.stderr[-600:]))
-        return json.loads(out.stdout), (d / "ran").exists(), out.stderr
+    def ask(command, said=None, code=0):
+        for p in (d / "ran", d / "said", d / "code", adapter, marks):
+            if p.exists():
+                p.unlink()
+        if said is not None:
+            write(d / "said", said)
+            write(d / "code", str(code))
+        write(d / "reader.json", json.dumps({"tests": [{"command": command, "where": ".", "source": "ci"}], "modules": [], "tools_missing": []}))
+        out = r.run([r.bash, "-c", "exec bash \"$1\" \"$2\" \"$3\" - \"$4\" 2> \"$4\"", "_", str(r.package / ".uak/bin/lib/adopt_checks.sh"), str(d), str(d / "reader.json"),
+                     str(d / "err.txt")], env=env, allowed=None)
+        expect(out.returncode == 0, "%s: rc %d %s" % (command, out.returncode, read(d, "err.txt")[-600:]))
+        expect((d / "ran").exists() and adapter.is_file(), "%s is started, once and as before" % command)
+        answer = json.loads(out.stdout)
+        expect(("Product-Result: PASS" in read(d, ".uak/bin/.smoke-project.provenance")) == (answer["result"] == "pass"), "%s: the provenance and %s" % (command, answer))
+        return answer
     bad = []
-    rows = [(py + " -m uak_no_such_module -q", "uak_no_such_module"), (py + " -W ignore -m uak_no_such_module.main", "uak_no_such_module"),
-            ("cd server && " + py + " -um uak_no_such_module", "uak_no_such_module"), ("PYTHONPATH=src " + py + " -m uak_no_such_module", "uak_no_such_module"),
-            (py + " -m unittest -h && " + py + " -m uak_no_such_module", "uak_no_such_module"),
-            ("npx uak-no-such", "uak-no-such"), ("npx --yes uak-no-such@2 run", "uak-no-such"), ("npx -y @uak/no-such@2", "@uak/no-such"),
-            ("npm test", "uak-no-such-runner"), ("npm run unit", "uak-no-such-runner"), ("npm run all -- --ci", "uak-no-such-runner"),
-            ("npm run pre", "uak-no-such-first"), ("npm --prefix server test", "uak-no-such-server"), ("cd server && npm test", "uak-no-such-server"),
-            ("npm test --workspace packages/one", "uak-no-such-one"), ("uak-no-such-tool -q", "uak-no-such-tool"), ("CI=1 uak-no-such-tool", "uak-no-such-tool")]
-    for command, tool in rows:
-        answer, ran, said = ask(command)
-        if (answer.get("result"), answer.get("tool"), ran) != ("missing-tool", tool, False) or tool not in said or (d / ".uak/bin/smoke-project").exists():
-            bad.append("%s: %s is missing, it says %s (started: %s)" % (command, tool, answer, ran))
-    # What is there, or cannot be told without running it, is started: never called missing.
-    for command in (py + " -m unittest -h", py + " -m local_mod", "PYTHONPATH=src " + py + " -m inner_mod", py + " local_mod.py -m uak_no_such_module",
-                    "npx local-tool", "npx -c uak-no-such", "npm run local", "npm run echo", "npm run loop", "npm run not-a-script", "npm --unknown server test",
-                    "uak-no-such-tool || true", "make deps && uak-no-such-tool", "npm ci && npm test", "./uak-no-such.sh", "$RUNNER -q", "cd pnp && yarn test",
-                    "if true; then uak-no-such-tool; fi", "cd nowhere && uak-no-such-tool",
-                    "pushd server && uak-no-such-tool", "trap true EXIT; uak-no-such-tool", "read x; uak-no-such-tool", "*.sh", "gmake test", "make test", "bin/python3 -m uak_no_such_module",
-                    "PYTHONHOME=. " + py + " -m uak_no_such_module"):   # words of the shell, and what only a run of the project's code would tell
-        answer, ran, said = ask(command)
-        if answer.get("result") != "pass" or not ran:
-            bad.append("%s: it is started, it says %s (started: %s)" % (command, answer, ran))
-    if (d / "project-ran").exists():
-        bad.append("code of the project ran before the check was started")
+    gone = "uak_no_such_module"
+    rows = [(py + " -m %s -q" % gone, None, 1, gone, py), (py + " -W ignore -m %s.main" % gone, None, 1, gone, py), ("cd server && %s -um %s" % (py, gone), None, 1, gone, py),
+            ("PYTHONPATH=src %s -m %s" % (py, gone), None, 1, gone, py), ("%s -c \"\" && %s -m %s" % (py, py, gone), None, 1, gone, py),
+            (py + " -m json.uak_no", None, 1, "json.uak_no", py), (TOOL + " -q", None, 127, TOOL, None), ("CI=1 %s 2>&1" % TOOL, None, 127, TOOL, None)]
+    rows += [row + (None,) for row in SAID]
+    npm = shutil.which("npm") and shutil.which("node")
+    if npm:
+        rows += [("npm test", None, None, RUNNER, None)]
+    for command, said, code, tool, by in rows:
+        answer = ask(command, said, code)
+        want = dict({"command": command, "result": "missing-tool", "tool": tool, "exit": answer.get("exit") if code is None else code}, **({"for": by} if by else {}))
+        if answer != want or not answer.get("exit") or ("adopt_checks: %s was not found" % tool) not in read(d, "err.txt"):
+            bad.append("%s, which said %r: %s is missing, it says %s" % (command, said, tool, answer))
+    # What passes is never called missing, whatever it prints.
+    fine = [py + " -m local_mod", "PYTHONPATH=src " + py + " -m inner_mod", TOOL + " || true", ">out.txt %s -c \"\"" % py, "if true; then %s -m local_mod; fi" % py, "local-tool"]
+    for command, said in [(c, None) for c in fine] + ([("npm run gyp", None), ("npm run own", None)] if npm else []) + [(c, s) for c, s, _, _ in SAID]:
+        answer = ask(command, said, 0)
+        if answer != {"command": command, "result": "pass"}:
+            bad.append("%s passes, it says %s" % (command, answer))
+    # What ran and failed is red, also when a test prints such words.
+    reds = [("%s fails.py '%s' %d" % (py, words, code), None, code) for words, code in (
+        ("/usr/bin/python3:+No+module+named+pytest", 1), ("bash:+%s:+command+not+found" % TOOL, 127), ("ModuleNotFoundError:+No+module+named+'x'".replace("'", ""), 1))]
+    reds += [(py + " -m local_pkg", None, 1), (py + " -m needs_pkg.main", None, 1)]
+    reds += [(py + " -m pytest", words, 1) for words in ("/usr/bin/python3: No module named pytest\n1 failed\n", "E  /usr/bin/x: No module named pytest\n", "/usr/bin/python3: No module named other\n",
+                                                         "/usr/bin/python3: No module named pytest.__main__; 'pytest' is a package and cannot be directly executed\n")]
+    for command, said, code in reds + RED:
+        answer = ask(command, said, code)
+        if answer != {"command": command, "result": "red", "exit": code}:
+            bad.append("%s, which said %r, is red, it says %s" % (command, said, answer))
     expect(not bad, "%d of them: %s" % (len(bad), " || ".join(bad)))
-    # The report names it, and calls it neither red nor passed.
+    # Without the file of what it said, and with a program the reader lists, it answers as before.
+    write(d / "reader.json", json.dumps({"tests": [{"command": TOOL, "where": ".", "source": "ci"}], "modules": [], "tools_missing": []}))
+    out = r.run([r.bash, str(r.package / ".uak/bin/lib/adopt_checks.sh"), str(d), str(d / "reader.json")], env=env)
+    expect(json.loads(out.stdout) == {"command": TOOL, "result": "red", "exit": 127}, "no file to read: " + out.stdout)
+    # The report names it, and calls it neither red nor passed nor not run.
+    ran = "so nothing says that a test failed: the adapter is written, nothing calls it green"
     for i, (check, words) in enumerate((
-            (ask(py + " -m uak_no_such_module")[0], "its module `uak_no_such_module` was not found by `%s` on this machine: its command was not run and no adapter was written" % py),
-            (ask("npm test")[0], "its tool `uak-no-such-runner` was not found on this machine where the command looks for it: its command was not run"),
+            (ask(py + " -m " + gone), "`: it ended with exit 1 on HEAD, and its module `%s` was not found by `%s` on this machine, %s" % (gone, py, ran)),
+            (ask(*SAID[4][:3]), "`: it ended with exit 127 on HEAD, and its tool `%s` was not found on this machine, %s" % (RUNNER, ran)),
+            ({"command": TOOL, "result": "missing-tool", "tool": TOOL}, "its tool `%s` was not found on this machine: its command was not run and no adapter was written" % TOOL),
             ({"command": "make test", "result": "red", "exit": 127}, "exit 127"))):
         p = r.scratch / ("report-%d" % i)
         (p / "out").mkdir(parents=True)
@@ -340,7 +411,7 @@ def a_missing_module_is_named(w):
         write(p / "facts.json", json.dumps({"check": check}))
         r.run([sys.executable, "-I", "-B", str(r.package / ".uak/bin/lib/adopt_write.py"), str(p / "out"), str(p / "reader.json"), str(p / "facts.json")])
         line = own_check(p / "out")
-        expect(words in line and "red on HEAD" not in line and "passes" not in line, "the report of %s: %s" % (check, line))
+        expect(words in line and "red on HEAD" not in line and "passes" not in line and ("not run" in line) == (i == 2), "the report of %s: %s" % (check, line))
         expect("- a red own check: none" in read(p / "out", ".uak/ADOPTION.md"), "and there is no red check to fix")
     # make gives 2 for a failing test and for a runner that is not there: the report does not choose.
     p = r.scratch / "report-make"
@@ -351,7 +422,18 @@ def a_missing_module_is_named(w):
     line = own_check(p / "out")
     expect("it is red on HEAD (exit 2), which a failing test gives and so does something it needs that is missing: the adapter is written" in line and
            "- a red own check: fix the test or what it needs" in read(p / "out", ".uak/ADOPTION.md"), "make test: " + line)
-    return "%d missing" % len(rows)
+    if not npm:
+        return "%d missing, no npm here" % len(rows)
+    # A whole adoption: the run is said, the adapter stays, UNVERIFIED.
+    g = w.adopted("gone")
+    line = own_check(g)
+    expect("`npm test`: it ended with exit " in line and "its tool `%s` was not found on this machine, %s" % (RUNNER, ran) in line, "adopted: " + line)
+    expect((g / ".uak/bin/smoke-project").is_file() and "Product-Result: UNVERIFIED" in read(g, ".uak/bin/.smoke-project.provenance"), "the adapter is there, UNVERIFIED")
+    expect("your project's test ran with a reduced environment" in w.said["gone"] and "was not run" not in w.said["gone"], "that it ran is said: " + w.said["gone"])
+    if not WINDOWS:   # a name that no report can hold does not stop the adoption
+        line = own_check(w.adopted("odd"))
+        expect("`npm test`: it ended with exit 127 on HEAD" in line and "\u202e" not in line, "an odd name: " + line)
+    return "%d missing, %d red" % (len(rows), len(reds + RED))
 
 
 def asked(out):
