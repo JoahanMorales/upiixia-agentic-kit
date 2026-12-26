@@ -25,6 +25,7 @@ Real Git, a local bare remote. Windows skips the last four (no SIGKILL of a proc
 the remote's receive-pack; four merges at once take minutes).
 Standard library only. Run: python3 kit/.uak/tests/test_merge_one_commit_less.py [--case NAME] [--rounds N]."""
 import argparse
+import concurrent.futures
 import os
 import signal
 import subprocess
@@ -281,6 +282,7 @@ def a_bad_wait_leaves_no_lock(r):
 def start(f, index, now):
     env = f.r.env.copy()
     env.update({"UAK_AGENT": "agent-%d" % (index + 1), "UAK_HUMAN": "", "UAK_NOW": str(now), "UAK_REMOTE": "origin", "UAK_REVIEW_MODE": "claims"})
+    env["TMPDIR"] = str(f.base)  # a SIGKILLed merge leaves its hack.* folder: here it goes with the board
     log = tempfile.TemporaryFile()
     p = subprocess.Popen([f.r.bash, ".uak/bin/uak", "merge", "HACK-%03d" % (index + 1)], cwd=str(f.worktrees[index]), env=env,
                          stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
@@ -415,6 +417,9 @@ TESTS = [an_empty_queue_takes_the_lock_with_the_entry, a_clock_that_moves_still_
          a_bad_wait_leaves_no_lock, a_killed_merge_frees_the_queue_at_its_lease,
          a_push_that_landed_unheard_gives_the_lock_back, merges_started_together_have_one_holder,
          merges_started_together_with_trains_have_one_holder]
+# The scenes run three at a time: each has a board (remote, clones, claims) of its own and its clock is UAK_NOW or a stub.
+# These two race four merges against each other: they run after the others, with nothing beside them.
+ALONE = (merges_started_together_have_one_holder, merges_started_together_with_trains_have_one_holder)
 
 
 def main():
@@ -423,19 +428,26 @@ def main():
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--case", action="append")
     parser.add_argument("--rounds", type=int, default=ROUNDS)
+    parser.add_argument("--jobs", type=int, default=1 if WINDOWS else 3, help="independent scenes at once")
     args = parser.parse_args()
     ROUNDS = args.rounds
     failed = 0
     tests = [t for t in TESTS if not args.case or t.__name__ in args.case]
     with tempfile.TemporaryDirectory(prefix="uak-one-commit-") as tmp:
         r = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
-        for test in tests:
+
+        def one(test):
             t0 = time.monotonic()
             try:
-                print("PASS %s (%s, %.1fs)" % (test.__name__, test(r), time.monotonic() - t0), flush=True)
+                return True, "PASS %s (%s, %.1fs)" % (test.__name__, test(r), time.monotonic() - t0)
             except Exception as exc:  # noqa: BLE001
-                failed += 1
-                print("FAIL %s: %s" % (test.__name__, str(exc)[:3000]), flush=True)
+                return False, "FAIL %s: %s" % (test.__name__, str(exc)[:3000])
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+            lines = list(pool.map(one, [t for t in tests if t not in ALONE]))
+        for ok, line in lines + [one(t) for t in tests if t in ALONE]:
+            failed += not ok
+            print(line, flush=True)
     print("MERGE_ONE_COMMIT_LESS_RESULT %s passed=%d failed=%d" % ("FAIL" if failed else "PASS", len(tests) - failed, failed))
     return 1 if failed else 0
 
