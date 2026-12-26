@@ -1,4 +1,4 @@
-# estimate: 139 s on the ARM board (2026-12-26), until CI measures; windows: about 200 guard calls and 25 s of waits
+# measured in run 51980068422 (2026-12-26): Linux 86 s, macOS 142 s, Windows 186 s (macOS and Windows with one wrong row each)
 # rule: max x 1.25 rounded up, never less than max + 2 s
-ci 140
-windows 190
+ci 178
+windows 233

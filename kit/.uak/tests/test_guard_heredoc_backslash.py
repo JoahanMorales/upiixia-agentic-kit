@@ -302,10 +302,12 @@ def ordinary_bodies_answer_as_before(r):
     ]
     n = rows_answer(r, d, rows)
     # 60 KB of a body, plain and with a backslash at the end of every line, answered inside the hook's 5 s.
+    # Under bash 3.2 (macOS) main refuses a command of over 4,000 separators, and 60 KB of the second kind have 6,862.
     worst = 0
+    old = r.run([r.bash, "-c", "echo ${BASH_VERSINFO[0]}"], cwd=d).stdout.strip() == "3"
     for tail in ("", " " + B):
         line = "  const row = items[0] || other;" + tail + NL
-        body = line * (60000 // len(line))
+        body = line * ((31000 if old and tail else 60000) // len(line))
         for path in ROW_PATHS:
             for after, want in (("git status", "allow"), (FORCE, "block")):
                 t = time.monotonic()
