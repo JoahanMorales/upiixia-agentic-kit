@@ -8,7 +8,9 @@
 # Storage: pending lines in <git-common-dir>/uak-blackbox.pending; published lines on the branch claims-box
 # (UAK-443; an older kit's are on claims), one file per day and machine (blackbox/YYYY-MM-DD-<host>.md), so pushes never conflict.
 # `bb export` writes .uak/BLACKBOX.md to commit by PR: public repos become crawlable (path:.uak/BLACKBOX.md).
-# Privacy: no identities, no paths, no code. Lines with anything that looks like a secret are dropped.
+# Privacy: e-mail addresses, commit IDs and the paths clean() knows are taken out, and a line that looks like a secret is
+# dropped. Names, other paths and code can stay in a note; the metrics carry the agent's name, and the commit that
+# publishes them carries the checkout's Git name and email. All of it is public in a public repository (docs/BLACKBOX.md).
 # Off: `Blackbox: off` in .uak/PROJECT.md (team) or UAK_BLACKBOX=off (one person).
 # Why: at UpiixSol (Oct 2026) the same kit errors repeated across 3 sessions and 2 humans, and the only
 # record was buried in 30 MB of transcripts nobody would read.
@@ -49,7 +51,7 @@ harness() {
   elif gd=$(git rev-parse --absolute-git-dir 2>/dev/null) && [ -s "$gd/uak-harness" ]; then head -n 1 "$gd/uak-harness" | tr -cd 'A-Za-z0-9._-'
   else printf other; fi
 }
-# One line, no pipes, no identities or paths; empty output = drop the line.
+# One line, no pipes, without the e-mail addresses, commit IDs and paths clean() knows; empty output = drop the line.
 # Any address with a password (scheme://user:password@host, the guard's shape of UAK-283: a user with no colon, slash or
 # @, a colon, a password with no @ or slash, then @) is held back, a placeholder password too: an address with no
 # password, a plain URL and a path with @ pass. Read by grep -E only (clean); [[:space:]] for BSD and GNU alike. Why

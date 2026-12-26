@@ -98,6 +98,8 @@ bash .uak/bin/uak start
 
 Write `--mode marathon` instead for a product. `uak start` checks each step from install to the first claim in order, gives the fix for the first one missing, and ends with the exact command that starts the first task. The installer never overwrites a file of yours: when one differs, the kit's version is written beside it as `.uak-new`. Other options (a stack preset, which coding tools, `--solo` when you are the only person on the repository) are listed in `docs/REFERENCE.md`.
 
+Already have a project? `bash ~/.uak-kit/install.sh --adopt .` adds the kit and changes none of your files. The section "Adopt an existing project" of `docs/GUIDE.md` has every step, and how to keep the agents to one folder.
+
 **As a Claude Code plugin:** `/plugin marketplace add JoahanMorales/upiixia-agentic-kit`, then `/plugin install uak@upiixia-agentic-kit`, then `/uak:setup`.
 
 **Claude Code in a new folder:** run `claude` once in the repository and accept the trust question. Until then Claude Code ignores the repository's `.claude/settings.json` ("this workspace has not been trusted"), and an agent started without a window stops at its first command. Each task's folder asks once too.
@@ -165,7 +167,7 @@ What this kit adds to that list: several people on several machines coordinate t
 - It does not start or host the agents. You open each coding tool yourself (`uak up` can open several in tmux); the kit gives them the rules, the commands and the hooks.
 - It is not a sandbox. The hooks stop common accidents; for an agent you do not trust, use your coding tool's sandbox as well.
 - It does not decide for you: a person approves the plan, and in `marathon` a person merges.
-- It needs one Git remote that everyone pushes to. If the repository is public, its `claims` branch is public too, black box included: one-line notes about the kit's own failures, with no names, paths or code, on by default and turned off with `Blackbox: off` in `.uak/PROJECT.md`.
+- It needs one Git remote that everyone pushes to. If the repository is public, what the kit pushes is public too: its `claims` branch, and the black box on the branch `claims-box`. The black box is one-line notes about the kit's own failures, the commands run and token counts, in commits with your Git name and email; a note can hold names, paths or code. It is on by default and turned off with `Blackbox: off` in `.uak/PROJECT.md`.
 - On Windows it runs in Git Bash, never in WSL's bash.
 - It is not fast per command: each command is a round trip to the Git remote and takes seconds.
 
