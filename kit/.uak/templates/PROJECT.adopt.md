@@ -1,5 +1,4 @@
 # PROJECT (marathon mode, adopted)
-
 > This project already existed. The kit's settings live here; what the product is lives in README.md.
 
 ## Purpose
@@ -33,6 +32,7 @@ Max-Worktree-Agents: 4
 Blackbox: on
 Live-URL: -
 Additive-Paths: -
+Gate-Files: -
 Test-First: yes
 Pilot-Paths: @PILOT@
 # Merge-Engine-Checks: @CHECKS@

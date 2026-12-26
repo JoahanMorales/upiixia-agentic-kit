@@ -1,0 +1,4 @@
+# UAK-460, from run 51932298057 (2026-12-26): Linux 51 s, every case; Windows 331 s, every case but one.
+# Since then Windows leaves out whole merges that Linux runs: about 140 s by the times of its cases, x 1.25; to be measured again.
+ci 80
+windows 175
