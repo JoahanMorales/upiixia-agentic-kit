@@ -290,7 +290,7 @@ def map_md(reader, facts, rows, every_proposal):
               "To adopt it, set %s in .uak/PROJECT.md." % code("Pilot-Paths: " + p["path"], "the pilot line")]
     else:
         L += ["Adoption recognised no module with both a test command it can show and a path Pilot-Paths can hold, so no pilot is "
-              "proposed. A person may choose one that has none here: `Pilot-Paths` in .uak/PROJECT.md."]
+              "proposed. A person may choose a folder all the same: `Pilot-Paths` in .uak/PROJECT.md."]
     if passed:
         L += ["%d module(s) with a test command were passed over: a Pilot-Paths value cannot hold their path (a comma, a "
               "backtick, a space or an asterisk at the start, a space at the end)." % passed]
