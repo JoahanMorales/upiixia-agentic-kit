@@ -201,12 +201,13 @@ def git_revert_brings_a_removed_skill_back(r):
     """Folders that Git has: the removal is a commit, and its revert puts back the folders and the record, nothing else."""
     d = project(r, "revert")
     names = ("stack-django", "uak-demo", EXTERNAL)
-    url, sha, tree = remote(r, "revert")
-    (d / ".uak/settings/external-skills.tsv").write_text(row(url, sha, tree) + "\n", encoding="utf-8", newline="\n")
     for base in BASES:
         (d / base / EXTERNAL / "references").mkdir(parents=True)
         (d / base / EXTERNAL / "SKILL.md").write_text("---\nname: ext-skill\n---\nbody\n", encoding="utf-8", newline="\n")
         (d / base / EXTERNAL / "references/a.md").write_text("ref\n", encoding="utf-8", newline="\n")
+    r.g(d, "add", "-A")
+    tree = r.g(d, "write-tree", "--prefix=%s/%s/" % (BASES[0], EXTERNAL)).stdout.strip()
+    (d / ".uak/settings/external-skills.tsv").write_text(row("file:///none", "c" * 40, tree) + "\n", encoding="utf-8", newline="\n")
     evil = d / ".uak/stacks/z$(touch X)/skills/stack-django"   # a folder name of the project is never printed
     evil.mkdir(parents=True)
     (evil / "SKILL.md").write_text("ours\n", encoding="utf-8")

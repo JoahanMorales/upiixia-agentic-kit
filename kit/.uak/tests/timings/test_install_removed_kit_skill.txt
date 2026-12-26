@@ -1,4 +1,4 @@
-# run 51876927468 (164f2cf49, 7 cases) measured: linux 23.2 s, windows 186.8 s; the three cases round 4 keeps as they were: windows 104.2 s
-# estimate until CI measures round 4 (three cases out, one new, one shorter; no macOS job in a pull request): windows (104.2 + 63 s) x 1.25
+# run 51884510900 (fb4a4c67f, two runs on Windows) measured four of its six cases there: 95.3 s; the adopted one is skipped, and
+# git_revert_brings_a_removed_skill_back stopped early: 30 s until CI measures it whole. windows (95.3 + 30 s) x 1.25; no macOS job in a pull request
 ci 60
-windows 209
+windows 157
