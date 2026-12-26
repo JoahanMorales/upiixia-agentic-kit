@@ -126,9 +126,10 @@ Every path in the answer is relative to ROOT and written with "/"; no absolute p
 address is printed (a remote is reduced to `forge` and `slug`; a hooks folder outside ROOT is named "(outside the
 project)"). Exit 2 and a message on stderr when ROOT is not a folder.
 
-WHAT IS NOT JUDGED (UAK-496). `adopt_read.py --unjudged ROOT` prints {"found": [...]}: what looks like a test and is not one
-of the commands `tests` can hold, so that nobody says of such a project that it has no test. Each has `kind` (command, long,
-script, file or mention), `name` (null when it is not plainly safe), `where` (as in `tests`) and `from` (the file it was read in).
+WHAT IS NOT JUDGED (UAK-496). `adopt_read.py --unjudged ROOT` prints {"found": [...], "ci": [...]}. `found` is what looks like
+a test and is not in `tests`: a help to the person, by a list of words, so that it is empty proves nothing (`npm run ci`,
+`./ci.sh` and `make` may run the tests). `ci` is the CI files that `ci` below does not list. Each of `found` has `kind` (command,
+long, script, file, mention, or unread for a file read in part), `name` (null when it is not plainly safe), `where` (as in `tests`) and `from` (the file it was read in).
 A command is one more that the CI runs, printed through the same filter as a test command, whole or not at all.
 
 THE CONTRACT (keys in this order; a key never goes missing, an unknown thing is "", null or []):
@@ -2168,8 +2169,10 @@ def _near_ci(root):
         known = _safe([], _loose, text)
         _STATE.near = near
         lines = [re.sub(r"^\s*(?:-\s+)?(?:name|run|script|stage)?\s*:?\s*", "", raw) for raw in _lines(text) if not raw.strip().startswith("#")]
-        if not known and (len(text) >= MAX_FILE or any(_looks_like_a_test(line, True) for line in lines)):
+        if not known and any(_looks_like_a_test(line, True) for line in lines):
             _near("mention", None, "")
+        elif len(text) >= MAX_FILE:
+            _near("unread", None, "")
 
 
 def _near_files(root):
@@ -2200,7 +2203,7 @@ def _near_files(root):
 
 
 def unjudged(root):
-    """{"found": [...]} of WHAT IS NOT JUDGED, the CI's first. It raises no Exception: {"found": null} when it cannot tell."""
+    """The answer of WHAT IS NOT JUDGED, the CI's first. It raises no Exception: {"found": null} when it cannot tell."""
     _STATE.cut, _STATE.deadline, _STATE.git_late, _STATE.remote_hidden = {}, None, False, False
     _STATE.near, _STATE.source = [], None
     try:
@@ -2211,7 +2214,7 @@ def unjudged(root):
                 item["from"] = None
             if item["where"] != "." and _backstop(_path(item["where"]))[0] != item["where"]:
                 item["where"] = "."   # it may be anywhere: never said to be outside a pilot
-        return {"found": _STATE.near}
+        return {"found": _STATE.near, "ci": [rel for rel in OTHER_CI if _is_file(root, rel)]}
     except Exception:  # noqa: BLE001
         return {"found": None}
     finally:

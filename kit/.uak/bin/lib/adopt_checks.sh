@@ -16,10 +16,10 @@
 # One JSON line on stdout, for UAK-336's facts (every other word goes to stderr):
 #   {"command":"npm test","result":"pass"}                     adapter written, provenance Product-Result: PASS
 #   {"command":"…","result":"red","exit":1}                    the command fails on HEAD: adapter written, provenance UNVERIFIED
-#   {"command":"…","result":"missing-tool","tool":"pytest"}    the tool is not on this machine (the reader listed it, or ac_probe
-#                                                              below found it): not run, no adapter. A Python module has
+#   {"command":"…","result":"missing-tool","tool":"pytest"}    the tool was not found where the command looks for it on this
+#                                                              machine (by the reader, or by ac_probe below): not run, no adapter. A Python module has
 #                                                              "for":"python3" too, the interpreter that does not have it
-#   {"command":null,"result":"none","note":"…"}                no test command the kit runs: no adapter; the gate checks secrets and syntax only
+#   {"command":null,"result":"none","note":"…"}                no test command was recognised: no adapter; the gate checks secrets and syntax only
 #   {"command":null,"result":"kept","note":"…"}                a manual .uak/bin/smoke-project exists: left as it is, not run
 # Exit 0 when the line is printed; 2 for a wrong call or a file that cannot be read. Nothing is written but the adapter and
 # its provenance file, and only through `uak init-smoke`.
@@ -97,16 +97,18 @@ print(tool)
 print(dropped[0] if dropped and not cmd else "")'
 # probe ROOT COMMAND: what the command needs and this machine does not have, before it runs (UAK-496: `python3 -m pytest`
 # with no pytest was called red, for only the first word was looked up). It reads the command, and the package.json script an
-# npm, pnpm or yarn command names, and looks each program up; for `python3 -m X` it asks that interpreter whether it finds X. It
+# npm, pnpm or yarn command names, and looks each program up; for `python3 -m X` it asks that interpreter whether it finds X.
+# It runs nothing of the project, so what make would run is not known (`make -n` runs the lines marked + and $(shell)). It
 # prints the name and, for a module, the interpreter, one per line; nothing when all is there OR when it cannot tell (a $,
 # an ||, an if, an option it does not know, a step before that may install the rest): the command then runs, as before.
-ac_probe='import glob, json, os, re, shlex, shutil, subprocess, sys
+ac_probe='import glob, json, os, re, shlex, shutil, subprocess, sys, tempfile
+ROOT = os.path.realpath(sys.argv[1])
 class Unknown(Exception):
     pass
 BUILTINS = set("echo printf true false test [ exit pwd umask ulimit type command wait".split())
 KEYWORDS = set("if then else elif fi for while until do done case esac function select time ! { } [[ . source eval exec export set unset alias "
                "trap read shift return local declare typeset readonly let hash jobs bg fg kill pushd popd dirs shopt enable builtin getopts caller : #".split())
-MAKES = set("install i ci add sync setup build bootstrap deps prepare update venv ensurepip make sh bash zsh bundle docker".split())
+MAKES = set("install i ci add sync setup build bootstrap deps prepare update venv ensurepip make gmake sh bash zsh bundle docker".split())
 QUIET = ("-s", "--silent", "-q", "--quiet", "--if-present")
 def above(cwd):
     out, at = [], os.path.abspath(cwd)
@@ -138,7 +140,7 @@ def segments(command):
 def assignments(words, env):
     while words and re.match(r"[A-Za-z_][A-Za-z0-9_]*=", words[0]):
         name, _, value = words[0].partition("=")
-        if name.upper() == "PATH":
+        if name.upper() in ("PATH", "HOME", "PYTHONHOME", "PYTHONUSERBASE", "PYTHONPLATLIBDIR"):   # they move what is looked up
             raise Unknown
         env[name] = value
         words = words[1:]
@@ -159,16 +161,32 @@ def module(words):
         else:
             return None
     return None
+def inside(path):
+    full = os.path.abspath(path)
+    return any(os.path.normcase(p).startswith(os.path.normcase(ROOT) + os.sep) for p in (full, os.path.join(os.path.realpath(os.path.dirname(full)), os.path.basename(full))))
 def has_module(python, options, name, cwd, env):
+    # Nothing of the project runs: the interpreter is one of the machine, it gets a file of ours (so the folder it is started
+    # in is not on its path) and no PYTHONPATH (a sitecustomize.py there would run); the folders the command adds are looked at.
     top = name.split(".")[0]
-    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", top):
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", top) or not os.path.isabs(python) or inside(os.path.realpath(python)):
         raise Unknown
-    ask = "import importlib.util as u, sys; sys.exit(None if u.find_spec(\"%s\") else \"No module named %s\")" % (top, top)
-    try:
-        p = subprocess.run([python] + options + ["-c", ask], cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+    places = [cwd] + [os.path.join(cwd, p) for p in env.get("PYTHONPATH", "").split(os.pathsep) if p]
+    if inside(python):   # a virtual environment in the project: its folder of modules is looked at, and no .pth file of it runs (-S)
+        venv = os.path.dirname(os.path.dirname(os.path.abspath(python)))
+        with open(os.path.join(venv, "pyvenv.cfg"), encoding="utf-8") as f:
+            alone = re.search(r"(?mi)^include-system-site-packages\s*=\s*false\s*$", f.read())
+        held = glob.glob(os.path.join(glob.escape(venv), "lib", "python*", "site-packages"))
+        if not alone or not held or any(os.path.basename(p) != "distutils-precedence.pth" for h in held for p in glob.glob(os.path.join(glob.escape(h), "*.pth"))):
+            raise Unknown
+        places, options = places + held, options + ["-S"]
+    clean = dict((k, v) for k, v in os.environ.items() if k.upper() != "PYTHONPATH")
+    with tempfile.TemporaryDirectory() as t:
+        ask = os.path.join(t, "uak_ask_module.py")
+        with open(ask, "w") as f:
+            f.write("import importlib.machinery as m, importlib.util as u, sys\ntop = sys.argv[1]\n"
+                    "sys.exit(None if u.find_spec(top) or m.PathFinder.find_spec(top, sys.argv[2:]) else \"No module named \" + top)\n")
+        p = subprocess.run([python] + options + [ask, top] + places, cwd=cwd, env=clean, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                            stderr=subprocess.PIPE, timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        raise Unknown
     return not (p.returncode == 1 and ("No module named " + top) in p.stderr.decode("utf-8", "replace")), top
 def package(folder):
     if any(os.path.isfile(os.path.join(os.path.dirname(p), n)) for p in above(folder) for n in (".pnp.cjs", ".pnp.js")):
@@ -296,12 +314,6 @@ def judge(command, cwd, env, bins, depth):
             gone = npx(words[1:], cwd, here)
         elif kind in ("npm", "pnpm", "yarn"):
             gone = scripts(kind, words[1:], cwd, here, depth)
-        elif kind in ("make", "gmake"):   # -n: it prints the lines of the target and does not run them
-            at = words[2] if words[1:2] == ["-C"] and len(words) > 2 else ""
-            p = subprocess.run([found, "-n"] + words[1:], cwd=cwd, env=here, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
-            for line in p.stdout.decode("utf-8", "replace").replace("\\\n", " ").splitlines() if p.returncode == 0 else []:
-                if not re.match(r"g?make(\[[0-9]+\])?:", line):
-                    gone = gone or judge(line, os.path.join(cwd, at), dict(here), bins, depth + 1)
         if gone:
             return gone
         if MAKES & set(words[:4]):
@@ -338,9 +350,9 @@ if [ -z "$ac_cmd" ]; then
   if [ -n "$ac_drop" ]; then
     ac_note="the reader listed a test command ($ac_drop) that cannot be used as it is written (a line break or a control character in it), so no product check was made: the gate checks secrets and syntax only until a person runs init-smoke with a real check"
   elif [ -n "$ac_pilot" ] && [ "$ac_pilot" != - ]; then
-    ac_note="the reader lists no test command that the kit runs for the pilot $ac_pilot, so no product check was made: the gate checks secrets and syntax only until a person runs init-smoke with a real check"
+    ac_note="the reader recognised no test command that the kit can run for the pilot $ac_pilot, so no product check was made: the gate checks secrets and syntax only until a person runs init-smoke with a real check"
   else
-    ac_note="the reader lists no test command of the project that the kit runs, so no product check was made: the gate checks secrets and syntax only until a person runs init-smoke with a real check"
+    ac_note="the reader recognised no test command that the kit can run, so no product check was made: the gate checks secrets and syntax only until a person runs init-smoke with a real check"
   fi
   printf '%s\n' "$ac_note" >&2
   "$ac_py" -c "$ac_emit" none '' "$ac_note"
@@ -358,11 +370,11 @@ if [ -e "$ac_adapter" ] && ! grep -Fqx '# UAK_PRODUCT_ADAPTER: generated-v2.1' "
   "$ac_py" -c "$ac_emit" kept '' "$ac_note"
   return 0
 fi
-ac_out=$("$ac_py" -c "$ac_probe" "$ac_root" "$ac_cmd" 2>/dev/null) || ac_out=
+ac_out=$("$ac_py" -I -c "$ac_probe" "$ac_root" "$ac_cmd" 2>/dev/null) || ac_out=
 ac_tool=$(printf '%s\n' "$ac_out" | sed -n '1p' | tr -d '\r')
 ac_for=$(printf '%s\n' "$ac_out" | sed -n '2p' | tr -d '\r')
 if [ -n "$ac_tool" ]; then
-  printf 'adopt_checks: %s is not on this machine%s, so %s was not run and no adapter was written.\n' "$ac_tool" "${ac_for:+ for $ac_for}" "$ac_cmd" >&2
+  printf 'adopt_checks: %s was not found on this machine%s, so %s was not run and no adapter was written.\n' "$ac_tool" "${ac_for:+ by $ac_for}" "$ac_cmd" >&2
   "$ac_py" -c "$ac_emit" missing-tool "$ac_cmd" "$ac_tool" ${ac_for:+"$ac_for"}
   return 0
 fi

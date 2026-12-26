@@ -69,7 +69,7 @@ class World:
     """The projects, each built and adopted once, when a case first asks for it."""
 
     def __init__(self, r):
-        self.r, self.made = r, {}
+        self.r, self.made, self.said = r, {}, {}
 
     def git(self, d, *args, allowed=(0,), env=None):
         return self.r.run([self.r.git, *QUIET, *map(str, args)], cwd=d, allowed=allowed, env=env)
@@ -92,7 +92,7 @@ class World:
             expect(not changed, "%s: nothing that was there changed: %s" % (name, changed))
             for rel, body in files.items():
                 expect((d / rel).read_bytes() == body.encode("utf-8"), "%s: %s has its bytes" % (name, rel))
-            self.made[name] = d
+            self.made[name], self.said[name] = d, out.stdout + out.stderr
         return self.made[name]
 
     def published(self, name):
@@ -178,6 +178,8 @@ def no_test_command_is_said(w):
     line = own_check(w.adopted("mono"))
     expect(not denied(line) and "adoption recognised no test command it can run for the pilot `web/`, which does not say that it has none: the gate checks" in line,
            "the pilot without a test: " + line)
+    expect("a test command recognised for it runs now if what it needs is found" in w.said["mono"] and "own test command runs now" not in w.said["mono"],
+           "nothing runs for this pilot, and nothing says that it does: " + w.said["mono"])
     return "four states"
 
 

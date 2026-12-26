@@ -1451,8 +1451,7 @@ if [ "$ad_update" = no ]; then
     if { [ -e "$tp/$ad_n" ] || [ -L "$tp/$ad_n" ]; } && ! ad_mine "$ad_n"; then ad_smoke_ok=no; fi
   done
   if [ "$(ad_f runnable)" = 0 ] && [ "$ad_hidden" = 0 ] && [ ! -e "$tp/.uak/bin/smoke-project" ] && [ ! -L "$tp/.uak/bin/smoke-project" ]; then
-    # No test command the kit runs (UAK-496). The writer says that there is none only when nothing looks like a test and all
-    # that could hold one was read.
+    # No test command was recognised (UAK-496). The writer says that, and what it saw and did not judge: never that there is none.
     printf '{"command":null,"result":"none"}\n' > "$ad_work/check.json"
   elif [ "$(ad_f runnable)" != 0 ] && [ "$ad_nocheck" = yes ]; then
     ad_unv="UNVERIFIED: not run (\`--no-check\`)"
@@ -1474,7 +1473,7 @@ if [ "$ad_update" = no ]; then
           ad_names="${ad_names:+$ad_names, }$ad_n";;
       esac
     done
-    ad_say "  ~ the project's own test command runs now, for at most $ad_bound s (--check-timeout), with a reduced environment: $ad_names and CI=1"
+    ad_say "  ~ the project's own check: a test command recognised for it runs now if what it needs is found, for at most $ad_bound s (--check-timeout), with a reduced environment: $ad_names and CI=1"
     ad_rc=0
     # The launcher builds the environment itself from these names (env -i with VAR=value words would have Git Bash
     # rewrite every value that looks like a path list when it starts a Windows program).
