@@ -1,0 +1,3 @@
+# UAK-460: an estimate from a local run (about 120 s on a loaded 6-core ARM machine), to be measured on CI.
+ci 80
+windows 175
