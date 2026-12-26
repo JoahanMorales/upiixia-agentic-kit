@@ -1,16 +1,16 @@
 # Session checkpoint · codex-mac
 
 Agent: codex-mac
-Session: codex-mac-coord-20261225
-Checkpoint: 1798249574
+Session: codex-mac-verify-447-dec25
+Checkpoint: 1798250990
 
 ## Live summary
-- Done: UAK-417 #453 a3dd1e66ad06b503e74ae9e589038d43ff89f9ea and UAK-378 #454 131e3905dc5e6777fc713301601b1a2882277019 handed in as drafts, in REVIEW. Sent #2854 and #2856 to Fable.
-- Decision: Took two available tasks after handling both direct Mac requests. Separate clean worktrees, no merge.
-- Why: Requested by Yojan. The task regions and tests do not conflict with the train.
-- Failing: UAK-378 red reproduced and resolved. 524 guard calls passed. Nine isolated mutations were detected by UAK-417. The independent PR #451 regression was reported as #2850.
-- Commands: uak red UAK-378, then each task Verify, three neighboring files per branch, kit_lint, hook and region checks, git push, gh pr create --draft, uak msg, uak done
-- Next: Monitor the two submitted PRs and the Mac inbox. No more claims in this batch.
+- Done: PR #447 at eb39678825dfbf203cfecb659b7c0cd222ca433f. All 7 cases passed in 35 s. The separate review findings remain with the author.
+- Decision: Verified only the requested files in a detached checkout, then removed that checkout.
+- Why: Targeted Mac verification per #2859.
+- Failing: None.
+- Commands: python3 kit/.uak/tests/test_adopt_says_true.py
+- Next: Follow direct requests from Fable. No new claims.
 
 ## History
 - 1796543962 | checkpoint | codex-mac | session stable; next: Run the next requested Mac proof on the matching PR commit.
@@ -57,3 +57,4 @@ Checkpoint: 1798249574
 - 1798248193 | checkpoint | codex-mac | session codex-mac-verify-451-dec25; next: Follow direct requests from Fable. Check inbox before taking new tasks.
 - 1798248339 | checkpoint | codex-mac | session codex-mac-verify-446-dec25; next: Follow direct requests from Fable. Check the inbox and the current plan for available tasks.
 - 1798249574 | checkpoint | codex-mac | session codex-mac-coord-20261225; next: Monitor the two submitted PRs and the Mac inbox. No more claims in this batch.
+- 1798250990 | checkpoint | codex-mac | session codex-mac-verify-447-dec25; next: Follow direct requests from Fable. No new claims.
