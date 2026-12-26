@@ -67,6 +67,7 @@ SAYS_ENV = ".env holds secrets"
 READ_EXAMPLE = "read .env.example"
 ENV = "env"   # a row's answer: refused as .env given as a file to commit or send
 CAP_SAYS = "longer than the guard reads in time (131072 characters)"
+BOUND_SAYS = "this command is too long for the guard to read in time ("   # UAK-485: check_bash's own bound, asked first
 LATE_SAYS = "could not finish reading this command in time (3 s)"
 
 ENV_FILE = ".e" + "nv"
@@ -1531,7 +1532,8 @@ _READ = [
 ]
 # The deadline's shape: one line that holds a first part, a message option and thousands of quotes is read quote by
 # quote; where that takes too long the guard refuses at 3 s. Answered within the hook's time, and never allowed when a
-# credential follows. The second row (120,000 characters) cannot be asked of the whole guard under bash 3.2: a case
+# credential follows. The second row (120,000 characters) is not asked of the whole guard under bash 3.2: since UAK-485
+# the guard refuses there a command over 65,536 bytes before any rule, so the rule alone is asked. Before that, a case
 # of check_bash that looks for a brace expansion takes a time there that grows with the square of the number of ${x}
 # (measured 2026-12-23, the guard of main: 1.3 s for 2,000, 4.6 s for 4,000, no answer in 60 s for 30,000), before
 # this rule is reached. Where the guard without this rule gives no answer in LATE_SECONDS, the rule is asked alone.
@@ -1550,10 +1552,10 @@ def a_long_command_is_answered_in_time(r):
     longer for the command without this rule: in at most 1 s more than that), and the rule's file is not read. Long
     text that holds a first part (os.environ in every line of 300) is read by the rule: allowed, or refused for the
     place it names, in under 2 s (where the guard without this rule already needs 2 s or more for the command, the
-    rule's deadline, which counts from the guard's start, may refuse it instead: seen on Windows). A text over 131,072 characters that holds a first part is refused with the cap's
-    sentence. The shape that is read quote by quote ends within the hook's time (4.5 s; or 3.5 s more than the
+    rule's deadline, which counts from the guard's start, may refuse it instead: seen on Windows). A text over 131,072 characters that holds a first part is refused with the
+    sentence of the guard's own bound (UAK-485; under bash 3.2 from 65,537), and by the rule alone with its cap's. The shape that is read quote by quote ends within the hook's time (4.5 s; or 3.5 s more than the
     guard needs without this rule: the deadline is 3 s), refused. Where the guard without this rule gives no answer in
-    4.5 s (bash 3.2, 30,000 names), the rule alone is asked, in the same time."""
+    4.5 s, or refuses the command as too long (bash 3.2, 30,000 names), the rule alone is asked, in the same time."""
     real = lib_path(r).read_text(encoding="utf-8")
     g = guard_copy(r, "t376-long-marker", "")
     marker = r.scratch / "t376-long-marker" / "read"
@@ -1605,6 +1607,7 @@ def a_long_command_is_answered_in_time(r):
         return a
 
     alone = 0
+    bash3 = r.run([r.bash, "-c", "echo ${BASH_VERSINFO[0]}"], cwd=d).stdout.strip() == "3"
     for path in ROW_PATHS:
         for name, cmd in (_CLEARED[:2] if WINDOWS else _CLEARED):
             a, _ = timed(g, cmd, path, name)
@@ -1618,18 +1621,23 @@ def a_long_command_is_answered_in_time(r):
             a, s0 = timed(guard_path(r), cmd, path, name)
             n += 1
             v = verdict(*a)
-            if want == "allow":
+            if want == CAP_SAYS or (bash3 and len(cmd) > 65536):
+                ok = v == "block" and BOUND_SAYS in a[2] and len(a[2].strip().splitlines()) == 1
+                if ok and want == CAP_SAYS:   # (the rule's own cap, the second net)
+                    a = rule_alone(cmd, path, name)
+                    ok = verdict(*a) == "block" and CAP_SAYS in a[2] and len(a[2].strip().splitlines()) == 1
+            elif want == "allow":
                 ok = v == "allow" or late(a, s0)
-            elif want == CAP_SAYS:
-                ok = v == "block" and CAP_SAYS in a[2] and len(a[2].strip().splitlines()) == 1
             else:
                 ok = v == "block" and (not reason(cmd, want, a[2]) or late(a, s0))
             if not ok:
                 bad.append("%s (%s): %s, want %s: %r" % (name, path, v, want, a[2][-300:]))
         for name, cmd in (_LATE[:1] if WINDOWS else _LATE):
             try:
-                ask(r, base, d, cmd, path, timeout=LATE_SECONDS)
+                unread = BOUND_SAYS in ask(r, base, d, cmd, path, timeout=LATE_SECONDS)[0][2]
             except subprocess.TimeoutExpired:   # (the guard without this rule; the one with it has no way out)
+                unread = True
+            if unread:
                 a = rule_alone(cmd, path, name)
                 alone += 1
             else:
