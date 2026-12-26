@@ -288,8 +288,9 @@ root_id() { # ABSOLUTE-PATH
   printf '%s #%s' "${p##*/}" "${h:0:8}"
 }
 publish_rows() {
-  local url ok=1 rel attempt who mail heads=
-  PUB_WHY= PUB_UNREACHED=no
+  local url ok=1 rel attempt who mail heads= base= rc=
+  PUB_WHY= PUB_UNREACHED=no PUB_SAME=no
+  . "$here/lib/box.sh" || { PUB_WHY="lib/box.sh is missing: run the kit's installer again with --update"; return 1; }
   url=$(git -C "$top" config --get "remote.$REMOTE.url") || { PUB_WHY="no remote $REMOTE"; return 1; }
   case "$url" in /*|[A-Za-z]:*|*://*|*@*:*) ;; *) url="$main/$url";; esac
   rel="tokens/$(machine).md"
@@ -305,26 +306,29 @@ publish_rows() {
     # remote could not be read at all (no network, no credentials, a wrong path). Why: all three said "no claims branch".
     reach=0; git -C "$tmp/repo" ls-remote --exit-code --heads origin refs/heads/claims-box >/dev/null 2> "$tmp/reach-err" || reach=$?
     if [ "$reach" = 0 ]; then
-      git -C "$tmp/repo" fetch -q --depth 1 origin refs/heads/claims-box 2> "$tmp/pub-err" && git -C "$tmp/repo" checkout -q -B box FETCH_HEAD || { PUB_WHY="fetch of claims-box failed: $(head -n 1 "$tmp/pub-err" 2>/dev/null)"; return 1; }
+      git -C "$tmp/repo" fetch -q --depth 1 origin refs/heads/claims-box 2> "$tmp/pub-err" && base=$(git -C "$tmp/repo" rev-parse -q --verify 'FETCH_HEAD^{commit}') || { PUB_WHY="fetch of claims-box failed: $(head -n 1 "$tmp/pub-err" 2>/dev/null)"; return 1; }
     elif [ "$reach" = 2 ]; then
       # Never the first branch of a remote, as in publish of bin/bb: GitHub makes that one the repository's default.
       if heads=$(git -C "$tmp/repo" ls-remote --heads origin 2>/dev/null) && [ -z "$heads" ]; then PUB_WHY="the remote $REMOTE has no branch yet: push the base branch first"; return 1; fi
-      git -C "$tmp/repo" checkout -q --orphan "box-$attempt" 2> "$tmp/pub-err" && git -C "$tmp/repo" rm -rfq --ignore-unmatch . 2> "$tmp/pub-err" || { PUB_WHY="no claims-box branch to publish to: $(grep -v '^[[:space:]]*$' "$tmp/pub-err" 2>/dev/null | head -n 1)"; return 1; }
+      base=
     else
       PUB_UNREACHED=yes
       PUB_WHY="could not reach the remote $REMOTE: $(grep -v '^[[:space:]]*$' "$tmp/reach-err" 2>/dev/null | head -n 1)"
       return 1
     fi
-    mkdir -p "$tmp/repo/tokens"
+    # The branch is not checked out: a link on it would lead what is written here out of $tmp (lib/box.sh).
+    box_start "$tmp/repo" "$base" || { PUB_WHY=${BOX_WHY:-"git read-tree failed"}; return 1; }
+    box_old "$tmp/repo" "$rel" "$tmp/box-old" || { PUB_WHY=${BOX_WHY:-"$rel on the branch claims-box could not be read"}; return 1; }
     { printf '# Tokens · machine %s · updated %s · last %s days\n\n' "$(machine)" "$(date -u +%Y-%m-%dT%H:%MZ)" "$since"
       printf 'Root: %s\nRoot: %s\n' "$(root_id "$main")" "$(root_id "$main-wt")"
       printf 'task | harness | model | scope | sessions | input | cache_write | cache_read | output | step\n\n'
-      sed 's/|/ | /g; s/^/- /' "$1"; } > "$tmp/repo/$rel"
-    git -C "$tmp/repo" add "$rel"
-    git -C "$tmp/repo" diff --cached --quiet && { ok=0; break; }
+      sed 's/|/ | /g; s/^/- /' "$1"; } > "$tmp/box-new"
+    box_put "$tmp/repo" "$rel" "$tmp/box-new" || { PUB_WHY="git could not store $rel"; return 1; }
     # Never signed: with the person's identity, commit.gpgsign would ask for a passphrase from a background hook.
-    git -C "$tmp/repo" commit -q --no-gpg-sign -m "uak: tokens $(machine)" || { PUB_WHY="git commit failed"; return 1; }
-    if git -C "$tmp/repo" push -q origin HEAD:refs/heads/claims-box 2> "$tmp/pub-err"; then ok=0; break; fi
+    rc=0; box_commit "$tmp/repo" "uak: tokens $(machine)" || rc=$?
+    if [ "$rc" = 2 ]; then PUB_SAME=yes ok=0; break; fi  # the branch holds this very file: there is nothing to push
+    [ "$rc" = 0 ] || { PUB_WHY="git commit failed"; return 1; }
+    if git -C "$tmp/repo" push -q origin "$BOX_COMMIT:refs/heads/claims-box" 2> "$tmp/pub-err"; then ok=0; break; fi
     PUB_WHY="push to claims-box failed: $(grep -v '^[[:space:]]*$' "$tmp/pub-err" 2>/dev/null | head -n 1)"
     sleep "$attempt"
   done
@@ -520,7 +524,9 @@ else
     fi
     if publish_rows "$tmp/view"; then
       rm -f "$unreached" 2>/dev/null || :
-      [ "$quiet" = yes ] || say "TOKENS: published to claims-box:tokens/$(machine).md"
+      if [ "$quiet" = yes ]; then :
+      elif [ "$PUB_SAME" = yes ]; then say "TOKENS: published to claims-box:tokens/$(machine).md before, by an earlier push: the file is the same, so nothing was pushed now"
+      else say "TOKENS: published to claims-box:tokens/$(machine).md"; fi
     else
       # The pause is said only when its stamp was written (an unwritable git directory sets none), with the time it
       # ends, to a person only: the hooks have nobody to tell. Why (review of UAK-262): a person was not told.
