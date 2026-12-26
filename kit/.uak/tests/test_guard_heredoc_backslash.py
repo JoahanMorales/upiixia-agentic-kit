@@ -174,11 +174,11 @@ def a_command_after_a_body_ending_in_a_backslash_is_read(r):
     said = {}
     for name, text in shapes():
         if name in ("quoted, last line ends in 1", "CRLF, no backslash", "<< split by a continuation"):
-            for c in (FORCE, "git status"):
+            for c in (FORCE, own[1], "git status"):
                 got = r.run([r.bash, str(r.package / ".uak" / "bin" / "guard"), "check", text.replace("@", c)], cwd=d,
                             allowed=None, timeout=60)
                 said[name, c] = got.returncode
-    expect(len(said) == 6 and all(rc == (2 if c == FORCE else 0) for (_, c), rc in said.items()), "guard check: %r" % said)
+    expect(len(said) == 9 and all(rc == (0 if c == "git status" else 2) for (_, c), rc in said.items()), "guard check: %r" % said)
     return "%d answers, bash runs %d of the shapes and %d random commands" % (n, ran, no_answer_is_weaker_and_bash_agrees(r, d))
 
 
@@ -359,6 +359,8 @@ def two_readings_have_one_budget(r):
             ("the first asks, the second ends late", LOST + long + KEPT + HUMAN, {"T494": "2.1"}, "block", "xyx"),
             ("no time left before the awk", LOST + long + status, {"T494R": "4.3"}, "block", "x"),
             ("both in time", LOST + long + status, {}, "allow", "xyx"),
+            ("the second text has such a line too: no third reading",
+             "cat > p <<EOF\nhello " + B + "\nx\ncat <<'X'\nEOF\n" + status, {}, "allow", "xyx"),
             ("no body is lost: one reading", KEPT + "echo a " + B + "\n b\n" + status, {}, "allow", "xy"),
             ("no line ends in a backslash: no awk", KEPT + long + status, {"T494": "2.1"}, "allow", "x"),
             ("the second reading ends without an answer", LOST + status, {"T494X": "5"}, "block", "xyx")]:
@@ -368,6 +370,21 @@ def two_readings_have_one_budget(r):
         got, n = guard(one, d, cmd, env=env), "".join(turns.read_text("utf-8").split())
         if (got, n) != (want, times):
             bad.append("%s: %s after %s, wanted %s after %s" % (name, got, n, want, times))
+    # One question: the first reading's own when it asks, else the second's, written once as JSON. (The copy has a rule
+    # that asks with a quote in its words, in the second reading alone.)
+    def asked(who, cmd):
+        got = guard(who, d, cmd)
+        out = (r.scratch / ("p494-%d.out" % COUNT[0])).read_text("utf-8")
+        return got, json.loads(out)["hookSpecificOutput"]["permissionDecisionReason"] if got == "ask" else ""
+    got, why = asked(r, HUMAN + LOST + status)
+    if got != "ask" or why.count("is human authority") != 1:
+        bad.append("both readings ask: %s, %s" % (got, why))
+    head = "\nguard_rules() {\n"
+    rule = "\nguard_rule_a_quote() { [ $BASH_SUBSHELL = 0 ] || gr_ask 'say \"x\"'; return 0; }"
+    quoting = edited(r, "quoting", [(head, rule + head)])
+    got, why = asked(quoting, LOST + status)
+    if (got, why) != ("ask", 'UAK_GUARD: say "x"'):
+        bad.append("the second reading asks: %s, %s" % (got, why))
     # An awk that fails refuses, and so does one that ends without an answer.
     for how, line in (("fails", "      WM = 128 * N0 + 16384;"), ("is silent", "      WM = 128 * N0 + 16384;")):
         broken = edited(r, "awk-" + how.replace(" ", "-"), [(line, "      exit %d\n%s" % (3 if how == "fails" else 0, line))])
@@ -435,8 +452,8 @@ def awk_alone(r, func, texts, left=4000):
 
 
 def as_payload(text):
-    """The text as the payload keeps it: a newline, a tab, a CR and a backslash as two letters."""
-    return text.replace(B, B * 2).replace(NL, B + "n").replace("\t", B + "t").replace("\r", B + "r")
+    """The text as the guard has it from the payload: a newline, a tab and a CR are two letters, a backslash is one."""
+    return text.replace(NL, B + "n").replace("\t", B + "t").replace("\r", B + "r")
 
 
 # Seconds. The hook is cut at 5; what main refuses at once stays under FAST. (Git Bash: seconds of processes alone.)
@@ -537,6 +554,9 @@ def the_awk_counts_every_step(r):
     plain = as_payload(LOST + "echo hello world\n" * 1200)
     left = [awk_alone(r, func, [plain], n)[0][0] for n in (4000, 20, 0)]
     expect(left == [0, 7, 7], "with 4000, 20 and 0 ms left: %r" % left)
+    # 6,000 empty lines take about 200 units a character: over the 128, with time left for them.
+    empty = awk_alone(r, func, [as_payload(NL * 6000)])[0][0]
+    expect(empty == 7, "6,000 empty lines: status %d" % empty)
     told = func.replace('if (!df) { print "="; exit }', "").replace('print "+"', "").replace("print x0 }", "}; print W")
     expect(told.count("print W") == 1 and told.count('print "') == 0, "the awk's answer was not found")
     wrong = []
