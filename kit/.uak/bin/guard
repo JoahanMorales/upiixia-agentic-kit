@@ -2702,6 +2702,117 @@ guard_rule_credential_paths() {
     block "the guard cannot load .uak/bin/lib/guard_credential_paths.sh (its rule for credential files: the file is missing, unreadable or broken), so it refuses this command instead of letting it through unread. Nothing ran. Restore the kit's files: run the kit's installer again with install.sh --update."
   gr_credential_paths_full
 }
+# UAK-378: the settings see what was typed. Ask about an option split inside its name, not
+# an option in a message, a different command, or a file name after --. Never echo its value.
+guard_rule_asked_options() {
+  local ao_text=${ctw-$GR_RAW} ao_result= rs= SEGS=
+  # ctw is check_bash's reading before it drops prose. Use it only to skip unrelated commands.
+  case "$ao_text" in *--hostname-bin*) ;;
+    *-*) case "$GR_CMD" in *[\"\'\\]*) ;; *) return 0;; esac;;
+    *) return 0;;
+  esac
+  case "$ao_text" in *git*|*gh*|*rg*|*wc*|*du*) ;; *) return 0;; esac
+  gr_words
+  case "$GR_WORDS" in
+    *--output*|*--contents*|*--ignore-revs-file*|*--upload-pack*|*--exclude-from*|*--exclude-per-directory*|*--no-index*|*--pre*|*--hostname-bin*|*--files0-from*|*--jq*|*S*|*X*|*q*) ;;
+    *) return 0;;
+  esac
+  # Pair each decoded segment with its own spelling. Count bytes (LC_ALL=C) so no text
+  # in the command can act as a delimiter. shell_words gives a TAB two readings.
+  bt_marks "$GR_CMD"; rule_segments "$rs"
+  ao_result=$(printf '%s\n' "$SEGS" "$GR_WORDS" | awk -v left="${#SEGS}" '
+    function note(opt,    spelling) {
+      spelling = raw[i]
+      sub(/^["\047$]+/, "", spelling)
+      if (opt != "--hostname-bin" && index(spelling, opt) == 1) return
+      if (!seen[opt]++) asked = asked (asked ? ", " : "") opt
+    }
+    # The letters before the option are flags without an argument, as in -wS and -oiX.
+    function bundled(letter, flags,    pat) {
+      pat = "-" flags letter
+      if (w ~ ("^" pat) && raw[i] !~ ("^[\"\047$]*" pat)) note("-" letter)
+    }
+    left >= 0 {
+      left -= length($0) + 1
+      text[++n] = $0
+      if (index($0, "\t")) text[++n] = $0
+      next
+    }
+    {
+      # An empty quoted word disappears in GR_WORDS. It can still consume an option
+      # argument (rg -e "" --hostname-bin). strip_prose also leaves "" in its place.
+      count = split(text[++row], fields, " ")
+      k = gap = 0
+      for (j = 1; j <= count; j++) {
+        if (fields[j] ~ /^(\047\047|"")$/) { gap = 1; continue }
+        raw[++k] = fields[j]
+        empty_before[k] = gap
+        gap = 0
+      }
+      i = 1
+      while (i <= NF && ($i ~ /^[a-zA-Z_][a-zA-Z_0-9]*=/ || $i ~ /^(command|env|exec|sudo|time)$/)) i++
+      if ($i ~ /(^|\/)(ba|da|z)?sh$/ && $(i+1) ~ /^-[a-zA-Z]*c/) i += 2
+      cmd = $i
+      sub(/^.*\//, "", cmd)
+      i++
+      if (cmd == "git") {
+        while (i <= NF && $i ~ /^-/) {
+          if ($i ~ /^(-C|-c|--git-dir|--work-tree|--namespace|--config-env)$/) i++
+          i++
+        }
+        cmd = "git " $i
+        i++
+      } else if (cmd == "gh") {
+        verb = $i " " $(i+1)
+        if ($i == "search") { verb = "search"; i++ }
+        else if (verb ~ /^(pr (view|list|checks)|issue (view|list)|repo view|(run|release) (list|view))$/) i += 2
+        else next
+        flags = "[w]*"
+        if (verb ~ /^(pr|issue) view$/) flags = "[cw]*"
+        if (verb == "pr list") flags = "[dw]*"
+        if (verb == "run list") flags = "[a]*"
+        if (verb == "run view") flags = "[vw]*"
+        if (verb == "release list") flags = ""
+      } else if (cmd !~ /^(wc|du|rg)$/) next
+      for (; i <= NF; i++) {
+        w = $i
+        if (w == "--" || raw[i] ~ /^#/) break
+        if (w !~ /^-/) continue
+        option = w
+        sub(/=.*/, "", option)
+        if (cmd == "rg") {
+          if (w ~ /^(-e|-f|-g|-t|-T|--regexp|--file|--glob|--iglob|--type|--type-not)$/) { if (!empty_before[i+1]) i++; continue }
+          if (option == "--pre" || option == "--hostname-bin") note(option)
+        } else if (cmd == "gh") {
+          if (w ~ /^(-R|--repo|-t|--template|--json|--search|-S|--author|-A|--label|-l)$/) { if (!empty_before[i+1]) i++; continue }
+          if (option == "--jq") note(option)
+          bundled("q", flags)
+        } else if (cmd == "wc" || cmd == "du") {
+          if (option == "--files0-from") note(option)
+        } else {
+          if (w ~ /^(--grep|--author|--committer|--format|--since|--until|--date)$/) { if (!empty_before[i+1]) i++; continue }
+          if (option == "--output" && cmd ~ /^git (log|show|diff|blame|rev-list)$/) note(option)
+          if (cmd == "git blame") {
+            if (option == "--contents" || option == "--ignore-revs-file") note(option)
+            bundled("S", "[bceflnpstw]*")
+          }
+          if (cmd == "git fetch" && option == "--upload-pack") note(option)
+          if (cmd == "git ls-files") {
+            if (option == "--exclude-from" || option == "--exclude-per-directory") note(option)
+            bundled("X", "[cdfikmostuvz]*")
+          }
+          if (cmd == "git diff" && option == "--no-index") note(option)
+        }
+      }
+    }
+    END { if (left == -1 && row) print "done " asked }') || return 1
+  case "$ao_result" in
+    'done ') ;;
+    'done '*) gr_ask "This command uses ${ao_result#done }. Confirm that the human requested this option before running it.";;
+    *) return 1;;
+  esac
+  return 0
+}
 # UAK-375: a rule added after v7.0 is a function of its own, guard_rule_NAME (after check_bash), that check_bash runs
 # through guard_rules after its own rules and before its question. Why (v70-final.md): check_bash held every rule
 # inline, so UAK-325, 326 and 327 waited for each other. A rule reads GR_CMD (the command as the .env rules read it:

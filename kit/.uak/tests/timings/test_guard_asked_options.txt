@@ -1,0 +1,3 @@
+# Estimate until CI measures the new file. Up to 540 guard calls, under 200 on Windows.
+ci 85
+windows 140
