@@ -1,0 +1,13 @@
+# kit-a195
+Agent: kit-a195
+Started: 1798278363
+Events: 1
+Events-Since-Checkpoint: 1
+Checkpoints: 0
+Sessions: 1
+Last-Checkpoint: 0
+Human: JoahanMorales
+Last-Session: kit-a195-1798278361
+Updated: 1798278363
+Machine: 89398
+Machine-Seen: 1798278363
