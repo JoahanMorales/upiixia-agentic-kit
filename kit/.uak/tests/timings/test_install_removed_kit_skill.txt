@@ -1,4 +1,4 @@
-# run 51859427739 (f948395f1, 4 cases, 10 installs) measured: linux 9.6 s, windows 75.0 s
-# estimate until CI measures round 2: 13 installs on Windows, and an adoption with two updates more elsewhere (46 s here x 1.25)
+# run 51868591839 (ba1f00cb5, 6 cases) measured: linux 23.4 s, windows 138.5 s
+# estimate until CI measures round 3: one install and one update more on Windows (138.5 + 16 s, x 1.25); two and two more elsewhere
 ci 60
-windows 130
+windows 194
