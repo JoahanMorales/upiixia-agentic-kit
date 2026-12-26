@@ -1,0 +1,3 @@
+# an estimate from a local run on a loaded 6-core ARM machine, to be measured on CI.
+ci 40
+windows 120
