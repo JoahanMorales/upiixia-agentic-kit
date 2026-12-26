@@ -397,8 +397,8 @@ def a_body_is_counted_twice_only_when_it_is_read_twice(r):
         dear = guard_copy(r, "t485-twice", (cost, "bodies) gb_c=9999999;;"))
         for shell, limits, name in shells(r):
             for r.package, rows, refused in ((dear, once, False), (dear, twice, True), (own, once + twice, False)):
-                for end in rows[1:5] if WINDOWS else rows:
-                    rc, out, err, s = ask(r, shell, page + end)
+                for i, end in enumerate(rows[1:5] if WINDOWS else rows):   # (and with the delimiter bare, which the rule skips as well)
+                    rc, out, err, s = ask(r, shell, (page if i % 3 else page.replace("<<'H'", "<<H")) + end)
                     n += 1
                     expect(rc == BLOCK and not out and WOULD in err if refused else (rc, out, err) == (ALLOW, "", ""),
                            "a page, then %r (%s, %s): rc %s, want %s %r" % (end, name, "a body read again is dear" if r.package == dear else "the guard as it is",

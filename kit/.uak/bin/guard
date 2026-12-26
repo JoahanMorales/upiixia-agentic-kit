@@ -2257,10 +2257,11 @@ check_bash() {
   # and whose body ends on the same line for both, each line outside the bodies closes its quotes, and no word there may
   # be a shell (quotes read; in a quoted text its first word). In any doubt it prints 1. Why (review of db63968ed): a
   # page followed by bash FILE took 5.4 s. Its patterns are those of strip_heredocs (re, ex) and of that rule (SH, KW).
+  # With $2 the question is that rule's alone, which skips the body of a delimiter without quotes (<<EOF) as well.
   bodies_dropped() {
     local bd_k=
-    bd_k=$(printf '%s' "$1" | awk 'BEGIN { RS = "\001"; q = sprintf("%c", 39); D = sprintf("%c", 34); b = sprintf("%c", 92); G = sprintf("%c", 2)
-        re = "<<-?[ \t]*(\\\\[A-Za-z_][A-Za-z0-9_]*|" q "[^" q "]*" q "|\"[^\"]*\")"
+    bd_k=$(printf '%s' "$1" | awk -v bare="${2-}" 'BEGIN { RS = "\001"; q = sprintf("%c", 39); D = sprintf("%c", 34); b = sprintf("%c", 92); G = sprintf("%c", 2)
+        re = "<<-?[ \t]*(" (bare ? "[A-Za-z_][A-Za-z0-9_]*|" : "") "\\\\[A-Za-z_][A-Za-z0-9_]*|" q "[^" q "]*" q "|\"[^\"]*\")"
         ex = "(^|[^A-Za-z0-9_])(sh|bash|zsh|dash|ksh|ssh|eval|xargs|source|sudo|python[0-9.]*|node|perl|ruby|php)([^A-Za-z0-9_]|$)"
         SH = "[ \t;&|()<>`/" G "](sh|bash|zsh|dash|ksh|mksh|ash|fish|csh|tcsh|[$][{]?(SHELL|BASH)[}]?|source|eval)[ \t;&|()<>`" G "]"
         KW = "^(then|do|else|elif|if|while|until|time|command|builtin|[{]|!|[{][A-Za-z0-9_]*[}]|[A-Za-z_][A-Za-z0-9_]*=.*)$" }
@@ -2303,7 +2304,7 @@ check_bash() {
           else if (match(x, re)) {
             y = substr(x, 1, RSTART - 1); d = substr(x, RSTART, RLENGTH); x = substr(x, RSTART + RLENGTH)
             if (y ~ /[<>&|]$/ || y ~ ex || index(y, "#") || index(y, "<<") || index(x, "<<") || (x != "" && x !~ /^[ \t;&|<>()]/)) { w = 1; break }
-            dash = (substr(d, 3, 1) == "-"); sub(/^<<-?[ \t]*/, "", d); k = length(d) - (substr(d, 1, 1) == b ? 1 : 2)
+            dash = (substr(d, 3, 1) == "-"); sub(/^<<-?[ \t]*/, "", d); k = length(d) - (d ~ /^[A-Za-z_]/ ? 0 : substr(d, 1, 1) == b ? 1 : 2)
             gsub(/[\\"\047]/, "", d); delim = d; inh = 1
             if (d == "" || length(d) != k || k > 200) { w = 1; break }
             x = unq(y) " " unq(x)
@@ -3070,7 +3071,7 @@ UAK_SEGMENTS
       [ "$code" = no ] || swk=1
       case "$1" in *'<<'*) [ "${#GR_CMD}" -gt 1800 ] && unread "$1" || swc=$1;; esac
       # Its cost (gb_d, asked for by guard_rule_dump_time below): the characters it reads, all of them at the dearer rate
-      # when a word outside the bodies may be a shell or its like, as it reads the bodies again then, and else a third of
+      # when a word outside the bodies is a shell or its like, as it reads the bodies again then, and else a third of
       # the bodies; and it shifts the words of a segment one at a time, a square of them (21,700 words: 1.9 s).
       # (bash 3.2 also takes the square of a word that starts with / and holds a glob's character)
       sww=1500000000 swwg=; [ "${BASH_VERSINFO[0]}" -ge 4 ] || sww=700000000 swwg=1
@@ -3084,7 +3085,7 @@ UAK_SEGMENTS
           for (i = 1; i <= n; i++) {   # (which lines are bodies: near enough for a cost)
             t = S[i]
             if (d != "") { body += length(t) + 1; sub(/^[ \t]+/, "", t); if (t == d) d = ""; continue }
-            if (t ~ SH) two = 1
+            if (t ~ SH) may = 1
             if (match(t, /(^|[^<])<<-?[ \t]*[A-Za-z_][A-Za-z0-9_]*/)) { d = substr(t, RSTART, RLENGTH); sub(/.*<<-?[ \t]*/, "", d) }
           }
           n = split($0, S, /[;&|()<>`\n]/)
@@ -3105,12 +3106,16 @@ UAK_SEGMENTS
               if (k > big) big = k
             }
           } }
-        END { c += 10 * en * len; if (c <= top) printf "%s%d %d", (two ? "+" : "="), len - (two ? 0 : body * 2 / 3), (c + s) / (glob ? 500000 : 1000000); else if (big) print big " characters in one word"; else print en " times the word environ" }') || swc=
+        END { c += 10 * en * len; if (c <= top) printf "%s%d %d %d", (two ? "+" : may ? "?" : "="), len, (c + s) / (glob ? 500000 : 1000000), len - body * 2 / 3; else if (big) print big " characters in one word"; else print en " times the word environ" }') || swc=
       fi
       case "$swc" in [1-9]*) [ "${#GR_CMD}" -gt 1800 ] || ! unread "$1" || swc=0;; esac
-      case "$swc" in 0) ;; [=+][0-9]*' '[0-9]*)
-          case "$swc" in +*) gb_c=bodies;; *) gb_c=dump;; esac
-          gb_d=${swc#?}; cost "$gb_c" "${gb_d% *}"; gb_d=$((gb_c + ${swc#* }));;
+      # A ? is a word that may be a shell and may be none (*.sh, find ., /tmp/bash-page): bodies_dropped reads it as the
+      # rule does and decides (review of d1c677981: a page of 82 KB and ls *.sh was refused).
+      case "$swc" in '?'*) ! unread "$1" && ! bodies_dropped "$aspt" 1 || swc="=${swc#?}";; esac
+      case "$swc" in 0) ;; [=+?][0-9]*' '[0-9]*' '[0-9]*)
+          gb_d=${swc#* }; gb_d=${gb_d% *}   # (its words; then the characters: all, or without two thirds of the bodies)
+          case "$swc" in =*) cost dump "${swc##* }";; *) swc=${swc#?}; cost bodies "${swc%% *}";; esac
+          gb_d=$((gb_c + gb_d));;
         [1-9]*) block "this command is too long for the guard to read in time ($swc), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE.";; *) block "$swfail";; esac;;
     esac
     # The same rule asks of ctw, when it names a key, the globs *$*echo*, *$*print* and the two the other way round, a
