@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798252490
+Updated: 1798253715
 AVAILABLE: UAK-333 UAK-345 UAK-390 UAK-395 UAK-407 UAK-410 UAK-411 UAK-460 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-488 UAK-330 
 CLAIMED: UAK-347 UAK-498 
 BLOCKED: -
@@ -27,11 +27,11 @@ UAK-498 | CLAIMED | kit-a188 | until 1798249831 (EXPIRED: release --expired --re
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798244712 | allow | JoahanMorales | test change: UAK-390 | Why: test_setup_zone_posix.py, the_intake_answers_as_before only: four zones (GMT, CST6, CST6CDT with its rule, IST-5:
 - 1798250670 | deadline lease/UAK-347/1798249155 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798250670 | deadline lease/UAK-498/1798249831 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798250670 | deadline abandoned/UAK-347.lease/1798249155 | ABANDONED | UAK-347 abandoned: lease expired 25 min ago; Claim kept, nothing released.
 - 1798250670 | deadline abandoned/UAK-498.lease/1798249831 | ABANDONED | UAK-498 abandoned: lease expired 13 min ago; Claim kept, nothing released.
+- 1798253715 | deadline abandoned/UAK-485.rejected/1798251066 | ABANDONED | UAK-485 abandoned: owner kit-a137 not seen for 117 min; Claim kept, nothing released.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
