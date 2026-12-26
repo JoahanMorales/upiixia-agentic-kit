@@ -6187,3 +6187,15 @@ UAK_HUMAN=NAME bash .uak/bin/uak plan docs/plans/v71-urgent.md
 - **Acceptance:**
   - Small texts of the kit that said something untrue, and two places that let something through
 - **Verify:** `python3 kit/.uak/tests/test_claims_no_local_paths.py`
+
+## UAK-503 · The slowest test files run their independent scenes three at a time (follow-up of UAK-493)
+
+- **Type:** follow-up
+- **Priority:** P1
+- **Depends on:** UAK-493
+- **Follow-up of:** UAK-493
+- **Paths:** kit/.uak/tests/test_trailers_more_shapes.py#a_tag_of_megabytes_costs_no_more_than_its_text
+- **Freeze-Allowed:** no
+- **Acceptance:**
+  - The slowest test files run their independent scenes three at a time
+- **Verify:** `python3 kit/.uak/tests/test_trailers_more_shapes.py --case a_tag_of_megabytes_costs_no_more_than_its_text`
