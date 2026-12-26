@@ -11,6 +11,7 @@ note after a dynamic command word, a message in a variable, what an editor write
 Every row goes through `guard bash claude` with a JSON payload, on the builtin path and with UAK_TEST_SHORT=0 (the path
 of bash 3.2); on Windows on the first alone. No command of the tables is ever run."""
 import argparse
+import os
 import subprocess
 import tempfile
 import time
@@ -24,6 +25,7 @@ from test_hack import Failure, Runner, expect, resolve_binary
 B, NL = chr(92), chr(10)
 # Built from pieces: a whole line of that shape is what the kit's own scans refuse.
 LINE = "Co-Authored" + "-By: Claude <noreply@" + "anthropic.com>"
+SESSION = "Claude" + "-Session: https://claude" + ".ai/code/session_1"
 MADE = "Generated" + " with [Claude Code](https://claude.com/claude-code)"
 SENTENCE = "a command whose command word is dynamic"
 
@@ -33,6 +35,9 @@ PUSHES = [
     "$(echo git) push origin main", "`echo git` push origin main", "$(command -v git) -C sub push origin main", "x=git; A=1 $x push origin main",
     "x=git; cd sub && $x push origin 'main'", "x=git; nohup $x push origin main", "x=git; if true; then $x push origin main; fi",
     "x=git; $x push " + B + NL + " origin main", "x=git; bash -c '$x push origin main'", "x=git" + NL + "$x push origin main",
+    "x=git; $x push origin feat/a main; ls", "x=git; $x push origin +main", "x=git; $x -c a=b push origin main", "x=git; $x --git-dir .git push origin main",
+    "x=git; $x --work-tree d push origin main", "x=git; $x --namespace n push origin main", "x=git; $x --config-env a=b push origin main",
+    "x=git; $x --super-prefix a push origin main", "x=git; $x push -o ci.skip origin main",
 ]
 OTHERS = [
     "x=git; $x push --delete origin feat/a", "x=git; $x push -d origin feat/a", "x=git; $x push --del origin feat/a", "x=git; $x push origin :feat/a",
@@ -44,6 +49,10 @@ DYNAMIC_PASS = [
     "x=git; $x log main", "x=git; $x diff main -- a", "x=git; $x commit -mnote", "$PY push.py main", "$PY -m commit", "echo $x push origin main",
     'git commit -m "docs: $x push origin main is asked"', 'git commit -m "$(date) push --delete"', "d=$(date); git push origin feat/a",
     'WT=/a; git -C "$WT" push origin feat/a', "x=$(git push origin feat/a)", "npm run push $x main", "echo \"$x\"; ls main",
+    # The verb is commit: a path named main is no ref. A value of an option is no ref. The first word that is no option is the verb.
+    "x=git; $x commit -m 'fix' main", "x=git; $x commit -m 'fix' -d", "x=git; $x push -o main origin feat/a", "x=git; $x push --push-option main origin feat/a",
+    "x=git; $x push --repo main feat/a", "x=git; $x push --receive-pack main origin feat/a", "x=git; $x push --exec main origin feat/a",
+    "$PY manage.py push main", "$PY manage.py commit -n", "x=git; $x push origin dev",
 ]
 TAGS = [
     'git tag -a v1 -m "%s"' % LINE, "git tag -a v1 -m 'release'" + ' -m "%s"' % LINE, 'git tag -am "%s" v1' % LINE, 'git tag v1 -m"%s"' % LINE,
@@ -54,11 +63,17 @@ TAGS = [
     "bash -c 'git tag -a v1 -m \"%s\"'" % LINE, 'git status && git tag -a v1 -m "%s" && ls' % LINE,
     'git tag -a v1 --trailer "%s"' % LINE, 'gi' + B + 't tag -a v1 -m "%s"' % LINE,
     'git commit -m a && git tag -a v1 -m "%s"' % LINE,
+    # The three kinds of line, each alone: this one holds no "by" and no "generated".
+    "git tag -a v1 -m '%s'" % SESSION,
+    # A value of an option of git tag is no -- and no message.
+    "git tag --local-user -- -m '%s' v1" % LINE, "git tag --sort -- -m '%s' v1" % LINE, "git tag --format -- -m '%s' v1" % LINE,
+    "git tag --points-at -- -m '%s' v1" % LINE,
 ]
 NOTES = [
     'git notes add -m "%s"' % LINE, 'git notes append -m "%s" HEAD' % LINE, 'git notes add -m "ok" -m "%s"' % LINE, 'git notes --ref review add -m "%s"' % LINE,
     'git notes --ref=review append --message="%s"' % LINE, 'git notes add -fm "%s"' % LINE, 'git notes add -m "%s"' % MADE,
     "git notes add -F - HEAD <<'EOF'" + NL + LINE + NL + "EOF", 'git -c a.b=c notes add -m "%s"' % LINE,
+    "git notes edit -m '%s'" % LINE, "git notes add -m '%s'" % SESSION,
 ]
 PASSES = [
     'git tag -a v1 -m "release 7.1"', "git tag -l", "git tag", "git tag -l 'v*' --sort=-v:refname", "git tag -d v1", "git notes show", "git notes list",
@@ -99,15 +114,18 @@ def refused(r, name, rows, verb):
     d = repo(r, name)
     (d / "ai.txt").write_bytes(("release" + NL + NL + LINE + NL).encode("utf-8"))
     (d / "ok.txt").write_bytes(b"release\n")
-    n = each_path(r, d, [(cmd, "block:other") for cmd in rows + [verb + " -F ai.txt", verb + " --file=ai.txt"]])
-    n += each_path(r, d, [(verb + " -F ok.txt", "allow")])
+    n = each_path(r, d, [(cmd, "block:other") for cmd in rows + [verb + " -F ai.txt", verb + " --file=ai.txt", verb + " --fi=ai.txt"]])
+    n += each_path(r, d, [(verb + " -F ok.txt", "allow"), (verb + " --fi=ok.txt", "allow")])
     tells(r, d, rows, "names an AI tool as a co-author or as the source of the work")
     tells(r, d, rows, verb.split(" -")[0][:7])
     return "%d answers" % n
 
 
 def an_ai_line_in_a_tag_message_is_refused(r):
-    return refused(r, "t411-tag", TAGS, "git tag -a v1")
+    n = int(refused(r, "t411-tag", TAGS, "git tag -a v1").split()[0])
+    # A letter of the line written as \\u in the command: no "by" stands in it as typed, nor once its backslashes are dropped.
+    d, spelt = r.scratch / "t411-tag", LINE.replace("-By", "-" + B + "u0042y")
+    return "%d answers" % (n + each_path(r, d, [("git tag -a v1 -m $'%s'" % spelt, "block:other"), ("git tag -a v1 -m $'%su0041na'" % B, "allow")]))
 
 
 def an_ai_line_in_a_note_is_refused(r):
@@ -127,7 +145,9 @@ def a_long_text_asks_the_clock_first(r):
     word, tag = "guard_rule_dynamic_word", "guard_rule_tag_notes"
     push, note = "x=git; $x push origin feat/a", 'git tag -a v1 -m "by a' + B + 't b"'
     rows = [(word, 1, "words", push), (word, 2, "later", push), (word, 3, "dump", push), (tag, 1, "message", note), (tag, 2, "message", note),
-            (tag, 1, None, "git tag -a v1 -m 'release'"), (word, 1, None, "x=git; $x status")]
+            (tag, 1, None, "git tag -a v1 -m 'release'"), (word, 1, None, "x=git; $x status"),
+            # No $ and no backtick: nothing is read, so no question is asked (the first check saves the reading and its awk).
+            (word, 1, None, "git push origin feat/a")]
     try:
         for rule, at, step, cmd in rows:
             r.package = length.guard_copy(r, "t411-late-%d" % n, (call, "  gx=0; fits() { [ \"$GR_RUN\" != %s ] || { gx=$((gx + 1)); [ $gx -ne %d ] || "
@@ -140,9 +160,48 @@ def a_long_text_asks_the_clock_first(r):
     return "%d answers" % n
 
 
+def the_base_of_the_project_counts(r):
+    """UAK_BASE names another base branch: a push to it is asked, and one to a branch that is not it passes."""
+    d = repo(r, "t411-base")
+    forms.PATHS["base"] = {"UAK_BASE": "dev"}
+    for cmd, want in (("x=git; $x push origin dev", "ask:dynamic"), ("x=git; $x push origin HEAD:dev", "ask:dynamic"), ("x=git; $x push origin feat/a", "allow")):
+        got = forms.answer(*guard(r, d, cmd, path="base"))
+        expect(got == want, "UAK_BASE=dev, %r: expected %s, got %s" % (cmd, want, got))
+    return "3 answers"
+
+
+def one_command_gets_one_question(r):
+    """What check_bash asked about already is not asked again: the reason stands once."""
+    d = repo(r, "t411-once")
+    for cmd in ("x=git; $x push --force origin main", "x=git; $x push origin main"):
+        _rc, out, err = guard(r, d, cmd)
+        expect((out + err).count(SENTENCE) == 1, "%r: the reason stands %d times: %s" % (cmd, (out + err).count(SENTENCE), (out + err)[:600]))
+    return "2 answers"
+
+
+def a_reading_without_an_answer_is_refused(r):
+    """The awk of the rule of the dynamic word gives nothing (status 0), a word that is no answer, or fails: refused, never let through. The
+    stand-in is first on PATH, in this test's folder; any other awk of the guard is the real one (only that one gets DW_BASE)."""
+    d, at, n = repo(r, "t411-noawk"), r.scratch / "t411-awk", 0
+    real = r.run([r.bash, "-c", "command -v awk"]).stdout.strip()
+    expect(real.startswith("/"), "no awk on this machine: %r" % real)
+    at.mkdir()
+    path = "%s%s%s" % (at if os.name == "nt" else at.as_posix(), os.pathsep, r.env["PATH"])
+    for body, want in (("exit 0", "block:other"), ("echo 1; exit 0", "block:other"), ("exit 3", "block:other"), ("exec %s \"$@\"" % real, "allow")):
+        (at / "awk").write_text("#!/bin/sh" + NL + "[ -z \"${DW_BASE+x}\" ] || { %s; }" % body + NL + "exec %s \"$@\"" % real + NL, encoding="utf-8", newline=NL)
+        (at / "awk").chmod(0o755)
+        forms.PATHS["awk-gone"] = {"PATH": path}
+        got = guard(r, d, "x=git; $x push origin feat/a", path="awk-gone")
+        expect(forms.answer(*got) == want and (want == "allow" or "guard_rule_dynamic_word returned status 1" in got[2]),
+               "an awk that does %r: expected %s, got %r" % (body, want, got))
+        n += 1
+    return "%d answers" % n
+
+
 TESTS = [a_dynamic_word_before_a_base_push_is_asked, a_dynamic_word_before_delete_or_no_verify_is_asked,
          an_ai_line_in_a_tag_message_is_refused, an_ai_line_in_a_note_is_refused, ordinary_tags_and_notes_pass,
-         a_long_text_asks_the_clock_first]
+         a_long_text_asks_the_clock_first, the_base_of_the_project_counts, one_command_gets_one_question,
+         a_reading_without_an_answer_is_refused]
 
 
 def main():
