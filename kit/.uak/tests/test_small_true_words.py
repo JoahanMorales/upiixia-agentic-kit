@@ -172,9 +172,9 @@ def an_adoption_obeys_no_blackbox_and_solo(r):
         r.g(d, "push", "-q", "origin", "main")
         return d, bare
 
-    def installer(d, *args):
+    def installer(d, *args, env=None, code=0):
         return said(r.run([r.bash, str(r.package.parent / "install.sh"), "--adopt", "--harness", "claude", "--no-mcp", "--no-check", *args, str(d)],
-                          cwd=r.scratch, env={"UAK_EXTERNAL_SKILLS": "off", "UAK_BLACKBOX": ""})).replace("\r\n", "\n").splitlines()
+                          cwd=r.scratch, env=dict({"UAK_EXTERNAL_SKILLS": "off", "UAK_BLACKBOX": ""}, **(env or {})), allowed=(code,))).replace("\r\n", "\n").splitlines()
 
     def box(d, bare):
         """The folders of claims-box on the remote after a refused command, a note and a flush."""
@@ -185,42 +185,64 @@ def an_adoption_obeys_no_blackbox_and_solo(r):
         out = r.g(bare, "ls-tree", "--name-only", "claims-box", allowed=(0, 128))
         return set(out.stdout.split()) & {"blackbox", "metrics"}
 
-    on, bare = project("adopt-on")
-    out = installer(on)
-    settings = (on / ".uak/PROJECT.md").read_bytes()
-    expect(b"\nBlackbox: on\n" in settings and b"\nReview-Mode: gh\n" in settings, "without the options PROJECT.md is the template's")
-    expect(not [l for l in out if "lack box" in l or "--solo" in l], "and nothing is said of them: %s" % out)
-    expect(box(on, bare) == {"blackbox", "metrics"}, "without the options both folders arrive: %s" % box(on, bare))
-
     off, bare = project("adopt-off")
     out = installer(off, "--no-blackbox", "--solo")
-    want = settings.replace(b"\nBlackbox: on\n", b"\nBlackbox: off\n").replace(b"\nReview-Mode: gh\n", b"\nReview-Mode: claims\n")
-    expect((off / ".uak/PROJECT.md").read_bytes() == want, "the two lines of PROJECT.md, and no other, are the options'")
+    now = (off / ".uak/PROJECT.md").read_bytes()
+    expect(b"\nBlackbox: off\n" in now and b"\nReview-Mode: claims\n" in now, "the two lines of PROJECT.md are the options'")
     expect(out.count("Black box: off.") == 1 and out.count(SOLO) == 1 and STILL not in out, "both are said: %s" % out)
     expect(not box(off, bare), "nothing reaches claims-box: %s" % box(off, bare))
     expect(".uak/PROJECT.md" in (off / ".uak/installed-files.txt").read_text(encoding="utf-8").splitlines(), "PROJECT.md is in the record")
     if WINDOWS:
-        return "adoption (its update is tried on Linux and macOS only, for time: the same lines run)"
+        return "one adoption with both (without them, and --update: on Linux and macOS only, for time: an adoption takes a minute here)"
+
+    on, bare = project("adopt-on")
+    out = installer(on)
+    settings = (on / ".uak/PROJECT.md").read_bytes()
+    expect(now == settings.replace(b"\nBlackbox: on\n", b"\nBlackbox: off\n").replace(b"\nReview-Mode: gh\n", b"\nReview-Mode: claims\n") != settings,
+           "the options change those two lines of PROJECT.md and no other")
+    expect(not [l for l in out if "lack box" in l or "--solo" in l], "without the options nothing is said of them: %s" % out)
+    expect(box(on, bare) == {"blackbox", "metrics"}, "without the options both folders arrive: %s" % box(on, bare))
 
     # --adopt --update, on a PROJECT.md the team wrote its own way: only the two values change.
     team = b"# ours\n" + settings.replace(b"\nBlackbox: on\n", b"\n- **Blackbox:** `on`\n") + b"own line\n"
 
-    def update(text, *args):
+    shims = r.scratch / "adopt-shims"
+    shims.mkdir()
+
+    def shim(name, words):
+        """A stand-in first on PATH: NAME fails when its arguments hold WORDS, and is the real one otherwise."""
+        (shims / name).write_text('#!/bin/sh\ncase "$*" in *"%s"*) exit 128;; esac\nexec "%s" "$@"\n' % (words, shutil.which(name)), encoding="utf-8")
+        (shims / name).chmod(0o755)
+        return {"PATH": str(shims) + os.pathsep + r.env.get("PATH", os.environ["PATH"])}
+
+    def update(text, *args, mode=0o600, **how):
+        (on / ".uak/PROJECT.md").chmod(0o600)
         (on / ".uak/PROJECT.md").write_bytes(text)
+        (on / ".uak/PROJECT.md").chmod(mode)
         r.g(on, "add", "-A")
         r.g(on, "commit", "-q", "--allow-empty", "-m", "kit", "--no-verify")
-        return installer(on, "--update", *args), (on / ".uak/PROJECT.md").read_bytes()
+        return installer(on, "--update", *args, **how), (on / ".uak/PROJECT.md").read_bytes()
 
-    (on / ".uak/PROJECT.md").chmod(0o600)
     out, now = update(team, "--no-blackbox", "--solo")
     expect(now == team.replace(b"`on`", b"`off`").replace(b"\nReview-Mode: gh\n", b"\nReview-Mode: claims\n"), "update: the two values: %r" % now)
     expect((on / ".uak/PROJECT.md").stat().st_mode & 0o777 == 0o600, "update: its mode is kept")
     expect(out.count("Black box: off.") == 1 and out.count(SOLO) == 1, "update: both are said: %s" % out)
     expect([l for l in out if l.startswith("Updated the kit in ") and "of the team was changed but .uak/PROJECT.md (the options given)" in l], "update: %s" % out)
-    # A NUL byte (a file in UTF-16 has them): the plain install leaves such a file alone and says so.
-    out, now = update(team + b"\0\n", "--no-blackbox")
-    expect(now == team + b"\0\n" and out.count(STILL) == 1 and "Black box: off." not in out, "update: not changed, and said: %s" % out)
+    expect(".uak/PROJECT.md" in (on / ".uak/adopt/placed.txt").read_text(encoding="utf-8").splitlines(), "update: the setup commit takes it")
+    # UAK_BLACKBOX=off is one person's switch: the project's box is on all the same. A NUL byte (a file in UTF-16 has them), and a Review-Mode not written as the template does: a plain update leaves both.
+    odd = team.replace(b"\nReview-Mode: gh\n", b"\n- **Review-Mode:** gh\n") + b"\0\n"
+    out, now = update(odd, "--no-blackbox", "--solo", env={"UAK_BLACKBOX": "off"})
+    expect(now == odd and "  ! --solo could not change .uak/PROJECT.md: Review-Mode is gh" in out and SOLO not in out, "update: --solo, and said: %s" % out)
+    expect( out.count(STILL) == 1 and "Black box: off." not in out, "update: not changed, and said: %s" % out)
     expect([l for l in out if l.startswith("Updated the kit in ") and "PROJECT.md" not in l], "update: nothing of the team's changed: %s" % out)
+    # The changed file cannot be put in place: the team's stays whole, and that is said.
+    out, now = update(team, "--no-blackbox", env=shim("mv", "PROJECT.md.uak-adopt"))
+    expect(now == team and out.count(STILL) == 1 and "Black box: off." not in out, "update: not placed, and said: %s" % out)
+    expect(not list((on / ".uak").glob("PROJECT.md.*")), "update: nothing is left beside it")
+    (shims / "mv").unlink()
+    # --solo changes a read-only file, as in a plain update. Stopped after that: what it says of the team's files names it.
+    out, now = update(team, "--solo", mode=0o400, env=shim("git", "check-ignore"), code=1)
+    expect(b"\nReview-Mode: claims\n" in now and [l for l in out if "Nothing of the team's was changed but .uak/PROJECT.md (the options given);" in l], "update: stopped: %s" % out)
     return "adoption and update"
 
 
