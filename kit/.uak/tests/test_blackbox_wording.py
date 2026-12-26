@@ -3,13 +3,20 @@
 
 Why (2026-12-21 and 23): thirteen places said "anonymous", or "no names, paths or code". The notes are pushed in commits with
 the Git name and email of the checkout (UAK-352), the Stop hook pushes them with no command of the person, and a note with a
-name, two paths and a piece of code was published as written. The person who ticks the box read the opposite.
+name, two paths and a piece of code was published as written. The person who ticks the box read the opposite. The review of
+2026-12-26 found two more: "takes out secrets" (a key of a shape the kit does not know was published whole) and "with it off,
+nothing is written, counted or pushed" (with `Blackbox: off` the commands are counted, and published once it is on again).
 
   the_doc_says_what_clean_really_removes   bin/bb publishes to a local remote one note per kind of thing (a name, a relative
                                            path, another absolute path, code; an e-mail address, a commit ID, the repository's
-                                           and the home folder, a secret): what BLACKBOX.md says of each kind is what happened
+                                           and the home folder, a key of a known and of an unknown shape): what BLACKBOX.md
+                                           says of each kind is what happened
+  each_switch_does_what_the_doc_says       commands and a note with `Blackbox: off`, then with `UAK_BLACKBOX=off`: what is
+                                           counted, what is pushed, and what goes out once the box is on again
   no_place_says_anonymous_without_the_commit_sentence   every place, one line each: no word of BANNED in it, and where it says
                                            what is recorded, whose name and email the commit carries
+  no_place_promises_more_than_the_kit_does   the same places: none denies that a note can hold names, paths or code, none says
+                                           "secrets" are taken out without "looks like", and each names the branch claims-box
   the_choice_that_turns_it_on_says_who_the_commit_names   the two checkboxes, in the page's parts and in the generated page: the
                                            box's own text says it, what a note can hold, and the branch; both start unticked
   both_languages_say_it                    each of those texts has its row in workspace.js, and the Spanish says the same
@@ -28,6 +35,14 @@ from pathlib import Path
 
 BANNED = ("anonym", "no names", "no identities", "never recorded", "anónim", "sin nombres")
 RULE = "## What is published, and under whose name"
+# "A note never holds names, paths or code", in any order of the words, inside one clause.
+DENIES = re.compile(r"\b(?:never|cannot|can't|not|nunca|no)\b[^.;:]*\b(?:h[oe]ld|carr|contain|includ|llev|contien|conten)\w*[^.;:]*"
+                    r"\b(?:names?|paths?|code|nombres?|rutas?|código)\b"
+                    r"|\b(?:h[oe]ld|carr|contain|includ|llev|contien|conten)\w*\s+(?:no|neither|ningún|ninguna)\b[^.;:]*"
+                    r"\b(?:names?|paths?|code|nombres?|rutas?|código)\b", re.I)
+REMOVES = re.compile(r"\b(?:takes? out|taken out|removes?|removed|drops?|dropped|quita)\b", re.I)
+SECRET = re.compile(r"\b(?:secrets?|API keys?|secretos?|claves?)\b", re.I)
+LOOKS = re.compile(r"(?:looks? like an? |parecen? un )$", re.I)
 PERSON, EMAIL, AGENT = "Sample Committer", "sample@example.com", "probe-agent"
 PKG = Path(__file__).resolve().parents[2]
 
@@ -124,6 +139,35 @@ def no_place_says_anonymous_without_the_commit_sentence(tmp):
     return "%d texts, %d say what is recorded" % (len(seen), sum(1 for s in seen if s[2]))
 
 
+def no_place_promises_more_than_the_kit_does(tmp):
+    bad = []
+    # The row that tells the history quotes the false sentences: what it says itself is read, the quotes are not.
+    history = [("kit/.uak/docs/WHY.md row UAK-471", re.sub(r'"[^"]*"', "", l), False) for l in row("kit/.uak/docs/WHY.md", "UAK-471")]
+    for where, text, _ in history + places():
+        flat = " ".join(re.sub(r"(?m)^\s*#", "", text).split())
+        if re.search(r"(?i)black box|blackbox|\bnotes?\b|\bnotas?\b|\blines?\b", flat):
+            bad += ["%s denies what a note can hold: %r" % (where, m.group(0)) for m in DENIES.finditer(flat)]
+        for sentence in re.split(r"(?<=[.;])\s", flat):
+            if REMOVES.search(sentence):
+                bad += ["%s says that secrets are taken out, not what looks like one: %r" % (where, sentence)
+                        for m in SECRET.finditer(sentence) if not LOOKS.search(sentence[:m.start()])]
+    for rel, holds, branch in (
+            ("README.md", "a note can hold names, paths or code", "the black box on the branch `claims-box`"),
+            ("docs/GUIDE.md", "a line can still hold names, file names, other paths or code", "They go to the branch `claims-box` under `blackbox/`")):
+        for line, text in paragraphs(rel):
+            if "`Blackbox: off`" in text:
+                bad += ["%s:%d does not say %r" % (rel, line, words) for words in (holds, branch) if words not in text]
+    guide = read("docs/GUIDE.md").split("\n## The black box\n", 1)[1].split("\n## ", 1)[0]
+    if re.search(r"\bclaims\b(?!-box)", guide):
+        bad.append("docs/GUIDE.md, the black box: it names the branch claims, and the notes go to claims-box")
+    # The harvester reads both branches (UAK-444), and the two texts on it say so.
+    maintainers = read("kit/.uak/docs/BLACKBOX.md").split("\n## For kit maintainers\n", 1)[1].split("\n## ", 1)[0]
+    for where, text in (("BLACKBOX.md, for kit maintainers", maintainers), ("blackbox_harvest.py (help)", places()[-1][1])):
+        bad += ["%s does not name %s" % (where, b) for b in ("`claims-box:blackbox/", "`claims:blackbox/") if b not in text]
+    expect(not bad, "%d promise(s):\n    %s" % (len(bad), "\n    ".join(bad)))
+    return "%d texts" % len(places())
+
+
 def the_choice_that_turns_it_on_says_who_the_commit_names(tmp):
     for rel, ident in CHOICES:
         _, box, _, small = choice(rel, ident)
@@ -131,6 +175,7 @@ def the_choice_that_turns_it_on_says_who_the_commit_names(tmp):
         expect("checked" not in box, where + ": the box starts unticked")
         expect(names_the_commit(small), "%s: the box's own text says whose name and email the commit carries: %r" % (where, small))
         expect(re.search(r"note can still hold names, file names or code", small), "%s: it says what a note can hold: %r" % (where, small))
+        expect(ident != "blackbox" or "takes out what looks like a secret, " in small, "%s: only what looks like a secret is taken out: %r" % (where, small))
         expect("branch claims-box" in small and "public" in small, "%s: it says where, and that it can be public: %r" % (where, small))
     summary = read("pages/setup/js-08-team-folder.js")
     label = re.search(r'\["Kit diagnostics", choices\.blackbox \? "([^"]*)" : "Off"\]', summary)
@@ -148,6 +193,7 @@ def both_languages_say_it(tmp):
             expect(text in known, "%s #%s: workspace.js has no row for %r" % (rel, ident, text))
         es = known[small]
         expect(names_the_commit(es) and "rama claims-box de este repositorio" in es, "%s #%s: the Spanish says whose commit and where: %r" % (rel, ident, es))
+        expect(ident != "blackbox" or "quita lo que parece un secreto, " in es, "%s #%s: the Spanish says that only what looks like a secret is taken out: %r" % (rel, ident, es))
         expect("puede llevar nombres, archivos o código" in es and "públic" in es, "%s #%s: the Spanish says what a note can hold: %r" % (rel, ident, es))
     events = [(l, es) for l, en, es in pairs() if "kit events" in en]
     expect(len(events) >= 3 and all(names_the_commit(es) for _, es in events), "each row on kit events says it in Spanish: %r" % events)
@@ -201,6 +247,28 @@ class Box:
         expect(r.returncode == ok, "%s exits %d: %s" % (" ".join(argv[:4]), r.returncode, r.stdout[-600:]))
         return r.stdout
 
+    def uak(self, *args, ok=0, **env):
+        before, self.env = self.env, dict(self.env, **env)
+        try:
+            return self.run(shutil.which("bash") or "bash", (PKG / ".uak/bin/uak").as_posix(), *args, ok=ok)
+        finally:
+            self.env = before
+
+    def switch(self, value):
+        (self.dir / ".uak/PROJECT.md").write_bytes(("# Project\n\n```text\nMode: sprint\nBlackbox: %s\n```\n" % value).encode())
+
+    def local(self):
+        """What the three local files of the black box hold, by name."""
+        files = {n: self.dir / ".git" / n for n in ("uak-blackbox.calls", "uak-blackbox.pending", "uak-ledger.pending")}
+        return {n: f.read_text(encoding="utf-8") if f.exists() else "" for n, f in files.items()}
+
+    def published(self):
+        """Every file of claims-box as one text; empty when the branch does not exist."""
+        if not self.run("git", "branch", "--list", "claims-box", cwd=self.remote).strip():
+            return ""
+        names = self.run("git", "ls-tree", "-r", "--name-only", "claims-box", cwd=self.remote).split()
+        return "\n".join(n + "\n" + self.run("git", "show", "claims-box:" + n, cwd=self.remote) for n in names)
+
     def bb(self, *args, ok=0):
         return self.run(shutil.which("bash") or "bash", (PKG / ".uak/bin/bb").as_posix(), *args, ok=ok)
 
@@ -220,6 +288,7 @@ def the_doc_says_what_clean_really_removes(tmp):
         "repository": (top + "/server/app.js", "the repository"),
         "home": (home + "/notes.txt", "the home folder"),
         "temporary": ("/tmp/uak-471-sample/file", "the temporary folders"),
+        "unknown key": ("zq9" + "_vault_" + "Q7x2M9k4" * 4, "a key of a shape the kit does not know"),
         "secret": ("gh" + "p_" + "A1b2C3d4" * 4, "looks like a secret"),
     }
     for kind, (value, _) in kinds.items():
@@ -233,8 +302,11 @@ def the_doc_says_what_clean_really_removes(tmp):
     metrics = "".join(box.run("git", "show", "claims-box:" + n, cwd=box.remote) for n in names if n.startswith("metrics/"))
     expect(notes.count("sample ") == len(kinds) - 1, "each note but the one with a secret was published: %r" % notes)
     text = " ".join(read("kit/.uak/docs/BLACKBOX.md").split())
-    removed = re.search(r"\*\*Taken out of a line:\*\*.*?dropped whole\.", text)
-    expect(removed, "BLACKBOX.md says what is taken out of a line")
+    removed = [re.match(".*", t) for _, t in paragraphs("kit/.uak/docs/BLACKBOX.md") if t.startswith("**Taken out of a line:**")]
+    expect(len(removed) == 1, "BLACKBOX.md says what is taken out of a line, in one paragraph: %d" % len(removed))
+    removed = removed[0]
+    expect("only the shapes the kit knows" in removed.group(0) and "dropped whole" in removed.group(0),
+           "BLACKBOX.md says that only the shapes the kit knows are dropped: %r" % removed.group(0))
     kept = re.match(r"A note can still hold .*?\.", section_of_the_rule())
     expect(kept, "BLACKBOX.md says what a note can still hold")
     for kind, (value, words) in kinds.items():
@@ -251,7 +323,60 @@ def the_doc_says_what_clean_really_removes(tmp):
     return "%d kinds" % len(kinds)
 
 
-TESTS = [the_doc_says_what_clean_really_removes, no_place_says_anonymous_without_the_commit_sentence,
+def each_switch_does_what_the_doc_says(tmp):
+    text = read("kit/.uak/docs/BLACKBOX.md")
+    expect(text.count("\n## Turn it off\n") == 1, "BLACKBOX.md has the heading Turn it off once")
+    off = text.split("\n## Turn it off\n", 1)[1].split("\n## ", 1)[0]
+    items = {k: " ".join(i.split()) for k in ("Team", "One person") for i in re.split(r"\n(?=- |\n)", "\n" + off) if i.startswith("- %s:" % k)}
+    expect(sorted(items) == ["One person", "Team"], "Turn it off has one item per switch: %r" % sorted(items))
+    team, person = items["Team"], items["One person"]
+    expect("`Blackbox: off`" in team and "`UAK_BLACKBOX=off`" in person, "each item names its switch: %r" % items)
+    expect("With it off" not in off, "one sentence for both switches is false: %r" % off)
+
+    def use(**env):
+        box.uak("bb", "status", **env)
+        box.uak("nosuch", ok=2, **env)
+        expect("nothing recorded" in box.uak("bb", "add", "friction", "sample note while off", **env), "a note is refused while off")
+        box.uak("bb", "flush", **env)
+
+    def held(item, words, happened, what):
+        expect(happened, "the kit did otherwise: %s: local %r, published %r" % (what, box.local(), box.published()))
+        expect(words in item, "%s, and BLACKBOX.md does not say %r: %r" % (what, words, item))
+
+    box = Box(Path(tmp) / "team")
+    box.switch("off")
+    use()
+    now = box.local()
+    held(team, "no error and no note is recorded", not now["uak-blackbox.pending"], "with Blackbox: off no line is recorded")
+    held(team, "each `uak` command is still counted", "nosuch" in now["uak-blackbox.calls"] and "\tnosuch\t" in now["uak-ledger.pending"],
+         "with Blackbox: off the commands are counted")
+    for name in ("`uak-blackbox.calls`", "`uak-ledger.pending`"):
+        expect(name in team, "the item names the local file %s: %r" % (name, team))
+    held(team, "nothing of it is pushed while the box is off", not box.published(), "with Blackbox: off nothing is pushed")
+    box.switch("on")
+    box.uak("bb", "flush")
+    out = box.published()
+    held(team, "Turned on again, the next push publishes them, the commands run while it was off too",
+         "nosuch:1" in out and "\tnosuch\t" in out and "while off" not in out, "on again, the commands run while off are published")
+
+    box = Box(Path(tmp) / "person")
+    use(UAK_BLACKBOX="off")
+    held(person, "is not recorded or counted, and pushes nothing", not any(box.local().values()) and not box.published(),
+         "with UAK_BLACKBOX=off nothing is recorded, counted or pushed")
+    box.uak("bb", "flush")
+    expect("nosuch" not in box.published(), "without the variable again, nothing of those commands is published: %r" % box.published())
+
+    # Typed by hand, `tokens --publish` asks neither switch.
+    for name, value, env in (("tokens-team", "off", {}), ("tokens-person", "on", {"UAK_BLACKBOX": "off"})):
+        box = Box(Path(tmp) / name)
+        box.switch(value)
+        box.uak("tokens", "--publish", **env)
+        expect("tokens/" in box.published() and "metrics/" not in box.published(), "%s: tokens --publish pushes the token counts only: %r" % (name, box.published()))
+    expect("`uak tokens --publish` typed by hand still publishes" in " ".join(off.split()), "BLACKBOX.md says that tokens --publish by hand still publishes: %r" % off)
+    return "2 switches"
+
+
+TESTS = [the_doc_says_what_clean_really_removes, each_switch_does_what_the_doc_says, no_place_promises_more_than_the_kit_does, no_place_says_anonymous_without_the_commit_sentence,
          the_choice_that_turns_it_on_says_who_the_commit_names, both_languages_say_it, the_rule_is_written_once_in_blackbox_md]
 
 
