@@ -1,4 +1,4 @@
-# run 51868591839 (ba1f00cb5, 6 cases) measured: linux 23.4 s, windows 138.5 s
-# estimate until CI measures round 3: one install and one update more on Windows (138.5 + 16 s, x 1.25); two and two more elsewhere
+# run 51876927468 (164f2cf49, 7 cases) measured: linux 23.2 s, windows 186.8 s; the three cases round 4 keeps as they were: windows 104.2 s
+# estimate until CI measures round 4 (three cases out, one new, one shorter; no macOS job in a pull request): windows (104.2 + 63 s) x 1.25
 ci 60
-windows 194
+windows 209
