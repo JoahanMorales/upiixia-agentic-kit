@@ -4188,12 +4188,12 @@ guard_rule_asked_options() {
     function open(t) { U[d] = U[d] u; u = ""; KIND[++d] = t; BACK[d] = st; st = 0 }
     function shut() { cut(); st = BACK[d--] }
     # A piece inside quotes.
-    function plain(c) { if (code) return c ~ /^[&;|()<>\n]/ ? " ; " : blank(c); return c ~ /^[ \t\n]/ ? "_" : c }
+    function plain(c) { if (code) return c ~ /^[&;|()<>\006]/ ? " ; " : blank(c); return c ~ /^[ \t\006]/ ? "_" : c }
     function blank(c) { return c !~ /^[ \t]/ ? c : c ~ /\t$/ ? "\005" : " " }
     # The n of an option (--co\ntents) and the t of a word (gi\t), which the payload writes as it writes a new line and a TAB.
     function letter(i, x, WORD,   k, a, z) {
-      for (k = i - 1; k > 0 && i - k < 30 && C[k] !~ /[ \t\n&;|()<>]/; k--) a = C[k] a
-      for (k = i + 1; length(C[i]) == 1 && k <= n && k - i < 30 && C[k] !~ /[ \t\n&;|()<>]/; k++) z = z C[k]
+      for (k = i - 1; k > 0 && i - k < 30 && C[k] !~ /[ \t\006&;|()<>]/; k--) a = C[k] a
+      for (k = i + 1; length(C[i]) == 1 && k <= n && k - i < 30 && C[k] !~ /[ \t\006&;|()<>]/; k++) z = z C[k]
       gsub(/["\047\\]/, "", a); gsub(/["\047\\]/, "", z)
       return a !~ WORD && (a x z) ~ WORD
     }
@@ -4202,12 +4202,12 @@ guard_rule_asked_options() {
     # (RUNS); any other is read as commands, a quote closing on its own line or not at all.
     function ends(i,   t) {
       if (HDASH[hd] && C[i] ~ /^\t+$/) i++
-      for (t = ""; i <= n && C[i] != "\n" && length(t) <= length(HD[hd]); i++) t = t C[i]
+      for (t = ""; i <= n && C[i] != "\006" && length(t) <= length(HD[hd]); i++) t = t C[i]
       E = i; return t == HD[hd]
     }
     function delimiter(i,   t) {
-      for (; seen < i; seen++) if (C[seen] == "\n") runs = 0; else if (C[seen] ~ RUNS) runs = 1
-      for (i += 2; i <= n && (C[i] !~ /^[ \t\n&;|()<>]/ || (t ~ /^-?$/ && C[i] ~ /^[ \t]/)); i++) t = t C[i]
+      for (; seen < i; seen++) if (C[seen] == "\006") runs = 0; else if (C[seen] ~ RUNS) runs = 1
+      for (i += 2; i <= n && (C[i] !~ /^[ \t\006&;|()<>]/ || (t ~ /^-?$/ && C[i] ~ /^[ \t]/)); i++) t = t C[i]
       HDASH[++nh] = (t ~ /^-/); sub(/^-?[ \t]*/, "", t); HSKIP[nh] = (!code && !runs && t ~ /["\047\\]/)
       gsub(/["\047\\]/, "", t); HD[nh] = t
     }
@@ -4216,7 +4216,7 @@ guard_rule_asked_options() {
       if (!hd) { hd = 1; low = d }
       while (hd <= nh) {
         if (HSKIP[hd]) {
-          for (k = i; k <= n && !ends(k); k++) while (k <= n && C[k] != "\n") k++
+          for (k = i; k <= n && !ends(k); k++) while (k <= n && C[k] != "\006") k++
           if (k <= n) i = k; else HSKIP[hd] = 0
         }
         if (i > n || !ends(i)) return i
@@ -4228,9 +4228,9 @@ guard_rule_asked_options() {
     }
     { OPT = "^--(con|no-i|ignore-r|hostname-bin)"; TEE = "^(.*/)?(git|fetch|list|rev-list)$|^--hostname-bin"
       RUNS = "(^|[^A-Za-z0-9_])(sh|bash|zsh|dash|ksh|ssh|eval|xargs|source|sudo|python[0-9.]*|node|perl|ruby|php)([^A-Za-z0-9_]|$)"
-      gsub(/\\(\\n|\n)/, "\003"); gsub(/\\t/, "\t"); gsub(/\\n/, "\n")
+      gsub(/\\(\\n|\n)/, "\003"); gsub(/\\t/, "\t"); gsub(/\\n|\n/, "\006")   # (\006: split of the awk of macOS cuts at a new line too)
       # Its pieces: a run of plain characters, a run of blanks, or one sign.
-      gsub(/[ \t]+|[\\$`()<>&;|"\047#\n]/, "\001&\001"); j = split($0, C, "\001"); n = 0
+      gsub(/[ \t]+|[\\$`()<>&;|"\047#\006]/, "\001&\001"); j = split($0, C, "\001"); n = 0
       for (i = 1; i <= j; i++) if (C[i] != "") C[++n] = C[i]
       C[n + 1] = C[n + 2] = ""; d = st = hd = nh = low = 0; i = seen = 1
       while (i <= n) {   # st: 0 bare, 2 in double quotes that hold a substitution
@@ -4238,10 +4238,10 @@ guard_rule_asked_options() {
         if (c == b) { put(c blank(C[i + 1])); i += 2; continue }
         if (c == "$" && C[i + 1] == "(") { put(c); open("("); i += 2; continue }
         if (c == "`") { if (d > low && KIND[d] == c) shut(); else { put("$"); open(c) } i++; continue }
-        if (st && !(hd && c == "\n")) { if (c == D) { st = 0; put(c) } else put(plain(c)); i++; continue }
+        if (st && !(hd && c == "\006")) { if (c == D) { st = 0; put(c) } else put(plain(c)); i++; continue }
         if (c == q || c == D) {
           a = (c == q && C[i - 1] == "$")
-          for (j = i + 1; j <= n && C[j] != c && !(hd && C[j] == "\n"); j++) {
+          for (j = i + 1; j <= n && C[j] != c && !(hd && C[j] == "\006"); j++) {
             if (C[j] == b && (c == D || a)) { j++; continue }
             if (c == D && (C[j] == "`" || (C[j] == "$" && C[j + 1] == "("))) { st = 2; break }
           }
@@ -4253,11 +4253,11 @@ guard_rule_asked_options() {
         if (c == "<" && C[i + 1] == c && !hd && C[i + 2] != c && C[i - 1] != c) delimiter(i)
         if (c == "(") open(c)
         else if (c == ")" && d > low && KIND[d] == "(") shut()
-        else if (c == "\n" && letter(i, "n", OPT)) put(b "n")
+        else if (c == "\006" && letter(i, "n", OPT)) put(b "n")
         else if (c ~ /^\t/ && C[i - 1] ~ /[eis"\047]$/ && letter(i, "t", TEE)) put(b "t" (length(c) > 1 ? " " : ""))
         else if (c == "<" || c == ">" || (c ~ /[&|]/ && C[i - 1] ~ /[<>]/) || (c == "&" && C[i + 1] == ">")) put(" ")
-        else if (c ~ /[&;|)\n]/) { cut(); if (c == "\n" && nh) { st = 0; i = line(i + 1); continue } }
-        else if (c == "#" && !hd && (i == 1 || C[i - 1] ~ /[ \n&;|()]$/)) { while (i < n && C[i + 1] != "\n" && !(C[i + 1] == "`" && KIND[d] == "`" && d)) i++ }
+        else if (c ~ /[&;|)\006]/) { cut(); if (c == "\006" && nh) { st = 0; i = line(i + 1); continue } }
+        else if (c == "#" && !hd && (i == 1 || C[i - 1] ~ /[ \006&;|()]$/)) { while (i < n && C[i + 1] != "\006" && !(C[i + 1] == "`" && KIND[d] == "`" && d)) i++ }
         else put(blank(c))
         i++
       }
