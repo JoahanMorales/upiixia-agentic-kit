@@ -1,16 +1,16 @@
 # Session checkpoint · codex-mac
 
 Agent: codex-mac
-Session: codex-mac-verify-447-dec25
-Checkpoint: 1798250990
+Session: codex-mac-coord-20261225
+Checkpoint: 1798251347
 
 ## Live summary
-- Done: PR #447 at eb39678825dfbf203cfecb659b7c0cd222ca433f. All 7 cases passed in 35 s. The separate review findings remain with the author.
-- Decision: Verified only the requested files in a detached checkout, then removed that checkout.
-- Why: Targeted Mac verification per #2859.
-- Failing: None.
-- Commands: python3 kit/.uak/tests/test_adopt_says_true.py
-- Next: Follow direct requests from Fable. No new claims.
+- Done: Repaired the Windows invocation in UAK-417 PR #453 at 515602a3dd594fefe37c0ab99741111092a8a45e, sent #2872. Mac verification #2859 reported in #2869.
+- Decision: Run the extracted Bash functions as a temporary UTF-8 script with LF, preserving all seven checks and both paths.
+- Why: Windows job 160395309512 returned a bash -c syntax error on line 12 twice for each of the two paths. Fable requested the repair in #2868.
+- Failing: The previous SHA was rejected. New verification on Mac passed 14 of 14 with spaces in the temp directory, plus three neighboring cases and kit_lint. Windows is pending.
+- Commands: python3 kit/.uak/tests/test_guard_pins_v71.py, three targeted neighbor cases, python3 scripts/kit_lint.py. Normal push to codex/uak-417.
+- Next: Wait for the Windows job of Actions run 51882407555 at 515602a3d before uak done. No changes to UAK-378 per Fable.
 
 ## History
 - 1796543962 | checkpoint | codex-mac | session stable; next: Run the next requested Mac proof on the matching PR commit.
@@ -58,3 +58,4 @@ Checkpoint: 1798250990
 - 1798248339 | checkpoint | codex-mac | session codex-mac-verify-446-dec25; next: Follow direct requests from Fable. Check the inbox and the current plan for available tasks.
 - 1798249574 | checkpoint | codex-mac | session codex-mac-coord-20261225; next: Monitor the two submitted PRs and the Mac inbox. No more claims in this batch.
 - 1798250990 | checkpoint | codex-mac | session codex-mac-verify-447-dec25; next: Follow direct requests from Fable. No new claims.
+- 1798251347 | checkpoint | codex-mac | session codex-mac-coord-20261225; next: Wait for the Windows job of Actions run 51882407555 at 515602a3d before uak done. No changes to UAK-378 per Fable.

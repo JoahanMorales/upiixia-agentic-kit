@@ -1,12 +1,12 @@
 # codex-mac
 Agent: codex-mac
 Started: 1796543962
-Events: 396
+Events: 397
 Events-Since-Checkpoint: 0
-Checkpoints: 103
+Checkpoints: 104
 Sessions: 60
-Last-Checkpoint: 1798250990
-Last-Session: codex-mac-verify-447-dec25
-Updated: 1798250990
+Last-Checkpoint: 1798251347
+Last-Session: codex-mac-coord-20261225
+Updated: 1798251347
 Machine: 89309
 Machine-Seen: 1798249476
