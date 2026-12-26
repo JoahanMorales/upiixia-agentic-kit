@@ -22,6 +22,7 @@ the forge answered that the protected branch needed a status check.
 The function runs from the engine's own library with real Git and a throwaway bare remote whose pre-receive hook prints the
 text; what only a real forge or another Git can print is a stand-in git's answer to `push`. Standard library only."""
 import argparse
+import concurrent.futures
 import http.server
 import os
 import random
@@ -504,20 +505,25 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--only", default="", help="comma-separated test names")
+    parser.add_argument("--jobs", type=int, default=1 if WINDOWS else 3, help="independent scenes at once")
     args = parser.parse_args()
     failed = 0
     with tempfile.TemporaryDirectory(prefix="uak-push-reason-") as tmp:
         r = Runner(args.package.resolve(), Path(tmp).resolve(), resolve_binary("bash"), resolve_binary("git"))
-        for test in TESTS:
-            if args.only and test.__name__ not in args.only.split(","):
-                continue
+
+        def one(test):
             started = time.monotonic()
             try:
                 note = test(r)
-                print("PASS %s (%s, %.1fs)" % (test.__name__, note, time.monotonic() - started), flush=True)
+                return True, "PASS %s (%s, %.1fs)" % (test.__name__, note, time.monotonic() - started)
             except Failure as exc:
-                failed += 1
-                print("FAIL %s: %s" % (test.__name__, str(exc)[:9000]), flush=True)
+                return False, "FAIL %s: %s" % (test.__name__, str(exc)[:9000])
+
+        # Each scene has folders, repositories and stand-ins under names of its own: they run three at a time.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+            for ok, line in pool.map(one, [t for t in TESTS if not args.only or t.__name__ in args.only.split(",")]):
+                failed += not ok
+                print(line, flush=True)
     print("MERGE_PUSH_REASON_RESULT %s failed=%d" % ("FAIL" if failed else "PASS", failed))
     return 1 if failed else 0
 

@@ -19,12 +19,15 @@ The rows that say "as on main" run the same story on the engine of origin/main (
 and compare. The cases written before the amend start with a mark on claims a few seconds old (Box.prime).
 Real Git, a local bare remote; a `git` in front of PATH logs every call (fetch, commit and push are counted)."""
 import argparse
+import collections
+import concurrent.futures
 import io
 import os
 import random
 import subprocess
 import tarfile
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -84,6 +87,17 @@ NOT_ON_WINDOWS = {
 LAUNCH = 'd=$(cygpath -u "$1" 2>/dev/null) || d=$1; PATH="$d:$PATH"; export PATH; shift; exec bash .uak/bin/uak "$@"'
 
 
+_ONCE = threading.RLock()   # what the scenes share is made by one of them at a time
+
+
+def alone(fn):
+    def held(*args):
+        with _ONCE:
+            return fn(*args)
+    return held
+
+
+@alone
 def shim(r):
     """A git in front of PATH that logs the first of fetch/commit/push among its arguments (else `other`)."""
     d = r.scratch / "inbox-mark-shim"
@@ -661,6 +675,7 @@ def synthetic_two(local=True, carry=True, extra=None):
 ENGINES = {}
 
 
+@alone
 def main_engine(r):
     """A Runner on kit/ as origin/main had it before this task (MAIN), or None outside the kit's own repository (an
     installed project has no history of the kit: there the rows hold main's answer as written below, with no second run)."""
@@ -767,6 +782,20 @@ def away_story(r, name):
     return s
 
 
+TELLING = collections.defaultdict(threading.Lock)
+
+
+def told_once(fn):
+    """Two rows of one story at once: the second waits for the story, and does not tell it again."""
+    def held(r, kind):
+        with _ONCE:
+            mine = TELLING[kind]
+        with mine:
+            return fn(r, kind)
+    return held
+
+
+@told_once
 def stories(r, kind):
     """The story on this engine and on main's (None where main's engine cannot be had), run once for all its rows."""
     if kind not in STORIES:
@@ -1085,8 +1114,9 @@ done
 
 def drive(r, steps):
     """The steps (tuples) through the engine's functions: one (Last, Updated, acked up to) per step."""
-    drive.count = getattr(drive, "count", 0) + 1
-    base = r.scratch / ("drive-%d" % drive.count)
+    with _ONCE:
+        drive.count = getattr(drive, "count", 0) + 1
+        base = r.scratch / ("drive-%d" % drive.count)
     for d in ("A", "B", "tx"):
         (base / "roots" / d).mkdir(parents=True)
     for d in ("A", "B"):
@@ -1337,6 +1367,12 @@ TESTS = [inbox_makes_no_claims_commit, the_next_write_carries_the_mark, an_older
          a_carry_never_undoes_away, each_field_of_the_mark_only_goes_forward, generated_stories_never_move_the_mark_backwards, a_second_clone_shows_what_the_first_never_showed,
          ten_acks_in_an_hour_are_three_commits, two_clones_never_move_the_mark_backwards,
          a_mark_file_out_of_bounds_is_no_mark]
+# The scenes run three at a time: each has a Box (remote, clones, claims, git log) of its own and its clock is UAK_NOW.
+# The first of these compares the seconds of two reads: it runs last, with nothing beside it. The others read a story that
+# another row tells: they start after the rest, so that no worker waits for a story.
+ALONE = (a_mark_file_out_of_bounds_is_no_mark,)
+RETOLD = (the_sender_is_told_what_main_tells, an_ack_is_written_when_the_mark_on_claims_is_old,
+          a_handover_is_refused_39_minutes_after_a_local_ack)
 
 
 def main():
@@ -1344,22 +1380,29 @@ def main():
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--case", action="append")
     parser.add_argument("--as-windows", action="store_true", help="run the set of cases Windows runs, on any system")
+    parser.add_argument("--jobs", type=int, default=1 if os.name == "nt" else 3, help="independent scenes at once")
     args = parser.parse_args()
     global WINDOWS
     WINDOWS = WINDOWS or args.as_windows
     with tempfile.TemporaryDirectory(prefix="uak-inbox-mark-") as tmp:
         runner = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
-        results = []
-        for test in [t for t in TESTS if not args.case or t.__name__ in args.case]:
+
+        def one(test):
             if WINDOWS and test.__name__ in NOT_ON_WINDOWS:
-                results.append((test.__name__, None, "not run on Windows: " + NOT_ON_WINDOWS[test.__name__]))
-                continue
+                return test.__name__, None, "not run on Windows: " + NOT_ON_WINDOWS[test.__name__]
             started = time.monotonic()
             try:
                 note = test(runner)
-                results.append((test.__name__, True, "%s, %.2fs" % (note, time.monotonic() - started)))
+                return test.__name__, True, "%s, %.2fs" % (note, time.monotonic() - started)
             except Exception as exc:  # noqa: BLE001
-                results.append((test.__name__, False, str(exc)[:2500]))
+                return test.__name__, False, str(exc)[:2500]
+
+        wanted = [t for t in TESTS if not args.case or t.__name__ in args.case]
+        first = [t for t in wanted if t not in ALONE and t not in RETOLD] + [t for t in wanted if t in RETOLD]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+            done = dict(zip(first, pool.map(one, first)))
+        done.update((t, one(t)) for t in wanted if t in ALONE)
+        results = [done[t] for t in wanted]   # the lines in the order of TESTS
     for name, ok, info in results:
         print(("SKIP " if ok is None else "PASS " if ok else "FAIL ") + name + " (" + info + ")")
     passed = sum(1 for _, ok, _ in results if ok)

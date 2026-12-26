@@ -69,15 +69,15 @@ UAK_HUMAN=yourname bash .uak/bin/uak plan .uak/adopt/issues-plan.md
 bash .uak/bin/uak start
 ```
 
-Run it in the top folder of a repository with a commit and no uncommitted change to a tracked file. The installer changes no
-file the project already has. It adds the kit's; `.uak/ADOPTION.md` lists what it would change in yours: proposals
-(`.uak/adopt/proposed.patch`, if any) and merges by hand. Read it, then apply the patch and commit what it changed, or leave
-it. Your Git hooks keep running (the installer prints how to add the kit's); the test command it finds runs once, 5 minutes at
-most. `--pilot` names the folders tasks may write (`Pilot-Paths` in `.uak/PROJECT.md`). `uak start` prints the commit line: it
-takes only the files in `.uak/adopt/placed.txt`, all the kit's. On another branch or a protected `main`, do what `uak start`
-says. `uak adopt issues` reads up to 30 open issues with `gh` into a draft and publishes nothing. A person fills `Paths`,
-`Tests` and `Verify` of the sections to keep in `.uak/adopt/issues-plan.md`, takes `DRAFT` out of their headings, deletes the
-rest and publishes with `uak plan` (`yourname` is recorded). `uak start` then names what the first claim still needs.
+You need Git 2.25 or later and the kit's clone in `~/.uak-kit` ([README](../README.md#get-started)). Run it at the top of a
+repository with a commit and no uncommitted change to a tracked file. The installer changes no file the project already has.
+`.uak/ADOPTION.md` lists what it would change: merges by hand and, if any, proposals, each with its own command
+(`.uak/adopt/proposed.patch` holds them all). Apply all, some or none, and commit what changed. Your Git hooks keep running (the
+installer prints how to add the kit's); the test command it finds runs once, 5 minutes at most. `--pilot` names the folders
+tasks may write (`Pilot-Paths` in `.uak/PROJECT.md`). `uak start` prints the commit line, for `.uak/adopt/placed.txt` only; on
+another branch or a protected `main`, do what it says. `uak adopt issues` reads up to 30 open issues with `gh` into
+`.uak/adopt/issues-plan.md` and publishes nothing. A person fills `Paths`, `Tests` and `Verify` of those to keep, takes `DRAFT`
+out of their headings, deletes the rest and publishes with `uak plan`. `uak start` then names what is still missing.
 <!-- uak-region:end adopt -->
 
 ## When nothing can be claimed yet
@@ -189,11 +189,12 @@ the files the app writes. Deploy early, so the first version is online while the
 
 ## The black box
 
-Every `uak` error and guard block is recorded as one anonymous line, and agents add one when the kit slows them down
-(`uak bb add friction "..." --fix "..."`). Lines carry no identities, paths, commit IDs or code, and anything that
-looks like a secret is dropped. They go to the `claims` branch under `blackbox/`, so a public repository publishes
-them. The maintainers read the black boxes of public repositories that use the kit to choose what to fix. Turn it off
-with `Blackbox: off` in `.uak/PROJECT.md` or install with `--no-blackbox`. Details:
+Every `uak` error and guard block is recorded as one line, and agents add one when the kit slows them down
+(`uak bb add friction "..." --fix "..."`). The kit takes out e-mail addresses, commit IDs and the paths it knows, and
+drops a line that looks like a secret; a line can still hold names, file names, other paths or code. They go to the
+branch `claims-box` under `blackbox/`, in commits with the Git name and email of the checkout that pushes, so a public
+repository publishes them. The maintainers read the black boxes of public repositories that use the kit to choose what
+to fix. Turn it off with `Blackbox: off` in `.uak/PROJECT.md` or install with `--no-blackbox`. Details:
 [BLACKBOX.md](../kit/.uak/docs/BLACKBOX.md).
 
 ## A hackathon

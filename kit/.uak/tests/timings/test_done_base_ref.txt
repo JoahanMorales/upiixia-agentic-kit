@@ -1,4 +1,7 @@
-# rule: Linux local 114 s x 1.25 (run 51296061535 measured 49 s for the version before, 80 s locally)
+# measured 2026-12-26 51949556817
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 46.3 s (51949556817), windows 138.0 s (51949556817); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (110)
 # Windows an estimate until CI measures it: 17 s locally with its skips x 7.1 (193 s against 27 s in that run) x 1.25
-ci 143
-windows 151
+# ci is an estimate until CI measures it again: macOS 180 s x 1.25 = 225, times the ratio measured here
+# (6-core ARM: 68 s against 156 s, 0.44) and about a tenth more; Windows still runs one scene at a time
+ci 110
+windows 173
