@@ -182,12 +182,15 @@ def one_command_gets_one_question(r):
 def a_reading_without_an_answer_is_refused(r):
     """The awk of the rule of the dynamic word gives nothing (status 0), a word that is no answer, or fails, or the one that reads a tag's
     message again fails: refused, never let through. The stand-in is first on PATH, in this test's folder; any other awk of the guard is
-    the real one (only the first gets DW_BASE, only the second holds u005cr)."""
+    the real one (only the first gets DW_BASE, only the second holds u005cr).
+    Not on Windows: Git's bash.exe puts its own folders before PATH, so the stand-in is never the awk that runs (CI, 2026-12-26)."""
+    if os.name == "nt":
+        return "0 answers; SKIPPED: Git's bash.exe puts its own programs before a stand-in on PATH"
     d, at, n = repo(r, "t411-noawk"), r.scratch / "t411-awk", 0
     real = r.run([r.bash, "-c", "command -v awk"]).stdout.strip()
     expect(real.startswith("/"), "no awk on this machine: %r" % real)
     at.mkdir()
-    path = "%s%s%s" % (at if os.name == "nt" else at.as_posix(), os.pathsep, r.env["PATH"])
+    path = "%s:%s" % (at.as_posix(), r.env["PATH"])
     word, tag = ("dynamic_word", "x=git; $x push origin feat/a", "[ -z \"${DW_BASE+x}\" ]"), \
                 ("tag_notes", 'git tag -a v1 -m "by a' + B + 't b"', "case \"$*\" in *u005cr*) false;; esac")
     for (rule, cmd, other), body, want in ((word, "exit 0", "block:other"), (word, "echo 1; exit 0", "block:other"), (word, "exit 3", "block:other"),

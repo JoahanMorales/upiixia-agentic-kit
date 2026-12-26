@@ -1,6 +1,5 @@
-# measured 2026-12-26 51954632650
-# that run: linux 13 s, windows 94 s (no macOS job); since then a third more guard calls, so linux 18 and windows 125 s
-# are an estimate until a run measures them
+# measured 2026-12-26 51972010843
+# that run: linux 17 s, windows 118 s (its one failed case, about 1 s, is skipped there since)
 # rule: max x 1.25 rounded up, never less than max + 2 s
-ci 23
-windows 157
+ci 22
+windows 148
