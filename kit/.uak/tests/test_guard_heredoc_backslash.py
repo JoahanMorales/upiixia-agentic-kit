@@ -305,8 +305,60 @@ def ordinary_bodies_answer_as_before(r):
     return "%d answers, 60 KB in %.1f s at most" % (n, worst)
 
 
+def two_readings_have_one_budget(r):
+    """Review of round 2: the rules run twice for such a command, and each run had the time of a whole one, so 24 KB took
+    over the 5 s of the hook, which then lets the command run unread. A copy of the guard waits before it reads the
+    segments and counts the readings: the clock goes on from one to the other, also in the subshell of the first."""
+    d = repo(r, "budget")
+    slow = r.scratch / "slow"
+    shutil.copytree(str(r.package / ".uak" / "bin"), str(slow / ".uak" / "bin"))
+    g, turns = slow / ".uak" / "bin" / "guard", r.scratch / "turns"
+    text, loop = g.read_text("utf-8"), '  [ -z "$SEGS" ] || while IFS= read -r seg; do\n    ((SECONDS<gb_end)) || too_late\n    w=$seg;'
+    first, read = "    hdx[1]=1\n", '        strip_heredocs "$c" read; r=$cmd\n'
+    for line in (loop, first, read):
+        expect(text.count(line) == 1, "a line of the guard was not found: %s" % line)
+    text = text.replace(loop, "  echo x >> '%s'; sleep ${T494:-0}\n%s" % (turns.as_posix(), loop))
+    text = text.replace(first, first + "    sleep ${T494R:-0}\n").replace(read, "        echo y >> '%s'\n%s" % (turns.as_posix(), read))
+    g.write_bytes(text.encode("utf-8"))
+    one = copy.copy(r)
+    one.package = slow
+    lost, kept = "cat > p <<'EOF'\nhello " + B + "\nEOF\n", "cat > p <<'EOF'\nhello\nEOF\n"
+    human, long = "UAK_" + "HUMAN=Ana bash .uak/bin/uak plan\n", "echo hello\n" * 120
+    bad = []
+    for name, cmd, wait, want, times in [
+            ("the first reading ends late", lost + long + "git status\n", "4.3", "block", 1),
+            ("the first reading ends late, a short command", lost + "git status\n", "4.3", "block", 1),
+            ("both together end late", lost + long + "git status\n", "2.1", "block", 2),
+            ("both together end late, a short command", lost + "git status\n", "2.1", "block", 2),
+            ("the first asks, the second ends late", lost + long + human, "2.1", "block", 2),
+            ("both in time", lost + long + "git status\n", "0", "allow", 2),
+            ("no line ends in a backslash: one reading", kept + long + "git status\n", "2.1", "allow", 1)]:
+        turns.write_bytes(b"")
+        got = guard(one, d, cmd, env={"T494": wait})
+        n = turns.read_text("utf-8").count("x")
+        if (got, n) != (want, times):
+            bad.append("%s: %s after %d readings, wanted %s after %d" % (name, got, n, want, times))
+    # No time left before the awk that writes the command as bash reads it: it does not start.
+    turns.write_bytes(b"")
+    got = guard(one, d, lost + "echo hello\n" * 500 + "git status\n", env={"T494R": "4.3"})
+    if (got, turns.read_text("utf-8")) != ("block", ""):
+        bad.append("late before the first awk: %s, %r" % (got, turns.read_text("utf-8")))
+    expect(not bad, "%d wrong answers: %s" % (len(bad), "; ".join(bad)))
+    # The reviewer's text, the lost body before it and after it. A slower machine may refuse it for its length.
+    worst = 0
+    for name, cmd in (("before", lost + "A=b echo hi\n" * 2000 + human), ("after", "A=b echo hi\n" * 2000 + lost + human)):
+        for path in ROW_PATHS:
+            t = time.monotonic()
+            got = guard(r, d, cmd, path)
+            took = time.monotonic() - t
+            worst = max(worst, took)
+            expect(got in ("ask", "block"), "24 KB, the body %s [%s]: %s" % (name, path, got))
+            expect(WINDOWS or took < 5, "24 KB, the body %s [%s]: %.1f s" % (name, path, took))   # (Git Bash: seconds of processes)
+    return "24 KB in %.1f s at most" % worst
+
+
 TESTS = [a_command_after_a_body_ending_in_a_backslash_is_read, an_unquoted_body_still_joins,
-         ordinary_bodies_answer_as_before]
+         ordinary_bodies_answer_as_before, two_readings_have_one_budget]
 
 
 def main():
