@@ -5667,6 +5667,36 @@ case "${1:-}" in
     json_field_var command "$input"; check_bash "$JF";;
   prompt)
     IFS= read -r -d '' input || true
+    # uak-region:begin prompt-entry
+    # UAK-407: in Claude Code (`guard prompt claude`, the settings) a held-back message is not shown again. Its hooks page
+    # (code.claude.com/docs/en/hooks, read 2026-12-25), "What a blocked prompt leaves behind": "By default the block
+    # message shown to the user ends with `Original prompt:` and the submitted prompt. To leave the prompt out of the
+    # message, print JSON with `"suppressOriginalPrompt": true` inside `hookSpecificOutput`, whether the hook blocks with
+    # `decision: "block"` or by exiting 2." The field: "If `true` when the hook blocks the prompt, leaves the prompt text
+    # out of the block message". The exit stays 2 and the words stay on stderr: the page says exit 2 blocks also when the
+    # JSON fails its validation, with stderr as the reason, while exit 0 with such a JSON sends the message.
+    # check_prompt runs as it is, in one subshell (no program). What it writes becomes the reason, its last 1024 bytes
+    # (under bash 3.2 the loop takes the square of what it escapes: 2.8 s of the hook's 5 for 4,096 of it, 0.2 s for these),
+    # as a JSON string: a quote and a backslash escaped, a newline as \n, any other byte that is not printable ASCII (a
+    # warning of awk or grep may hold one) a space. A message that passes prints nothing on stdout: Claude Code would
+    # add it to the context.
+    if [ "${2:-}" = claude ]; then
+      json_field_var prompt "$input"
+      pe_w=$(check_prompt "$JF" 2>&1); pe_rc=$?
+      [ -z "$pe_w" ] || printf '%s\n' "$pe_w" >&2
+      if [ "$pe_rc" = 2 ]; then
+        pe_o= pe_p='[!] !#-[^-~]'
+        [ "${#pe_w}" -le 1024 ] || pe_w=${pe_w:${#pe_w}-1024}
+        while [ -n "$pe_w" ]; do
+          pe_a=${pe_w%%$pe_p*}; pe_c=${pe_w:${#pe_a}:1}; pe_w=${pe_w:${#pe_a}+1}
+          case "$pe_c" in '') pe_c=;; '"'|\\) pe_c=\\$pe_c;; "$NL") pe_c='\n';; *) pe_c=' ';; esac
+          pe_o=$pe_o$pe_a$pe_c
+        done
+        printf '{"decision":"block","reason":"%s","hookSpecificOutput":{"hookEventName":"UserPromptSubmit","suppressOriginalPrompt":true}}\n' "$pe_o"
+      fi
+      exit "$pe_rc"
+    fi
+    # uak-region:end prompt-entry
     json_field_var prompt "$input"; check_prompt "$JF";;
   check) GUARD_HARNESS=check; check_bash "${2:-}"; printf 'UAK_GUARD: allowed\n';;
   check-prompt) check_prompt "${2:-}"; printf 'UAK_GUARD: allowed\n';;
