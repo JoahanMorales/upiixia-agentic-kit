@@ -231,6 +231,64 @@ Restore them and fix the code. If a test is wrong, do not change it: uak msg hum
   case "$ttype" in bug*|Bug*|fix*) f="$f A bug starts with the test that reproduces it.";; esac
   case "$policy" in yes|required) UAK_CODE=red-missing conflict "$f";; *) say "WARN: $f" >&2;; esac
 }
+# How work with a valid approval of SHA really landed, for integrate_name_landed; run in a subshell ($(…)), as it reads the
+# history as it is (no graft, no replace ref, no list of cut commits of the caller: UAK-358). Prints, a line each:
+# - the tip that landed. TIP, unless the task's own merge on the base brought more than it (commits after done, the branch
+#   deleted since: then the merge's second parent), or TIP is a commit of the base's own line because the branch was moved
+#   there after its merge ("merge on GitHub, then pull main": then the second parent of the merge that brought SHA);
+# - each merge on the base that brought SHA or a commit of the branch after it and is not what Git makes of its two parents:
+#   a change by hand, or a conflict somebody resolved. A Git before 2.38 cannot merge one file changed on both sides here:
+#   there only lines that neither side has count (--cc).
+# Not read: a merge of three or more branches, and another task's merge that carried this tip along.
+integrate_landing() { # APPROVED_SHA TIP
+  local sha=$1 tip=$2 from=$2 base=refs/uak/base c= p1= p2= more= made=
+  export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE="$TXROOT/no-grafts"; unset GIT_SHALLOW_FILE
+  if git -C "$TX" merge-base --is-ancestor "$tip" "$base"; then
+    find_merge_commit "$tip"
+    if [ "$MERGE_REC" = "$tip" ] && [ "$sha" != "$tip" ] && rm_main_merges_only "$sha" "$tip"; then from=$sha; find_merge_commit "$sha"; fi
+    read -r c p1 p2 more <<< "$(git -C "$TX" rev-list --parents -n 1 "$MERGE_REC" 2>/dev/null)"
+    if [ -n "$p2" ] && [ -z "$more" ] && git -C "$TX" merge-base --is-ancestor "$from" "$p2" && ! git -C "$TX" merge-base --is-ancestor "$from" "$p1"; then tip=$p2; fi
+  fi
+  printf '%s\n' "$tip"
+  git -C "$TX" merge-base --is-ancestor "$sha" "$base" || return 0
+  { git -C "$TX" rev-list --first-parent "$sha..$tip" && printf '%s\n/\n' "$sha" && git -C "$TX" rev-list --first-parent --parents "$base" --not "$sha"; } |
+    awk '$0 == "/" { on = 1; next } !on { own[$1] = 1; next } NF == 3 && ($3 in own)' > "$TXROOT/landings"
+  while read -r c p1 p2; do
+    if made=$(rm_clean_merge_tree "$p1" "$p2"); then [ "$made" != "$(git -C "$TX" rev-parse "$c^{tree}")" ] || continue
+    elif ! git -C "$TX" merge-tree -h 2>&1 | grep -q -- --write-tree &&
+      [ -z "$(git -C "$TX" diff-tree --cc -M --no-commit-id --no-ext-diff --no-textconv "$c" | head -n 1)" ]; then continue; fi
+    git -C "$TX" log -1 --no-show-signature --format='%h %s' "$c"
+  done < "$TXROOT/landings"
+}
+# integrate_name_unreviewed of what really landed (integrate_landing), and each merge on the base that a person changed, named
+# too. INT_CARRIED=yes: the base got the approved commit and clean merges of the base, nothing else.
+# Why (review of UAK-358, 2026-12-24): a change by hand inside the merge commit, and commits pushed after `done` whose branch
+# was deleted, reached main under the approval of an older commit and nobody was told.
+integrate_name_landed() { # APPROVED_SHA TIP
+  local at= hand= all=
+  while IFS= read -r hand; do
+    if [ -z "$at" ]; then at=$hand; else all="$all${all:+; }$hand"; fi
+  done <<< "$(integrate_landing "$1" "$2")"
+  integrate_name_unreviewed "$1" "${at:-$2}"
+  [ "$at" != "$1" ] || INT_CARRIED=yes
+  [ -n "$all" ] || return 0
+  INT_CARRIED=; hand="merged on $BASE and not what Git makes of its two sides by itself (a change by hand or a conflict somebody resolved), so nobody reviewed that part: $all"
+  INT_UNREVIEWED="$INT_UNREVIEWED${INT_UNREVIEWED:+. }$hand"
+  say "NOTE integrate $ID: $hand"
+}
+# approval_check for work the base has already. Read against that base, any branch merged into the task's after the approval
+# looks like a merge of the base, so what landed is asked too: more than the approved commit and merges of the base is the row
+# "an approval of an older SHA" of PROTOCOL.md. In gh mode GitHub's approval names the tip. A tip that is not in the base's
+# history (a squash) needs no more: approval_check read it against a base without it, and integrated_check compares the tree.
+# Why (review of UAK-358, 2026-12-24): a task approved, then another branch merged into it, then landed with a merge commit,
+# was recorded with its reviewer and no Unreviewed.
+integrate_approval() { # TIP
+  approval_check "$1" "$PR_URL" || return 1
+  [ "$RM_REVIEW_MODE" = claims ] && git -C "$TX" merge-base --is-ancestor "$1" refs/uak/base || return 0
+  integrate_name_landed "$(field "$TX/reviews/$ID.md" SHA)" "$1" > /dev/null
+  [ "$INT_CARRIED" != yes ] || return 0
+  RM_REASON="The history of $BASE does not show that only the approved commit of $ID and merges of $BASE landed, and nobody reviewed the rest (uak integrate $ID names it and records the task)"; return 1
+}
 # integrate: an agent records a merged PR of a task in REVIEW whose merged tip has a valid approval (the proof is
 # verifiable), and the record credits that reviewer (Reviewer). With no valid approval of the merged tip nobody is
 # recorded as its reviewer (UAK-287): the record says Approval: none (or REVIEWER@SHA of an older approval),
@@ -245,7 +303,7 @@ Restore them and fix the code. If a test is wrong, do not change it: uak msg hum
 integrate_normal() { # TIP: the approval and the proof of the reviewed content; INT_WHY says what failed
   INT_WHY= INT_ASKS_HUMAN= INT_APPROVED= INT_PROVED=
   # INT_APPROVED: the tip has a valid approval, so a line naming the commit credits its reviewer (UAK-260).
-  if approval_check "$1" "$PR_URL"; then INT_APPROVED=yes; else
+  if integrate_approval "$1"; then INT_APPROVED=yes; else
     # INT_ASKS_HUMAN: INT_WHY ends with the human's line, which integrate_mutate completes when it refuses (UAK-260).
     INT_WHY="$RM_REASON. Approve the merged SHA first: uak review $ID --sha ${1:-SHA} --verdict approve. A human merged it? That human records it: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID --reason \"…\""; INT_ASKS_HUMAN=yes
     # A human's word is no review (UAK-287): the proof below is still read for the human, and a proved merge is recorded
@@ -426,7 +484,7 @@ integrate_approved_ancestor() { # TIP; sets INT_SHA, RM_PROOF, APPROVED_BY; fail
   INT_SHA=$sha; RM_PROOF="approved-ancestor:$sha"
   while IFS= read -r line; do n=$((n + 1)); [ "$n" -gt 1 ] || INT_FIRST=$line; done < <(git -C "$TX" log --format='%h %s' "$tip" --not "$sha" refs/uak/base)
   [ "$n" -eq 0 ] || say "NOTE integrate $ID: $n commit$([ "$n" -eq 1 ] || printf 's') after the approved SHA $([ "$n" -eq 1 ] && printf 'is' || printf 'are') not on $BASE: $INT_FIRST$([ "$n" -eq 1 ] || printf ' (+%s more)' $((n - 1)))"
-  integrate_name_unreviewed "$sha" "$tip"
+  integrate_name_landed "$sha" "$tip"
   return 0
 }
 # A human, not an agent that set UAK_HUMAN to its own name: the human acts under their own identity (UAK_AGENT empty,
@@ -532,7 +590,7 @@ integrate_mutate() {
     merged=$INT_PROVED outside=yes unreviewed=yes
     if [ -f "$TX/reviews/$ID.md" ] && [ "$(field "$TX/reviews/$ID.md" Verdict)" = approve ]; then
       approval="$(field "$TX/reviews/$ID.md" Reviewer)@$(field "$TX/reviews/$ID.md" SHA | cut -c 1-7)"
-      integrate_name_unreviewed "$(field "$TX/reviews/$ID.md" SHA)" "$tip"
+      integrate_name_landed "$(field "$TX/reviews/$ID.md" SHA)" "$tip"
     else word=yes; fi
     APPROVED_BY=
   elif [ "$st" = REVIEW ] && ! integrated_outside_check "$tip" && integrate_approved_ancestor "$tip"; then
@@ -557,16 +615,16 @@ integrate_mutate() {
     outside=yes
     if [ -f "$TX/reviews/$ID.md" ] && [ "$(field "$TX/reviews/$ID.md" Verdict)" = approve ]; then
       approval="$(field "$TX/reviews/$ID.md" Reviewer)@$(field "$TX/reviews/$ID.md" SHA | cut -c 1-7)"
-      integrate_name_unreviewed "$(field "$TX/reviews/$ID.md" SHA)" "$tip"
+      integrate_name_landed "$(field "$TX/reviews/$ID.md" SHA)" "$tip"
     fi
     # Valid = the full approval check of the approved SHA (another seen identity, claims mode). Without one the code is on
     # the base unreviewed: sprint records it and says so; marathon needs a human and a reason (UAK-114, audit #7).
-    # What landed is what was approved only when the approved SHA is the branch tip, or only merges of the base follow it
-    # (INT_CARRIED, proved by integrate_name_unreviewed: UAK-358), and the content checked on the base is the tip's: a review
-    # of an older SHA covers none of the later commits.
+    # What landed is what was approved only when nothing but merges of the base follows the approved SHA (INT_CARRIED, proved by
+    # integrate_name_landed: UAK-358), and the content checked on the base is the tip's: a review of an older SHA covers none
+    # of the later commits.
     unreviewed=yes
     rsha=$(field "$TX/reviews/$ID.md" SHA 2>/dev/null)
-    if [ "$approval" != none ] && [ -n "$rsha" ] && { [ "$rsha" = "$tip" ] || [ "${INT_CARRIED:-}" = yes ]; } && approval_check "$rsha" "$PR_URL" && [ "$RM_REVIEW_MODE" = claims ]; then unreviewed=no; fi
+    if [ "$approval" != none ] && [ -n "$rsha" ] && [ "${INT_CARRIED:-}" = yes ] && approval_check "$rsha" "$PR_URL" && [ "$RM_REVIEW_MODE" = claims ]; then unreviewed=no; fi
     # Unreviewed work under review is a human's to record (integrate_human_only, in every mode: UAK-287), with a reason
     # (integrate_unreviewed_record); an approval of any earlier SHA, or a task whose owner records its own claim, or one
     # nobody claimed, needs no human here (marathon asks for one there). The refusal prints the human's whole line with
@@ -1226,7 +1284,7 @@ done_mutate() {
       conflict "TIP equals the claim base; nothing implemented."
     merged=$(git -C "$TX" rev-parse --verify "$MERGE_COMMIT^{commit}" 2>/dev/null) ||
       conflict "COMMIT not in the remote history of $BASE."
-    approval_check "$tip" "$PR_URL" || conflict "$RM_REASON"
+    integrate_approval "$tip" || conflict "$RM_REASON"
     [ -z "$REVIEWER" ] || [ "$REVIEWER" = "$APPROVED_BY" ] || conflict "--reviewer does not match the verified approval."
     integrated_check "$tip" "$merged" || conflict "$RM_REASON"
     REVIEWER=$APPROVED_BY
