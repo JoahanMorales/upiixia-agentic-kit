@@ -138,7 +138,8 @@ def commit(r, d, message):
 
 
 def untrack(r, d, *paths):
-    with (d / ".gitignore").open("ab") as f:
+    (d / ".git/info").mkdir(exist_ok=True)
+    with (d / ".git/info/exclude").open("ab") as f:   # not .gitignore: the installer lists that file as its own while it is unedited
         f.write("".join("/%s/\n" % p for p in paths).encode())
     r.g(d, "rm", "-r", "-q", "--cached", *paths)
     commit(r, d, "not in Git")
@@ -172,9 +173,6 @@ def remove_says_what_an_update_does(r):
         (d / REC).unlink()
         same_files(before, files(d), way)
     # A phase skill, one of the stack and an external one, with folders that Git does not have (of the stack's, one of the two).
-    evil = d / ".uak/stacks/z$(touch X)/skills/stack-django"   # a folder name of the project is never printed
-    evil.mkdir(parents=True)
-    (evil / "SKILL.md").write_text("ours\n", encoding="utf-8")
     commit(r, d, "ours")
     untrack(r, d, BASES[1])
     url, sha, tree = remote(r, "words")
@@ -193,6 +191,8 @@ def remove_says_what_an_update_does(r):
     expect(has(d, "uak-demo") == [BASES[1]] and has(d, "stack-django") == list(BASES) and has(d, EXTERNAL) == list(BASES), "the three are back: %s" % skills(d))
     after = files(d, EXTERNAL)
     expect(after.pop(REC) == b"", "the record is empty")
+    listed = ".uak/installed-files.txt"   # it lists the external skill too, which is new here
+    after[listed] = b"".join(ln for ln in after[listed].splitlines(True) if EXTERNAL.encode() not in ln)
     same_files(before, after, "the installer with the same options")
     return "five skills back"
 
@@ -207,6 +207,9 @@ def git_revert_brings_a_removed_skill_back(r):
         (d / base / EXTERNAL / "references").mkdir(parents=True)
         (d / base / EXTERNAL / "SKILL.md").write_text("---\nname: ext-skill\n---\nbody\n", encoding="utf-8", newline="\n")
         (d / base / EXTERNAL / "references/a.md").write_text("ref\n", encoding="utf-8", newline="\n")
+    evil = d / ".uak/stacks/z$(touch X)/skills/stack-django"   # a folder name of the project is never printed
+    evil.mkdir(parents=True)
+    (evil / "SKILL.md").write_text("ours\n", encoding="utf-8")
     commit(r, d, "an external skill")
     before = files(d)
     for name in names:
