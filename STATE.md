@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798320244
+Updated: 1798326376
 AVAILABLE: UAK-333 UAK-345 UAK-390 UAK-395 UAK-410 UAK-473 UAK-474 UAK-475 UAK-488 UAK-330 
 CLAIMED: UAK-378 UAK-502 
 BLOCKED: -
@@ -20,11 +20,11 @@ UAK-504 | REVIEW | joahanmorales-11 | until 1798403325
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798314412 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-504 Paths: kit/.uak/tests/test_merge_train.py, kit/.uak/tests/test_merge_one_commit_less.py, kit/.uak/tests
 - 1798314542 | allow | JoahanMorales | test change: UAK-504 | Why: One number in the table MEASURED_MACOS_S of test_ci_shards.py follows a measurement: test_design_pick took 21.3 s
 - 1798314586 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-504 | Why: scope or criteria fixed before review
 - 1798315257 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-502 Paths: install.sh#block:usage,#block:blackbox-text, kit/.githooks/pre-commit, kit/.uak/bin/doctor, kit/
 - 1798320244 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-378 | Why: scope or criteria fixed before review
+- 1798326376 | deadline abandoned/UAK-500.rejected/1798320105 | ABANDONED | UAK-500 abandoned: owner kit-a194 not seen for 124 min; Claim kept, nothing released.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
