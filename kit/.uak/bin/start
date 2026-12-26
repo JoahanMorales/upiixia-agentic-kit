@@ -540,23 +540,29 @@ EOF2
       trap - INT TERM
     fi
   fi
-  if [ "$(printf '%s\n' "$main_project" | from Pilot-Paths)" = - ]; then
-    C adopt_pilot base="$base"; HC adopt_pilot_map; HC adopt_pilot_set base="$base"
+  # Adoption writes `Pilot-Paths: -` when nobody chose; `Pilot-Chosen: yes` beside it is a person's choice of the whole
+  # repository (UAK-496). MAP.md is named for a proposal only when it holds one.
+  if [ "$(printf '%s\n' "$main_project" | from Pilot-Paths)" = - ] && [ "$(printf '%s\n' "$main_project" | from Pilot-Chosen)" != yes ]; then
+    C adopt_pilot base="$base"; _map=
+    if grep -q '^A proposal, not a decision: ' .uak/MAP.md 2>/dev/null; then HC adopt_pilot_map; _map="the proposal is in .uak/MAP.md, section Proposed pilot"
+    elif [ -f .uak/MAP.md ]; then HC adopt_pilot_none; _map="no pilot is proposed; what adoption found is in .uak/MAP.md"; fi
+    HC adopt_pilot_set base="$base"; HC adopt_pilot_whole base="$base"
     need "choose the pilot: Pilot-Paths is - on $base, so a plan may write anywhere in the repository" \
-         "the proposal is in .uak/MAP.md, section Proposed pilot" \
-         "set Pilot-Paths in .uak/PROJECT.md (folders end in /), then commit it and push it to $base"
+         ${_map:+"$_map"} \
+         "set Pilot-Paths in .uak/PROJECT.md (folders end in /), then commit it and push it to $base" \
+         "or choose the whole repository: add the line Pilot-Chosen: yes to .uak/PROJECT.md, then commit it and push it to $base"
   fi
   if [ -f .uak/bin/.smoke-project.provenance ] && tr -d '\r' < .uak/bin/.smoke-project.provenance | grep -qx 'Product-Result: UNVERIFIED'; then
     if grep -q "^- The project's own check.*: it is red on HEAD" .uak/ADOPTION.md 2>/dev/null; then
       C adopt_check_red; HC adopt_check_adoption; HC adopt_check_again
       need "your own check is red on HEAD: the smoke provenance says UNVERIFIED, so nothing calls it green" \
            ".uak/ADOPTION.md has the command and what happened" \
-           "fix the test or the command, then: bash .uak/bin/uak init-smoke --command 'THE COMMAND'"
+           "fix the test, the command or what it needs, then: bash .uak/bin/uak init-smoke --command 'THE COMMAND'"
     else
       C adopt_check_unverified; HC adopt_check_adoption; HC adopt_check_again
       need "your own check is not verified on HEAD: the smoke provenance says UNVERIFIED, so nothing calls it green" \
            ".uak/ADOPTION.md has the command and what happened" \
-           "fix the test or the command, then: bash .uak/bin/uak init-smoke --command 'THE COMMAND'"
+           "fix the test, the command or what it needs, then: bash .uak/bin/uak init-smoke --command 'THE COMMAND'"
     fi
   fi
   _bt=$(printf '%s\n' "$main_tasks" | grep -c '^## [A-Z][A-Z0-9]*-[0-9]')

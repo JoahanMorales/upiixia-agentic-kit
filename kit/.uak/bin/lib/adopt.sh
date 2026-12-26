@@ -397,12 +397,16 @@ elif cmd == "settings":
     with open(out, "w", encoding="utf-8", newline="") as f:
         f.write(text)
 elif cmd == "facts":
+    # Each proposal's command applies its file alone (UAK-496): --include takes a pattern, so what git reads as one in a
+    # name is escaped, and the whole word is quoted for the shell. It is run in the project's top folder.
+    import shlex
     pilot, props, checkp, cip, out = sys.argv[2:7]
-    proposals = []
+    proposals, patch = [], ".uak/adopt/proposed.patch"
     with open(props, encoding="utf-8") as f:
         for line in f:
             p = line.rstrip("\n").split("\t")
-            proposals.append({"file": p[0], "what": p[2]})
+            alone = shlex.quote("--include=" + re.sub(r"([\\*?\[])", r"\\\1", p[0]))
+            proposals.append({"file": p[0], "what": p[2], "command": "git apply %s %s" % (alone, patch)})
     check = load(checkp)
     if not isinstance(check, dict) or check.get("result") not in ("pass", "red", "missing-tool", "none"):
         check = None
@@ -415,8 +419,9 @@ elif cmd == "facts":
     if ex:
         ci["exception"] = ex
     with open(out, "w", encoding="utf-8") as f:
-        json.dump({"pilot": pilot if pilot not in ("", "-") else None, "proposals": proposals, "check": check, "ci": ci,
-                   "secrets": secrets}, f)
+        json.dump({"pilot": pilot or None, "proposals": proposals, "all": "git apply " + patch if proposals else None,
+                   "check": check, "ci": ci, "secrets": secrets,
+                   "unjudged": load(sys.argv[7]) if len(sys.argv) > 7 else None}, f)
 elif cmd == "ours":   # ROOT LIST SHAFILE KIT EDITS GENERATED: each line of .uak/installed-files.txt, judged
     # ok<TAB>SHA<TAB>PATH: the kit's (kit_file); gone<TAB>-<TAB>PATH: a recorded file removed since; bad<TAB>-<TAB>PATH:
     # a line not taken (a file the kit only edits or never makes, out of the project, in .git, through a link, no sha).
@@ -966,6 +971,8 @@ ad_pyrun() { "$ad_py" -I "$ad_work/ad.py" "$@"; }
 # reading of the target gives what its Git holds (layout, commits, uncommitted changes, hooks, remote); what its files
 # hold is read in the clone of HEAD below, where no file of an earlier, stopped adoption can be (step 2).
 "$ad_py" -I "$ad_lib/adopt_read.py" "$tp" > "$ad_work/reader.tp.json" 2>/dev/null || ad_refuse "the reader could not read $(ad_clean "$tp"): nothing was written"
+# What looks like a test and is no command the kit runs (UAK-496), read before a file of the kit is there.
+"$ad_py" -I "$ad_lib/adopt_read.py" --unjudged "$tp" > "$ad_work/unjudged.json" 2>/dev/null || printf '{"found":null}\n' > "$ad_work/unjudged.json"
 ad_pyrun decide "$ad_work/reader.tp.json" "$ad_work/reader.run.json" no > "$ad_work/facts.txt" || ad_refuse "the reader's answer could not be read: nothing was written"
 ad_f() { tr -d '\r' < "$ad_work/facts.txt" | sed -n "s/^$1=//p"; }
 ad_layout=$(ad_f layout)
@@ -1443,7 +1450,10 @@ if [ "$ad_update" = no ]; then
   for ad_n in .uak/bin/smoke-project .uak/bin/.smoke-project.provenance; do
     if { [ -e "$tp/$ad_n" ] || [ -L "$tp/$ad_n" ]; } && ! ad_mine "$ad_n"; then ad_smoke_ok=no; fi
   done
-  if [ "$(ad_f runnable)" != 0 ] && [ "$ad_nocheck" = yes ]; then
+  if [ "$(ad_f runnable)" = 0 ] && [ "$ad_hidden" = 0 ] && [ ! -e "$tp/.uak/bin/smoke-project" ] && [ ! -L "$tp/.uak/bin/smoke-project" ]; then
+    # No test command was recognised (UAK-496). The writer says that, and what it saw and did not judge: never that there is none.
+    printf '{"command":null,"result":"none"}\n' > "$ad_work/check.json"
+  elif [ "$(ad_f runnable)" != 0 ] && [ "$ad_nocheck" = yes ]; then
     ad_unv="UNVERIFIED: not run (\`--no-check\`)"
     ad_say "  ! the project's own check was not run (--no-check): UNVERIFIED, not passed; the gate has no product check until a person runs bash .uak/bin/uak init-smoke --command 'THE COMMAND'"
   elif [ "$(ad_f runnable)" != 0 ] && [ "$ad_smoke_ok" = no ]; then
@@ -1463,12 +1473,12 @@ if [ "$ad_update" = no ]; then
           ad_names="${ad_names:+$ad_names, }$ad_n";;
       esac
     done
-    ad_say "  ~ the project's own test command runs now, for at most $ad_bound s (--check-timeout), with a reduced environment: $ad_names and CI=1"
+    ad_say "  ~ the project's own check: if a test command was recognised for it and its program is on PATH, that command runs now, for at most $ad_bound s (--check-timeout), with a reduced environment: $ad_names and CI=1"
     ad_rc=0
     # The launcher builds the environment itself from these names (env -i with VAR=value words would have Git Bash
     # rewrite every value that looks like a path list when it starts a Windows program).
     ad_bounded "$ad_bound" "$ad_work/check.json" "$ad_work/check.err" "$ad_work/check.status" "$(printf '%s' "$ad_names" | sed 's/, /,/g')" \
-      "$BASH" "$ad_lib/adopt_checks.sh" "$tp" "$ad_work/reader.run.json" $ad_pilot1 || ad_rc=$?
+      "$BASH" "$ad_lib/adopt_checks.sh" "$tp" "$ad_work/reader.run.json" "${ad_pilot1:--}" "$ad_work/check.err" || ad_rc=$?
     ad_smoke_rec
     sed "s|^adopt_checks: running the project's own test command, it ends when it ends (no time bound here): |adopt_checks: the project's own test command (at most $ad_bound s): |" "$ad_work/check.err" >&2
     ad_how=$(sed -n 's/^how=//p' "$ad_work/check.status" 2>/dev/null | tr -d '\r')
@@ -1492,13 +1502,18 @@ if [ "$ad_update" = no ]; then
         unknown) ad_say "  ~ anything the project's test left running after it ended was ended with its process group, as far as Windows lets it be found (no job: a process whose parent had ended is out of reach; nothing could be checked)";;
       esac
     fi
-    case "$ad_rc:$(sed -n 's/.*"result": *"\([a-z-]*\)".*/\1/p' "$ad_work/check.json")" in
+    ad_n=$(sed -n 's/.*"result": *"\([a-z-]*\)".*/\1/p' "$ad_work/check.json")
+    ad_ran="your project's test ran"
+    if [ "$ad_n" = missing-tool ] && grep -q '"exit": ' "$ad_work/check.json"; then
+      ad_n=red ad_ran="the project's test command was started"   # and its last lines say what was not found (UAK-496)
+    fi
+    case "$ad_rc:$ad_n" in
       *:kept) ad_say "  ~ .uak/bin/smoke-project was already there: kept, not run";;
-      124:*|*:pass|*:red) ad_say "  ~ your project's test ran with a reduced environment ($ad_names and CI=1): no other variable of this shell reached it; it still ran as you, in your home, so the files under your home were readable by it";;
+      124:*|*:pass|*:red) ad_say "  ~ $ad_ran with a reduced environment ($ad_names and CI=1): no other variable of this shell reached it; it still ran as you, in your home, so the files under your home were readable by it";;
     esac
   fi
   ad_failat check
-  ad_pyrun facts "$ad_pilot" "$ad_work/props.facts" "$ad_work/check.json" "$ad_work/ci.json" "$ad_work/facts.json" ||
+  ad_pyrun facts "$ad_pilot" "$ad_work/props.facts" "$ad_work/check.json" "$ad_work/ci.json" "$ad_work/facts.json" "$ad_work/unjudged.json" ||
     ad_stop "the facts for the report could not be written"
   # The four files are written in this run's folder, then placed one by one: a new file, or one this adoption placed
   # with its bytes unchanged since (a resumed run writes them again from its own reading); any other file is kept.

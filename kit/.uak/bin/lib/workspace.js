@@ -1866,11 +1866,13 @@
     "adopt_proposals_drop": {"en": "Or drop them: delete {path}", "es": "O descártalas: borra {path}"},
     "adopt_pilot": {"en": "Choose the pilot: Pilot-Paths is - on {base}, so a plan may write anywhere in the repository", "es": "Elige el piloto: Pilot-Paths es - en {base}, así que un plan puede escribir en cualquier parte del repositorio"},
     "adopt_pilot_map": {"en": "The proposal is in .uak/MAP.md, section Proposed pilot", "es": "La propuesta está en .uak/MAP.md, sección «Proposed pilot»"},
+    "adopt_pilot_none": {"en": "No pilot is proposed; what adoption found is in .uak/MAP.md", "es": "No hay un piloto propuesto; lo que encontró la adopción está en .uak/MAP.md"},
+    "adopt_pilot_whole": {"en": "Or choose the whole repository: add the line Pilot-Chosen: yes to .uak/PROJECT.md, then make a commit and push it to {base}", "es": "O elige todo el repositorio: agrega la línea Pilot-Chosen: yes en .uak/PROJECT.md, luego haz commit y súbelo a {base}"},
     "adopt_pilot_set": {"en": "Set Pilot-Paths in .uak/PROJECT.md (folders end in /), then make a commit and push it to {base}", "es": "Pon Pilot-Paths en .uak/PROJECT.md (las carpetas terminan en /), luego haz commit y súbelo a {base}"},
     "adopt_check_red": {"en": "Your own check is failing on HEAD: the smoke provenance says UNVERIFIED, so nothing calls it green", "es": "Tu propia prueba está en rojo en HEAD: la procedencia del smoke dice «UNVERIFIED», así que nada la da por buena"},
     "adopt_check_unverified": {"en": "Your own check is not verified on HEAD: the smoke provenance says UNVERIFIED, so nothing calls it green", "es": "Tu propia prueba no está verificada en HEAD: la procedencia del smoke dice «UNVERIFIED», así que nada la da por buena"},
     "adopt_check_adoption": {"en": ".uak/ADOPTION.md has the command and what happened", "es": "En .uak/ADOPTION.md están el comando y lo que pasó"},
-    "adopt_check_again": {"en": "Fix the test or the command, then run: bash .uak/bin/uak init-smoke --command 'THE COMMAND'", "es": "Corrige la prueba o el comando y luego ejecuta: bash .uak/bin/uak init-smoke --command 'EL COMANDO'"},
+    "adopt_check_again": {"en": "Fix the test, the command or what it needs, then run: bash .uak/bin/uak init-smoke --command 'THE COMMAND'", "es": "Corrige la prueba, el comando o lo que le falta y luego ejecuta: bash .uak/bin/uak init-smoke --command 'EL COMANDO'"},
     "adopt_issues": {"en": "Import the team's issues: {command}", "es": "Importa los «issues» del equipo: {command}"},
     "adopt_issues_draft": {"en": "The team's issues are a draft, not a plan: {path}; a person fills it and publishes it with {command}", "es": "Los «issues» del equipo son un borrador, no un plan: {path}; una persona lo completa y lo publica con {command}"}
   };
