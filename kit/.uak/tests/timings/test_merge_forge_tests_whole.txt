@@ -1,4 +1,6 @@
+# measured 2026-12-26 51874289692
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 35.8 s (51852892820), macos 65.8 s (51852892820), windows 24.6 s (51859094158)
 # UAK-281: provisional, 48 s on a loaded 6-core Linux machine (two real merges, about 15 s each); macOS taken as twice that.
 # Windows skips the two real merges (the parts that take over a minute there); the engine cases took 5 s here, six times that there.
-ci 130
-windows 45
+ci 83
+windows 31

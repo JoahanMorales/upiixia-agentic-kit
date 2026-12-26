@@ -1,0 +1,3 @@
+# Estimate until CI measures it: about 2 s on macOS with Bash 3.2, 22 hook calls plus four reader probes.
+ci 10
+windows 25

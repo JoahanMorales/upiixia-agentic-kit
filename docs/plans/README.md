@@ -288,3 +288,6 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-amend-496-only-known.md`](v71-amend-496-only-known.md) | v7.1 amend: UAK-496 names a missing tool from what the check itself says | written 2026-12-25 |
 | [`v71-amend-498-team-hooks.md`](v71-amend-498-team-hooks.md) | v7.1 amend: UAK-498, the team's hooks of every name | written 2026-12-25 |
 | [`v71-amend-499-close-again.md`](v71-amend-499-close-again.md) | v7.1 amend: UAK-499, the close button of the wizard | written 2026-12-25 |
+| [`v71-amend-412-later-lines.md`](v71-amend-412-later-lines.md) | v7.1 amend: UAK-412 also reads code that starts on a later line | written 2026-12-24 |
+| [`v71-amend-412-no-assigns.md`](v71-amend-412-no-assigns.md) | v7.1 amend: UAK-412 gives back `assigns` | written 2026-12-25 |
+| [`v71-amend-485-assigns.md`](v71-amend-485-assigns.md) | v7.1 amend: UAK-485 makes two steps of `assigns` linear | written 2026-12-25 |
