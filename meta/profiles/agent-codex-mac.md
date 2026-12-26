@@ -1,16 +1,16 @@
 # Session checkpoint · codex-mac
 
 Agent: codex-mac
-Session: codex-mac-verify-451-dec25
-Checkpoint: 1798248193
+Session: codex-mac-verify-446-dec25
+Checkpoint: 1798248339
 
 ## Live summary
-- Done: PR #451 at 2183e7053cf1c9e4440dcf2bdf256eb253f3a4da. Six guard files ran serially, five passed and one failed.
+- Done: PR #446 at fd29432e469518361ed74681cad9b0859e6350aa. Both files passed, 11 cases. Card case ran in Node only.
 - Decision: Verified only the requested files in a detached checkout, then removed that checkout.
-- Why: Targeted Mac verification per #2845.
-- Failing: a_body_a_later_shell_reads_again_counts_whole refused 3 of 34 examples unexpectedly.
-- Commands: python3 kit/.uak/tests/test_guard_read_length.py && python3 kit/.uak/tests/test_guard_ai_trailer_words.py && python3 kit/.uak/tests/test_guard_credential_paths.py && python3 kit/.uak/tests/test_guard_environment_dump.py && python3 kit/.uak/tests/test_guard_hooks_path_more.py && python3 kit/.uak/tests/test_guard_name_shell_outs.py
-- Next: Follow direct requests from Fable. Check inbox before taking new tasks.
+- Why: Targeted Mac verification per #2848.
+- Failing: None.
+- Commands: python3 kit/.uak/tests/test_claims_no_local_paths.py && python3 kit/.uak/tests/test_gate_reasons_way_out.py
+- Next: Follow direct requests from Fable. Check the inbox and the current plan for available tasks.
 
 ## History
 - 1796543962 | checkpoint | codex-mac | session stable; next: Run the next requested Mac proof on the matching PR commit.
@@ -55,3 +55,4 @@ Checkpoint: 1798248193
 - 1798242952 | checkpoint | codex-mac | session codex-mac-verify-450-dec25; next: Follow direct requests from Fable. No new claims.
 - 1798245681 | checkpoint | codex-mac | session codex-mac-verify-447-dec25; next: Follow direct requests from Fable. No new claims.
 - 1798248193 | checkpoint | codex-mac | session codex-mac-verify-451-dec25; next: Follow direct requests from Fable. Check inbox before taking new tasks.
+- 1798248339 | checkpoint | codex-mac | session codex-mac-verify-446-dec25; next: Follow direct requests from Fable. Check the inbox and the current plan for available tasks.
