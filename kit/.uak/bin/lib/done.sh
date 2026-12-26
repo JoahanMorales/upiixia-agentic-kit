@@ -355,14 +355,56 @@ integrate_new_record() {
 }
 # Commits after the approved SHA that are ALREADY on the base: unreviewed code in main. Named (say + the event), never refused:
 # it is there already. Sets INT_UNREVIEWED.
+# The base's own commits, merged into the branch after the approval, are left out only on proof (UAK-358), and INT_CARRIED=yes
+# says that nothing else follows the approval: AGENTS.md 4.7, merging main needs no new review. The proof, or every commit is
+# named as before (a squash, a rebase, a branch pushed as the base or landed in parts, a git error):
+# - a merge M of two parents brought the tip, its second; the base before it is M^1. Never the base as it is now;
+# - from the approved SHA to the tip the branch's own line has only its commits and merges of commits of M^1's own line, and
+#   nothing else in between descends from the approved SHA (the task's later work that reached the base by a side branch);
+# - no commit the base brought names the task (that work again, cherry-picked or squashed).
+#   One that somebody put on the base by itself and that does not name the task counts as the base's.
+# INT_CARRIED needs too that the own line has only merges, and that each, and M, is what Git makes of its parents again.
+# The proof reads the history as it is, with no graft, replace ref or list of cut commits of the caller (as
+# integrated_outside_check, UAK-491), in a subshell so that nothing else reads another history than before.
+# Why (v6.13, 2026-12-04): commits of another task, approved, that came with a merge of main were recorded as unreviewed.
 integrate_name_unreviewed() { # APPROVED_SHA TIP
-  local sha=$1 tip=$2 n=0 line= sub=
-  INT_UNREVIEWED=
+  local sha=$1 tip=$2 n=0 line= sub= c= p1= p2= more= last= before= brought= clean=yes told= rc=0 f="$TXROOT/unreviewed"
+  INT_UNREVIEWED= INT_CARRIED=
   git -C "$TX" merge-base --is-ancestor "$sha" "$tip" 2>/dev/null || return 0
+  ( export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE="$TXROOT/no-grafts"; unset GIT_SHALLOW_FILE
+    while [ "$sha" != "$tip" ]; do # once: a break is "no proof"
+      find_merge_commit "$tip"
+      read -r c before p2 more <<< "$(git -C "$TX" rev-list --parents -n 1 "$MERGE_REC" 2>/dev/null)"
+      [ "$p2" = "$tip" ] && [ -z "$more" ] && [ -n "$(git -C "$TX" rev-list -n 1 "$tip" --not "$before")" ] || break
+      # A commit whose parents this clone does not have (the transaction's own clone is cut, on claims) hides what it descends from.
+      git -C "$TX" rev-list "$sha..$tip" > "$f-all" || break
+      [ ! -s "$TX/.git/shallow" ] || { grep -qxFf "$TX/.git/shallow" "$f-all"; [ "$?" -eq 1 ]; } || break
+      git -C "$TX" rev-list --first-parent "$before" > "$f-base" && git -C "$TX" rev-list --first-parent --parents "$sha..$tip" > "$f-own" || break
+      while read -r c p1 p2 more; do
+        last=$p1
+        [ -n "$p2" ] || { clean=; continue; }
+        [ -z "$more" ] && grep -qxF "$p2" "$f-base" || { last=; break; }
+        brought="$brought $p2"
+        [ -n "$clean" ] && line=$(rm_clean_merge_tree "$p1" "$p2") && [ -n "$line" ] && [ "$line" = "$(git -C "$TX" rev-parse "$c^{tree}")" ] || clean=
+      done < "$f-own"
+      [ "$last" = "$sha" ] && [ -n "$brought" ] || break
+      [ "$(git -C "$TX" rev-list --count --ancestry-path "$sha..$tip")" = "$(wc -l < "$f-own" | tr -d ' ')" ] || break
+      git -C "$TX" log --no-show-signature --format=%B $brought --not "$sha" > "$f-said" || break
+      LC_ALL=C merge_names_task "$ID" "$(printf '%s' "$PR_URL" | sed -n 's#.*/pull/\([0-9][0-9]*\).*#\1#p')" < "$f-said" || rc=$?
+      [ "$rc" -eq 1 ] || break
+      [ -n "$clean" ] && line=$(rm_clean_merge_tree "$before" "$tip") && [ -n "$line" ] && [ "$line" = "$(git -C "$TX" rev-parse "$MERGE_REC^{tree}")" ] || clean=no
+      line=$(git -C "$TX" log --no-show-signature --first-parent --no-merges --format='%h %s' "$sha..$tip") && printf '%s\n' "$clean" "$line"
+      break
+    done
+  ) > "$f-told" # nothing: no proof; else yes or no (INT_CARRIED), then the commits of the task's own
+  read -r told < "$f-told"
+  [ "$told" != yes ] || INT_CARRIED=yes
   while IFS=' ' read -r line sub; do
-    git -C "$TX" merge-base --is-ancestor "$line" refs/uak/base || continue
+    [ -n "$line" ] && { [ -n "$told" ] || git -C "$TX" merge-base --is-ancestor "$line" refs/uak/base; } || continue
     n=$((n + 1)); INT_UNREVIEWED="$INT_UNREVIEWED${INT_UNREVIEWED:+; }$line $sub"
-  done < <(git -C "$TX" log --no-merges --format='%h %s' "$sha..$tip")
+  done < <(if [ -n "$told" ]; then sed 1d "$f-told"; else git -C "$TX" log --no-merges --format='%h %s' "$sha..$tip"; fi)
+  [ -z "$told" ] || [ -n "$INT_CARRIED" ] || [ "$n" -gt 0 ] ||
+    say "NOTE integrate $ID: every commit after the approved SHA came from $BASE, but nothing proves that the merges hold nothing else."
   if [ "$n" -gt 0 ]; then
     INT_UNREVIEWED="$n commit$([ "$n" -eq 1 ] || printf 's') after the approved SHA $([ "$n" -eq 1 ] && printf 'is' || printf 'are') on $BASE without a review: $INT_UNREVIEWED"
     say "NOTE integrate $ID: $INT_UNREVIEWED"
@@ -392,6 +434,8 @@ integrate_approved_ancestor() { # TIP; sets INT_SHA, RM_PROOF, APPROVED_BY; fail
 # human `Role: human`). Why (review of UAK-114): UAK_AGENT=agent-1 UAK_HUMAN=agent-1 passed the plain check.
 integrate_human_only() {
   [ -n "$HUMAN" ] && [ "$AGENT" = "$HUMAN" ] || return 1
+  # land checks this before touching the forge. Validate without writing a role to claims.
+  coord_mark_human --check-only
   case "$HUMAN" in *[!A-Za-z0-9_.-]*) return 1;; esac
   [ ! -f "$TX/meta/agents/$HUMAN.md" ] || [ "$(coord_read "$TX/meta/agents/$HUMAN.md" Role)" = human ] || return 1
   [ -z "${UAK_AGENT:-}" ]
@@ -422,7 +466,7 @@ integrate_unreviewed_record() {
   say "NOTE integrate $ID: the code reached $BASE without a review (recorded Unreviewed: yes)"
 }
 integrate_mutate() {
-  local st= outside=no approval=none owner= unreviewed=no rsha= mrec= deps= d= open= seen= one= were='it was' hline= word=no INT_DEC=
+  local st= outside=no approval=none owner= unreviewed=no rsha= mrec= deps= d= open= seen= one= were='it was' hline= word=no why= INT_DEC=
   hline="UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID --reason \"…\""
   # Why (UpiixSol): a human merged on GitHub while the owner agent was offline; the task sat in REVIEW and
   # blocked its dependents for hours. The proof is verifiable: an agent records it when the merged tip has a valid
@@ -430,6 +474,25 @@ integrate_mutate() {
   [ ! -f "$RECORD" ] || st=$(field "$RECORD" State)
   if [ "$st" = INTEGRATED ]; then
     say "OK integrate $ID | already INTEGRATED ($(field "$RECORD" Merge-Commit | cut -c 1-7)); nothing to do"; MUTATE_NOOP=yes; return 0
+  fi
+  # The reason, once (UAK-419): line breaks and blanks around it go, the kit's cleaner takes the control and hidden
+  # characters, and 300 characters are kept (it says how many it cut). One with nothing a person can see is no reason.
+  # Before: spaces passed as one, and any byte and any length went to the claims branch. A retry of the transaction finds it done.
+  if [ "${INT_REASON_READ:-}" != yes ]; then
+    if [ -n "$WHY_TEXT" ]; then
+      why=$( . "$UAK_BIN/lib/untrusted.sh" && one_line "$WHY_TEXT" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr -d '\n' | uak_clean 300 ) ||
+        conflict "the reason of integrate $ID could not be cleaned on this machine (its awk), so nothing was recorded."
+      # What is left without the blanks (ASCII and U+00A0, U+1680, U+2000-200A, U+202F, U+205F, U+3000) and, when the person
+      # wrote no question mark, without the ? the cleaner put for what nobody sees.
+      seen=${why// /}
+      for one in 302\\240 341\\232\\200 342\\200\\20{0,1,2,3,4,5,6,7} 342\\200\\21{0,1,2} 342\\200\\257 342\\201\\237 343\\200\\200; do
+        one=$(printf "\\$one"); seen=${seen//"$one"/}
+      done; one=
+      case "$WHY_TEXT" in *'?'*) ;; *) seen=${seen//\?/};; esac
+      [ -n "$seen" ] || why=
+      WHY_TEXT=$why seen=
+    fi
+    INT_REASON_READ=yes
   fi
   case "$st" in
     REVIEW) ;;
@@ -498,11 +561,12 @@ integrate_mutate() {
     fi
     # Valid = the full approval check of the approved SHA (another seen identity, claims mode). Without one the code is on
     # the base unreviewed: sprint records it and says so; marathon needs a human and a reason (UAK-114, audit #7).
-    # What landed is what was approved only when the approved SHA is the branch tip (no commit after it) and the content
-    # checked on the base is the tip's: a review of an older SHA covers none of the later commits.
+    # What landed is what was approved only when the approved SHA is the branch tip, or only merges of the base follow it
+    # (INT_CARRIED, proved by integrate_name_unreviewed: UAK-358), and the content checked on the base is the tip's: a review
+    # of an older SHA covers none of the later commits.
     unreviewed=yes
     rsha=$(field "$TX/reviews/$ID.md" SHA 2>/dev/null)
-    if [ "$approval" != none ] && [ -n "$rsha" ] && [ "$rsha" = "$tip" ] && approval_check "$rsha" "$PR_URL" && [ "$RM_REVIEW_MODE" = claims ]; then unreviewed=no; fi
+    if [ "$approval" != none ] && [ -n "$rsha" ] && { [ "$rsha" = "$tip" ] || [ "${INT_CARRIED:-}" = yes ]; } && approval_check "$rsha" "$PR_URL" && [ "$RM_REVIEW_MODE" = claims ]; then unreviewed=no; fi
     # Unreviewed work under review is a human's to record (integrate_human_only, in every mode: UAK-287), with a reason
     # (integrate_unreviewed_record); an approval of any earlier SHA, or a task whose owner records its own claim, or one
     # nobody claimed, needs no human here (marathon asks for one there). The refusal prints the human's whole line with
@@ -1054,6 +1118,79 @@ done_ahead_notify() { # $1 the handed-in commit, $2 the worktree of $ID
     msg_append "agent:$ow" request "$cid" "$ID was handed in again at $1$after; $cid stands on its earlier commit $(short7 "$cur"). Take it in, a merge and no rewrite: git fetch origin $br && git merge --no-edit $1, then push (uak next says it until it is merged in).$gone"
   done
 }
+# UAK-450: what the merge gate would refuse in the commit handed in, said and recorded before a reviewer spends a round;
+# it refuses nothing. Why (autopsy, 2026-12-16): 12 merges of one project went to the human after an approval, 8 of them for a
+# red product smoke, and an approved task never landed on a base that had moved. $1 the tip, $2 the worktree. Read when
+# every refusal of the hand-in is behind and origin/BASE was just fetched (the drift check). Two answers:
+# - Product-Check: with a product smoke in the tip, `pass` when the stamp of `smoke --affected` (UAK-449) is the tip,
+#   else `none` and one line. The stamp is one for the machine (the last pass), so another commit in it is named.
+# - Base-Conflict: the paths that conflict when the tip and the base are merged in memory (git merge-tree, no checkout is
+#   touched), and one line. A conflict that is only in files the gate regenerates (`Generated:`) or in rows and list entries it joins is not
+#   one it refuses, so it is not announced. Git older than 2.38 cannot do it: said once for this clone.
+# DONE_GATE_NOTE is what the review request adds.
+done_gate_preview() {
+  local tip=$1 wt=$2 cd= sha= said= base= rc=0 p= paths= n=0 left=no build= un= nl=$'\n'
+  DONE_GATE_NOTE=
+  [ -d "$wt" ] || return 0
+  cd=$(cd "$wt" && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P) || cd=
+  if git -C "$wt" cat-file -e "$tip:.uak/bin/smoke-project" 2>/dev/null; then
+    [ -z "$cd" ] || [ ! -f "$cd/uak-out/smoke-affected" ] || IFS= read -r sha < "$cd/uak-out/smoke-affected" || :
+    sha=${sha%$'\r'}
+    if [ "$sha" = "$tip" ]; then put "$RECORD" Product-Check pass; DONE_GATE_NOTE=" · Product-Check: pass"
+    else
+      put "$RECORD" Product-Check none; DONE_GATE_NOTE=" · Product-Check: none"
+      said="The gate runs the product smoke (lint, types, tests) on this commit and it has not passed here: bash .uak/bin/smoke --affected"
+      case "$sha" in ''|*[!0-9a-f]*) ;; *) said="$said (the last pass recorded on this machine is of $(short7 "$sha"))";; esac
+    fi
+  else fv "$RECORD" Product-Check; [ -z "$FV" ] || put "$RECORD" Product-Check ""; fi
+  [ "$REMOTE" = origin ] || git -C "$wt" fetch -q "$REMOTE" "$BASE" 2>/dev/null || :
+  if base=$(git -C "$wt" rev-parse -q --verify "refs/remotes/$REMOTE/$BASE^{commit}" 2>/dev/null) &&
+     ! git -C "$wt" merge-base --is-ancestor "$base" "$tip" 2>/dev/null; then
+    # The gate's merge, made as the gate makes it (review of 9238f0367): in a clone of its own (here one that shares the
+    # objects and writes no file but .gitattributes), so the attributes are the base's, never the branch's, the folder's
+    # or .git/info's; the base first, then the tip. What the gate would resolve alone is asked to its own function.
+    build="$TXROOT/preview-build"; un="$TXROOT/preview-unmerged"; rm -rf "$build"
+    if ! printf '%s' "$(git merge-tree -h 2>&1)" | grep -e --write-tree > /dev/null; then rc=129
+    elif [ -z "$cd" ] || ! git clone -q -s -n "$cd" "$build" > /dev/null 2>&1 ||
+         { git -C "$build" ls-tree -r --name-only "$base" 2>/dev/null | grep -E '(^"?|/)\.gitattributes"?$' > /dev/null &&
+           ! git -C "$build" checkout -q "$base" -- ':(glob)**/.gitattributes' > /dev/null 2>&1; }; then rc=128
+    else git -C "$build" merge-tree --write-tree --no-messages -z "$base" "$tip" > "$un.z" 2>/dev/null || rc=$?; fi
+    case "$rc" in
+      0) ;;
+      1)
+        # The first record is the tree, then one for each unmerged entry: MODE ID STAGE<TAB>PATH.
+        tr '\n\000' '\001\n' < "$un.z" | sed 1d > "$un"
+        if ! ( tr '\001\n' '\n\000' < "$un" | { git -C "$build" read-tree --empty && git -C "$build" update-index -z --index-info; } &&
+               RM_BUILD=$build RM_BASE_TIP=$base RM_REVIEWED_TIP=$tip && rm_row_conflict ) > /dev/null 2>&1 < /dev/null; then
+          left=yes
+          while IFS= read -r p; do
+            n=$((n + 1)); [ "$n" -gt 8 ] || [ -z "$p" ] || paths="$paths${paths:+, }$p"
+          done <<< "$(cut -f 2- "$un" | uniq)"
+        fi
+        if [ "$left" = yes ]; then
+          paths=${paths:-a file git does not name}
+          [ "$n" -le 8 ] || paths="$paths and $((n - 8)) more"
+          paths=$( . "$UAK_BIN/lib/untrusted.sh" && printf '%s' "$paths" | uak_clean 0 ) || paths="$n file(s), their names not shown"
+          said="$said${said:+$nl}CONFLICT: this commit conflicts with $REMOTE/$BASE in $paths: merge $REMOTE/$BASE into the branch first: the gate will refuse it"
+        else paths=; fi;;
+      129)
+        # Said once, and a retry of this same command says it again: the first attempt's output is not shown.
+        if [ "${DONE_GATE_OLD:-}" = said ] || [ -z "$cd" ] || [ ! -f "$cd/uak-out/merge-preview-old-git" ]; then
+          DONE_GATE_OLD=said
+          [ -z "$cd" ] || { mkdir -p "$cd/uak-out" && : > "$cd/uak-out/merge-preview-old-git"; } 2>/dev/null || :
+          said="$said${said:+$nl}Not checked here: whether a branch conflicts with $REMOTE/$BASE. The check needs git 2.38 or later (this is $(git --version 2>/dev/null)); the gate still makes the merge. Said once in this clone."
+        fi;;
+      *) said="$said${said:+$nl}Not checked: whether this commit conflicts with $REMOTE/$BASE (the trial merge ended with $rc).";;
+    esac
+  fi
+  if [ -n "$paths" ]; then put "$RECORD" Base-Conflict "$paths"; DONE_GATE_NOTE="$DONE_GATE_NOTE · Base-Conflict: $paths"
+  else fv "$RECORD" Base-Conflict; [ -z "$FV" ] || put "$RECORD" Base-Conflict ""; fi
+  # DONE_HINT outlives a retry of the transaction: a line already there is not added again.
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    case "$nl$DONE_HINT$nl" in *"$nl$p$nl"*) ;; *) DONE_HINT="${DONE_HINT}${DONE_HINT:+$nl}$p";; esac
+  done <<< "$said"
+}
 done_mutate() {
   require_owner; STATE=REVIEW
   fv "$RECORD" State; DONE_PREV_STATE=$FV # what a refusal below leaves (the region check judges extend on it)
@@ -1222,6 +1359,7 @@ done_mutate() {
       reviewer=$(msg_pick_reviewer "$AGENT" "$ID")
       [ -z "$reviewer" ] || [ "$reviewer" != "$(msg_last_rejecter "$AGENT" "$ID")" ] || why_r="you rejected the previous SHA"
     fi
+    done_gate_preview "$tip" "$task_worktree"; note_r="$note_r$DONE_GATE_NOTE"
     if [ -n "$reviewer" ]; then
       msg_append "agent:$reviewer" review "$ID" "$ID ready for review ($why_r): $DONE_REF (SHA $tip)$note_r. /uak-review $ID; if you can't, reply and any free agent takes it (uak next shows it)."
     else

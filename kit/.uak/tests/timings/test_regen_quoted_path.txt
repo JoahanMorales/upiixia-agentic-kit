@@ -1,0 +1,3 @@
+# UAK-421: seconds on the author's machine x 1.25; Windows estimated. Set again from CI by the rule.
+ci 30
+windows 60

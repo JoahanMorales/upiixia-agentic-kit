@@ -430,7 +430,7 @@ def start_codes():
     source = (BIN / "start").read_text(encoding="utf-8")
     names = set(re.findall(r'\b(?:C|HC|spec) "?([a-z][a-z_]+)(?=[ ";)\n]|$)', source))
     names |= {"update_kit_github", "update_kit_clone", "update_command", "update_pull_command", "push_command",
-              "push_command_branch", "ready_claim", "ready_hold"}
+              "push_command_branch", "adopt_placed_missing", "adopt_protected_base", "ready_claim", "ready_hold"}
     names -= {"update_kit_", "update", "push_command_", "update_command_", "push_command"} - {"push_command"}
     return names, source
 

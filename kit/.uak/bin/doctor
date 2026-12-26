@@ -223,7 +223,9 @@ grep -qx '.uak-env' .gitignore 2>/dev/null || warn ".gitignore does not ignore .
 if url=$(git config --get "remote.$remote.url"); then
   if git ls-remote --heads "$remote" >/dev/null 2>&1; then ok "remote $remote reachable"
   else bad "remote $remote unreachable: no claims possible (credentials or network)"; fi
-  if git push --dry-run -q "$remote" "HEAD:refs/heads/uak-doctor-probe" >/dev/null 2>&1; then ok "push allowed (dry-run)"
+  # --no-verify: this only asks whether the remote takes a push, and sends nothing. With the hooks on, the team's pre-push ran
+  # its suite at every doctor and start, and a red suite was told as a remote that refuses (UAK-347).
+  if git push --no-verify --dry-run -q "$remote" "HEAD:refs/heads/uak-doctor-probe" >/dev/null 2>&1; then ok "push allowed (dry-run)"
   else bad "push rejected in dry-run: no push means no claims or branches"; fi
   if git ls-remote --exit-code --heads "$remote" claims >/dev/null 2>&1; then ok "claims branch exists"
     # Work merged without a review and not yet reviewed after (UAK-290; the digest, stats and metrics count it the same way).

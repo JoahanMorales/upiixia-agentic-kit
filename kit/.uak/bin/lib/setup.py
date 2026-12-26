@@ -5285,13 +5285,12 @@ def main():
     server = make_server(args.target)
     LAUNCH_KEY[0] = server.key  # written to uak-wizard.key below, so the next start can prove this wizard's folders
     why = ["it was stopped"]
+    received = None
 
     def ended(signum, frame):
-        try:
-            why[0] = "it received %s" % signal.Signals(signum).name
-        except ValueError:
-            pass
-        raise KeyboardInterrupt  # the finally below removes the launcher folder
+        # A signal can interrupt the port writes or the cleanup itself. Only record it here (UAK-424).
+        nonlocal received
+        received = signum
 
     for name in ("SIGTERM", "SIGHUP", "SIGINT"):  # SIGHUP does not exist on Windows
         if hasattr(signal, name):
@@ -5317,6 +5316,8 @@ def main():
                 except OSError:
                     pass
             for _ in range(100):  # the winner writes its port a moment after its key
+                if received:
+                    return 0
                 time.sleep(0.1)
                 reused = running_wizard(announced)
                 if reused:
@@ -5327,14 +5328,14 @@ def main():
                         print("Launcher file: %s" % launcher, flush=True)
                         return 0
                     print("%s Start again: %s" % (failure, RESTART), flush=True)
-                    return 1
+                    return 0 if received else 1
             if not announced.exists():  # a start that died between its key and its port
                 try:
                     (announced.parent / KEY_FILE).unlink()
                 except OSError:
                     pass
             print("Another setup is starting for this project and did not answer. Start again: %s" % RESTART, flush=True)
-            return 1
+            return 0 if received else 1
         except OSError:
             for name in owned:
                 try:
@@ -5343,6 +5344,8 @@ def main():
                     pass
             owned, announced = [], None
     try:
+        if received:
+            return 0
         server.open_target()  # UI-019: an installed project opens where it is, not on the welcome screen
         launcher = server.make_launcher()
         print("UAK SETUP http://127.0.0.1:%d/" % server.server_port, flush=True)
@@ -5350,24 +5353,31 @@ def main():
         print("Keep this terminal open. The page opens from that file with a one-time code (valid %d seconds, used once); "
               "press Ctrl+C here to stop. Setup ends by itself when the page is closed or after %s with no request."
               % (CODE_SECONDS, duration(IDLE_EXIT_SECONDS)), flush=True)
-        if not args.no_open:
+        if not args.no_open and not received:
             try:
                 webbrowser.open(launcher.as_uri())
             except (OSError, webbrowser.Error):
                 print("Could not open a browser. Open the launcher file above in your browser.", flush=True)
 
         def watch():
-            while True:
-                time.sleep(1)
-                server.expire_if_idle()
-                found = server.end_reason()
-                if found:
-                    why[0] = found
-                    server.shutdown()
-                    return
+            try:
+                while not received:
+                    time.sleep(1)
+                    if received:
+                        break
+                    server.expire_if_idle()
+                    found = server.end_reason()
+                    if found:
+                        why[0] = found
+                        break
+            finally:
+                # shutdown waits for serve_forever to finish, so only the watcher can call it. Also when the watcher
+                # fails (its notice goes to a terminal that is gone): nothing else would act on a signal after it.
+                server.shutdown()
 
-        threading.Thread(target=watch, daemon=True).start()
-        server.serve_forever()
+        if not received:
+            threading.Thread(target=watch, daemon=True).start()
+            server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
@@ -5382,6 +5392,8 @@ def main():
                     (announced.parent / name).unlink()
                 except OSError:
                     pass
+        if received:
+            why[0] = "it received %s" % signal.Signals(received).name
         try:
             print("UAK SETUP ended: %s. To open it again run: %s" % (why[0], RESTART), flush=True)
         except (OSError, ValueError):

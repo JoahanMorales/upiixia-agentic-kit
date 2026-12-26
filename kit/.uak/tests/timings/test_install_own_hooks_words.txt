@@ -1,0 +1,5 @@
+# measured 2026-12-25 51736405048
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 13.3 s (51736405048), windows 54.3 s (51736405048); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (60)
+# estimate until CI measures it: 9 installs here; Windows skips the case of the modes
+ci 60
+windows 68

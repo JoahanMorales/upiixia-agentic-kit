@@ -784,7 +784,7 @@ def a_missing_region_is_refused_at_plan(r):
     for words in ("app/core.py#nope: has no region nope in the base; it has: Gamma, Gamma.run, Gamma.stop, alpha, beta, delta, epsilon.",
                   "notes.md#alpha: has no parser for functions", "app/core.py#new:alpha: already has alpha in the base",
                   "app/broken.py#x: does not parse as Python (line 1", "app/missing.py#x: is not a file in the base (main)",
-                  "app/core.py#zone:x: the region kind zone: is unknown to this uak (", "the plan needs a newer uak",
+                  "app/core.py#zone:x: the region kind zone: is not one of block:, new:, row: or NAME:item: (",
                   "if app/a#b.txt is itself a file name, write its # as \\#"):
         expect(words in out, "plan says %r: %s" % (words, out))
     expect(res["plan_ok"].returncode == 0 and "OK plan" in res["plan_ok"].stdout, "a block, a new name, a method and an escaped # publish: %s" % both(res["plan_ok"]))
@@ -1239,8 +1239,8 @@ def plans_without_rows_behave_as_before(r):
     for i, w in enumerate(want, 1):
         if w is not None:
             expect(norm[(i, "new")] == w, "%r: %s" % (values[i - 1], norm[(i, "new")]))
-    expect("the region kind zone: is unknown to this uak (" in err.get(8, "") and "the plan needs a newer uak" in err.get(8, ""),
-           "an unknown kind keeps the version sentence: %s" % err.get(8))
+    expect("the region kind zone: is not one of block:, new:, row: or NAME:item: (" in err.get(8, ""),
+           "an unknown kind is said with the known ones: %s" % err.get(8))
     for (i, j), want_ov in (((1, 2), "yes"), ((2, 4), "no"), ((3, 2), "yes"), ((6, 7), "yes"), ((4, 4), "yes"), ((2, 5), "no")):
         expect(ov[(i, j)][0] == want_ov, "%s vs %s: %s" % (values[i - 1], values[j - 1], ov[(i, j)]))
     # A block claim on a Markdown file with tables: rows are not regions, so the sentences are the ones of UAK-204.

@@ -124,7 +124,7 @@ normalize_paths() {
   # gate's fold of a changed file's name: they must agree). Only a value with a # and a byte beyond ASCII is read once
   # more, first, under LC_ALL=C (chk=1: every awk reads bytes there), which prints only the entries it refuses for a
   # character that cannot be seen (skip, their numbers) and why; the reading then leaves those entries out.
-  local rv= skip= prog=
+  local skip= prog=
   prog='
     BEGIN {bad=0; KEYBAD=",#|\\$\"()[]{};&<>*?!~^%" sprintf("%c%c", 39, 96)
       for(i=1;i<128;i++) ASCII=ASCII sprintf("%c", i)
@@ -203,8 +203,14 @@ normalize_paths() {
       if((c=unseen(n, dot)) != "") return "a name holds only characters that can be seen, written in UTF-8, and in this one " c
       return ""
     }
-    function refuse(path, spec, why,   h, i) {
-      h=path "#" spec; while((i=index(h, "\003"))) h=substr(h, 1, i-1) "\\#" substr(h, i+1); gsub(/[[:cntrl:]]/, "?", h)
+    # An entry as a refusal shows it: the plan is someone else'"'"'s text, so no control character of it reaches the terminal;
+    # the kit'"'"'s own two stand-ins are written back (\003 is a \#, \001 a comma inside braces).
+    function shown(h,   i) {
+      while((i=index(h, "\003"))) h=substr(h, 1, i-1) "\\#" substr(h, i+1)
+      gsub(/\001/, ",", h); gsub(/[[:cntrl:]]/, "?", h); return h
+    }
+    function refuse(path, spec, why,   h) {
+      h=shown(path "#" spec)
       bad=1; say("uak: " h ": " why "; if " h " is a file name, write its # as \\#.")
     }
     function rowkey(k,   i) {
@@ -248,29 +254,29 @@ normalize_paths() {
       # / in its KEY, a name never holds a / or a \# (`d#r/x.py` and `x#a\#b` are paths, as before).
       if(!h || (path!="" && (c=="" || (ascii(c) && c !~ /[A-Za-z_$]/) ||
                              (spec !~ /^[A-Za-z_][A-Za-z0-9_]*:/ && spec ~ /[\/\\\003]/)))) { prev=s; expand(s); return }
-      if(path=="") { bad=1; say("uak: #" spec " names no file: write it after one (PATH#NAME,#OTHER)."); return }
+      if(path=="") { bad=1; say("uak: " shown("#" spec) " names no file: write it after one (PATH#NAME,#OTHER)."); return }
       if(spec ~ /^(new:)?block:/ && (h=whyname(substr(spec, index(spec, "block:") + 6), "block")) != "") { refuse(path, spec, h); return }
       if(spec ~ /^new:/ && spec !~ /^new:(row|block):/ && (h=whyname(substr(spec, 5), "new")) != "") { refuse(path, spec, h); return }
       if(spec !~ /^[A-Za-z_][A-Za-z0-9_]*:/ && (h=whyname(spec, "fn")) != "") {
-        if(spec ~ /:(new:)?item:/) h="an entry is NAME:item:KEY with a NAME of ASCII letters, digits and _ (the readers of lists know no other); hold the whole list (" path "#" substr(spec, 1, index(spec, ":") - 1) ")"
+        if(spec ~ /:(new:)?item:/) h="an entry is NAME:item:KEY with a NAME of ASCII letters, digits and _ (the readers of lists know no other); hold the whole list (" shown(path "#" substr(spec, 1, index(spec, ":") - 1)) ")"
         refuse(path, spec, h); return }
       if(spec ~ /^[A-Za-z_][A-Za-z0-9_]*:(new:)?item:/ && spec !~ /^(block|new|row):/) {
         k=substr(spec, index(spec, ":") + 1); sub(/^new:/, "", k); k=substr(k, 6)
-        if((h=unseen(k, 0)) != "") { bad=1; say("uak: " path "#" spec ": a KEY holds only characters that can be seen, written in UTF-8, and in this one " h "."); return }
-        if(!rowkey(k)) { h=path "#" spec; gsub(/[[:cntrl:]]/, "?", h)
-          bad=1; say("uak: " h ": an entry KEY is the entry" sprintf("%c",39) "s first word (a name, the first word of a plain string, the first cell of a row, the key of a mapping; it ends at a space, a tab or a comma) and has no quote, backslash, backtick or any of # | $ ( ) [ ] { } ; & < > * ? ! ~ ^ %; a list with another KEY is claimed whole (" path "#" substr(spec, 1, index(spec, ":") - 1) ")."); return }
+        if((h=unseen(k, 0)) != "") { bad=1; say("uak: " shown(path "#" spec) ": a KEY holds only characters that can be seen, written in UTF-8, and in this one " h "."); return }
+        if(!rowkey(k)) { h=shown(path "#" spec)
+          bad=1; say("uak: " h ": an entry KEY is the entry" sprintf("%c",39) "s first word (a name, the first word of a plain string, the first cell of a row, the key of a mapping; it ends at a space, a tab or a comma) and has no quote, backslash, backtick or any of # | $ ( ) [ ] { } ; & < > * ? ! ~ ^ %; a list with another KEY is claimed whole (" shown(path "#" substr(spec, 1, index(spec, ":") - 1)) ")."); return }
       } else if(spec ~ /^[A-Za-z_][A-Za-z0-9_]*:/ && spec !~ /^(block|new|row):/) {
-        bad=1; say("uak: " path "#" spec ": the region kind " substr(spec,1,index(spec,":")) " is unknown to this uak (" rv "); the plan needs a newer uak: update the kit."); return }
+        bad=1; say("uak: " shown(path "#" spec) ": the region kind " substr(spec,1,index(spec,":")) " is not one of block:, new:, row: or NAME:item: (a function or class is PATH#NAME): see the Paths row of CLI.md."); return }
       if(spec ~ /^(new:)?row:/ && (h=unseen(substr(spec, index(spec, "row:") + 4), 0)) != "") {
-        bad=1; say("uak: " path "#" spec ": a KEY holds only characters that can be seen, written in UTF-8, and in this one " h "."); return }
+        bad=1; say("uak: " shown(path "#" spec) ": a KEY holds only characters that can be seen, written in UTF-8, and in this one " h "."); return }
       if(spec ~ /^(new:)?row:/ && !rowkey(substr(spec, index(spec, "row:") + 4))) {
-        h=path "#" spec; gsub(/[[:cntrl:]]/, "?", h)
+        h=shown(path "#" spec)
         bad=1; say("uak: " h ": a row KEY is the first word of the row" sprintf("%c",39) "s first cell (it ends at a space, a tab or a comma) and has no quote, backslash, backtick or any of # | $ ( ) [ ] { } ; & < > * ? ! ~ ^ %; a row with another KEY is claimed with the whole file."); return }
       prev=path
-      if(index(path,"{")) { bad=1; say("uak: " path "#" spec ": a region names one file, not a pattern."); return }
+      if(index(path,"{")) { bad=1; say("uak: " shown(path "#" spec) ": a region names one file, not a pattern."); return }
       out=norm(path)
       if(out=="") return
-      if(glob || out==".") { bad=1; say("uak: " path "#" spec ": a region names one file, not a pattern."); return }
+      if(glob || out==".") { bad=1; say("uak: " shown(path "#" spec) ": a region names one file, not a pattern."); return }
       if(!chk) print out "\t" spec
     }
     {
@@ -283,13 +289,13 @@ normalize_paths() {
       for(i=1;i<=n;i++) { cur=NR ":" i; U=0; if(!index(skip " ", " " cur " ")) item(a[i]) }
     }
     END { if(chk) { print skip; exit 0 } exit bad }'
-  case "$1" in *'#'*) IFS= read -r rv 2>/dev/null < "${UAK_BIN:-.}/../VERSION" || rv=; rv=${rv%$'\r'}
+  case "$1" in *'#'*)
     case "$1" in *[![:ascii:]]*) skip=$(printf '%s\n' "$1" | LC_ALL=C awk -v chk=1 "$prog");; esac;; esac
-  if [ -z "$skip" ]; then printf '%s\n' "$1" | awk -v rv="${rv:-?}" "$prog" | sort -u; return; fi
+  if [ -z "$skip" ]; then printf '%s\n' "$1" | awk "$prog" | sort -u; return; fi
   # A refused entry stays in the line the reading gets (its number is skipped): gawk in a UTF-8 locale warns once about
   # bytes that are not UTF-8 there, which the check has already said; that one line is dropped, on this path only, by a
   # grep that reads bytes (in a UTF-8 locale grep takes a line with such a byte for binary data).
-  { printf '%s\n' "$1" | awk -v rv="${rv:-?}" -v skip="$skip" "$prog" 2>&1 1>&3 | LC_ALL=C grep -v 'Invalid multibyte data' >&2; } 3>&1 | sort -u
+  { printf '%s\n' "$1" | awk -v skip="$skip" "$prog" 2>&1 1>&3 | LC_ALL=C grep -v 'Invalid multibyte data' >&2; } 3>&1 | sort -u
   return 1
 }
 # Two reserves overlap when one path is a directory of the other (or the repo, "."), or both are one file and either

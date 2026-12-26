@@ -299,6 +299,9 @@ print_task() {
     # Oct 2026): uak-reviewer is told to read PR, SHA, Verify and Paths here, and none of them was printed.
     fv "$RECORD" PR; [ -z "$FV" ] || say "PR: $FV"
     fv "$RECORD" Task-Tip; [ -z "$FV" ] || say "Task-Tip: $FV"
+    # What `done` saw of the merge gate on that commit (UAK-450).
+    fv "$RECORD" Product-Check; [ -z "$FV" ] || say "Product-Check: $FV"
+    fv "$RECORD" Base-Conflict; [ -z "$FV" ] || say "Base-Conflict: $FV"
     local EXT_AWK= EXT_LINE=
     status_extended "$RECORD" --prepare || return 1
     if [ -f "$BACKLOG" ] && EXT_LINE=$(LC_ALL=C awk -v id="$ID" "$EXT_AWK"'
@@ -437,7 +440,7 @@ print_status() {
 # kit's cleaner; an ID is a file name of the form ABC-123, a state one of four words, a commit one git listed.
 # The awk pass failing (an awk the cleaner refuses says why on stderr) prints one line that says so, never an empty success.
 digest_waiting() {
-  local fz= frozen=no f= out= kind= a= b= c= n=0 show=0 i=0 st= bl=${BACKLOG:-} lines=() mode= gd= s= l= ig=0 first= dirty= sm= on=
+  local fz= frozen=no f= out= kind= a= b= c= n=0 show=0 i=0 st= bl=${BACKLOG:-} lines=() mode= gd= s= l= ig=0 first= dirty= sm= on= home=
   # $TX is the digest's view, plain files with no Git in it (UAK-444): what the base says is read from the clone, $dg_clone.
   if git -C "${dg_clone:-$TX}" show refs/uak/config:.uak/PROJECT.md > "$TXROOT/dw-project" 2>/dev/null; then
     uak_cfg_var "$TXROOT/dw-project" Mode sprint; mode=$CFG; uak_cfg_var "$TXROOT/dw-project" Freeze-Epoch 0; fz=$CFG
@@ -458,8 +461,9 @@ digest_waiting() {
   set -- "$@" k=queue; for f in "$TX"/queue/*.md; do [ ! -f "$f" ] || set -- "$@" "$f"; done
   git -C "$ROOT" for-each-ref --format='%(objectname) %(refname)' "refs/remotes/$REMOTE" refs/heads > "$TXROOT/dw-refs" 2>/dev/null || : > "$TXROOT/dw-refs"
   git -C "$ROOT" worktree list --porcelain > "$TXROOT/dw-wt" 2>/dev/null || : > "$TXROOT/dw-wt"
+  case "${HOME:-}" in /?*|[A-Za-z]:[\\/]?*) home=$(cd "$HOME" 2>/dev/null && pwd -P) || home=;; esac
   out=$({ git -C "$ROOT" rev-list --topo-order --parents "refs/remotes/$REMOTE/$BASE" 2>/dev/null || :; } |
-    DW_FROZEN=$frozen DW_MODE=$mode DW_REMOTE=$REMOTE DW_BASE=$BASE LC_ALL=C awk "$UAK_CLEAN_AWK"'
+    DW_HOME=$home DW_FROZEN=$frozen DW_MODE=$mode DW_REMOTE=$REMOTE DW_BASE=$BASE LC_ALL=C awk "$UAK_CLEAN_AWK"'
     function id_ok(s) { return s ~ /^[A-Z][A-Z0-9]*-[0-9]+$/ }
     # Is commit a (older in the list) reachable from b? A walk over the parents between the two; 20000 commits walked say yes.
     function isanc(a, b,   q, h, t, c, m, j, p, vis) { if (a == b) return 1
@@ -501,7 +505,7 @@ digest_waiting() {
       if (nr <= 50) { w[nr] = $1; np[nr] = NF - 1; for (j = 2; j <= NF; j++) wp[nr, j - 1] = $j }
       next }
     END { if (UAK_BAD) exit UAK_BAD
-      frozen = (ENVIRON["DW_FROZEN"] == "yes"); remote = ENVIRON["DW_REMOTE"]; base = remote "/" ENVIRON["DW_BASE"]
+      home = ENVIRON["DW_HOME"]; frozen = (ENVIRON["DW_FROZEN"] == "yes"); remote = ENVIRON["DW_REMOTE"]; base = remote "/" ENVIRON["DW_BASE"]
       sprint = (ENVIRON["DW_MODE"] != "marathon")
       for (r in ref) tips[ref[r]] = 1
       # A task of the backlog nobody claimed has no record: it is AVAILABLE, read by origin/feat/<id> like one with a record.
@@ -514,6 +518,8 @@ digest_waiting() {
         # is on this machine and on that branch, else Task-Tip. A task nobody holds is looked for on feat/<id> only.
         b = (s == "AVAILABLE") ? "feat/" tolower(id) : br[id]; rt = ""; lt = ""; here = 0
         if (b != "") { rt = ref["refs/remotes/" remote "/" b]; lt = ref["refs/heads/" b] }
+        # `~/REST` (UAK-458, wt_path_field) is a worktree here when git lists it under this home.
+        if (home != "" && substr(wk[id], 1, 2) == "~/" && ((home substr(wk[id], 2)) in wtb)) wk[id] = home substr(wk[id], 2)
         if (s != "AVAILABLE" && lt != "" && wk[id] != "" && wtb[wk[id]] == b) here = 1
         if (rt != "") { tip = rt; need = !((here && lt == rt) || (s == "REVIEW" && tt[id] == rt)); if (here && lt != rt) tip = "" }
         else if (here) tip = lt
@@ -1294,7 +1300,8 @@ kit_latest_ask() {
 # is not a reviewer runs coord_next untouched. Why (test round 2026-11-13, r3 P3-6): `UAK_AGENT=luis-r uak next`
 # offered HACK-001 to claim to the registered reviewer identity. Tasks it holds and reviews waiting stay offered.
 next_for_role() {
-  local saved_backlog=$BACKLOG line= out= rc=0 text=
+  local saved_backlog=$BACKLOG line= out= rc=0 text= f= way=
+  local -a recs=()
   if [ -z "$AGENT" ] || [ ! -f "$TX/roles/reviewers/$AGENT.md" ] || [ -f "$TX/meta/retired/$AGENT.md" ]; then
     coord_next || rc=$?
     next_ahead; return "$rc"
@@ -1302,9 +1309,20 @@ next_for_role() {
   BACKLOG=$TXROOT/no-backlog-for-reviewers
   text=$(coord_next) || rc=$?
   BACKLOG=$saved_backlog
+  # UAK-354: with a task of the backlog AVAILABLE (no record, or a record that says so) the way back is named.
+  if [ -f "$BACKLOG" ]; then case "$text" in *"No eligible candidate"*)
+    for f in "$TX"/tasks/*.md; do [ ! -f "$f" ] || recs[${#recs[@]}]=$f; done
+    way=$(awk -v bl="$BACKLOG" '
+      { sub(/\r$/, "") }
+      FILENAME == bl { if (/^## [A-Z][A-Z0-9]*-[0-9]/ && !($2 in st)) { print $2; exit }; next }
+      FNR == 1 { id = FILENAME; sub(/.*\//, "", id); sub(/\.md$/, "", id); done = 0 }
+      !done && index($0, "State: ") == 1 { done = 1; if (substr($0, 8) != "AVAILABLE") st[id] = 1 }
+    ' ${recs[@]+"${recs[@]}"} "$BACKLOG");; esac; fi
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
-      "No eligible candidate"*) line="Nothing to review right now. $AGENT is a registered reviewer: it is offered reviews, never implementation work. Wait for one: bash .uak/bin/uak wait --for message";;
+      "No eligible candidate"*) line="Nothing to review right now. $AGENT is a registered reviewer: it is offered reviews, never implementation work. Wait for one: bash .uak/bin/uak wait --for message"
+        case "$AGENT" in -*) way=;; esac   # unregister-reviewer takes no such name
+        [ -z "$way" ] || line="$line"$'\n'"Tasks are AVAILABLE. For $AGENT to be offered them, a human takes the role back from the main checkout: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak unregister-reviewer $AGENT";;
       "Why: the backlog has no tasks"*) continue;;
     esac
     out="$out$line"$'\n'

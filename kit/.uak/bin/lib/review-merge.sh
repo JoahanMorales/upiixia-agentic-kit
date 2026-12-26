@@ -66,17 +66,76 @@ review_identity_eligible() {
 }
 register_reviewer_mutate() {
   local who=
-  [ -n "$HUMAN" ] || UAK_CODE=human-only conflict "register-reviewer needs UAK_HUMAN (a human registers agents)."
+  # bin/uak checked every name before this: the lines below print them inside a command that a person pastes.
+  [ -n "$HUMAN" ] || UAK_CODE=human-only conflict "register-reviewer needs UAK_HUMAN (a human registers agents). From the main checkout: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak register-reviewer ${REGISTER_REVIEWER:-$ID}"
   mkdir -p "$TX/roles/reviewers"
   for who in ${REGISTER_REVIEWER:-$ID}; do
     case "$who" in ''|*[!A-Za-z0-9_.-]*) die "Invalid reviewer identity.";; esac
     # Why (Reap): 5 refusals came from agents registering themselves from their own worktree (.uak-env).
     [ "$who" != "$AGENT" ] && [ "$who" != "$HUMAN" ] ||
-      conflict "The registrar cannot grant a role to themselves (you are $AGENT). The human runs it from the main checkout: cd \"\$(git rev-parse --git-common-dir)/..\" && UAK_HUMAN=$HUMAN UAK_AGENT= bash .uak/bin/uak register-reviewer NAME..."
+      conflict "The registrar cannot grant a role to themselves (you are $AGENT). The human runs it from the main checkout: cd \"\$(git rev-parse --git-common-dir)/..\" && UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak register-reviewer NAME..."
     RECORD="$TX/roles/reviewers/$who.md"
     [ ! -f "$RECORD" ] || [ "$(field "$RECORD" Reviewer)" != "$who" ] || continue
     printf '%s\n' "Reviewer: $who" 'State: REGISTERED' "Registered-By: $HUMAN" "Registered: $NOW" > "$RECORD"
   done
+  # UAK-354: with every identity seen on claims in the role, `next` offers the backlog to nobody. Why (v6.13): setup
+  # registered every agent and 14 AVAILABLE tasks had nobody to claim them. A human's own name and a retired one do not count.
+  local f= seen=0
+  REVIEW_HINT=   # a retry of the push reads the roles again
+  for f in "$TX"/meta/agents/*.md; do
+    [ -f "$f" ] || continue
+    who=${f##*/}; who=${who%.md}
+    case "$who" in scheduler|github) continue;; esac
+    [ ! -f "$TX/meta/retired/$who.md" ] && [ "$(field "$f" Role)" != human ] || continue
+    registered_reviewer "$who" || return 0
+    seen=$((seen + 1))
+  done
+  [ "$seen" -gt 0 ] || return 0
+  REVIEW_HINT="Nobody is offered implementation work now: every identity seen on claims is a registered reviewer. Take the role back from those who write code, from the main checkout: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak unregister-reviewer AGENT..."
+  # A call that changes nothing pushes nothing, and the hint is printed after a push: said here instead.
+  [ -n "$(git -C "$TX" status --porcelain)" ] || { say "$REVIEW_HINT"; REVIEW_HINT=; }
+}
+# unregister-reviewer NAME... (UAK-354): a human removes what register_reviewer_mutate writes; the same rules on who may.
+# --ways NAME prints how NAME may review, for the refusals about the role. A retired identity gets the claim alone: the
+# role of a retired name counts for nothing, and only a claim brings the name back.
+unregister_reviewer_mutate() {
+  local who= back= none= free= stand= l= h='a human'
+  if [ "${1:-}" = --ways ]; then
+    case "$2" in ''|-*|*[!A-Za-z0-9_.-]*) set -- --ways NAME;; esac   # what register-reviewer refuses is not printed in its line
+    if [ -f "$TX/meta/retired/$2.md" ]; then printf ' %s is retired, and a claim brings it back: bash .uak/bin/wt new ID --agent %s' "$2" "$2"; return 0; fi
+    [ "$2" != "$HUMAN" ] || h='another human'
+    printf ' Two ways: claim a task with bash .uak/bin/wt new ID --agent %s, or %s registers this identity from the main checkout: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak register-reviewer %s' "$2" "$h" "$2"
+    return 0
+  fi
+  [ -n "$HUMAN" ] || UAK_CODE=human-only conflict "unregister-reviewer needs UAK_HUMAN (a human takes the role back). From the main checkout: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak unregister-reviewer $REGISTER_REVIEWER"
+  for who in $REGISTER_REVIEWER; do
+    [ "$who" != "$HUMAN" ] || conflict "Nobody takes the role from themselves: another human runs it."
+    [ "$who" != "$AGENT" ] || conflict "Nobody takes the role from themselves (you are $AGENT). The human runs it from the main checkout: cd \"\$(git rev-parse --git-common-dir)/..\" && UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak unregister-reviewer NAME..."
+    case " $back$none" in *" $who "*) continue;; esac
+    # The exact name: on a disk that ignores case, Ana.md would open the role of ana.
+    h=
+    for l in "$TX"/roles/reviewers/*.md "$TX"/roles/reviewers/.*.md; do [ "${l##*/}" != "$who.md" ] || h=$l; done
+    if [ -n "$h" ]; then rm -f "$h"; back="$back$who "; else none="$none$who "; fi
+  done
+  # A review in progress of an identity that may not review any more is free at once, not when its 20 minutes are over.
+  for l in "$TX"/reviews/*.reviewing; do
+    [ -f "$l" ] || continue
+    who=$(field "$l" Reviewer)
+    case " $back" in *" $who "*) ;; *) continue;; esac
+    ! review_identity_eligible "$who" || continue
+    rm -f "$l"; l=${l##*/}; ! valid_id "${l%.reviewing}" || free="$free${l%.reviewing} "
+  done
+  REVIEW_HINT=
+  [ -z "$free" ] || REVIEW_HINT="Reviews given back, free for another reviewer: ${free% }"
+  if [ -n "$back" ]; then
+    stand="An approval already given stands; to void one, retire who gave it: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak retire AGENT"
+    REVIEW_HINT="$REVIEW_HINT${REVIEW_HINT:+$'\n'}$stand"
+  fi
+  # The OK line of the transaction prints this State (lib/tx.sh); with nothing changed it prints none, so it is said here.
+  RECORD=$TXROOT/unregistered; l="${back:+role taken back: ${back% }}"
+  l="$l${none:+${l:+; }had no role: ${none% }}"
+  printf 'State: %s\n' "$l" > "$RECORD"
+  [ -n "$(git -C "$TX" status --porcelain)" ] || say "OK unregister-reviewer $ID | $l"
 }
 resolve_task_tip() {
   local branch= worktree=
@@ -229,7 +288,7 @@ review_mutate() {
     [ -z "${UAK_ENV_SHELL_AGENT:-}" ] || UAK_CODE=own-review conflict "The owner cannot approve their own task. This worktree's .uak-env names $AGENT (the shell had $UAK_ENV_SHELL_AGENT): review from the main checkout or your own clone, not the author's worktree."
     UAK_CODE=own-review conflict "The owner cannot approve their own task."
   fi
-  review_identity_eligible "$AGENT" || conflict "The reviewer needs an active own claim or a registered role."
+  review_identity_eligible "$AGENT" || conflict "The reviewer needs an active own claim or a registered role.$(unregister_reviewer_mutate --ways "$AGENT")"
   [ "$(field "$RECORD" State)" != INTEGRATED ] || { review_after_merge; return; }
   resolve_task_tip || conflict "$RM_REASON"
   # --start: "I am reviewing this SHA" for a short lease, so a second agent does not review it in parallel.
@@ -700,8 +759,25 @@ rm_human_entry() {
   [ -z "${RM_CONFLICT_WITH:-}" ] || [ "$again" = yes ] || msg_append "task:$ID" request "$ID" "$RM_CONFLICT_WITH"
 }
 rm_coord_mutate() {
-  local lock="$TX/queue/merge-lock.md" until= current_base=
+  local lock="$TX/queue/merge-lock.md" until= current_base= CFG= names= one=
   RECORD=$(task_file); CLAIM=$(claim_file); mkdir -p "$TX/queue"
+  # Mergers: NAME, NAME (PROJECT.md on the remote base, a human's file; UAK-446): who merges an approved task for its owner at
+  # once, with no owner window and no claim. Read as coord_init read that file (coord-source), never from claims, a checkout or
+  # the task's branch, so no agent names a merger. Each item is one whole name; anything else (a sentence, `-`) names nobody.
+  # RM_MERGER: yes, no, or retired (listed, and closed with uak retire: the window holds for it as for any agent).
+  # Why (2026-12-16): an orchestrator ran 61 merges under their owners' names to skip the window, and 58 records named no merger.
+  RM_MERGER=no
+  case "$RM_ACTION:$AGENT" in
+    *:|*:-) ;;
+    enqueue:*|enqueue_lock:*|lock:*|finalize:*|check:*|train_finalize:*)
+      uak_cfg_var "$TXROOT/coord-source" Mergers -; names="${CFG%%#*},"
+      while [ -n "$names" ]; do
+        one=${names%%,*}; names=${names#*,}
+        one=${one#"${one%%[![:space:]]*}"}; one=${one%"${one##*[![:space:]]}"}
+        [ "$one" != "$AGENT" ] || RM_MERGER=yes
+      done
+      [ "$RM_MERGER" = no ] || [ ! -f "$TX/meta/retired/$AGENT.md" ] || RM_MERGER=retired;;
+  esac
   case "$RM_ACTION" in
     enqueue|enqueue_lock|lock|finalize|check)
       # Merged by another agent while this one waited for the queue: done, not a human problem.
@@ -727,9 +803,18 @@ rm_coord_mutate() {
         else
           [ "$(field "$rv" Verdict)" = approve ] || { RM_REASON="Only the owner ($(field "$RECORD" Owner)) merges a task without an approval"; return 3; }
         fi
-        [ $((NOW - reviewed)) -ge "$adopt" ] || {
-          RM_REASON="The owner $(field "$RECORD" Owner) has $(( (adopt - NOW + reviewed + 59) / 60 )) min left to merge its approved task; after that any agent can"; return 3; }
-        review_identity_eligible "$AGENT" || { RM_REASON='Merging another agent'"'"'s task needs an active claim or a registered role'; return 3; }
+        [ "$RM_MERGER" = yes ] || [ $((NOW - reviewed)) -ge "$adopt" ] || {
+          RM_REASON="The owner $(field "$RECORD" Owner) has $(( (adopt - NOW + reviewed + 59) / 60 )) min left to merge its approved task; after that any agent can"
+          case "$RM_ACTION:$RM_MERGER" in
+            check:*) ;;  # why a task stays out of another's candidate: its owner reads it, who needs no way out
+            *:retired) RM_REASON="$RM_REASON. $AGENT is in Mergers: and is retired: a claim by it brings it back";;
+            *) RM_REASON="$RM_REASON. A lead that merges for others: the human adds it to Mergers: in the project file";;
+          esac
+          return 3; }
+        [ "$RM_MERGER" = yes ] || review_identity_eligible "$AGENT" || {
+          RM_REASON='Merging another agent'"'"'s task needs an active claim or a registered role'
+          case "$RM_ACTION" in check) ;; *) RM_REASON="$RM_REASON.$(unregister_reviewer_mutate --ways "$AGENT")";; esac
+          return 3; }
         RM_ADOPTED=yes
       fi;;
   esac
@@ -815,7 +900,7 @@ rm_record_integrated() {
         [ "$(field "$RECORD" Owner)" = "$APPROVED_BY" ] || msg_append "agent:$(field "$RECORD" Owner)" info "$ID" "$rd_msg"
       fi
       if [ "$RM_CI_RELEASED" = yes ]; then put "$RECORD" Merge-Policy ci; put "$RECORD" Merge-Checks "$RM_CI_COUNT: $RM_CI_CHECKS"; fi
-      [ "${RM_ADOPTED:-no}" != yes ] || put "$RECORD" Merged-By "$AGENT"
+      [ "${RM_ADOPTED:-no}" != yes ] || put "$RECORD" Merged-By "$AGENT$([ "${RM_MERGER:-no}" != yes ] || printf ' (for %s)' "$(field "$RECORD" Owner)")"
       put "$RECORD" Lease-Until 0; put "$RECORD" Updated "$NOW"; put "$RECORD" Next "Integrated in $BASE: $RM_CANDIDATE"
       update_summary_field Next "Integrated in $BASE: $RM_CANDIDATE"; event "merge; smoke and Verify PASS (smoke: ${RM_SMOKE_NOTE:-full}); commit $RM_CANDIDATE; reviewer $APPROVED_BY${RM_REGENERATED:+; regenerated $RM_REGENERATED}${RM_ROWS_JOINED:+; rows joined $RM_ROWS_JOINED}${RM_GEN_ACCEPTED:+; generated accepted $RM_GEN_ACCEPTED}$([ "$RM_CI_RELEASED" != yes ] || printf '; policy ci (%s checks)' "$RM_CI_COUNT")"
       msg_notify_related "$ID" integrated "$ID integrated in $BASE ($RM_CANDIDATE). If you depend on it: git fetch origin && git merge --no-edit origin/$BASE"
@@ -1778,21 +1863,98 @@ rm_gate_node() {
   done
   return 0
 }
-# Keeps a failed gate log (the temp dir is deleted) and returns ": last error line (log: PATH)".
+# Keeps a failed gate log (the temp dir is deleted) and returns ": last error line (log: PATH)", PATH from the main checkout.
 # Why (MLB, Codex): "merge smoke failed without exposing the diagnostic log".
 rm_gate_log() {
-  local src="$TXROOT/gate-$1.log" dir= dst= line= rc=
+  local src="$TXROOT/gate-$1.log" dir= dst= line= rc= common= main= name= folders= p= as= q= w= n= names= tab=$'\t' nl=$'\n'
   dir="$(git -C "$ROOT" rev-parse --absolute-git-dir 2>/dev/null)/uak-out"; mkdir -p "$dir" 2>/dev/null || return 0
   dst="$dir/gate-$ID-$1-$NOW.log"; cp "$src" "$dst" 2>/dev/null || return 0
   # What the gate did with node_modules explains most "command not found" in a candidate.
   [ ! -s "$TXROOT/gate-node.log" ] || { printf '\n--- node_modules for the candidate\n'; cat "$TXROOT/gate-node.log"; } >> "$dst" 2>/dev/null
+  # The reason is published on claims, so the quoted line names no folder of this machine (UAK-457: a virtualenv's "…/bin/python3:
+  # No module named x" held a home folder). FOLDERS: one "WORD<TAB>PATH" per line, the word that stands for the path: the main
+  # checkout `.`, its -wt `../NAME-wt`, this person's home `~` (HOME, the account's own when HOME is another or not set, and
+  # Windows' USERPROFILE), the temporary folder `<tmp>`; each as the shell has it, as it resolves, and as Windows writes it.
+  common=$(cd "$ROOT" 2>/dev/null && CDPATH= cd -- "$(git rev-parse --git-common-dir 2>/dev/null)" && pwd -P) || common=
+  main=$(cd "$ROOT" 2>/dev/null && pwd -P) || main=$ROOT
+  case "$common" in */.git) main=${common%/.git};; esac
+  name=${main##*/}
+  for p in "$ROOT" "${ROOT%-wt/*}"; do
+    [ "$(CDPATH= cd -- "$p" 2>/dev/null && pwd -P)" != "$main" ] || folders="$folders.$tab$p$nl../$name-wt$tab$p-wt$nl"
+  done
+  for p in ".$tab$main" "../$name-wt$tab$main-wt" "~$tab${HOME:-}" "~$tab$(unset HOME; printf '%s' ~)" "~$tab${USERPROFILE:-}" \
+    "<tmp>$tab${TMPDIR:-}" "<tmp>$tab${TMP_BASE:-}" "<tmp>$tab${TMP:-}" "<tmp>$tab${TEMP:-}" "<tmp>$tab/tmp"; do
+    as=${p%%"$tab"*} p=${p#*"$tab"}
+    [ -n "$p" ] || continue
+    folders="$folders$as$tab$p$nl"
+    q=$(CDPATH= cd -- "$p" 2>/dev/null && pwd -P) || continue
+    [ "$q" != / ] || continue
+    folders="$folders$as$tab$q$nl"
+    command -v cygpath > /dev/null 2>&1 || continue
+    for n in -m -ms -ml; do w=$(cygpath "$n" "$q" 2>/dev/null) && folders="$folders$as$tab$w$nl"; done
+  done
+  # NAMES (awk, after the kit's cleaner, whose byte table it uses): the first line read is the text, the others are FOLDERS.
+  # A path is compared as text, byte by byte, never as a pattern. A "/" of it is a run of "/" or "\" in the text (escaped
+  # in JSON or by Python), a byte may be written %XX (a file: URL), and a drive letter's path is compared in any case. The
+  # longest match wins (the checkout lies in the home folder). after(): a name that goes on is another folder (/home/ana in
+  # /home/anabel, /home/ana-old, /home/ana.bak); a typographic quote or a final "." ends it. A path of two parts or more is
+  # replaced wherever it stands (-I/home/ana/i, /mnt/c/Users/ana); one of a single part (/tmp, /root) only where a path
+  # starts, so src/tmp/x stays; a root (/, C:/, Git Bash's /c) stands for no folder. It stops past the 140 characters that
+  # the cut keeps: a long line costs no more.
+  names='
+    function dec(i,   h) { h = substr(s, i + 1, 2); W = 1
+      if (substr(s, i, 1) == "%" && h ~ /^[0-9A-Fa-f][0-9A-Fa-f]$/ && h != "00") { W = 3; return substr(UAK_BYTES, uak_hex(toupper(h)), 1) }
+      return substr(s, i, 1) }
+    function after(i,   c, b) {
+      while ((c = dec(i)) ~ /^[.@+-]$/) i += W
+      if (c == "") return 0
+      if (c ~ /[A-Za-z0-9_]/ || (W == 3 && c == " ")) return 1
+      b = index(UAK_BYTES, c)
+      return b >= 195 && b != 226 && b != 239 && !(b == 227 && index(UAK_BYTES, dec(i + W)) == 128) }
+    function starts(i,   t, c) { t = (i > 12) ? substr(s, i - 12, 12) : substr(s, 1, i - 1)
+      sub(/\033\[[0-9;]*m$/, "", t)
+      if (t == "" || substr(t, length(t) - 2, 2) == "\342\200") return 1
+      c = substr(t, length(t), 1)
+      return t !~ /:[\/\\]$/ && c !~ /[A-Za-z0-9_.@+~*?})-]/ && index(UAK_BYTES, c) < 128 }
+    function match_at(k, i,   j, m, c, d) { m = length(path[k])
+      if (single[k] && !starts(i)) return 0
+      for (j = 1; j <= m; j++) { d = substr(path[k], j, 1); c = substr(s, i, 1)
+        if (d == "/") { if (c != "/" && c != "\\") return 0
+          i++; if (j > 1) while ((c = substr(s, i, 1)) == "/" || c == "\\") i++ }
+        else if (c == d || (drive[k] && tolower(c) == tolower(d))) i++
+        else if (c == "%" && dec(i) == d) i += 3
+        else return 0 }
+      return after(i) ? 0 : i }
+    function add(w, p, d) { if (p in seen) return
+      seen[p] = 1; path[++N] = p; word[N] = w; drive[N] = d; single[N] = (p ~ /^([A-Za-z]:)?\/[^\/]*$/) }
+    NR == 1 { s = $0; next }
+    { t = index($0, "\t"); w = substr($0, 1, t - 1); p = substr($0, t + 1)
+      gsub(/\\/, "/", p); gsub(/\/\/*/, "/", p); sub(/\/$/, "", p)
+      if (p ~ /^\/[A-Za-z]$/) next
+      if (p ~ /^\/./) add(w, p, 0)
+      else if (p ~ /^[A-Za-z]:\/./) { add(w, p, 1); add(w, "/" tolower(substr(p, 1, 1)) substr(p, 3), 1) } }
+    END { if (UAK_BAD) exit UAK_BAD
+      n = length(s); o = ""
+      for (i = 1; i <= n; ) { c = substr(s, i, 1); b = index(UAK_BYTES, c); e = 0
+        if (length(o) > 1000 && (b < 128 || b > 191)) break
+        for (k = 1; k <= N; k++) if ((m = match_at(k, i)) > e) { e = m; best = k }
+        if (e) { o = o word[best]; i = e } else { o = o c; i++ } }
+      printf "%s\n", o }'
   # The cause, not the kit's own summary line ("PRODUCT_FAIL: adapter exit=127"): a "not found" first, then the last
-  # error line that is not a kit verdict. Why (Hacktoberfest): 4 gate reasons quoted only "adapter exit=N".
-  line=$(grep -Ev '^[[:space:]]*$' "$dst" | grep -Ei 'command not found|: not found|no such file|cannot find|is not recognized' | tail -n 1 | cut -c 1-140)
-  [ -n "$line" ] || line=$(grep -Ev '^[[:space:]]*$' "$dst" | grep -Ev '^[[:space:]]*[A-Z][A-Z0-9_]*(_FAIL|_PASS|_RESULT|_SKIP)([: ]|$)' |
-    grep -Ei 'error|fail|not found|no module|exit' | tail -n 1 | cut -c 1-140)
-  [ -n "$line" ] || line=$(grep -Ev '^[[:space:]]*$' "$dst" | grep -Ei 'error|fail|not found|no module|exit' | tail -n 1 | cut -c 1-140)
-  [ -n "$line" ] || line=$(grep -Ev '^[[:space:]]*$' "$dst" | tail -n 1 | cut -c 1-140)
+  # error line that is not a kit verdict. Why (Hacktoberfest): 4 gate reasons quoted only "adapter exit=N". The names are
+  # replaced before the cut, so no half path stays; if that fails (RC), no line is shown.
+  for n in 1 2 3 4; do
+    line=$(grep -Ev '^[[:space:]]*$' "$dst" | {
+      if [ "$n" = 1 ]; then grep -Ei 'command not found|: not found|no such file|cannot find|is not recognized'
+      elif [ "$n" = 2 ]; then grep -Ev '^[[:space:]]*[A-Z][A-Z0-9_]*(_FAIL|_PASS|_RESULT|_SKIP)([: ]|$)' | grep -Ei 'error|fail|not found|no module|exit'
+      elif [ "$n" = 3 ]; then grep -Ei 'error|fail|not found|no module|exit'
+      else cat; fi; } | tail -n 1 | LC_ALL=C tr '\r' ' ')
+    [ -n "$line" ] || continue
+    line=$( { . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" &&
+      printf '%s\n%s' "$line" "$folders" | LC_ALL=C awk "$UAK_CLEAN_AWK$names"; } 2>/dev/null) || { rc=$?; break; }
+    line=$(printf '%s\n' "$line" | cut -c 1-140)
+    [ -z "$line" ] || break
+  done
   # The line is the project's text (its smoke, a Verify, a generator: what an agent or a test prints), and every gate
   # reason that quotes a log takes it from here (smoke, Verify, generated files, the train), so it is cleaned here once,
   # by the kit's one cleaner of untrusted text (lib/untrusted.sh, uak_clean; no cut: the line is cut at 140 above, as on
@@ -1804,18 +1966,26 @@ rm_gate_log() {
   # copied one would hide what follows, the way out included; "|" a "/" (the queue's separator, as on main). The kit's
   # own note is added after. Why (review of UAK-261, round 3): a generator's
   # line that was one pair starting "bash .uak/bin/uak " reached the "needs a human" card as the gate's command.
-  # A line with none of these comes out byte for byte as on main (a differential against main's printf pins it). The
+  # A line with none of these, and none of the folders above, comes out byte for byte as on main (a differential against main's printf pins it). The
   # cleaner refuses (exit 3) under an awk that reads characters, and any failure of it (or of its file) shows a fixed
   # text instead of the line, never the raw line; every caller is a red verdict already, which stays red.
-  if line=$( { . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" && one_line "$line" | uak_clean 0; } 2>/dev/null); then
+  if [ -z "$rc" ] && line=$( { . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" && one_line "$line" | uak_clean 0; } 2>/dev/null); then
     line=$(printf '%s' "$line" | LC_ALL=C tr '|`' "/'" | LC_ALL=C sed 's/(log: /(log /g;s/(log\(:*\)$/(log)\1/')
   else
-    rc=$?
+    rc=${rc:-$?}
     case "$rc" in
       3) line="the last error line is not shown: this machine's awk reads characters, not bytes, so the kit cannot clean it";;
       *) line="the last error line is not shown: the kit's cleaner of untrusted text failed (exit $rc)";;
     esac
   fi
+  # The note goes to the queue, the inbox and the worklog on claims: the path from the main checkout (`.git/uak-out/FILE`, or
+  # `.git/worktrees/NAME/uak-out/FILE` when the gate ran in a worktree), never the absolute one, which names the person's
+  # home folder (UAK-457). A git folder with another name or place (a submodule, --separate-git-dir) is not called .git.
+  dir=$(cd "$dir" 2>/dev/null && pwd -P) || dir=
+  case "$common" in
+    */.git) case "$dir" in "$common"/*) dst=".git${dir#"$common"}/${dst##*/}";; *) dst="<git folder>/uak-out/${dst##*/}";; esac;;
+    *) dst="<git folder>/uak-out/${dst##*/}";;
+  esac
   printf ': %s (log: %s)' "$line" "$dst"
 }
 # Merge-Smoke: affected (PROJECT.md on the base): the gate hands the project's smoke only the test files that name a changed
@@ -2361,6 +2531,13 @@ rm_regen_drop() {
 rm_regen_declared() {
   local todo="$TXROOT/regen-todo" gp= cmd= line= limit= c0= tree= entry= changed= fresh= other= n0= m0= b0=
   RM_REGEN_CONFLICT=${RM_REGENERATED:-}
+  # A path with a tab is no line of that list (PATH<TAB>COMMAND: uak_generated_list drops it): said here, not passed over.
+  [ ! -f "$TXROOT/merge-engine-project" ] || while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in *Generated:*=*) ;; *) continue;; esac
+    case "${line%%Generated:*}" in *[!-*\ ]*) continue;; esac
+    gp=${line#*Generated:}; gp=${gp%%=*}; gp=${gp# }; gp=${gp% }
+    case "$gp" in *$'\t'*) say "NOTE $ID: the gate did not regenerate $(rm_reason_text "$gp") (Generated: in PROJECT.md of $BASE): its path holds a tab, which the kit does not read there. Write the path without the tab.";; esac
+  done < "$TXROOT/merge-engine-project"
   [ -s "$TXROOT/merge-generated-list" ] || return 0
   # Each path once; one regenerated after a conflict is done already.
   [ "${RM_REGEN:-}" = yes ] || : > "$TXROOT/merge-regen"
@@ -2371,7 +2548,9 @@ rm_regen_declared() {
   : > "$todo"; : > "$TXROOT/regen-modes"
   while IFS= read -r line || [ -n "$line" ]; do
     gp=${line%%$'\t'*}
-    entry=$(git -C "$RM_BUILD" --literal-pathspecs ls-files -s -- "$gp" 2>/dev/null)
+    # -z: without it Git writes a name with a letter beyond ASCII or a quote as "\303\251.txt", which equals no path.
+    if git -C "$RM_BUILD" --literal-pathspecs ls-files -z -s -- "$gp" > "$TXROOT/regen-entry" 2>/dev/null; then entry=$(tr '\000' '\n' < "$TXROOT/regen-entry")
+    else say "NOTE $ID: the gate did not regenerate $(rm_reason_text "$gp") (Generated: in PROJECT.md of $BASE): Git could not read it in the merge."; continue; fi
     case "$entry" in
       '100644 '*' 0'$'\t'"$gp"|'100755 '*' 0'$'\t'"$gp") printf '%s\n' "$line" >> "$todo"; printf '%s\t%s\n' "${entry%%$'\t'*}" "$line" >> "$TXROOT/regen-modes";;
     esac
@@ -2395,7 +2574,7 @@ rm_regen_declared() {
       { RM_REASON="Generated file $(rm_reason_text "$gp"): its command ($(rm_reason_text "$cmd")) moved HEAD or staged changes"; return 1; }
     fresh=$(git -C "$RM_BUILD" ls-files --others --exclude-standard 2>/dev/null | grep -vxF -f "$TXROOT/regen-clone-before" | head -n 5 | tr '\n' ' ')
     [ -z "$fresh" ] || { RM_REASON="Generated file $(rm_reason_text "$gp"): its command ($(rm_reason_text "$cmd")) left untracked files: $(rm_reason_text "${fresh% }")"; return 1; }
-    other=$(git -C "$RM_BUILD" -c core.quotePath=false diff --name-only HEAD 2>/dev/null | grep -vxF -f "$TXROOT/regen-paths" | head -n 5 | tr '\n' ' ')
+    other=$(git -C "$RM_BUILD" diff --name-only -z HEAD 2>/dev/null | tr '\n\000' '?\n' | grep -vxF -f "$TXROOT/regen-paths" | head -n 5 | tr '\n' ' ')
     [ -z "$other" ] || { RM_REASON="Generated file $(rm_reason_text "$gp"): its command ($(rm_reason_text "$cmd")) changed other files too: $(rm_reason_text "${other% }")"; return 1; }
   done < "$todo"
   while IFS="$(printf '\t')" read -r m0 gp cmd; do
@@ -2409,7 +2588,7 @@ rm_regen_declared() {
       *) RM_REASON="Generated file $(rm_reason_text "$gp"): its command ($(rm_reason_text "$cmd")) changed its mode (${entry%% *})"; return 1;;
     esac
     entry=${entry#* }; entry=${entry%% *}
-    [ "$entry" = "$b0" ] || changed="$changed${changed:+ }$gp"
+    [ "$entry" = "$b0" ] || changed="$changed$gp"$'\t'
   done < "$TXROOT/regen-modes"
   # Back to the staged merge: HEAD the base tip, MERGE_HEAD the reviewed tip (--no-ff, as rm_cand_merge), the new tree.
   tree=$(git -C "$RM_BUILD" write-tree) &&
@@ -2422,9 +2601,9 @@ rm_regen_declared() {
   # Unchanged: checked on this merge already. Changed: recorded, and checked again on the merge commit that lands.
   while IFS= read -r line || [ -n "$line" ]; do
     gp=${line%%$'\t'*}
-    case " $changed " in
-      *" $gp "*) RM_REGENERATED="${RM_REGENERATED:-}${RM_REGENERATED:+ }$gp"
-                 grep -qxF -- "$line" "$TXROOT/merge-generated" 2>/dev/null || printf '%s\n' "$line" >> "$TXROOT/merge-generated";;
+    case $'\t'"$changed" in
+      *$'\t'"$gp"$'\t'*) RM_REGENERATED="${RM_REGENERATED:-}${RM_REGENERATED:+ }$gp"
+                     grep -qxF -- "$line" "$TXROOT/merge-generated" 2>/dev/null || printf '%s\n' "$line" >> "$TXROOT/merge-generated";;
       *) grep -vxF -- "$line" "$TXROOT/merge-generated" > "$TXROOT/merge-generated.new" 2>/dev/null || :
          cat "$TXROOT/merge-generated.new" > "$TXROOT/merge-generated";;
     esac
@@ -2863,6 +3042,7 @@ rm_train_side_records() {
     mkdir -p "$TX/meta"; [ -f "$u" ] || printf '%s\n' '# Unstable jobs: failed, then passed when run again alone with no change (uak merge, UAK-228)' > "$u"
     printf '%s\n' "$RM_TRAIN_UNSTABLE" | tr '|' '\n' | while IFS= read -r job; do
       [ -n "$job" ] || continue
+      job=$(rm_reason_text "$job")
       grep -qF -- "| $cand | $job |" "$u" || printf '%s\n' "- $NOW | $cand | $job | $(one_line "$RM_TRAIN_IDS")" >> "$u"
     done
   fi
@@ -2879,7 +3059,7 @@ rm_train_side_records() {
 }
 # Lands the first $1 tasks of the train: the base becomes the commit after the last of them, the one that was tested.
 rm_train_land() {
-  local k=$1 m= line=
+  local k=$1 m= line= job= n= sep= names=
   RM_TRAIN_LAND=$(rm_nth_list "$k" $RM_TRAIN_IDS); RM_TRAIN_LAND_COMMIT=$(rm_nth "$k" $RM_TRAIN_COMMITS)
   [ -n "${RM_TRAIN_SRC:-}" ] || { RM_TRAIN_SRC=$RM_BUILD; RM_TRAIN_SRCREF=$RM_TRAIN_LAND_COMMIT; }
   clock_now
@@ -2896,9 +3076,16 @@ rm_train_land() {
     [ -z "$line" ] || say "NOTE $m: the gate joined the rows of $line after a conflict with $BASE, so the forge may still show the pull request as conflicting although the merge is in $BASE."
   done
   say "TRAIN: $(rm_count $RM_TRAIN_LAND) task(s) landed in one push ($RM_TRAIN_LAND); $BASE is $RM_TRAIN_LAND_COMMIT, the commit that was tested ($RM_TRAIN_TESTED)."
-  [ -z "${RM_TRAIN_UNSTABLE:-}" ] || say "UNSTABLE: $(printf '%s' "$RM_TRAIN_UNSTABLE" | sed 's/|/, /g') failed, then passed run again alone with no change: recorded in claims meta/unstable.md, no task sent back."
+  # A job's name is the forge's text: each one is shown cleaned (rm_reason_text), as rm_train_side_records wrote it.
+  if [ -n "${RM_TRAIN_UNSTABLE:-}" ]; then
+    names=$(printf '%s\n' "$RM_TRAIN_UNSTABLE" | tr '|' '\n' | while IFS= read -r job; do printf '%s%s' "$sep" "$(rm_reason_text "$job")"; sep=', '; done)
+    say "UNSTABLE: $names failed, then passed run again alone with no change: recorded in claims meta/unstable.md, no task sent back."
+  fi
   [ -z "${RM_TRAIN_UNSTABLE:-}" ] || [ ! -f "$TX/meta/unstable.md" ] ||
-    say "UNSTABLE: times each job is recorded in meta/unstable.md: $(awk -F' [|] ' '/^- / { print $3 }' "$TX/meta/unstable.md" | sort | uniq -c | awk '{ c = $1; sub(/^ *[0-9]+ /, ""); printf "%s%s %d", (NR > 1 ? ", " : ""), $0, c }')."
+    say "UNSTABLE: times each job is recorded in meta/unstable.md: $(awk -F' [|] ' '/^- / { print $3 }' "$TX/meta/unstable.md" | sort | uniq -c |
+      while read -r n job; do printf '%s %s\n' "$n" "$(rm_reason_text "$job")"; done |
+      awk '{ c = $1; sub(/^ *[0-9]+ /, ""); if (!($0 in n)) name[++k] = $0; n[$0] += c }
+        END { for (i = 1; i <= k; i++) printf "%s%s %d", (i > 1 ? ", " : ""), name[i], n[name[i]] }')."
   return 0
 }
 rm_train_repo() {
@@ -3089,7 +3276,7 @@ rm_train_resume() {
 }
 # The train, with the merge lock held. Returns what merge_run_gate returns.
 rm_train_run() {
-  local members= round=0 rc=0 head=$ID n= landed=
+  local members= round=0 rc=0 head=$ID n= landed= job= sep= names=
   RM_TRAIN_UNSTABLE= RM_TRAIN_CULPRIT= RM_TRAIN_SRC= RM_TRAIN_SRCREF= RM_TRAIN_RESUMED= RM_TRAIN_DELREFS= RM_TRAIN_MORE=no
   if [ -n "${RM_TAKEN_BACK:-}" ]; then say "TRAIN: starts again: an earlier merge by $AGENT of $ID was stopped before it finished; nothing of it reached $BASE."; fi
   if [ -f "$TX/queue/train.md" ] && rm_train_resume; then
@@ -3132,7 +3319,9 @@ rm_train_run() {
     say "TRAIN: one candidate of $n task(s) on $BASE $(printf '%s' "$RM_TRAIN_BASE" | cut -c 1-12): $RM_TRAIN_IDS."
     rm_train_local
     if [ -n "$RM_TRAIN_UNSTABLE" ] && [ "$RM_TRAIN_GREEN" -eq "$n" ]; then
-      RM_TRAIN_TESTED="smoke and the Verify of each task on that commit; $(printf '%s' "$RM_TRAIN_UNSTABLE" | sed 's/|/, /g') failed once and passed when run a second time alone, with no change"
+      # Shown in the TRAIN: line: each name cleaned; RM_TRAIN_UNSTABLE stays raw.
+      names=$(printf '%s\n' "$RM_TRAIN_UNSTABLE" | tr '|' '\n' | while IFS= read -r job; do printf '%s%s' "$sep" "$(rm_reason_text "$job")"; sep=', '; done)
+      RM_TRAIN_TESTED="smoke and the Verify of each task on that commit; $names failed once and passed when run a second time alone, with no change"
     else RM_TRAIN_TESTED="smoke and the Verify of each task, once, on that commit"; fi
     members=
     if [ -n "$RM_TRAIN_CULPRIT" ]; then
@@ -3221,7 +3410,7 @@ merge_run() { [ "${MERGE_WAIT_FLAG:-no}" != yes ] || { merge_wait_run; return "$
 # seconds over the interval plus two rounds, whatever the forge says. The interval: 60 s (UAK_MERGE_WAIT_EVERY, for
 # tests). The clock: date +%s, as the lock wait of merge_run_gate.
 merge_wait_run() {
-  local every=${UAK_MERGE_WAIT_EVERY:-60} engine= bound= max= round=0 rc= start= now= said= last= ans= stop= sp=
+  local every=${UAK_MERGE_WAIT_EVERY:-60} engine= bound= max= round=0 rc= start= now= said= last= ans= stop= sp= on= open=
   case "$every" in ''|0*|*[!0-9]*|???????*) die "UAK_MERGE_WAIT_EVERY takes whole seconds from 1 to 999999.";; esac
   # The policy of the base, as the gate reads it: Merge-Engine and Merge-Train-Wait-Seconds of its PROJECT.md. Not read:
   # the defaults (the rounds read it themselves and say why they cannot).
@@ -3240,20 +3429,25 @@ merge_wait_run() {
     now=$(date +%s)
     ans=$(grep -E "^(OK merge|MERGE_[A-Z]+) $ID [|]" "$TXROOT/out" | tail -n 1)
     stop=answer
-    case "$rc:$ans" in "3:MERGE_WAIT $ID | TRAIN: "*|"3:MERGE_WAIT $ID | Merge-Engine ci: waiting"*) stop=;; esac
+    # The lock can clear between rounds, under the same time and round limits as a pending CI run.
+    case "$rc:$ans" in
+      "3:MERGE_BUSY $ID | "*|"3:MERGE_WAIT $ID | TRAIN: "*|"3:MERGE_WAIT $ID | Merge-Engine ci: waiting"*) stop=;;
+    esac
+    on='the forge' open='no final answer from the forge'
+    case "$ans" in "MERGE_BUSY $ID | "*) on='the merge lock' open='the merge lock still taken at the last one';; esac
     [ -n "$stop" ] || { [ $((now - start)) -lt "$bound" ] && [ "$round" -lt "$max" ]; } || stop=bound
     # The first answer, an answer that changed and the last one are printed whole; a wait that did not change, not.
     if [ -n "$stop" ] || [ "$round" -eq 1 ] || [ "$ans" != "$last" ]; then
       cat "$TXROOT/out"; cat "$TXROOT/err" >&2; said=$now
     elif [ $((now - said)) -ge 300 ]; then
-      say "MERGE_WAIT $ID | still waiting for the forge: $(((now - start) / 60)) of $(((bound + 59) / 60)) min"; said=$now
+      say "MERGE_WAIT $ID | still waiting for $on: $(((now - start) / 60)) of $(((bound + 59) / 60)) min"; said=$now
     fi
     last=$ans
     case "$TXROOT" in "$TMP_BASE"/hack.??????) rm -rf "$TXROOT";; esac; TXROOT=
     case "$stop" in
-      answer) [ "$engine" != human ] || say "NOTE $ID: Merge-Engine is human on $BASE, so --wait has nothing to wait for: this was one merge, as without --wait."
+      answer) [ "$engine" != human ] || [ "$round" -ne 1 ] || say "NOTE $ID: Merge-Engine is human on $BASE, so --wait has nothing to wait for: this was one merge, as without --wait."
               return "$rc";;
-      bound) say "MERGE_WAIT $ID | --wait stopped after $round round(s) in $((now - start)) s with no final answer from the forge (bound: Merge-Train-Wait-Seconds, $bound s, plus one round; at most $max rounds). Run uak merge $ID again, with or without --wait."
+      bound) say "MERGE_WAIT $ID | --wait stopped after $round round(s) in $((now - start)) s with $open (bound: Merge-Train-Wait-Seconds, $bound s, plus one round; at most $max rounds). Run uak merge $ID again, with or without --wait."
              return 3;;
     esac
     sleep "$every" < /dev/null > /dev/null 2>&1 &

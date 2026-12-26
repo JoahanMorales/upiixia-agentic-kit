@@ -1,0 +1,5 @@
+# measured 2026-12-25 51790201031
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 51.3 s (51790201031, eighteen cases); macOS not measured in the runs read
+# Windows: 177 s in that run, where the copy case stopped before its two repairs (about 30 s more); x 1.25. Nine cases print SKIP there.
+ci 65
+windows 260

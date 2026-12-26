@@ -1,3 +1,5 @@
+# measured 2026-12-26 51874289692
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 29.0 s (51862885176), macos 61.2 s (51852892820), windows 150.3 s (51862885176)
 # UAK-302: five cases on real uak with local bare remotes (two fixtures run the whole list twice, with and without the block); 76 s on a loaded 6-core Linux machine, 160 s on the first Windows run (the process count is skipped there)
-ci 120
-windows 200
+ci 77
+windows 188

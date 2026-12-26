@@ -260,3 +260,34 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-amend-418-whole-dispatch.md`](v71-amend-418-whole-dispatch.md) | v7.1 amend: UAK-418, the old line is in no region | written 2026-12-24 |
 | [`v71-amend-464-old-sentence.md`](v71-amend-464-old-sentence.md) | v7.1 amend: UAK-464, the tests and the row that hold the old sentence | written 2026-12-24 |
 | [`v71-amend-413-keep-refusals.md`](v71-amend-413-keep-refusals.md) | v7.1 amend: UAK-413 keeps two refusals of main | written 2026-12-24 |
+| [`v71-amend-421-tab-note.md`](v71-amend-421-tab-note.md) | v7.1 amend: UAK-421, a tab in the name is said, not regenerated | written 2026-12-24 |
+| [`v71-amend-425-426-tests-field.md`](v71-amend-425-426-tests-field.md) | v7.1 amend: UAK-425 and UAK-426 mend a case that exists | written 2026-12-24 |
+| [`v71-amend-437-agents-file.md`](v71-amend-437-agents-file.md) | v7.1 amend: UAK-437, the bullet it changes is in no region | written 2026-12-24 |
+| [`v71-amend-339-pilot-dash.md`](v71-amend-339-pilot-dash.md) | v7.1 amend: UAK-339 says what `Pilot-Paths: -` does in pre-commit | written 2026-12-24 |
+| [`v71-amend-402-434-installer.md`](v71-amend-402-434-installer.md) | v7.1 amend: UAK-402 and UAK-434, lines of the installer that are in no region | written 2026-12-24 |
+| [`v71-amend-409-tests-field.md`](v71-amend-409-tests-field.md) | v7.1 amend: UAK-409 makes two cases main has faster | written 2026-12-24 |
+| [`v71-amend-403-room.md`](v71-amend-403-room.md) | v7.1 amend: UAK-403 makes room in AGENTS.md | written 2026-12-24 |
+| [`v71-amend-419-as-protocol.md`](v71-amend-419-as-protocol.md) | v7.1 amend: UAK-419 keeps the protocol's rules on which reasons are written | written 2026-12-24 |
+| [`v71-amend-433-plan-text.md`](v71-amend-433-plan-text.md) | v7.1 amend: UAK-433 tells the session how to run Verify | written 2026-12-24 |
+| [`v71-amend-443-readers.md`](v71-amend-443-readers.md) | v7.1 amend: UAK-443, its own readers and its sentences | written 2026-12-24 |
+| [`v71-amend-443-session-start-locks.md`](v71-amend-443-session-start-locks.md) | v7.1 amend: UAK-443 declares two moved cases as changed | written 2026-12-24 |
+| [`v71-amend-457-readers-and-installer.md`](v71-amend-457-readers-and-installer.md) | v7.1 amend: UAK-457 covers the reader, the installer's phrase and two test lines | written 2026-12-24 |
+| [`v71-amend-434-skill-sentence.md`](v71-amend-434-skill-sentence.md) | v7.1 amend: UAK-434 corrects the sentence of uak skill remove | written 2026-12-25 |
+| [`v71-amend-458-readers-first.md`](v71-amend-458-readers-first.md) | v7.1 amend: UAK-458, the readers first | written 2026-12-25 |
+| [`v71-amend-460-gate-regions.md`](v71-amend-460-gate-regions.md) | v7.1 amend: UAK-460 names the gate's functions it changes | written 2026-12-25 |
+| [`v71-amend-497-way-out.md`](v71-amend-497-way-out.md) | v7.1 amend: UAK-497, the way out for an AI trailer line | written 2026-12-25 |
+| [`v71-amend-463-printed-lines.md`](v71-amend-463-printed-lines.md) | v7.1 amend: UAK-463 holds the test of the printed digest | written 2026-12-25 |
+| [`v71-amend-470-changed-after.md`](v71-amend-470-changed-after.md) | v7.1 amend: the setup commit of UAK-470 leaves out what somebody changed after the adoption | written 2026-12-25 |
+| [`v71-amend-495-no-links.md`](v71-amend-495-no-links.md) | v7.1 amend: UAK-495, the transaction clone follows no link and fetches no tags | written 2026-12-25 |
+| [`v71-amend-495-one-test-line.md`](v71-amend-495-one-test-line.md) | v7.1 amend: UAK-495 changes one line of a test that expected the fetched tags | written 2026-12-25 |
+| [`v71-amend-358-prove-or-mark.md`](v71-amend-358-prove-or-mark.md) | v7.1 amend: UAK-358 drops the mark Unreviewed only on proof | written 2026-12-25 |
+| [`v71-amend-457-quoted-line.md`](v71-amend-457-quoted-line.md) | v7.1 amend: UAK-457 also cleans the log line that the gate quotes | written 2026-12-25 |
+| [`v71-amend-457-region.md`](v71-amend-457-region.md) | v7.1 amend: UAK-457 holds its blocks of install.sh, not the whole file | written 2026-12-25 |
+| [`v71-amend-434-regions.md`](v71-amend-434-regions.md) | v7.1 amend: UAK-434 holds its blocks of install.sh, not the whole file | written 2026-12-25 |
+| [`v71-amend-496-adoption-true.md`](v71-amend-496-adoption-true.md) | v7.1 amend: UAK-496, what the end-to-end adoption test found | written 2026-12-25 |
+| [`v71-amend-496-only-known.md`](v71-amend-496-only-known.md) | v7.1 amend: UAK-496 names a missing tool from what the check itself says | written 2026-12-25 |
+| [`v71-amend-498-team-hooks.md`](v71-amend-498-team-hooks.md) | v7.1 amend: UAK-498, the team's hooks of every name | written 2026-12-25 |
+| [`v71-amend-499-close-again.md`](v71-amend-499-close-again.md) | v7.1 amend: UAK-499, the close button of the wizard | written 2026-12-25 |
+| [`v71-amend-412-later-lines.md`](v71-amend-412-later-lines.md) | v7.1 amend: UAK-412 also reads code that starts on a later line | written 2026-12-24 |
+| [`v71-amend-412-no-assigns.md`](v71-amend-412-no-assigns.md) | v7.1 amend: UAK-412 gives back `assigns` | written 2026-12-25 |
+| [`v71-amend-485-assigns.md`](v71-amend-485-assigns.md) | v7.1 amend: UAK-485 makes two steps of `assigns` linear | written 2026-12-25 |

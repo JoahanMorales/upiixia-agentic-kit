@@ -17,7 +17,7 @@ from pathlib import Path
 from test_hack import Runner, expect, resolve_binary
 from test_skills_windows_clone import repo
 
-BOUND = 280  # 260 before the visual setup's four files in bin/lib (setup.py, setup.html, workspace.js, planning.py); 270 until v7.1's adoption of an existing project (bin/adopt, lib/adopt_*.{py,sh}, templates/PROJECT.adopt.md: six files on 2026-12-16, the reader and the command still to come); the case keeps its name
+BOUND = 290  # 260 before the visual setup's four files in bin/lib (setup.py, setup.html, workspace.js, planning.py); 270 until v7.1's adoption of an existing project (bin/adopt, lib/adopt_*.{py,sh}, templates/PROJECT.adopt.md: six files on 2026-12-16, the reader and the command still to come); 280 until the team's git hooks of eleven more names kept running (UAK-498: git runs a hook by its file name, so eleven names are eleven files, 276 -> 287); the case keeps its name
 SUB = "plugins/ext/skills/motionsites-web-builder"
 NAME = "motionsites-web-builder"
 REAL_PINNED_FILES = 63  # the real pinned skill (settings/external-skills.tsv) places this many files under .claude/skills

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# uak-region:begin usage
 # UPIIXIA Agentic Kit installer.
 #   bash install.sh --wizard [TARGET] [--no-open]   local visual setup, before installation choices
 #   ... --mode M [--wizard|--terminal] TARGET        answer the end-of-install question (browser or terminal) beforehand
@@ -8,6 +9,7 @@
 # the kit's version is written as <file>.uak-new for you to merge. A file that is an earlier kit version nobody
 # edited (its hash is in .uak/settings/known-files.txt) is simply updated.
 # --update replaces only the engine (.uak/bin, docs, modes, templates, settings, stacks) and keeps PROJECT.md, TASKS.md and OWNERS.md.
+# It stops with exit 1 when it cannot save an edited kit file under .uak/local-patches/: nothing was replaced then.
 # It ends with the new kit's checks on the project (Kit smoke, Kit syntax, Design lint: they read, change nothing and call no network);
 # --no-check skips them. With --adopt and no --update, --no-check is the adoption's: it skips the project's own check.
 # A light install (UAK-127): the kit's own protocol tests (.uak/tests, 111 files) stay in the kit's repository (--with-tests
@@ -20,6 +22,7 @@
 # --no-mcp leaves out the optional MCP server config (.mcp.json, .cursor/mcp.json and the uak blocks of
 # .codex/config.toml and .gemini/settings.json): agents use the uak CLI through Bash, which works the same. An --update
 # keeps that choice (no MCP config in the project = none); --mcp adds the server back.
+# uak-region:end usage
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # A path in a command we print is single-quoted (a ' inside becomes '\''): pasted, it is one word whatever the folder is
@@ -100,7 +103,7 @@ uc_python() { # set uc_py to a Python that can make a session, or to nothing
     ! "$uc_py" -I -c 'import os, sys; sys.exit(not hasattr(os, "setsid"))' > /dev/null 2>&1 || return 0
   done
 }
-uc_own() { # uc_own COMMAND [ARG...]: only in a background subshell, which it replaces: COMMAND, in a session of its own when uc_py is set
+uc_own() { # uc_own COMMAND [ARG...]: only in a background subshell or a $( ), which it replaces: COMMAND, in a session of its own when uc_py is set
   # INT and QUIT, which a shell without job control ignores in a background command, and the two signals Python ignores, are default again.
   [ -z "$uc_py" ] || exec "$uc_py" -I -c 'if 1:
     import os, signal, sys
@@ -326,7 +329,10 @@ while [ "$#" -gt 0 ]; do
     --terminal) case "$choice" in browser) printf '%s\n' '--wizard and --terminal answer the same question: use one' >&2; exit 2;; esac; choice=terminal; shift;;
     --no-open) no_open=--no-open; shift;;
     --harness) harness=${2:-}; shift 2;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0;;
+# uak-region:begin help-flag
+    # The header, by its marks and not by line numbers: a line added to it is printed too. [:] keeps this line from being a mark itself.
+    -h|--help) awk '/^# uak-region[:]end usage/ { exit } on { print } /^# uak-region[:]begin usage/ { on = 1 }' "$0"; exit 0;;
+# uak-region:end help-flag
     -*) printf 'Unknown option: %s\n' "$1" >&2; exit 2;;
     *) target=$1; shift;;
   esac
@@ -467,8 +473,8 @@ mkdir -p "$target/.uak"
 # The project's own smoke adapter lives in .uak/bin but is project data: an --update keeps it.
 # Why (MLB hackathon): an update deleted .uak/bin/smoke-project and its provenance; the team restored them by hand.
 keep=$(mktemp -d)
-ext_tmp=
-trap 'rm -rf "$keep" "$ext_tmp"' EXIT
+ext_tmp= mode_probe=
+trap 'rm -rf "$keep" "$ext_tmp" "$mode_probe"' EXIT
 # The files this install places or changes, for setup's "Publish the kit to main": ownership is what the installer
 # wrote, never a directory prefix (a person's own file under .github/ or .uak/ is not the kit's). Why (UI-005 review):
 # publishing by prefix pushed .github/private-note.txt. A snapshot of the kit's paths now, another at the end.
@@ -487,7 +493,7 @@ for f in smoke-project .smoke-project.provenance; do [ ! -f "$target/.uak/bin/$f
 # A file that differs from that version and from the new one is named and saved whole under .uak/local-patches/, a link or a
 # file the team added too, and when the clone has the shipped file its change is saved as a patch; a kit file the team deleted
 # is named (the update puts it back). A CRLF copy of an unedited file is not a change; neither is a change of the mode bit
-# alone (the install sets the modes itself). Nothing is replaced unsaved: when the update cannot tell (no manifest and no tag,
+# alone (the install sets the modes itself): how many there are of each is said in one line (UAK-402, same_text). Nothing is replaced unsaved: when the update cannot tell (no manifest and no tag,
 # a damaged manifest, a name or file git cannot read), it saves the six folders whole first (review of UAK-259: the update said
 # "copy it now" and replaced them in the same run). When a save fails, the update stops before it removes anything.
 parts="bin docs modes templates settings stacks"
@@ -516,6 +522,41 @@ hashlist() { # hashlist DIR PART...: "<blob hash> <path from DIR>" per file as i
 }
 clean() { printf '%s' "$1" | tr '\001-\037\177' '?'; }   # a name as shown: a control byte (ESC…) never reaches the terminal raw
 lfhash() { tr -d '\r' < "$1" | git hash-object --no-filters --stdin 2>/dev/null; }
+same_text() { # same_text: what local_patches passes over, said: files with the kit's text and other line endings (in $keep/crlf) or another executable bit
+  local n=0 cr_n=0 kept=
+  cr_n=$(wc -l < "$keep/crlf" | tr -d ' ')
+  case "$cr_n" in 0) ;;
+    1) say "  = 1 file in the kit's folders differs from the kit's in carriage returns alone (CRLF line endings): nothing to save, its text is the kit's and an update writes the kit's own line endings.";;
+    *) say "  = $cr_n files in the kit's folders differ from the kit's in carriage returns alone (CRLF line endings): nothing to save, their text is the kit's and an update writes the kit's own line endings.";;
+  esac
+  # The owner's executable bit, against what an install gives: the new kit's own, and one on every file of bin/ itself. Not
+  # on Git Bash, which makes modes up, nor on a disk that never shows the bit (FAT, some mounts) or shows it on every file: a
+  # file of our own beside them is given the bit and loses it, and both must be seen.
+  [ -n "$uc_grp" ] || return 0
+  mode_probe=$(mktemp "$target/.uak/.mode-probe.XXXXXX" 2>/dev/null) || { mode_probe=; return 0; }
+  chmod u+x "$mode_probe" 2>/dev/null || true
+  [ -z "$(find "$mode_probe" -perm -100 -print 2>/dev/null)" ] || kept=yes
+  chmod u-x "$mode_probe" 2>/dev/null || true
+  [ -z "$(find "$mode_probe" -perm -100 -print 2>/dev/null)" ] || kept=
+  rm -f "$mode_probe"; mode_probe=
+  [ -n "$kept" ] || return 0
+  # shellcheck disable=SC2086
+  (cd "$target/.uak" && find $parts -type f -perm -100 -print 2>/dev/null) > "$keep/x.here" || true
+  # shellcheck disable=SC2086
+  (cd "$kit/.uak" && find $parts -type f -perm -100 -print 2>/dev/null) > "$keep/x.kit" || true
+  n=$(awk 'FILENAME == ARGV[1] { s[substr($0, 42)] = substr($0, 1, 40); next }
+           FILENAME == ARGV[2] { k[substr($0, 42)] = substr($0, 1, 40); next }
+           FILENAME == ARGV[3] { want[$0] = 1; next }
+           FILENAME == ARGV[4] { has[$0] = 1; next }
+           $1 != "L" { p = substr($0, 42); h = substr($0, 1, 40)
+             if (!(p in k) || (h != s[p] && h != k[p])) next
+             if (((p in want) || p ~ /^bin\/[^\/.][^\/]*$/) != (p in has)) n++ }
+           END { print n + 0 }' "$keep/shipped" "$keep/kitnew" "$keep/x.kit" "$keep/x.here" "$keep/now") || n=0
+  case "$n" in 0) ;;
+    1) say "  = 1 file in the kit's folders differs from the kit's in its executable bit alone (this project or the new kit changed it): nothing to save, its content is the kit's and an update sets that bit itself.";;
+    *) say "  = $n files in the kit's folders differ from the kit's in their executable bit alone (this project or the new kit changed it): nothing to save, their content is the kit's and an update sets that bit itself.";;
+  esac
+}
 local_patches() {
   _ver=; [ ! -f "$target/.uak/VERSION" ] || _ver=$(tr -d '\r\n ' < "$target/.uak/VERSION" 2>/dev/null) || _ver=
   case "$_ver" in ''|*[!A-Za-z0-9._-]*) _ver=;; esac
@@ -563,7 +604,7 @@ local_patches() {
            else print "A " f " - " h " " p }
          END { for (p in s) if (!(p in seen) && (p in k)) print "D k - - " p }' "$keep/shipped" "$keep/kitnew" "$keep/now" > "$keep/cand"
   fi
-  : > "$keep/named"; : > "$keep/deleted"; : > "$keep/maybe"
+  : > "$keep/named"; : > "$keep/deleted"; : > "$keep/maybe"; : > "$keep/crlf"
   while IFS=' ' read -r _k _f _exp _h _rel; do
     case "$_rel" in settings/known-files.txt|bin/smoke-project.example) continue;; esac   # regenerated; put from the stack below
     case "$_k" in
@@ -571,8 +612,10 @@ local_patches() {
       D) printf '%s\n' "$_rel" >> "$keep/deleted"; continue;;
     esac
     _lf=$(lfhash "$target/.uak/$_rel") || _lf=
-    [ "$_k" != C ] || [ "$_lf" != "$_exp" ] || continue                        # the shipped file with CRLF line endings
-    if [ "$_f" = k ] && [ -n "$_lf" ] && [ "$(lfhash "$kit/.uak/$_rel")" = "$_lf" ]; then continue; fi   # already the new version
+    if [ "$_k" = C ] && [ "$_lf" = "$_exp" ]; then printf '%s\n' "$_rel" >> "$keep/crlf"; continue; fi   # the shipped file with CRLF line endings
+    if [ "$_f" = k ] && [ -n "$_lf" ] && [ "$(lfhash "$kit/.uak/$_rel")" = "$_lf" ]; then   # already the new version
+      [ "$_lf" = "$_h" ] || printf '%s\n' "$_rel" >> "$keep/crlf"; continue                 # with a CR of its own (a kit checked out with CRLF has them, not this file)
+    fi
     if [ "$_k" = A ] && [ -n "$_whole" ]; then continue; fi                     # not listed by a damaged manifest: in the whole copy
     printf '%s %s %s %s %s %s\n' "$_k" "$_f" "$_exp" "$_h" "${_lf:--}" "$_rel" >> "$keep/maybe"
   done < "$keep/cand"
@@ -597,6 +640,7 @@ local_patches() {
            if (out != "" && !(out in done)) { done[out] = 1; print out } }' "$keep/now" "$keep/deleted" | LC_ALL=C sort > "$keep/deleted2"
     mv "$keep/deleted2" "$keep/deleted"
   fi
+  [ -n "$_whole" ] || same_text   # when it cannot tell, the folders are saved whole, these files too
   [ -n "$_whole" ] || [ -s "$keep/named" ] || [ -s "$keep/deleted" ] || return 0
   _day=$(date +%Y-%m-%d); _name="${_ver:-unknown}-$_day"; _i=1
   while [ -e "$target/.uak/local-patches/$_name" ] || [ -e "$target/.uak/local-patches/$_name.patch" ]; do _i=$((_i + 1)); _name="${_ver:-unknown}-$_day-$_i"; done
@@ -715,9 +759,59 @@ chmod +x "$target"/.uak/bin/* 2>/dev/null || true
 say "  + .uak/ (engine, modes, templates, docs$([ "$with_tests" = yes ] && printf ', tests'))"
 [ -f "$target/.uak/PROJECT.md" ] || { cp "$kit/.uak/templates/PROJECT.$mode.md" "$target/.uak/PROJECT.md"; say "  + .uak/PROJECT.md"; }
 [ -f "$target/.uak/OWNERS.md" ] || { cp "$kit/.uak/templates/OWNERS.template.md" "$target/.uak/OWNERS.md"; say "  + .uak/OWNERS.md"; }
-if [ "$blackbox" = off ] && grep -q '^Blackbox: on' "$target/.uak/PROJECT.md"; then
-  sed 's/^Blackbox: on$/Blackbox: off/' "$target/.uak/PROJECT.md" > "$target/.uak/PROJECT.md.tmp" && mv "$target/.uak/PROJECT.md.tmp" "$target/.uak/PROJECT.md"
-fi
+# Is the black box off in this project? Asked of the installed bin/bb, so there is one rule. UAK_BLACKBOX is one person's
+# own switch and is left out: the project's setting is what everybody gets. In a session of its own, as the steps of an
+# update's checks are (uc_own says why): no bash of an update has the installer's terminal.
+box_is_off() {
+  local said=
+  uc_python
+  said=$(cd "$target" && UAK_BLACKBOX= uc_own bash .uak/bin/bb status 2>/dev/null < /dev/null) || true
+  case "$said" in "BB: off "*) return 0;; esac
+  return 1
+}
+# --no-blackbox: the value of the line bin/bb reads (found by its reader, uak_cfg_scan: the first `Blackbox:`, bold,
+# bullets, backticks and CRLF allowed, all of the line is the value) becomes off; with no such line one is added at the end. The
+# file is the person's: every other byte stays, and one that cannot be changed safely (read-only, a link, NUL bytes as
+# in UTF-16) is left alone. Why (UAK-472): only the exact line `Blackbox: on` was changed, and the box stayed on.
+box_turn_off() {
+  local f="$target/.uak/PROJECT.md"
+  [ -f "$f" ] && [ ! -L "$f" ] || return 1
+  LC_ALL=C tr -d '\000' < "$f" | cmp -s - "$f" || return 1
+  . "$kit/.uak/bin/lib/config.sh"
+  (
+    LC_ALL=C; cr=$'\r' nl=$'\n' line= end= first= found=no add= in=0 out=0
+    while :; do
+      if IFS= read -r line; then end=$nl; else [ -n "$line" ] || break; end=; fi
+      in=$((in + ${#line} + ${#end}))
+      [ -n "$first" ] || { first=lf; case "$line" in *"$cr") first=crlf;; esac; }
+      CFG=$nl   # the reader leaves it so when the line is not the setting
+      case "$found:$line" in no:*Blackbox:*) uak_cfg_scan Blackbox <<< "$line";; esac
+      case "$CFG" in "$nl") ;; *)
+        found=yes; mark=${line%%Blackbox:*}; rest=${line#*Blackbox:}; key="${mark}Blackbox:"; off=off
+        case "$mark:$rest" in *'**:**'*) key="$key**"; rest=${rest#??};; esac
+        gap=${rest%%[! ]*}; rest=${rest#"$gap"}; tail=${rest##*[! $cr]}
+        case "$rest" in '`'*) off='`off`';; esac
+        line="$key${gap:- }$off$tail";;
+      esac
+      printf '%s%s' "$line" "$end" || exit 1
+      out=$((out + ${#line} + ${#end}))
+    done
+    [ "$first" != crlf ] || nl="$cr$nl"
+    [ "$found" = yes ] || { [ -n "$end" ] || [ -z "$first" ] || add=$nl; add="${add}Blackbox: off$nl"; }
+    printf '%s' "$add" || exit 1
+    # All of the file was read, and all of the new text is there (in bytes).
+    [ "$(wc -c < "$f")" -eq "$in" ] && [ "$(wc -c < "$keep/project-off")" -eq $((out + ${#add})) ]
+  ) < "$f" > "$keep/project-off" || return 1
+  uak_cfg_var "$keep/project-off" Blackbox
+  [ "$CFG" = off ] || return 1
+  # Written beside it, compared, and moved over it: a full disk cannot leave half of the person's file (it did: the write
+  # errors above were ignored). cp -p keeps its mode; rm first, so that a link left with that name is not written through.
+  if { rm -f "$f.uak-tmp" && cp -p "$f" "$f.uak-tmp" && cat "$keep/project-off" > "$f.uak-tmp" &&
+       cmp -s "$keep/project-off" "$f.uak-tmp" && mv -f "$f.uak-tmp" "$f"; } 2>/dev/null; then return 0; fi
+  rm -f "$f.uak-tmp" 2>/dev/null || true
+  return 1
+}
+if [ "$blackbox" = off ]; then box_is_off || box_turn_off || true; fi
 if [ "$solo" = yes ] && grep -q '^Review-Mode: gh$' "$target/.uak/PROJECT.md"; then
   sed 's/^Review-Mode: gh$/Review-Mode: claims/' "$target/.uak/PROJECT.md" > "$target/.uak/PROJECT.md.tmp" && mv "$target/.uak/PROJECT.md.tmp" "$target/.uak/PROJECT.md"
   say "  + .uak/PROJECT.md: Review-Mode: claims (--solo: agents review each other on claims; GitHub never lets you approve your own PR)"
@@ -769,7 +863,30 @@ case ",$extra," in *,taste,*|*,design-taste-frontend,*) skills="$skills design-t
 case ",$extra," in *,tdd,*) case " $skills " in *" test-driven-development "*) ;; *) skills="$skills test-driven-development";; esac;; esac
 case "$stack" in fastapi-react|nextjs|expo) skills="$skills vercel-react-best-practices"; case " $skills " in *" product-ui "*) ;; *) skills="$skills frontend-design product-ui landing-story";; esac;; esac
 [ "$stack" != ai-agent ] || case " $skills " in *" mcp-builder "*) ;; *) skills="$skills mcp-builder";; esac
-for s in $skills; do putdir "$kit/.uak/skills/$s" "$target/.claude/skills/$s"; done
+# uak-region:begin kit-skills
+# .uak/skills-removed (uak skill remove, UAK-269): the skills this team took out, one name per line. No install or update
+# places one of them, be it the mode's, the stack's, a phase skill or an external one (ext_fetch). A record that cannot be
+# read stops them all: what is there stays as it is. Why (UAK-434): only ext_fetch read it, and a kit skill came back.
+removed_names() { # the names of the record on stdout; 1, and the reason instead, when it cannot be read
+  local rec=$target/.uak/skills-removed names=
+  [ -e "$rec" ] || [ -L "$rec" ] || return 0
+  [ -f "$rec" ] && [ -r "$rec" ] || { printf 'the team'"'"'s list of removed skills (.uak/skills-removed) cannot be read as a file: fix or delete it'; return 1; }
+  names=$(tr -d '\r' < "$rec" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; /^$/d')
+  [ -z "$(printf '%s\n' "$names" | sed '/^$/d; /^[A-Za-z0-9_][A-Za-z0-9._-]*$/d')" ] || { printf 'a line of .uak/skills-removed is not a skill name: fix or delete the file'; return 1; }
+  printf '%s\n' "$names"
+}
+kit_skill() { # kit_skill NAME [add]: is this kit skill to be placed? One that is kept out is said (add: `uak skill add` knows it)
+  [ -z "$skills_unread" ] || return 1
+  case "$nl$skills_out$nl" in *"$nl$1$nl"*) ;; *) return 0;; esac
+  if [ "${2:-}" = add ]; then say "  = kept out: $1 (your team removed it; uak skill add $1 brings it back)"
+  else say "  = kept out: $1 (your team removed it; without its line in .uak/skills-removed, an update brings it back)"; fi
+  return 1
+}
+nl=$'\n' skills_unread=
+skills_out=$(removed_names) || { skills_unread=yes; say "  ! no kit skill was placed or updated: $skills_out, then run the installer again with --update"; }
+for s in $skills; do if kit_skill "$s" add; then putdir "$kit/.uak/skills/$s" "$target/.claude/skills/$s"; fi; done
+# uak-region:end kit-skills
+# uak-region:begin ext-fetch
 # External skills (settings/external-skills.tsv: name, repo URL, commit, subfolder, tree SHA): fetched with git only,
 # the tree SHA checked, never shipped in the kit (MotionSites' examples and media may not be redistributed, its LICENSE
 # section 2). Any failure (offline, no git, a refused fetch, a tree that is not the pinned one) installs nothing, says
@@ -778,18 +895,50 @@ for s in $skills; do putdir "$kit/.uak/skills/$s" "$target/.claude/skills/$s"; d
 ext_fetch() { # ext_fetch NAME URL COMMIT SUB TREE: prints the reason on failure
   g=${UAK_EXTERNAL_SKILLS_GIT:-git}
   command -v "$g" >/dev/null 2>&1 || { printf 'git is not installed'; return 1; }
-  # .uak/skills-removed (uak skill remove, UAK-269): a name of it is kept out; a record that cannot be read fetches nothing.
-  rec=$target/.uak/skills-removed
-  if [ -e "$rec" ] || [ -L "$rec" ]; then
-    [ -f "$rec" ] && [ -r "$rec" ] || { printf 'the team'"'"'s list of removed skills (.uak/skills-removed) cannot be read as a file: fix or delete it, nothing is fetched'; return 1; }
-    rnames=$(tr -d '\r' < "$rec" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; /^$/d')
-    [ -z "$(printf '%s\n' "$rnames" | sed '/^$/d; /^[A-Za-z0-9_][A-Za-z0-9._-]*$/d')" ] || { printf 'a line of .uak/skills-removed is not a skill name: fix or delete the file, nothing is fetched'; return 1; }
-    ! printf '%s\n' "$rnames" | grep -qx -- "$1" || { printf 'your team removed it (listed in .uak/skills-removed; uak skill add %s brings it back)' "$1"; return 1; }
-  fi
+  # A name of .uak/skills-removed is kept out; a record that cannot be read fetches nothing (removed_names).
+  rnames=$(removed_names) || { printf '%s, nothing is fetched' "$rnames"; return 1; }
+  ! printf '%s\n' "$rnames" | grep -qx -- "$1" || { printf 'your team removed it (listed in .uak/skills-removed; uak skill add %s brings it back)' "$1"; return 1; }
   [ -d "$ext_tmp" ] || { printf 'no temp dir'; return 1; }
   ( cd "$ext_tmp" && "$g" init -q fetch ) >/dev/null 2>&1 || { printf 'git init failed'; return 1; }
-  ( cd "$ext_tmp/fetch" && GIT_TERMINAL_PROMPT=0 "$g" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch -q --depth 1 "$2" "$3" ) >/dev/null 2>&1 \
-    || { printf 'could not fetch %s at %s (offline or refused)' "$2" "$(printf %.7s "$3")"; return 1; }
+  # The fetch has UAK_EXTERNAL_SKILLS_SECONDS (whole seconds; 60 when it is anything else): git's low-speed limit cuts a
+  # transfer that stalls, not a connection that is never answered, and an install waited on one for ever (UAK-476). git stays
+  # in the foreground, so a Ctrl-C or a closed terminal ends it as any command; it writes its PID and its parent's (this
+  # subshell's) first. macOS has no `timeout`: a watchdog looks at both, and ends git past the limit, or when the installer
+  # alone was ended. While this subshell waits for git, that PID is git's. git's helper (git-remote-https) would stay up to
+  # 30 s more after it: it is killed first, where `ps` shows it.
+  local lim=${UAK_EXTERNAL_SKILLS_SECONDS:-60} pidf=$ext_tmp/pid late=$ext_tmp/late rc=0 dog=
+  case "$lim" in ''|*[!0-9]*|???????*) lim=60;; esac
+  lim=$((10#$lim)); [ "$lim" -gt 0 ] || lim=60
+  # Both have the file open from here on (git's sh writes to 4, the watchdog reads from 3): an installer that is ended in the
+  # first moment takes the folder away before the watchdog's first look. The watchdog closes it once it has the PID, this
+  # subshell when git is back, before the folder is removed (Git Bash).
+  {
+  ( set +e; t0=$SECONDS p='' sub='' gone=''
+    while sleep 0.3 3<&- || sleep 1 3<&-; do
+      # an installer that was ended takes its folder away; its PID can stay a while (nobody has waited for it)
+      [ -d "$ext_tmp" ] && kill -0 "$$" || gone=yes
+      # after that look: a git that starts with no folder ends by itself, one that had it has written its PID
+      [ -n "$sub" ] || { read -r p sub <&3 && exec 3<&-; }
+      if [ -z "$gone" ]; then
+        [ -e "$pidf" ] || continue   # git is back and this ends now, or the folder is on its way out: the next look tells
+        [ $((SECONDS - t0)) -gt "$lim" ] || continue   # past it, not at it: SECONDS counts whole seconds
+        : > "$late"
+      fi
+      [ -n "$sub" ] && kill -0 "$sub" || exit 0
+      kill -KILL $({ ps -A -o pid= -o ppid= || ps -e; } | awk -v p="$p" '{ a = $1; b = $2; if (a !~ /^[0-9]+$/) { a = $2; b = $3 } up[a] = b }
+        END { do { n = 0; for (a in up) if (!(a in d) && (up[a] == p || (up[a] in d))) { d[a] = 1; n = 1 } } while (n); for (a in d) print a }')
+      kill -TERM "$p"; sleep 1
+      # this subshell takes the file away, then ends the watchdog, as soon as git is back
+      if [ -n "$gone" ] || [ -e "$pidf" ]; then kill -0 "$sub" && kill -KILL "$p"; fi
+      exit 0
+    done ) >/dev/null 2>&1 </dev/null 4>&- &
+  dog=$!; exec 3<&-
+  GIT_TERMINAL_PROMPT=0 sh -c 'echo "$$ $PPID" >&4 || exit 1; exec "$@" 4>&-' _ \
+    "$g" -C "$ext_tmp/fetch" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch -q --depth 1 "$2" "$3" >/dev/null 2>&1
+  } 4>"$pidf" 3<"$pidf" || rc=$?
+  rm -f "$pidf"; { kill "$dog"; wait "$dog"; } 2>/dev/null || true
+  [ "$rc" = 0 ] || [ ! -e "$late" ] || { printf 'the fetch did not end within %s s (the network, or the remote, did not answer)' "$lim"; return 1; }
+  [ "$rc" = 0 ] || { printf 'could not fetch %s at %s (offline or refused)' "$2" "$(printf %.7s "$3")"; return 1; }
   got=$(cd "$ext_tmp/fetch" && "$g" rev-parse "$3:$4" 2>/dev/null) || got=
   [ "$got" = "$5" ] || { printf 'tree %s is not the pinned %s' "${got:-missing}" "$5"; return 1; }
   mkdir -p "$ext_tmp/out"
@@ -800,6 +949,7 @@ ext_fetch() { # ext_fetch NAME URL COMMIT SUB TREE: prints the reason on failure
     rm -rf "$target/$base/$1"; mkdir -p "$target/$base/$1" && cp -R "$ext_tmp/out/$4/." "$target/$base/$1/" || { printf 'could not copy into %s' "$base"; return 1; }
   done
 }
+# uak-region:end ext-fetch
 ext_tsv=${UAK_EXTERNAL_SKILLS_TSV:-$kit/.uak/settings/external-skills.tsv}
 if [ "${UAK_EXTERNAL_SKILLS:-on}" != off ] && [ -f "$ext_tsv" ] && case " $skills " in *" landing-story "*) true;; *) false;; esac; then
   while IFS="$(printf '\t')" read -r en eu ec es et || [ -n "$en" ]; do
@@ -811,10 +961,15 @@ if [ "${UAK_EXTERNAL_SKILLS:-on}" != off ] && [ -f "$ext_tsv" ] && case " $skill
     rm -rf "$ext_tmp"; ext_tmp=
   done < "$ext_tsv"
 fi
+# uak-region:begin stack-skills
 if [ "$stack" != none ]; then
-  putdir "$kit/.uak/stacks/$stack/skills" "$target/.claude/skills"
+  for s in "$kit/.uak/stacks/$stack/skills"/*/; do
+    s=${s%/}
+    if [ -d "$s" ] && kit_skill "${s##*/}"; then putdir "$s" "$target/.claude/skills/${s##*/}"; fi
+  done
   [ ! -f "$kit/.uak/stacks/$stack/smoke-project.example" ] || put "$kit/.uak/stacks/$stack/smoke-project.example" "$target/.uak/bin/smoke-project.example"
 fi
+# uak-region:end stack-skills
 # Each harness's own directory only for the harnesses the team uses (--harness; all four by default). .claude/
 # stays in every install: the skills and the /uak-* phase scripts there are read by every harness.
 if has cursor; then
@@ -873,31 +1028,42 @@ EOF2
 fi
 # Phase skills and Gemini commands follow .claude/commands: the other mode's script (uak-spec in sprint, uak-demo in
 # marathon) is not installed for any harness.
+# uak-region:begin phase-skills
 for f in "$kit/.claude/commands/"uak-*.md; do
   n=$(basename "$f" .md)
   if [ -f "$target/.claude/commands/$n.md" ]; then
-    if has codex || has cursor || has gemini; then mkdir -p "$target/.agents/skills"; copytree "$kit/.agents/skills/$n" "$target/.agents/skills/$n" || exit 1; fi
+    if { has codex || has cursor || has gemini; } && kit_skill "$n"; then mkdir -p "$target/.agents/skills"; copytree "$kit/.agents/skills/$n" "$target/.agents/skills/$n" || exit 1; fi
     if has gemini; then mkdir -p "$target/.gemini/commands"; cp "$kit/.gemini/commands/$n.toml" "$target/.gemini/commands/"; fi
   else
     rm -rf "$target/.agents/skills/$n" "$target/.gemini/commands/$n.toml"
   fi
 done
+# uak-region:end phase-skills
 # The pre-commit secret scanner lives in .uak/githooks (engine, refreshed by --update). An older install's
 # .githooks/pre-commit that is the kit's own is removed; a changed one stays and keeps working until you move it.
 # Why: an --update removed a pre-commit the team had extended (it still called secret-scan) with everything they added.
 # pre-push (UAK-124) sits next to it under the same rules: an agent's push to the base or claims branch is refused.
 # Every hook of kit/.githooks is copied, so a new one (commit-msg, UAK-247) reaches projects with no change here.
 mkdir -p "$target/.uak/githooks"
+# uak-region:begin githooks-copy
 for h in "$kit/.githooks"/*; do
   [ -f "$h" ] || continue
+  # A post-checkout or the like that is not the kit's was put there by the team's own tool (Git LFS): git runs it, so it stays.
+  case "${h##*/}" in pre-commit|pre-push|commit-msg) ;; *)
+    _gh=$target/.uak/githooks/${h##*/}
+    if [ -f "$_gh" ] && ! cmp -s "$h" "$_gh" && ! known "$_gh"; then say "  ~ .uak/githooks/${h##*/} is yours: kept"; continue; fi;;
+  esac
   cp "$h" "$target/.uak/githooks/"; chmod +x "$target/.uak/githooks/${h##*/}" 2>/dev/null || true
 done
+# uak-region:end githooks-copy
 hooks_path=.uak/githooks
 if [ -f "$target/.githooks/pre-commit" ]; then
   if { cmp -s "$kit/.githooks/pre-commit" "$target/.githooks/pre-commit" || known "$target/.githooks/pre-commit"; } &&
      [ -z "$(ls -A "$target/.githooks" 2>/dev/null | grep -v '^pre-commit$')" ]; then
     rm -rf "$target/.githooks"; say "  > .githooks moved to .uak/githooks"
-  else hooks_path=.githooks; say "  ~ .githooks has your own hooks: kept (core.hooksPath stays .githooks). To refuse an agent's push to the base or claims branch: call 'bash .uak/githooks/pre-push \"\$@\"' from your pre-push"; fi
+# uak-region:begin githooks-kept
+  else hooks_path=.githooks; say "  ~ .githooks has your own hooks: kept (core.hooksPath stays .githooks). To refuse an agent's push to the base or claims branch: call 'bash .uak/githooks/pre-push \"\$@\"' from your pre-push. To refuse a commit message that names an AI tool as co-author: call 'bash .uak/githooks/commit-msg \"\$1\"' from your commit-msg"; fi
+# uak-region:end githooks-kept
 fi
 put "$kit/.github/pull_request_template.md" "$target/.github/pull_request_template.md"
 put "$kit/.github/workflows/uak.yml" "$target/.github/workflows/uak.yml"
@@ -941,7 +1107,9 @@ case "$cur_hooks" in .githooks|.githooks/)
 [ -z "$own_hooks" ] || cur_hooks="${cur_hooks:-.git/hooks} (with hooks of its own: $(basename "$own_hooks"))"
 case "$cur_hooks" in
   ''|.githooks|.githooks/|.uak/githooks|.uak/githooks/) git -C "$target" config core.hooksPath "$hooks_path";;
-  *) say "  ~ core.hooksPath is $cur_hooks (another hook manager): kept. Add the secret scan to its pre-commit: bash .uak/githooks/pre-commit; and, to refuse an agent's push to the base or claims branch, call 'bash .uak/githooks/pre-push \"\$@\"' from its pre-push (it reads git's stdin)";;
+# uak-region:begin hook-manager-words
+  *) say "  ~ core.hooksPath is $cur_hooks (another hook manager): kept. Add the secret scan to its pre-commit: bash .uak/githooks/pre-commit; and, to refuse an agent's push to the base or claims branch, call 'bash .uak/githooks/pre-push \"\$@\"' from its pre-push (it reads git's stdin); and, to refuse a commit message that names an AI tool as co-author, call 'bash .uak/githooks/commit-msg \"\$1\"' from its commit-msg";;
+# uak-region:end hook-manager-words
 esac
 # The kit clone that installed this checkout, for uak start's update hint and doctor's skills (local Git config: per
 # clone, never committed, so a teammate never reads another machine's path). Only a Git clone of the kit, which can
@@ -965,6 +1133,16 @@ kit_snapshot > "$keep/kit-after"
   { cat "$keep/kit-touched"; printf '%s\n' .uak/installed-files.txt; } | grep -v '^$' | LC_ALL=C sort -u
 } > "$keep/manifest" && rm -f "$manifest" && cp "$keep/manifest" "$manifest"
 rm -f "$target/.uak/INSTALLING"  # every step above succeeded (set -eu stops at the first failure)
+# uak-region:begin blackbox-text
+# What the black box publishes, as bin/bb and the Stop hook do it, and the state bin/bb reads in the project now, not the
+# flag. Why (UAK-472): the text promised "no code, paths or identities" and a note with all three was published.
+bb_text="Black box: on. Kit problems, the uak commands run and token counts (with this folder's name) are pushed to this
+repository's claims branch, in commits with your Git name and email. Notes can contain names, paths or code, and anyone
+who can read the repository can read them. Turn off: commit 'Blackbox: off' in .uak/PROJECT.md."
+if box_is_off; then bb_text="Black box: off."
+elif [ "$blackbox" = off ]; then bb_text="$bb_text
+--no-blackbox could not change .uak/PROJECT.md, so the black box is still on."; fi
+# uak-region:end blackbox-text
 cat <<EOF
 
 Done. Next:
@@ -974,8 +1152,7 @@ Done. Next:
 Files ending in .uak-new: merge them by hand; the kit never overwrites yours.
 Codex: trust the project once so .codex/config.toml and .codex/hooks.json load (/hooks to review them).
 MCP server: $mcp. $( [ "$mcp" = on ] && echo "Claude Code asks once to approve 'uak'; declining it is fine: the CLI does the same." || echo "Agents use the uak CLI; install.sh --update --mcp adds the native tools.")
-Black box: $blackbox. Agents record kit problems in claims:blackbox/ so the kit can be fixed
-(no code, paths or identities). Turn off any time: 'Blackbox: off' in .uak/PROJECT.md.
+$bb_text
 EOF
 if [ "$update" = yes ] && [ -z "${UAK_ADOPT_INNER:-}" ]; then   # inside an adoption's clone this run is a step of lib/adopt.sh
   update_checks "$target" "$check"

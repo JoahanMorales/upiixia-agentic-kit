@@ -52,6 +52,8 @@ Checkpoint-Percent: 60
 Merge-Lease-Seconds: 1800
 Merge-Wait-Seconds: 180
 Merge-Adopt-Seconds: 300
+# Names, comma-separated, that merge an approved task for its owner at once (a lead). `-`: nobody.
+Mergers: -
 Max-Parallel-Subagents: 4
 Opus-Subagents-Per-Session: 2
 Pace: auto

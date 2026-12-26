@@ -3,18 +3,44 @@
 # committing on the base branch in the main checkout (tasks work in worktrees; `uak merge` builds its commit elsewhere).
 # Why (deus-ex-machina): 120 of 155 first-parent commits on main came from agents working in the main checkout; the
 # guard blocked one push, but the commits were made, so none of that work had a task, review, tokens or black box line.
+# UAK-388: a heading is a task unless its whole title is one <placeholder>, as the template writes it (the guard's
+# push_base_msg holds the same pattern; test_first_task_titles.py holds the two together).
 set -u
+# UAK-339: first the team's own pre-commit in .git/hooks (lib/own-hooks.sh); when it fails, its exit code ends this.
+# A runner that is missing or damaged is the kit's failure: it is said, and nobody is stopped for it.
+uak_own=${0%/*}/../bin/lib/own-hooks.sh; [ -f "$uak_own" ] || uak_own=${0%/*}/../.uak/bin/lib/own-hooks.sh
+[ -f "$uak_own" ] || uak_own=.uak/bin/lib/own-hooks.sh   # run through a link or a copy in .git/hooks
+uak_rc=0; bash "$uak_own" run pre-commit "$0" "$@" || uak_rc=$?
+if [ "$uak_rc" != 0 ]; then
+  ! bash -n "$uak_own" 2>/dev/null || exit "$uak_rc"
+  printf '%s\n' "pre-commit: the kit's own-hooks.sh is missing or damaged, so a pre-commit of your own in .git/hooks, if there is one, was not run from here: restore .uak/bin/lib/own-hooks.sh" >&2
+fi
 root=$(git rev-parse --show-toplevel) || exit 2
+# UAK-339: with a pilot (Pilot-Paths of .uak/PROJECT.md names paths) only staged files inside it are refused on the base,
+# whether or not TASKS.md has a task; the rest of the repository commits as before the kit. Without one, today's rule; a
+# value plan and claim cannot use is no pilot either, and the refusal says why. One too long to be judged, and a list of
+# files that could not be made, refuse as if the whole repository were the pilot: neither opens the base.
+pilot= pilot_bad= pilot_long=
+read_pilot() {
+  pilot=$(bash "$uak_own" pilot 2>/dev/null) || pilot='bad: it could not be read here'
+  case "$pilot" in list*) pilot=${pilot#list}; pilot=${pilot#?};; long*) pilot_long=1; pilot_bad=${pilot#long}; pilot=;; bad*) pilot_bad=${pilot#bad}; pilot=;; *) pilot=;; esac
+}
+staged() {
+  if [ -n "$pilot" ]; then bash "$uak_own" staged "$pilot"; else git diff --cached --name-only --no-renames; fi || printf '%s\n' 'no list' 2>/dev/null
+}
+has_task() {
+  [ -f "$root/.uak/TASKS.md" ] &&
+  LC_ALL=C grep -E '^## [A-Z][A-Z0-9]*-[0-9]{3,} ' "$root/.uak/TASKS.md" | LC_ALL=C grep -Eqv '^## [A-Z][A-Z0-9]*-[0-9]{3,} +((·|—|–|-|:) *)?<[^<>]*>[[:space:]]*$'
+}
 gd=$(git rev-parse --git-dir 2>/dev/null) && common=$(git rev-parse --git-common-dir 2>/dev/null) || gd=
 if [ -n "$gd" ] && git rev-parse -q --verify HEAD >/dev/null 2>&1 &&
    [ "$(git symbolic-ref -q --short HEAD 2>/dev/null)" = "${UAK_BASE:-main}" ] &&
    [ "$(cd "$gd" && pwd -P)" = "$(cd "$common" && pwd -P)" ] &&
    [ ! -f "$gd/MERGE_HEAD" ] && [ ! -f "$gd/CHERRY_PICK_HEAD" ] && [ ! -d "$gd/rebase-merge" ] && [ ! -d "$gd/rebase-apply" ] &&
-   [ -f "$root/.uak/TASKS.md" ] &&
-   grep -E '^## [A-Z][A-Z0-9]*-[0-9]{3,} ' "$root/.uak/TASKS.md" | grep -qv '<' &&
+   { read_pilot; [ -n "$pilot$pilot_long" ] || has_task; } &&
    # Only product work is refused: a commit of the backlog, the project file or a kit install/update (all of it under
    # the kit's own paths) stays on main. Why (v6.0.1 CI): the solo marathon flow commits its plan on main.
-   git diff --cached --name-only --no-renames | awk '
+   staged | awk '
      /^(\.uak|\.claude|\.agents|\.codex|\.cursor|\.gemini|\.githooks)\// { next }
      /^\.github\/(workflows\/uak\.yml|pull_request_template\.md)$/ { next }
      /^(AGENTS\.md|CLAUDE\.md|GEMINI\.md|IDEA\.md|\.mcp\.json|\.gitignore|\.gitattributes)$/ { next }
@@ -23,6 +49,7 @@ if [ -n "$gd" ] && git rev-parse -q --verify HEAD >/dev/null 2>&1 &&
     printf '%s %s %s\n' "$(date +%s 2>/dev/null)" "${UAK_AGENT:-${UAK_HUMAN:-human}}" "${UAK_BASE:-main}" >> "$common/uak-direct-main.log" 2>/dev/null || true
   else
     printf '%s\n' "main takes work through tasks: bash .uak/bin/wt new ID (or a human: UAK_DIRECT_MAIN=1 git commit … for a hotfix)" >&2
+    [ -z "$pilot_bad" ] || printf '%s\n' "Pilot-Paths in .uak/PROJECT.md is not applied, so this covers the whole repository$pilot_bad" >&2
     exit 1
   fi
 fi

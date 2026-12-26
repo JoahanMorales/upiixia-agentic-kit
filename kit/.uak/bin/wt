@@ -15,6 +15,7 @@ usage() {
   cat <<'USAGE'
 wt new ID [--agent NAME] [--human NAME] [--next TEXT]   create branch/worktree, write .uak-env, claim; without
                                                         --agent: reuse this machine's free identity or the next one
+wt repair                                                     reconnect moved task worktrees and resume their owned claims
 wt session                                                          rotate UAK_SESSION of this worktree (new session)
 wt rm ID                                                      remove your worktree (no --force; keeps the branch)
 wt rm --review PATH                                           remove a detached review checkout and its build output
@@ -294,7 +295,134 @@ write_env() {
   mkdir -p "$1/.claude"
   WT_AGENT=$2 WT_HUMAN=$3 WT_SESSION=$session WT_TASK=$4 WT_PORT=$port write_local_settings "$1/.claude/settings.local.json"
 }
+# Work from Git's own records, including a moved checkout whose old location no longer exists.
+# Nothing in the new sibling folder by itself is authority to repair a link or claim a task.
+wt_repair() {
+  local root= top= common= folder= admin= old= base= name= id= path= link= actual= branch= agent= ref= rc=0
+  local new= same= n=0 i=0 stayed= was= owner=
+  [ "$#" -eq 0 ] || die "Usage: wt repair"
+  root=$(main_root) && [ -n "$root" ] && root=$(wt_phys "$root") || die "Cannot find the main checkout."
+  top=$(git rev-parse --show-toplevel 2>/dev/null) && [ "$(wt_phys "$top")" = "$root" ] ||
+    die "Run wt repair in the moved main checkout."
+  common=$(git -C "$root" rev-parse --absolute-git-dir 2>/dev/null) && common=$(wt_phys "$common") ||
+    die "Cannot find the main Git directory."
+  folder=$(wt_path "$root" "") || die "Cannot locate the worktrees."
+  folder=${folder%/}
+  [ ! -L "$folder" ] || die "The task worktree folder is a symbolic link."
+  # Even with a path argument Git repairs every record. In a copy, this could redirect commits
+  # made in the original checkout. Check even detached and non-task records before the first write.
+  [ ! -L "$common/worktrees" ] || die "Refusing repair through a linked worktree registry."
+  for admin in "$common"/worktrees/* "$common"/worktrees/.[!.]* "$common"/worktrees/..?*; do
+    [ -d "$admin" ] || continue
+    [ ! -L "$admin" ] && [ -f "$admin/gitdir" ] && [ ! -L "$admin/gitdir" ] ||
+      die "Refusing repair with an unreadable or linked worktree record."
+    IFS= read -r -d '' old < "$admin/gitdir" && die "Refusing repair with a malformed worktree record."
+    old=${old%$'\n'}; old=${old%$'\r'}
+    case "$old" in
+      *$'\n'*|*$'\r'*) die "Refusing repair with a multiline worktree record.";;
+      */.git) ;;
+      *) die "Refusing repair with an unknown worktree location.";;
+    esac
+    case "$old" in /*|[A-Za-z]:[\\/]*) ;; *) old=$admin/$old;; esac
+    path=${old%/.git}
+    [ -e "$path" ] || [ -L "$path" ] || continue
+    # Where this checkout is if the task folder moved with the project. A link between the two is one folder, not two.
+    new= same=no
+    case "${path%/*}" in *-wt) new=$folder/${path##*/}; [ ! "$path" -ef "$new" ] || same=yes;; esac
+    { [ ! -L "$path" ] || { [ "$same" = yes ] && [ ! -L "$new" ]; }; } && [ -f "$old" ] && [ ! -L "$old" ] && IFS= read -r link < "$old" ||
+      die "Refusing repair: the old location is occupied at $(wt_q "$path")."
+    link=${link%$'\r'}
+    case "$link" in "gitdir: "*) link=${link#gitdir: };; *) die "Refusing repair with an invalid backlink.";; esac
+    case "$link" in /*|[A-Za-z]:[\\/]*) ;; *) link=$path/$link;; esac
+    [ ! -e "$link" ] || [ "$link" -ef "$admin" ] || die "Refusing repair: another checkout still uses $(wt_q "$path")."
+    # Both places: a copy. Git's sweep would link the two to one record, and commits made in one would land in the other.
+    if [ -n "$new" ] && [ "$same" = no ] && { [ -e "$new" ] || [ -L "$new" ]; }; then
+      die "Refusing repair, nothing was changed: $(wt_q "$path") and $(wt_q "$new") both exist and Git can link only one. If this project is a copy, move the first one next to the project it belongs to; if not, move away the one you do not need. Then run wt repair again."
+    fi
+    [ ! -e "$link" ] && [ "$same" = no ] || continue
+    # A backlink to nothing is what a move leaves in a checkout that stayed: Git links it to this project. A record
+    # of another name was never this project's; one of the same name may be a missing repository's, so it is said below.
+    [ "${link##*[\\/]}" = "${admin##*/}" ] ||
+      die "Refusing repair, nothing was changed: $(wt_q "$path") belongs to another repository ($(wt_q "$link"), not there now). Move it away, then run wt repair again."
+    stayed[$n]=$path; was[$n]=$link; owner[$n]=$admin; n=$((n + 1))
+  done
+  for admin in "$common"/worktrees/*; do
+    [ -d "$admin" ] && [ ! -L "$admin" ] && [ -f "$admin/gitdir" ] && [ ! -L "$admin/gitdir" ] || continue
+    IFS= read -r old < "$admin/gitdir" || continue
+    old=${old%$'\r'}
+    case "$old" in *-wt/*/.git) old=${old%/.git};; *) continue;; esac
+    base=${old%/*} name=${old##*/}
+    case "$base" in *-wt) base=${base%-wt};; *) continue;; esac
+    id=$(printf '%s' "$name" | tr 'a-z' 'A-Z')
+    wt_task_id "$id" || continue
+    path=$(wt_path "$root" "$id")
+    # Both sides moved. Check the old backlink before asking Git to rewrite either side. A different
+    # project's worktree or a symlink at the expected name must never be adopted into this project.
+    link=
+    if [ -d "$path" ] && [ ! -L "$path" ] && [ -f "$path/.git" ] && [ ! -L "$path/.git" ]; then
+      IFS= read -r link < "$path/.git" || link=
+      link=${link%$'\r'}
+    fi
+    case "$link" in
+      "gitdir: $base/.git/worktrees/${admin##*/}"|"gitdir: ../../${base##*/}/.git/worktrees/${admin##*/}")
+        # Matching old names are sufficient only after a move. An existing target must be ours.
+        link=${link#gitdir: }
+        case "$link" in /*|[A-Za-z]:[\\/]*) ;; *) link=$path/$link;; esac
+        if { [ -e "$link" ] || [ -L "$link" ]; } && [ ! "$link" -ef "$admin" ]; then
+          say "$id: not found at $(wt_q "$path")"; continue
+        fi;;
+      "gitdir: "*) link=${link#gitdir: }
+        case "$link" in /*|[A-Za-z]:[\\/]*) ;; *) link=$path/$link;; esac
+        [ "$link" -ef "$admin" ] || { say "$id: not found at $(wt_q "$path")"; continue; };;
+      *) say "$id: not found at $(wt_q "$path")"; continue;;
+    esac
+    if ! git -C "$root" worktree repair "$path" >/dev/null 2>&1 ||
+       ! actual=$(git -C "$path" rev-parse --absolute-git-dir 2>/dev/null) || [ ! "$actual" -ef "$admin" ]; then
+      say "$id: Git could not repair $(wt_q "$path")"; rc=1; continue
+    fi
+    # Parse only the two keys, never source a worktree's files. Duplicate keys or a NUL are ambiguous.
+    agent=
+    if [ -f "$path/.uak-env" ] && [ ! -L "$path/.uak-env" ] && ! IFS= read -r -d '' link < "$path/.uak-env"; then
+      agent=$(awk -v task="$id" '{ sub(/\r$/, "") }
+        /^UAK_AGENT=/ { a++; who=substr($0, 11) }
+        /^UAK_TASK=/ { t++; got=substr($0, 10) }
+        END { if (a==1 && t==1 && got==task) print who }' "$path/.uak-env")
+    fi
+    if ! clean_id "$agent" || ! branch=$(git -C "$path" symbolic-ref --short HEAD 2>/dev/null); then
+      say "$id: repaired (claim not matched to this identity and branch)"; continue
+    fi
+    ref=refs/remotes/$REMOTE/claims
+    if ! git -C "$root" fetch -q --no-tags --no-recurse-submodules "$REMOTE" "+refs/heads/claims:$ref" 2>/dev/null; then
+      say "$id: repaired (claim not updated: could not read the remote claims branch)"; rc=1; continue
+    fi
+    if ! git -C "$root" cat-file blob "$ref:claims/$id.md" 2>/dev/null |
+      awk -v me="$agent" -v br="$branch" -v task="$id" '
+        /^Owner: / { owner++; who=substr($0, 8) }
+        /^Branch: / { branches++; name=substr($0, 9) }
+        /^ID: / { ids++; got=substr($0, 5) }
+        END { exit !(owner==1 && who==me && branches==1 && name==br && ids==1 && got==task) }'; then
+      say "$id: repaired (claim not this identity's on this branch)"; continue
+    fi
+    # Use this checkout's engine, never a command supplied by the task branch. The usual claim
+    # transaction rechecks the owner and branch and applies the existing lease rules on resume.
+    if (cd "$path" && UAK_AGENT="$agent" UAK_TASK="$id" UAK_WT_RESUME=1 UAK_WT_REPAIR=1 bash "${WT_SELF%/*}/uak" \
+        claim "$id" --branch "$branch" --worktree "$path") >/dev/null 2>&1; then
+      say "$id: repaired and claim updated"
+    else
+      say "$id: repaired (claim not updated: resume refused, check uak status --task $id)"; rc=1
+    fi
+  done
+  while [ "$i" -lt "$n" ]; do
+    actual=$(git -C "${stayed[$i]}" rev-parse --absolute-git-dir 2>/dev/null) && [ "$actual" -ef "${owner[$i]}" ] &&
+      say "Also linked to this project: $(wt_q "${stayed[$i]}") (its .git named $(wt_q "${was[$i]}"), which is not there)"
+    i=$((i + 1))
+  done
+  return "$rc"
+}
 cmd=${1:-help}; [ "$#" -eq 0 ] || shift
+# uak-region:begin repair
+if [ "$cmd" = repair ]; then wt_repair "$@"; exit $?; fi
+# uak-region:end repair
 case "$cmd" in
   help|-h|--help) usage; exit 0;;
   ls) git worktree list; exit $?;;
