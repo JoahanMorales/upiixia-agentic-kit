@@ -89,6 +89,27 @@ write_record() {
   why="it could not be written: space or permissions in .uak"; return 1
 }
 ext_row() { [ -f .uak/settings/external-skills.tsv ] && tr -d '\r' < .uak/settings/external-skills.tsv | awk -F '\t' -v n="$name" '$1 == n { print $5; exit }'; }
+# kit_update [STACK]: the installer's command that places again what the record no longer names, to run at the project's
+# root. It is made as doctor makes its own (UAK-481): the kit folder of UAK_KIT_HOME, of uak.kitHome or ~/.uak-kit, ./ before
+# a relative one, quotes when the shell would read it otherwise, <kit folder> when it has no install.sh or quotes do not hold
+# it. --stack, because an update does not remember the stack; no --mode for an adopted project: its --update reads its own
+# (and refuses while a tracked file, the record too, has changes that are not committed: hence "commit that").
+# Why (UAK-434): these lines named `uak start --update`, which does not exist.
+kit_update() {
+  . "${0%/*}/lib/config.sh"
+  _kh=${UAK_KIT_HOME:-$(git config --get uak.kitHome 2>/dev/null || :)}; _kh=${_kh:-${HOME:-/nonexistent}/.uak-kit}; _kq='<kit folder>'
+  if [ -f "$_kh/install.sh" ]; then
+    case "$_kh" in /*|[A-Za-z]:*) ;; *) _kh=./$_kh;; esac
+    case "$_kh" in *[!\ -~]*|*[\"\$\`\\!]*) ;; *[!A-Za-z0-9_./:@%+=,~-]*) _kq="\"$_kh\"";; *) _kq=$_kh;; esac
+  fi
+  _km=
+  if [ ! -f .uak/ADOPTED ] || [ -L .uak/ADOPTED ]; then
+    _km=$(uak_cfg .uak/PROJECT.md Mode)
+    case "$_km" in sprint|marathon) ;; *) _km='<sprint or marathon>';; esac
+    _km="--mode $_km "
+  fi
+  printf 'bash %s/install.sh %s%s--update .' "$_kq" "$_km" "${1:+--stack $1 }"
+}
 # left_now: the folders of $present still on the disk (" PATH" each), read now.
 left_now() {
   _left=
@@ -168,7 +189,14 @@ EOF2
     if [ -n "$_left" ]; then report_left "not every folder of it could be removed"; quit 1; fi
     printf 'skill: %s removed from%s%s. Commit the removal and %s.\n' "$name" "$(printf '%s' "$present" | sed 's/ /, /g; s/^,//')" "${edited:+ (edited files included: --force)}" "$rec"
     if [ -n "$pinned" ]; then printf 'skill: %s is in %s: install.sh --update will not fetch it again; uak skill add %s brings it back.\n' "$name" "$rec" "$name"
-    else printf 'skill: %s is in %s: install.sh does not place it again. To bring it back: take its line out of that file, then uak start --update; for a skill you had added, uak skill add %s.\n' "$name" "$rec" "$name"; fi
+    else
+      # `skill add` knows the skills of the kit's library; one of a stack, or a phase skill, only the installer places.
+      _st=; for _d in .uak/stacks/*/skills/"$name"; do [ ! -d "$_d" ] || { _st=${_d#.uak/stacks/}; _st=${_st%%/*}; }; done
+      case "$_st:$name" in
+        :uak-*|?*:*) printf 'skill: %s is in %s: install.sh does not place it again. To bring it back, take its line out of that file, commit that, then run: %s\n' "$name" "$rec" "$(kit_update "$_st")";;
+        *) printf 'skill: %s is in %s: install.sh does not place it again. To bring it back, run: bash .uak/bin/uak skill add %s\n' "$name" "$rec" "$name";;
+      esac
+    fi
   }
   skill_remove
   exit 0
@@ -191,7 +219,7 @@ elif [ -n "$(ext_row)" ]; then
   # an external skill is fetched by the installer (pinned commit, tree checked), not copied from the kit
   take_lock
   unrecord || die "$name is still in $rec: it cannot be changed ($why); nothing was changed"
-  printf 'skill: %s is an external skill: it is no longer in %s. Run uak start --update to fetch it.\n' "$name" "$rec"
+  printf 'skill: %s is an external skill: it is no longer in %s. Commit that file if it changed, then, to fetch the skill, run: %s\n' "$name" "$rec" "$(kit_update)"
   exit 0
 else
   ver=$(tr -d '\r\n ' < .uak/VERSION 2>/dev/null) || ver=
