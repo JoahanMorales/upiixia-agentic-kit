@@ -1,0 +1,3 @@
+# provisional: eleven fixtures like those of test_integrate_base_merges (four on Windows); estimates until CI measures.
+ci 70
+windows 120
