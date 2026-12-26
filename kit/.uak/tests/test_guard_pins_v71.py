@@ -57,7 +57,11 @@ def probe(r, d, cap, pattern, script):
     parts = re.findall(pattern, (bindir / "guard").read_text(encoding="utf-8"), re.M | re.S)
     expect(len(parts) == 1, "expected one reader matching %r, found %d" % (pattern, len(parts)))
     body = "set -u\nexport LC_ALL=C\nhere=$1 SHORT=$UAK_TEST_SHORT NL=$'\\n'\n" + script.replace("@reader@", parts[0])
-    return r.run([r.bash, "-c", body, "_", bindir.as_posix()], cwd=d, env={"UAK_TEST_SHORT": cap}, allowed=None)
+    # Git Bash failed to parse the nested shell and awk quotes in a -c argument on Windows
+    # (run 51878799515). Keep the source out of argv and write LF even on CRLF checkouts.
+    probe_file = d / "probe.sh"
+    probe_file.write_bytes(body.encode("utf-8"))
+    return r.run([r.bash, probe_file.as_posix(), bindir.as_posix()], cwd=d, env={"UAK_TEST_SHORT": cap}, allowed=None)
 
 
 def a_command_over_two_mib_is_refused(r, d, cap):
