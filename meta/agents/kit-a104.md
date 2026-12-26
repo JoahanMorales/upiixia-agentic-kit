@@ -1,11 +1,13 @@
 # kit-a104
 Agent: kit-a104
 Started: 1797586849
-Events: 3
-Events-Since-Checkpoint: 3
+Events: 4
+Events-Since-Checkpoint: 4
 Checkpoints: 0
 Sessions: 1
 Last-Checkpoint: 0
 Human: JoahanMorales
 Last-Session: kit-a104-1797586848
-Updated: 1797596781
+Updated: 1798245992
+Machine: 89398
+Machine-Seen: 1798245992
