@@ -190,7 +190,7 @@ class Box:
             self.run("git", "config", key, value)
         self.run("git", "remote", "add", "origin", self.remote.as_posix())
         (self.dir / ".uak").mkdir()
-        (self.dir / ".uak/PROJECT.md").write_text("# Project\n\n```text\nMode: sprint\nBlackbox: on\n```\n", encoding="utf-8")
+        (self.dir / ".uak/PROJECT.md").write_bytes(b"# Project\n\n```text\nMode: sprint\nBlackbox: on\n```\n")
         self.run("git", "add", ".uak/PROJECT.md")
         self.run("git", "commit", "-q", "-m", "first")
         self.run("git", "push", "-q", "origin", "main")
@@ -226,7 +226,7 @@ def the_doc_says_what_clean_really_removes(tmp):
         said = box.bb("add", "friction", "sample %s: %s" % (kind, value), ok=2 if kind == "secret" else 0)
         expect(kind != "secret" or "dropped" in said, "the note with a secret is dropped whole: %r" % said)
     # one row of the ledger, in the form lib/ledger.sh writes it: what the same push carries to metrics/
-    (box.dir / ".git/uak-ledger.pending").write_text("%d\tstatus\t-\t0\t-\t12\t%s\tclaude-code\n" % (time.time(), AGENT), encoding="utf-8")
+    (box.dir / ".git/uak-ledger.pending").write_bytes(("%d\tstatus\t-\t0\t-\t12\t%s\tclaude-code\n" % (time.time(), AGENT)).encode())
     box.bb("flush")
     names = box.run("git", "ls-tree", "-r", "--name-only", "claims-box", cwd=box.remote).split()
     notes = "".join(box.run("git", "show", "claims-box:" + n, cwd=box.remote) for n in names if n.startswith("blackbox/"))
