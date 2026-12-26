@@ -280,3 +280,6 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-amend-470-changed-after.md`](v71-amend-470-changed-after.md) | v7.1 amend: the setup commit of UAK-470 leaves out what somebody changed after the adoption | written 2026-12-25 |
 | [`v71-amend-495-no-links.md`](v71-amend-495-no-links.md) | v7.1 amend: UAK-495, the transaction clone follows no link and fetches no tags | written 2026-12-25 |
 | [`v71-amend-495-one-test-line.md`](v71-amend-495-one-test-line.md) | v7.1 amend: UAK-495 changes one line of a test that expected the fetched tags | written 2026-12-25 |
+| [`v71-amend-412-later-lines.md`](v71-amend-412-later-lines.md) | v7.1 amend: UAK-412 also reads code that starts on a later line | written 2026-12-24 |
+| [`v71-amend-412-no-assigns.md`](v71-amend-412-no-assigns.md) | v7.1 amend: UAK-412 gives back `assigns` | written 2026-12-25 |
+| [`v71-amend-485-assigns.md`](v71-amend-485-assigns.md) | v7.1 amend: UAK-485 makes two steps of `assigns` linear | written 2026-12-25 |
