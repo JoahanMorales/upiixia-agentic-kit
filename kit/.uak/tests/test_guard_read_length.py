@@ -381,6 +381,33 @@ def a_body_a_later_shell_reads_again_counts_whole(r):
     return "%d answers, the slowest %.2f s: %s%s" % (n, slow[0], slow[1], skipped(r))
 
 
+def a_body_is_counted_twice_only_when_it_is_read_twice(r):
+    """Review of d1c677981: the estimate for the rule for dumps took *.sh, `find .` and /tmp/bash-page for shells, so a
+    page of 82 KB followed by one was refused at once under bash 3.2 (main: allowed in 2.0 s), and the case above took
+    that for a slow machine. Here no time counts: in a copy where a body read again costs a hundred thousand times as
+    much, a text is refused only when the estimate counts its body twice, on any machine and under every bash."""
+    n, own = 0, r.package
+    page = "cat > p.html <<'H'" + NL + "export A=1" + NL + HTML_LINE * 100 + "H" + NL
+    once = ["ls", "ls -la *.sh; chmod +x build.sh", "find . -name '*.html' | wc -l", 'cp "p.html" /tmp/bash-page', "ls .", GIT + " add .",
+            "ls bash-page sh.txt", "cat a.bash > b.zsh", 'echo "the bash script"', "ls source-map dash.html", "du -sh . | cut -f1"]
+    twice = ["bash build.sh", "ls; /bin/sh x", 'b"as"h x', "$SHELL x", "source ./x", ". ./x", "if true; then . ./x; fi", "ls | bash", 'echo "$(zsh x)"',
+             "ls *.sh; bash x.sh", "find . -name x; . ./x", "eval ls"]
+    cost = "bodies) gb_c=45;;"
+    try:
+        dear = guard_copy(r, "t485-twice", (cost, "bodies) gb_c=9999999;;"))
+        for shell, limits, name in shells(r):
+            for r.package, rows, refused in ((dear, once, False), (dear, twice, True), (own, once + twice, False)):
+                for i, end in enumerate(rows[1:5] if WINDOWS else rows):   # (and with the delimiter bare, which the rule skips as well)
+                    rc, out, err, s = ask(r, shell, (page if i % 3 else page.replace("<<'H'", "<<H")) + end)
+                    n += 1
+                    expect(rc == BLOCK and not out and WOULD in err if refused else (rc, out, err) == (ALLOW, "", ""),
+                           "a page, then %r (%s, %s): rc %s, want %s %r" % (end, name, "a body read again is dear" if r.package == dear else "the guard as it is",
+                                                                         rc, "refused for time" if refused else "allowed", (out + err)[-250:]))
+    finally:
+        r.package = own
+    return "%d answers%s" % (n, skipped(r))
+
+
 HUMAN = "; UAK_" + "HUMAN=x bash .uak/bin/uak plan p.md"
 # Under both limits of length and still over the hook's 5 s (review of eaa5b3e30; main was as slow): the question of the
 # command after each came too late. (name, a command of about n bytes and at most k separators)
@@ -1376,7 +1403,8 @@ def words_that_do_nothing_beside_the_hooks_path_are_not_looped_over(r):
 
 TESTS = [a_long_text_that_names_the_wizard_is_answered_in_time, every_known_slow_shape_is_answered_in_time_at_the_limit, one_over_the_limit_is_refused_before_any_pattern,
          ordinary_here_documents_are_read_as_before, html_pages_in_a_here_document_are_read, the_count_is_linear_on_every_byte,
-         a_body_a_later_shell_reads_again_counts_whole, a_long_text_of_dollars_and_a_key_is_answered_in_time,
+         a_body_a_later_shell_reads_again_counts_whole, a_body_is_counted_twice_only_when_it_is_read_twice,
+         a_long_text_of_dollars_and_a_key_is_answered_in_time,
          a_long_word_where_a_command_stands_is_refused_in_time, a_refused_command_after_a_long_text_is_still_refused,
          ordinary_long_commands_cost_no_more_than_on_main, a_slow_command_under_the_limits_is_answered_before_the_hook_ends, the_guards_own_clock_refuses_what_it_has_not_read,
          continued_lines_are_joined_in_one_pass_as_the_loop_joined_them, one_long_word_is_answered_in_time,
