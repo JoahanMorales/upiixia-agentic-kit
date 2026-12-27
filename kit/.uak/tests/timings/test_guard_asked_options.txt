@@ -1,4 +1,4 @@
-# estimated 2026-12-26
-# rule: Linux: the local seconds of the Jetson x 1.25 until CI measures it; Windows: an estimate
-ci 65
-windows 150
+# estimated 2026-12-26 from 51979745639
+# rule: that run's seconds (Linux 36, macOS 55 for 947 guard calls; Windows 196 for 593), by the calls of now (1354; Windows 539), x 1.25
+ci 100
+windows 225

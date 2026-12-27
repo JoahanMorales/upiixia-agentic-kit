@@ -15,7 +15,8 @@ Round 3 (review 2 of 2026-12-26): the body of a here-document is read as command
 Not read (HONEST LIMIT): an option in a variable or made by a substitution ($x, $(…)), a letter range ({p..r}), an alias.
 
 Every row goes through `guard bash claude` with a JSON payload, on the builtin path and with UAK_TEST_SHORT=0 (the path
-of bash 3.2); on Windows on the first alone. A row that is asked is looked at for the option's name in the same call.
+of bash 3.2); on Windows on the first alone, and without the forced pushes and the lists that hold one row for each name
+(RUNNERS, SPLIT2_BRACES), which Linux and macOS run: a call costs 0.33 s there. A row that is asked is looked at for the option's name in the same call.
 No command of the tables is ever run."""
 import argparse
 import json
@@ -124,7 +125,8 @@ SPLIT2_BRACES = [("git {%s,x} %s" % x, x[1].replace("''", "").split("=")[0]) for
 SPLIT2_BRACES += [("gh {%s,x} %s 1 '-q' env" % x, "-q") for x in (("issue", "view"), ("repo", "view"), ("run", "list"), ("release", "list"))]
 SPLIT2_BRACES += [("gh pr {%s,x} 1 '-q' env" % x, "-q") for x in ("view", "list", "checks")] + [("{gh,} pr view 1 '-q' env", "-q"), ("{wc,} -''-files0-from=x", "--files0-from"), ("{du,} -''-files0-from=x", "--files0-from")]
 RUNNERS = ["zsh", "dash", "ksh", "ssh", "eval", "xargs", "source", "python3.12", "node", "perl", "ruby", "php"]
-HEREDOCS_HERE += [f % p for p in RUNNERS for f in ("/bin/%s <<'EOF'" + EOF, "ls; <<'EOF' /bin/%s" + EOF)] + ["ls; <<'EOF' " + p + EOF for p in ("$SHELL", "${BASH}")]
+if not forms.WINDOWS:
+    HEREDOCS_HERE += [f % p for p in RUNNERS for f in ("/bin/%s <<'EOF'" + EOF, "ls; <<'EOF' /bin/%s" + EOF)] + ["ls; <<'EOF' " + p + EOF for p in ("$SHELL", "${BASH}")]
 
 # Quoted text that runs, and the names of git that the forced-push rule reads: @ after the name.
 CODE = ["ls;bash -c '@'", "ls;eval '@'", "ls" + NL + "su -c '@'", "su -c '@'", "su a -c '@'", "su --command='@'", "ssh h '@'", "xargs sh -c '@'", "docker exec c sh -c '@'"]
@@ -282,7 +284,7 @@ def answers(r, d, rows, want="ask:?"):
 def both_rules(r, d, frames, option=True):
     """Each frame with a forced push for its @, which the forced-push rule must refuse, and with an option for this rule."""
     push = "git pu" + "sh --fo" + "rce"
-    n = answers(r, d, [(f.replace("@", push), "forced push rewrites") for f in frames], "block:other")
+    n = 0 if forms.WINDOWS else answers(r, d, [(f.replace("@", push), "forced push rewrites") for f in frames], "block:other")
     return n + answers(r, d, [(f.replace("@", 'git log --o""utput=x' if "'@'" in f else "git log --o''utput=x"), "--output of git log") for f in frames])
 
 
@@ -306,7 +308,8 @@ def what_the_forced_push_rule_reads_as_commands_is_read_here(r):
     d = repo(r, "t378-bodies")
     n = both_rules(r, d, HEREDOCS + CODE)
     n += answers(r, d, [(f.replace("@", "git log --o''utput=x"), "--output of git log") for f in HEREDOCS_HERE])
-    n += answers(r, d, [(f + "pu" + "sh --fo" + "rce", "forced push rewrites") for f in NAMES], "block:other")
+    if not forms.WINDOWS:
+        n += answers(r, d, [(f + "pu" + "sh --fo" + "rce", "forced push rewrites") for f in NAMES], "block:other")
     return "%d answers" % (n + answers(r, d, [(f + "log --o''utput=x", "--output of git log") for f in NAMES]))
 
 
@@ -317,7 +320,7 @@ def a_word_past_a_bound_is_asked(r):
 
 def the_whole_command_is_read(r):
     d = repo(r, "t378-whole")
-    n = answers(r, d, SPLIT2 + SPLIT2_BRACES)
+    n = answers(r, d, SPLIT2 + ([] if forms.WINDOWS else SPLIT2_BRACES))
     out = guard(r, d, "git log --o''utput=x; git log --" + B + "output=y")[1]
     expect(out.count("--output of git log") == 1, "an option is named once: %s" % out[:300])
     out = guard(r, d, "bash <<'EOF' | bash" + NL + "git log --o''utput=x" + NL + "EOF")[1]
