@@ -95,8 +95,21 @@ def a_slow_awk_is_refused_after_its_first_call(r):
             slowest = max(slowest, s)
             if rc != BLOCK or out or LATE + "4 s" not in err or len(err.splitlines()) != 1 or n != 1 or s >= 5:
                 bad.append("%s (%s): rc %s in %.1f s, %d awks started, want refused after the first %r" % (what, name, rc, s, n, (out + err)[:160]))
+    # A rule that refuses after 2 s only says it: the black box and its programs would hold the refusal past the hook.
+    env, log = stand_ins(r, "slower", "2.2")
+    env["UAK_BLACKBOX"] = ""
+    for shell, _limits, name in shells(r):
+        for turn in range(2):
+            log.write_text("", encoding="utf-8")
+            rc, out, err, s = ask(r, shell, "cat ~/.ssh/id_rsa", env)
+            n = len(log.read_text(encoding="utf-8").split())
+            if s < 5:
+                break
+        slowest = max(slowest, s)
+        if rc != BLOCK or not err.startswith(SAYS) or n > 2 or s >= 5:
+            bad.append("a rule's own refusal (%s): rc %s in %.1f s, %d awks started %r" % (name, rc, s, n, (out + err)[:160]))
     expect(not bad, "%d wrong:%s%s" % (len(bad), NL, NL.join(bad)))
-    return "%d commands, %.1f s at most%s" % (len(rows), slowest, skipped(r))
+    return "%d commands, %.1f s at most%s" % (len(rows) + 1, slowest, skipped(r))
 
 
 # Commands that reach the programs check_bash, norm_cmd and the rules wait for.
