@@ -1,4 +1,4 @@
-# An estimate from measures: CI took 17 s (Linux), 59 s (macOS) and 88 s (Windows) with six cases (run 52023165563, 2026-12-26).
-# The seventh (three commits of others under one publish) is 2 s of 30 here: 19, 64 and 101 s, by the rule 80 and 127.
-ci 80
-windows 127
+# measured 2026-12-27 52052635681
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 20.0 s (52052635681), macos 64.3 s (52023165563), windows 108.4 s (52052635681)
+ci 81
+windows 136
