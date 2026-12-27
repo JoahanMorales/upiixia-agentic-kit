@@ -134,7 +134,7 @@ def doctor_reports_external_skill(r):
     r.g(d2, "add", "-A")
     r.g(d2, "commit", "-q", "-m", "kit")
     miss = r.run([r.bash, ".uak/bin/doctor"], cwd=d2, allowed=None)
-    expect("external skills: %s missing" % NAME in miss.stdout and "uak start --update" in miss.stdout and "landing-story alone" in miss.stdout,
+    expect("external skills: %s missing" % NAME in miss.stdout and "installer again with --update" in miss.stdout and "landing-story alone" in miss.stdout,
            "doctor names what is missing and the command: " + miss.stdout[-900:])
     expect(not any(l.startswith("FAIL") and "external" in l for l in miss.stdout.splitlines()), "a warning, never a FAIL")
     return "reported"

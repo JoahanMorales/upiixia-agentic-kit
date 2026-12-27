@@ -154,7 +154,7 @@ def the_closing_text_says_who_the_commit_names(tmp, install):
         expect(promise not in low, "it does not promise '%s': %s" % (promise, text))
     p.record_and_publish(" ".join(x for kind in NOTE.values() for x in kind))
     expect("refs/heads/claims" in p.refs(), "the note was pushed to the claims branch: " + p.refs())
-    expect("claims branch" in low and "pushed" in low, "it says where the notes go: " + text)
+    expect("claims-box branch" in low and "pushed" in low, "it says where the notes go: " + text)
     who = p.run("git", "--git-dir", str(p.remote), "log", "-1", "--format=%an <%ae>", "claims-box").strip()
     named = who == "%s <%s>" % (PERSON, EMAIL)
     expect(named == ("commits with your git name and email" in low), "commit by '%s', and it says: %s" % (who, text))
