@@ -570,7 +570,9 @@ hs=; for h in .claude/settings.json .codex/config.toml .cursor/hooks.json .gemin
 # 0.173.0 (changelog of learn.chatgpt.com/docs, read 2026-12-07). Why: an untrusted project ran with no guard, and doctor
 # only said "ok: trust this project once". In a task worktree both its folder and the main checkout's must be trusted:
 # which of the two Codex looks up is not documented, so doctor never says trusted on one of them alone.
-if [ -d "$top_d/.codex" ]; then
+# Only where a piece of the kit is in .codex/ (its guard in hooks.json, or its rules file). Why: a project with a .codex/ of
+# its own, adopted with --harness claude, was told to trust it for a guard that is not there.
+if [ -f "$top_d/.codex/rules/uak.rules" ] || grep -qF '.uak/bin/guard' "$top_d/.codex/hooks.json" 2>/dev/null; then
   NL_D=$(printf '\nx'); NL_D=${NL_D%x}; TAB_D=$(printf '\t')
   if ! command -v codex >/dev/null 2>&1; then
     ok "Codex is not installed on this computer: the Codex trust and version checks did not run"
