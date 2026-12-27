@@ -81,6 +81,8 @@ def a_slow_awk_is_refused_after_its_first_call(r):
     env, log = stand_ins(r, "slow", "4")
     env["UAK_BLACKBOX"] = ""
     more = {"SECONDS": "-100000", "gb_end": "999999", "gb_us": "9999999999999999", "gb_pre": "-9999999", "gb_up": "99999999", "gb_sub": "7", "EPOCHREALTIME": "1.000000"}
+    if not Path("/proc/self/stat").exists():   # (macOS: only SECONDS tells what the reading of the payload took)
+        del more["SECONDS"]
     rows = [("a commit", COMMIT, {}), ("a here-document of 300 lines", PAGE300, {}), ("100 commits", " && ".join([COMMIT] * 100), {}),
             ("a commit, its clock set from outside", COMMIT, more)]
     bad, slowest = [], 0
@@ -126,20 +128,26 @@ HU, KEEP, DIRECT, NOW, CLOCK = ["UAK_" + x for x in ("HU" + "MAN", "KEEP_AI_LINE
 JOIN = B + NL   # a line continuation
 REACH += [
     GIT + TAB + "status; echo 'a" + TAB + "b' c", "python3 setup_x.py build", "ls $(pwd)", "ls mai" + NL + GIT + " status", GIT + ' log "`date`"',
-    'bash -c "bash -c \'bash -c ' + B + '"l' + B * 4 + "s a" + B + '"\'"', GIT + " worktree list" + B + " x; ls",
+    '$x ' + PUSH + '; bash -c "bash -c \'bash -c ' + B + '"l' + B * 4 + "s a" + B + '"\'"; ls a.environ', GIT + " worktree list" + B + " x; ls",
     "rg %s a; rg %s a; rg %s a; rg %s a" % (KEEP, DIRECT, NOW, HU), "echo %s=1" % HU, "gh pr list --search merge; " + GIT + " branch -d x",
     GIT + " config user.na" + JOIN + 'me "a push b `date`"', "cat > p <<'EOF'" + NL + "a b" + NL + "EOF" + NL + GIT + " config user.na" + JOIN + "me b",
     "rg UAK_HU" + JOIN + 'MAN "a push b"; ls', "cat > p <<'EOF'" + NL + "a b" + NL + "EOF" + NL + "rg UAK_HU" + JOIN + "MAN b", "rg %s `date` > o" % HU, "$x " + PUSH + "; %s=1 ls" % HU,
     "rg %s a%s b" % (HU, B), 'rg %s "a `pwd` b c"' % HU, GIT + ' tag -m "by a' + TAB + 'b" v1', GIT + " config user.name x " + "y " * 600]
+# One segment that the rules of check_bash ask about one after the other, a program each; and steps that follow one another.
+REACH += [
+    "echo %s %s %s %s gh merge curl a@b " % (KEEP, DIRECT, NOW, HU) + GIT + " branch x " + GIT + " " + PUSH + " x reset --hax clean -x commit -x kill_ sudo_ rm -x docker npm | cat",
+    GIT + ' commit -m "a' + TAB + 'b c" | tee sh_x', 'bash -c "echo a' + TAB + 'b"', "cat > p <<'EOF'" + NL + "a b" + NL + "EOF" + NL + "echo hi | env bash",
+    GIT + " worktree remove a" + B + " b " + KEEP]
 # Over 4,096 characters: what weighs a long command before the rules.
 PAD = " b" * 2100
 LONG = ["env A=1 ls" + PAD, "ls token $x" + PAD, "python3 a.py environ" + PAD, "echo $x token" + PAD * 2,
-        "ls " + "a" * 4100 + "; cat > f.txt <<'EOF'" + NL + ";" * 8001 + NL + "EOF"]
+        "ls 'a b c' " + "a" * 4100 + "; cat > f.txt <<'EOF'" + NL + ";" * 8001 + NL + "EOF"]
 # With the sizes from which quotes are counted set to nothing in the copy; under bash 3.2, a text of over 16,384 characters.
 QUOTED = ["echo 'a b' " + GIT]
 LONG3 = ["ls" + PAD * 4]
+LONG4 = ["python3 a.py '~/a b c' environ token $x" + PAD * 2]   # (bash 4 and later: bash 3.2 needs over 3 s for it)
 # In a project in marathon mode.
-MARATHON = [GIT + " " + PUSH + " origin feat/release-x; " + GIT + " branch -d x", "npm install; " + GIT + " branch -d x"]
+MARATHON = ["echo " + GIT + " " + PUSH + " origin feat/release-x npm", GIT + " " + PUSH + " origin feat/release-x; " + GIT + " branch -d x", "npm install; " + GIT + " branch -d x"]
 # Refused by a rule of their own when there is time: the program that finds it is followed by one that words the refusal.
 REFUSED = [GIT + " worktree remove --force ../x", GIT + " " + PUSH + " origin main", GIT + " " + PUSH + " $x main", GIT + " " + PUSH + " $x claims"]
 
@@ -156,7 +164,7 @@ def late_ones(ran, k):
     more = ran[k:]
     if len(more) <= 3 and all(x.endswith("+") for x in ran[k - 1:]):
         return []
-    if len(more) == 1 and any(x.endswith("|") for x in ran[k - 1:]):
+    if len(more) == 1 and sorted(ran[k - 1:]) == ["awk|", "tr"]:
         return []
     return more
 
@@ -194,7 +202,7 @@ def no_program_starts_once_the_time_is_gone(r):
         for shell, _limits, name in shells(r):
             # (with SHORT=0, as bash 3.2 has it, every program of the other path starts, and more)
             for path, short in SHORT_PATHS[:1] if WINDOWS else SHORT_PATHS[1:] if name == "bash 3.2" else SHORT_PATHS:
-                for cmd in REACH[:3] if WINDOWS or not short else REACH + REFUSED + LONG + QUOTED + MARATHON + (LONG3 if name == "bash 3.2" else []):
+                for cmd in REACH[:3] if WINDOWS or not short else REACH + REFUSED + LONG + QUOTED + MARATHON + (LONG3 if name == "bash 3.2" else LONG4):
                     place.write_text(few if cmd in QUOTED else text, encoding="utf-8", newline=NL)
                     def go(k):
                         log.write_text("", encoding="utf-8")
@@ -229,6 +237,8 @@ def a_loop_looks_at_the_clock(r):
     places = [("guard", what, at, cmd) for what, at, cmd in rows]
     places += [("lib/guard_credential_paths.sh", "the paths found", "    IFS=$gr_ifs" + NL + "    ", "cat ~/.config/x"),
                ("lib/guard_credential_paths.sh", "the places", "  for e in $gr_pl; do" + NL + "    ", "cat ~/.config/x")]
+    # (and one step that is no program: the words left by the awk of no_colons are read one by one by hooks_path_off)
+    places += [("guard", "the words beside the hooks' path", '"\\001uak-nc-long" : "\\001uak-nc-end") }\' 2>/dev/null)' + NL + "    ", GIT + " config user.name x " + "y " * 600)]
     try:
         for i, (part, what, at, cmd) in enumerate(places):
             r.package = r.scratch / ("t473-loop-%d" % i)
@@ -248,7 +258,7 @@ def a_loop_looks_at_the_clock(r):
     lib = (own / ".uak" / "bin" / "lib" / "guard_credential_paths.sh").read_text(encoding="utf-8")
     for name, body in (("guard_rule_environment_dump", rule), ("guard_credential_paths.sh", lib)):
         body = re.sub(r"(?ms)\bawk (?:-v \S+ )*'.*?'(?= 2>/dev/null)", "awk", body)
-        loops = re.findall(r"(?m)^[^#\n]*\b(?:for \w+ (?:in [^;\n]*; )?do|while [^\n]*?; do)\b[^\n]*(?:\n[^\n]*){0,2}", body)
+        loops = re.findall(r"(?m)^(?!\s*#)[^\n]*\b(?:for \w+ (?:in [^;\n]*; )?do|while [^\n]*?; do)\b[^\n]*(?:\n[^\n]*){0,2}", body)
         expect(len(loops) >= 5, "%s: only %d loops were found" % (name, len(loops)))
         for x in loops:
             expect(LOOK in x, "%s: a loop with no look at the clock: %r" % (name, x[:160]))
