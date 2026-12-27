@@ -864,3 +864,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798356157 | allow | JoahanMorales | test change: UAK-473 | Why: test_guard_read_length.py, the test of UAK-485: one row changes as UAK-473's contract asks (ls padded to 1,000 characters with 4 s gone is refused, where it was allowed), and the case every_long_step_is_asked_about_before_it_begins sets the new looks at the clock aside in its copy of the guard, with no threshold changed; no other existing test line
 - 1798356309 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-474 | Why: scope or criteria fixed before review
 - 1798356576 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-330 | Why: scope or criteria fixed before review
+- 1798366710 | deadline abandoned/UAK-500.rejected/1798361757 | ABANDONED | UAK-500 abandoned: owner kit-a194 not seen for 106 min; Claim kept, nothing released.
