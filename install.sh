@@ -5,6 +5,9 @@
 #   ... --mode M [--wizard|--terminal] TARGET        answer the end-of-install question (browser or terminal) beforehand
 #   bash install.sh --mode sprint|marathon [--stack fastapi-react|nextjs|django|go|expo|python-data|ai-agent|spring-boot|none]
 #                   [--harness claude,codex,cursor,gemini] [--skills ai,tdd,taste] [--no-blackbox] [--no-mcp|--mcp] [--solo] [--with-tests] [--update [--no-check]] TARGET
+#   bash install.sh --adopt [--pilot PATHS] [--harness claude,codex,cursor,gemini] [--stack NAME] [--skills ai,tdd,taste] [--no-mcp|--mcp] [--no-blackbox] [--solo] [--check-timeout SECONDS|--no-check] [--update] TARGET
+# --adopt installs the kit into a project that already exists and changes no file that was there. --pilot PATHS: tasks may write
+# only there (comma-separated, a folder ends in /: server/,web/); without it, in the whole repository.
 # Never overwrites your files: if AGENTS.md, CLAUDE.md, settings.json… already exist and differ,
 # the kit's version is written as <file>.uak-new for you to merge. A file that is an earlier kit version nobody
 # edited (its hash is in .uak/settings/known-files.txt) is simply updated.
@@ -1137,7 +1140,7 @@ rm -f "$target/.uak/INSTALLING"  # every step above succeeded (set -eu stops at 
 # What the black box publishes, as bin/bb and the Stop hook do it, and the state bin/bb reads in the project now, not the
 # flag. Why (UAK-472): the text promised "no code, paths or identities" and a note with all three was published.
 bb_text="Black box: on. Kit problems, the uak commands run and token counts (with this folder's name) are pushed to this
-repository's claims branch, in commits with your Git name and email. Notes can contain names, paths or code, and anyone
+repository's claims-box branch, in commits with your Git name and email. Notes can contain names, paths or code, and anyone
 who can read the repository can read them. Turn off: commit 'Blackbox: off' in .uak/PROJECT.md."
 if box_is_off; then bb_text="Black box: off."
 elif [ "$blackbox" = off ]; then bb_text="$bb_text
