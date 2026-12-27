@@ -376,7 +376,7 @@ BRACES, KEY_FILE = "-" + "{,a}" * 5 + " ", "; cat ~/.s" + "sh/id_rsa"
 TOO_MUCH = [("the braces of review 3, 8 KB", ALL20 + " " + BRACES * 370), ("the braces of review 3, 64 KB", ALL20 + " " + BRACES * 2900), ("braces behind one command", "git blame '' " + BRACES * 370),
             ("a word that each command is asked about", ALL20 + " -q" * 2200), ("plain words beside braces", "git blame '' " + BRACES * 310 + "a " * 2500),
             ("keys looked for in the typed text", "git blame '' " + " ".join("-%s%s%sS" % (a, b, c) for a in "abcdefghij" for b in "abcdefghij" for c in "abcd") + " " + "b" * 60000)]
-ENOUGH = [("braces under the bound", "git blame '' " + BRACES * 250), ("words under the bound", "git log --format='%h' -c x{1,2} --" + " a" * 14000)]
+ENOUGH = [("braces under the bound, behind 20 commands", ALL20 + " " + BRACES * 250), ("words under the bound", "git log --format='%h' -c x{1,2} --" + " a" * 14000)]
 TOO_MANY, OWN_TIME = "too many words, or words that braces make", 1.5
 
 
