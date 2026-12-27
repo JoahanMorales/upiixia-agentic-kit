@@ -4158,16 +4158,22 @@ gr_ask() {
 # joined line inside its name; a sign inside ${…} (git log ${x:-a|b} --o''utput=x); an apostrophe alone in a comment that
 # follows a TAB, which pairs with a quote after it (ls<TAB># it's, a new line, git log --o''utput=x); the quoted text of a
 # program that is not known to run it (watch "git log --o''utput=x"); the here-document of one the forced-push rule does
-# not know either (su, fish, at, . /dev/stdin <<'EOF'). In the second reading the quotes are gone, so an option typed
-# elsewhere in the command counts as typed there (echo --output; { cat <<'EOF', the body git log --o''utput=x, } | $SHELL).
+# not know either (su, fish, at, . /dev/stdin <<'EOF'). In the body of a here-document that a shell runs (bash <<'EOF' or
+# <<EOF), a quote closes on its own line or not at all, so the end of a quoted text that holds a line break counts as the
+# start of another, and what stands between it and the next quote of its kind on that line is not read as a command: the
+# body printf 'done\n'; git log --o''utput=x passes (echo "a, a new line, b"; git log --o""utput=x and an awk program of
+# several lines before the command too); with the command on the next line it is asked. An option typed before the command
+# in the same segment counts as typed (script -q f gh pr view 1 '-q' env; A=--output git log --o''utput=x). In the second
+# reading the quotes are gone, so an option typed elsewhere in the command counts as typed there (echo --output; { cat
+# <<'EOF', the body git log --o''utput=x, } | $SHELL).
 # Asked though harmless: such a command as bare arguments (echo git log --o''utput=x), an option of a later command in the
 # same quoted code (bash -c "gh pr view 1; grep '-q' x"), a body on whose line a shell is only a word (cat <<'EOF' | grep
 # bash), a body written to a file by a command that runs other code too (cat > f <<'EOF', then bash -c 'ls').
 # Cost: a few cases (one literal each) for a command with no quote, backslash or brace, that names none of the five programs,
 # or whose words hold no key of such an option; else one awk, and for a command that may hold one another and shell_words,
-# linear.
+# linear, the last awk up to a bound of its work.
 guard_rule_asked_options() {
-  local ao_t=${ctw-$GR_RAW} ao_s= ao_w= ao_o= ao_r= ao_c=${code-} ao_l=$swl ao_b='([[:space:]]|\\t)' SW= SWN=
+  local ao_t=${ctw-$GR_RAW} ao_s= ao_w= ao_o= ao_r= ao_c=${code-} ao_l=$swl ao_m=40000 ao_b='([[:space:]]|\\t)' SW= SWN=
   local ao_k='--ou --con --ignore-revs --upl --no-i --exclude-f --exclude-p --pre --f --jq'
   # The texts that guard_rule_z_code_beside finds run as code come here once more, in its call of check_bash (RCB), their
   # quotes off: there an option counts as typed when the payload (its rcp) holds it as typed.
@@ -4352,7 +4358,15 @@ guard_rule_asked_options() {
   ((SECONDS<gb_end)) || too_late
   # The segments as typed (of the second reading: the payload), a line \001, then what shell_words says: the words alone
   # (SWN 1), or a text and its words for each segment.
-  ao_o=$(printf '%s\n\001\n%s\n' "${ao_r:-$ao_s}" "$SW" | awk -v two="$SWN" -v again="${ao_r:+1}" '
+  # Its work is counted while it is done, as no clock stops an awk (review 3 of 2026-12-26: 24 KB of -{,a}{,a}{,a}{,a}{,a}
+  # behind the names of 20 commands took 5.9 s here, and the command ran unread): a word, 1; each word its braces make, 2;
+  # each command an option is tried against, 1; a look for a key in the typed text, 1 for each 500 characters (the
+  # second reading reads at most 32,768). Past the bound the command is refused. Measured on an ARM board at 64 KB: 40,000
+  # take 0.03 to 0.5 s with the awk of busybox (12 us each at most), 0.05 to 0.16 s with original-awk; of 2,544 ordinary
+  # commands of up to 32 KB 453 came this far and none took over 3,600. With less than 0.4 s left the bound is what fits,
+  # 10 us each.
+  time_left; [ "$((gb_l * 100))" -ge "$ao_m" ] || ao_m=$((gb_l * 100))
+  ao_o=$(printf '%s\n\001\n%s\n' "${ao_r:-$ao_s}" "$SW" | awk -v two="$SWN" -v again="${ao_r:+1}" -v max="$ao_m" '
     BEGIN {
       n = split("git gh rg wc du", P, " "); for (i = 1; i <= n; i++) PROG[P[i]] = P[i]
       n = split("log show diff blame rev-list fetch ls-files", P, " "); for (i = 1; i <= n; i++) GIT[P[i]] = 1
@@ -4391,7 +4405,10 @@ guard_rule_asked_options() {
     }
     # TY, the segment as typed, is no argument: an awk copies those at each call, a square on a long segment. A key
     # found in it is kept (HAS), so each is looked for once a segment.
+    # Few words can be such an option, so the commands are asked of those alone.
     function try(x,   k, y) {
+      if (x !~ /^-(-(ou|con|ignore-revs|upl|no-i|exclude-[fp]|pre|hostname-bin|f|jq)|[a-z]*[qSX])/) return
+      spend(na)
       for (k = 1; k <= na; k++) {
         y = key(ACT[k], x)
         if (y == "" || (NAME in SAID) || (y in HAS)) continue
@@ -4399,8 +4416,10 @@ guard_rule_asked_options() {
         say()
       }
     }
+    function spend(w) { if ((work += w) > max) exit }   # (to END)
     function say() { SAID[NAME] = 1; OUT = OUT (OUT == "" ? "" : ", ") NAME }
     function typed(y,   j) {
+      spend(int(length(TY) / 500))
       if (!again) return y == "-q" ? TY ~ /(^| )-q/ : index(TY, y)
       for (j = 1; j <= nl; j++) if (y == "-q" ? L[j] ~ /(^| )-q/ : index(L[j], y)) return 1
       return 0
@@ -4414,6 +4433,7 @@ guard_rule_asked_options() {
       for (i = 1; i <= n && n <= 64 && length(x) <= 1024; i++) {
         if (!match(Q[i], /[{][^{}]*,[^{}]*[}]/)) { try(Q[i]); continue }
         a = substr(Q[i], 1, RSTART - 1); z = substr(Q[i], RSTART + RLENGTH); m = split(substr(Q[i], RSTART + 1, RLENGTH - 2), P, ",")
+        spend(2 * m)
         for (j = 1; j <= m; j++) Q[++n] = a P[j] z
       }
       if (i > n) return
@@ -4442,7 +4462,7 @@ guard_rule_asked_options() {
       split("", IN); gsub(/\005/, " ")
       na = git = gh = stop = 0; v = ""
       for (i = 1; i <= NF; i++) {
-        x = $i
+        x = $i; spend(1)
         if (x == ";") { stop = 0; continue }
         if (stop) continue
         if (index(x, "{") && x ~ /git|gh|rg|wc|du|log|show|diff|blame|rev-list|fetch|ls-files|pr|issue|repo|run|release|view|list|checks|search/) { m = split(x, W, /[{},]/); for (j = 1; j <= m; j++) name(W[j]) }
@@ -4453,10 +4473,10 @@ guard_rule_asked_options() {
         }
         name(x)
       } }
-    END { printf "%s.", OUT }') || return 1
+    END { printf "%s", (work > max ? "over" : OUT ".") }') || return 1
   ((SECONDS<gb_end)) || too_late
   # An awk that stops short has written no dot.
-  case "$ao_o" in .) return 0;; *.) ;; *) return 1;; esac
+  case "$ao_o" in .) return 0;; *.) ;; over) block "this command is too long for the guard to read in time (too many words, or words that braces make, to look through for an option the kit's settings ask about), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Split it into smaller commands, or put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE.";; *) return 1;; esac
   gr_ask "this command uses ${ao_o%.}: an option that reads any file, writes one, runs a program or filters with the environment at hand, which the kit's settings ask about, or would if it were typed plainly. Run it only if the human asked for exactly this."
 }
 strip_prose() {
