@@ -860,3 +860,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798343004 | deadline abandoned/UAK-502.rejected/1798338397 | ABANDONED | UAK-502 abandoned: owner kit-a202 not seen for 100 min; Claim kept, nothing released.
 - 1798345482 | deadline abandoned/UAK-500.rejected/1798340909 | ABANDONED | UAK-500 abandoned: owner kit-a194 not seen for 119 min; Claim kept, nothing released.
 - 1798346690 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-378 | Why: scope or criteria fixed before review
+- 1798356119 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-473 | Why: scope or criteria fixed before review

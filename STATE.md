@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798356056
+Updated: 1798356119
 AVAILABLE: UAK-333 UAK-345 UAK-390 UAK-395 UAK-410 UAK-473 UAK-474 UAK-475 UAK-488 
 CLAIMED: UAK-330 UAK-378 
 BLOCKED: -
@@ -16,11 +16,11 @@ UAK-500 | REVIEW | kit-a194 | until 1798424720
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798333257 | deadline abandoned/UAK-494.rejected/1798330295 | ABANDONED | UAK-494 abandoned: owner kit-a148 not seen for 111 min; Claim kept, nothing released.
 - 1798337049 | deadline abandoned/UAK-411.rejected/1798333189 | ABANDONED | UAK-411 abandoned: owner kit-a197 not seen for 99 min; Claim kept, nothing released.
 - 1798343004 | deadline abandoned/UAK-502.rejected/1798338397 | ABANDONED | UAK-502 abandoned: owner kit-a202 not seen for 100 min; Claim kept, nothing released.
 - 1798345482 | deadline abandoned/UAK-500.rejected/1798340909 | ABANDONED | UAK-500 abandoned: owner kit-a194 not seen for 119 min; Claim kept, nothing released.
 - 1798346690 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-378 | Why: scope or criteria fixed before review
+- 1798356119 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-473 | Why: scope or criteria fixed before review
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
