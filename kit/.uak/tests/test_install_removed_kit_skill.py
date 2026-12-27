@@ -21,7 +21,7 @@ BY_HAND = "  = kept out: %s (your team removed it; without its line in .uak/skil
 OUT = "skill: %s is in %s: install.sh does not place it again. "
 AGAIN = "run the kit's installer again with --update and the same options this project was installed with."
 REVERT = ("Make this removal a commit of its own: git revert of that commit brings the skill back as it was last committed. "
-          "If Git stops at %s (it changed since), leave only the other names in it." % REC)
+          "If Git stops at %s (it changed since), leave only the names that stay out." % REC)
 BY_INSTALLER = "To bring it back, take its line out of that file, commit your changes, then " + AGAIN
 OPTIONS = ("--mode", "sprint", "--stack", "django", "--harness", "claude,codex")
 STATE = {}
