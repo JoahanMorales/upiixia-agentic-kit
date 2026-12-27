@@ -5460,7 +5460,7 @@ check_prompt() {
 # timed-out hook lets the command run.
 # UAK-474: \uXXXX is the character the harness runs. The text is cut at its backslashes and written piece by piece, in one
 # pass, so \\u0073 stays the text \u0073; \u000a, \u000d and \u0009 are \n, \r and \t as the reader leaves them. An escape with
-# no reading stays as text; in a command it gives one \001 (no value holds one: it is RS) and json_field_var refuses.
+# no reading stays as text; in a command a \001 (no value holds one: it is RS) then follows, and json_field_var refuses.
 # $2: a command longer than this is left as it is, for guard_read_bound to refuse it as before, at once.
 json_field() {
   awk -v key="$1" -v max="${2:-0}" 'BEGIN {RS="\001"}
@@ -5496,11 +5496,11 @@ json_field() {
         }
         if (v == 10) c = "\\n"; else if (v == 13) c = "\\r"; else if (v == 9) c = "\\t"
         else if (v >= 32 && v != 127) c = utf8(v)
-        else if (key == "command") { print "\001"; exit }
-        else { printf "\\%s", p; continue }
+        else { bad = 1; printf "\\%s", p; continue }
         printf "%s%s", c, substr(p, 6)
       }
-      print ""; next
+      print ""; if (bad && key == "command") printf "\001"
+      next
     }
     gsub(/\\"/,"\"",out); gsub(/\\\\/,"\\",out); print out}'
 }
@@ -5528,7 +5528,9 @@ json_unicode() { # $1 a text that starts with \u → JU what the loop keeps of i
   printf -v JU "$h"
 }
 json_field_var() { # $1 key, $2 JSON → JF
-  local s=$2 k="\"$1\"" t pre o= m=131072 \
+  # A command with an escape that has no reading (ju) is refused whatever the rules say of the rest; when a rule refuses it
+  # too, the person reads that rule's reason, as before UAK-474. Its question is not shown: the answer is no.
+  local s=$2 k="\"$1\"" t pre o= m=131072 bad= \
     ju="the guard cannot read an escape of this command (\\uXXXX that is not four hex digits, half of a surrogate pair, or a control character it has no reading for), so the command is refused. Write the character itself."
   JF=
   # Bash 3.2 (macOS): its pattern operations are slow and a process is cheap there; awk reads it.
@@ -5544,7 +5546,7 @@ json_field_var() { # $1 key, $2 JSON → JF
     # 3.2 always and on any bash past 4096 bytes (main let git push --force through with 5,000 characters of comment).
     o=$(printf '%s' "$s" | json_field "$1" "$m" && printf .)
     case "$o" in
-      *$P_SOH*) block "$ju";;
+      *$P_SOH*) (check_bash "${o%%"$NL$P_SOH"*}") > /dev/null; [ "$?" = 2 ] || block "$ju"; exit 2;;
       *"$NL".) JF=${o%"$NL".}; return 0;;
       .) case "$s" in *"$k"*) ;; *) return 0;; esac;;
     esac
@@ -5564,13 +5566,15 @@ json_field_var() { # $1 key, $2 JSON → JF
     case "$s" in
       \\u*)
         if json_unicode "${s:0:12}"; then JF=$JF$JU; s=${s:JN}
-        else [ "$1" != command ] || block "$ju"; JF=$JF${s:0:2}; s=${s:2}; fi;;
+        else bad=1 JF=$JF${s:0:2} s=${s:2}; fi;;
       \\*) JF=$JF${s:0:2}; s=${s:2};;
       *) break;;
     esac
   done
   JF=${JF//$P_QQ/"$Q"}; JF=${JF//$P_BB/"$B"}   # kit-lint: ok (at most 4 KB, and bash 3.2 returned to awk above)
   while :; do case "$JF" in *"$NL") JF=${JF%"$NL"};; *) break;; esac; done
+  [ -n "$bad" ] && [ "$1" = command ] || return 0
+  (check_bash "$JF") > /dev/null; [ "$?" = 2 ] || block "$ju"; exit 2
 }
 
 # Subagent resource manager (PreToolUse matcher Agent|Task, and SubagentStop).
