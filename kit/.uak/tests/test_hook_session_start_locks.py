@@ -821,6 +821,15 @@ FIXED = {
         ("                # A line written while the first flush is held: the second wave's flush must not take the first's clone.\n                time.sleep(2)\n",
          '                # A line written while the first flush is held: the second wave\'s flush must not take the first\'s clone.\n                # UAK-197: a fixed 2 s became a bounded wait for a held flush (its snapshot uak-blackbox.pending.PID).\n                deadline = time.monotonic() + 40\n                while time.monotonic() < deadline and not [x for x in common.glob("uak-blackbox.pending.*")\n                                                           if x.name.rsplit(".", 1)[1].isdigit()]:\n                    time.sleep(0.2)\n'),
     ],
+    # UAK-443: the black box is published to the branch claims-box, which does not exist before the first publish.
+    'killed_bb_flush_is_recovered_and_published_once': [
+        ('"--name-only", "claims").stdout.split()', '"--name-only", "claims-box", allowed=None).stdout.split()'),
+        ('"show", "claims:" + n)', '"show", "claims-box:" + n)'),
+    ],
+    'published': [
+        ('"--name-only", "claims").stdout.split()', '"--name-only", "claims-box", allowed=None).stdout.split()'),
+        ('"show", "claims:" + n)', '"show", "claims-box:" + n)'),
+    ],
 }
 # The 40 cases of test_hook_session_start_speed.py on main at 0e50f9d0: after the split each runs in exactly one file.
 BEFORE = ["session_start_returns_within_budget", "session_start_output_is_unchanged", "session_start_marks_only_the_inbox_snapshot_it_prints",

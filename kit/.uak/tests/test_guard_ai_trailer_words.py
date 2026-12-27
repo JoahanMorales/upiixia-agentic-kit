@@ -92,8 +92,9 @@ def too_long(text):
 
 def a_command_too_long_to_read_is_refused_with_a_line(r):
     """Over 2 MiB (2 097 152 characters, the reader's own bound) a commit or a pull request is refused with one line;
-    at the bound it is still read (the AI line is named). No time bound here: most of a call on 2 MiB is the guard
-    reading the payload before any rule (main allowed such a commit in about 4 s on the loaded dev machine)."""
+    so is one of 2 MiB (UAK-485: the guard reads 131,072 bytes, 65,536 under bash 3.2), and one of 60,000 is still read
+    (the AI line is named). No time bound here: most of a call on 2 MiB is the guard reading the payload before any
+    rule."""
     d = repo(r, "t322-long")
     n = 2097152
     head = 'git commit -m "%s" -m "' % AI
@@ -110,8 +111,11 @@ def a_command_too_long_to_read_is_refused_with_a_line(r):
         expect("this command would write a line" not in text, "%s: %r" % (name, text[-600:]))
     rc, err = hook(r, d, at, timeout=120)
     text = err.decode("utf-8", "replace")
-    expect(rc == BLOCK and AI in text and not too_long(text), "at 2 MiB the command is not read: rc %d %r" % (rc, text[-600:]))
-    return "%d rows" % (len(rows) + 1)
+    expect(rc == BLOCK and too_long(text) and AI not in text, "at 2 MiB: rc %d %r" % (rc, text[-600:]))
+    rc, err = hook(r, d, head + "a" * (60000 - len(head) - 1) + '"', timeout=120)
+    text = err.decode("utf-8", "replace")
+    expect(rc == BLOCK and AI in text and not too_long(text), "60,000 characters are not read: rc %d %r" % (rc, text[-600:]))
+    return "%d rows" % (len(rows) + 2)
 
 
 def honest_commands_still_pass(r):

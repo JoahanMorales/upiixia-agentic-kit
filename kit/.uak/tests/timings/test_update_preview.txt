@@ -1,0 +1,5 @@
+# run 51237155163 (f952b3149, 25 cases) measured: linux 153.3 s, macos 238.2 s, windows 58.6 s
+# estimate until CI measures round 6: its two new cases take 24 s here, 30 s more on macOS at the ratio of that run: (238.2 + 30) x 1.25 = 336
+# Windows runs 3 of the 27 cases (the two that run the real checks and the lists), rounds 3 to 6 added none there: 58.6 x 1.25 = 74, and run 51017107707 took 83.1 s for the same three: x 1.25 = 104
+ci 336
+windows 104

@@ -6,7 +6,9 @@
 #
 # The rule, line by line (blanks before it, a CR after it and letter case do not matter):
 #   - a Co-authored-by, Co-developed-by or Signed-off-by trailer whose identity is a tool's: a known tool address
-#     (noreply@anthropic.com, cursoragent@cursor.com, N+Copilot@users.noreply.github.com …, with or without <>), the
+#     (noreply@anthropic.com, cursoragent@cursor.com, N+Copilot@users.noreply.github.com …, with or without <>; at a
+#     tool's own maker every address that starts with its name, claude… at anthropic.com, codex… at openai.com, devin…
+#     at Cognition's: a person's too, claude.bernard@anthropic.com, whose way out is UAK_KEEP_AI_LINE=1, below), the
 #     GitHub `[bot]` account of an AI coding tool (the list BOT below, as the name or in the address; dependabot[bot],
 #     renovate[bot], github-actions[bot], a release bot and any other bot pass: they are not AI tools), or a name:
 #       refused by the name alone (TOOL, and the patterns in tool()): product names nobody is called, Cursor, Copilot,
@@ -15,8 +17,21 @@
 #       refused only with no address, a noreply address or a tool's address (NEED): a first name or a common word a
 #       person can be called, Claude, Devin, Jules, Kiro, Gemini, Aider, Amp, Cascade, Sweep, Qodo, Cline, Codegen; so
 #       `Claude <claude.dupont@example.org>`, `Amp <amp@example.com>` and `Claude Monet <…>` pass (never a substring);
+#     every identity of the value is read (a second co-author after the first, with its key or without; in the first
+#     65536 bytes), and so is a trailer folded over the next lines, which start with a blank: it is judged joined, when
+#     the fold ends (20 lines and 2000 bytes at most), and shown at the line of its key. In a commit message file a
+#     comment line (#) inside the fold does not end it (git strips the line). The guard reads no fold: it has one line
+#     at a time, and judges each alone (the commit-msg hook reads the message after it). All of a text, a range or a push
+#     has 65536 bytes for these readings and the decoration below (T_LEFT; each awk of the guard a tenth); past them each
+#     line is judged by its first identity alone, a footer as it is written, and what those refuse is refused to the last
+#     line. A further identity or a joined trailer over 1024 bytes is not judged (ask());
 #   - a Claude-Session (or "Link to Devin run") trailer, whatever its value;
-#   - a whole line that is only "Generated with/by TOOL" (a name of TOOL or NEED), with or without a link and an emoji;
+#   - a whole line that is only "Generated with/by/using TOOL" (a name of TOOL or NEED), with or without a link in
+#     brackets, and any line that starts "Generated with" and a tool that tool() takes by its first words (Claude
+#     Code, Claude Opus, GPT-5), whatever follows: no sentence passes there ("Generated with Claude Code and then
+#     reviewed by me" is refused; "I used Claude Code and reviewed it" was never read). Blanks of any kind between the
+#     words, an emoji or another symbol before or after the tool, an emoji short code (:robot:) and the marks of
+#     emphasis (* _ `) around it are decoration and change nothing (in the first 1024 bytes after the words);
 #   - a whole line that is only a Claude Code session link, https://claude.ai/code/session_… (Claude Code writes it
 #     alone under "Generated with"); other claude.ai links, and a session link inside a sentence, pass.
 # Where: a trailer-shaped line counts wherever it is in the message, at column 0 or indented, in a code block or not.
@@ -43,7 +58,8 @@
 # GIT-LOG-ARGS print "  [SHA ]line N: LINE" per hit and return 1 when there is one. Run:
 #   bash trailers.sh msg FILE          a commit message file (the commit-msg hook)
 #   bash trailers.sh range BASE HEAD   the commits of BASE..HEAD (an empty or all-zero BASE: what no remote ref has)
-#   bash trailers.sh pre-push          git's pre-push lines on stdin (the pre-push hook)
+#   bash trailers.sh pre-push          git's pre-push lines on stdin (the pre-push hook): the messages of the commits
+#                                      a push brings and the own message of every annotated tag it sends
 # A human who wants a line on purpose says UAK_KEEP_AI_LINE=1 (exactly 1): it passes and is logged in
 # <git common dir>/uak-ai-line.log, one entry per named line as shown above (cleaned and cut; never more than the line).
 # Bash 3.2 and POSIX tools under LC_ALL=C, bytes only: one awk per message file or per range, never per line.
@@ -134,18 +150,138 @@ function generated(g,   rest, e, name, after) {
   name = norm(name); name = unmask(name); sub(/[ .!:]+$/, "", name)
   return tool(name) || (name in NEED)
 }
-function ai_line(line,   t, c, key, u) {
+# The two readings below (UAK-381) are asked only of what identity() and generated() let pass: they add refusals and take
+# none away. They share one budget, T_LEFT, 65536 bytes for everything one awk reads (a message, a file, all the commits of
+# a range, newest first; trailers_pre_push hands it on from one awk to the next, so a push has one): each pays for what it
+# reads and none starts when it is spent, and then every later line gets the answer of main alone. Main never pays and never
+# stops. A budget for each commit would not do: a range of 200 commits of 25 KB of > then took 2.3 s more than on main.
+# A value with one plain identity ("Ana <a@x.org>", which identity() has judged) holds no other: it is not read again and
+# pays nothing, so a long history of sign-offs does not spend the budget.
+# Mode guard: a tenth of it, 6553 bytes, for each awk, because one command can start ten and they hand nothing on: the guard
+# reads the text of the command with one and each file it names with one more, four at most (commit_text), and reads a
+# command that holds a \t or a \r twice when the first reading found nothing.
+function plain(v) {
+  if (index(v, T_SEP)) return 0
+  if (!index(v, ">")) return !index(v, ":")
+  return v ~ /^[ \t]*[^ \t,;&+>:][^>:]*>[ \t]*$/ && v !~ /^[ \t]*and[ \t]/ && !index(v, "..")
+}
+# The one door from the new readings to the functions of main, which cost the square of a run of mixed punctuation where a
+# pattern is tied to the end (64 KB of ".," took 10 s). What goes in is at most 1024 bytes (after the words of a footer,
+# pre); a longer piece is not asked. Before that each run of blanks and each run of dots is one, and four or more of blank
+# . ! : in a row, whatever their mix, are " . " (generated() drops it at the end of a name, as it would the run), with a
+# , or ; among them " ; ". No name of the lists holds either, so a person does not become a tool by it.
+function ask(x, pre) {
+  gsub(/[ \t]+/, " ", x); gsub(/[.]+/, ".", x)
+  if (x ~ /[ .,;:!][ .,;:!][ .,;:!][ .,;:!]/) {
+    gsub(/[ .!:][ .!:][ .!:][ .!:]+/, " . ", x); gsub(/[ .,;:!][ .,;:!][ .,;:!][ .,;:!]+/, " ; ", x)
+  }
+  if (length(x) > 1024) return 0
+  return (pre != "") ? generated(pre norm(x)) : identity(x)
+}
+# The other identities of a trailer value: another trailer key inside the value starts one, and so does what follows the >
+# of an address ("Ana <a@x.org>, Co-authored-by: Claude <…>", "Ana <a@x.org>, Claude <…>"). In its first 65536 bytes, or
+# what is left of the budget; an identity that the bound cuts is not read. The end of each identity is found from its last
+# byte, in steps of 1024, 32 and 1: a pattern tied to the end costs the square of a run, and so does one byte at a time in
+# an awk that measures the string at each substr (macOS).
+function idents(v,   n, s, i, x, l, k, cut) {
+  if (T_LEFT <= 0 || plain(v)) return 0
+  cut = (length(v) > T_LEFT); if (cut) v = substr(v, 1, T_LEFT)
+  T_LEFT -= length(v) + 8
+  gsub(/[ \t]+/, " ", v)
+  gsub(/(co-authored-by|co-developed-by|signed-off-by) ?:/, T_SEP, v); gsub(/>/, ">" T_SEP, v)
+  n = split(v, s, T_SEP); if (n < 2) return 0
+  if (cut) n--
+  for (i = 1; i <= n; i++) {
+    x = s[i]; sub(/^[ ,;&+]+/, "", x); sub(/^and /, "", x)
+    l = length(x)
+    if (l && index(" ,;.", substr(x, l, 1))) for (k = 1024; k; k = int(k / 32)) while (l >= k && substr(x, l - k + 1, k) !~ /[^ ,;.]/) l -= k
+    if (l && x ~ /[a-z]/ && ask(substr(x, 1, l))) return 1
+  }
+  return 0
+}
+function named(v) { return identity(v) || idents(v) }
+# A "Generated with" line without its decoration, for generated(): blanks of any number and kind between the words and,
+# after them, an emoji or another symbol (U+2000..U+303F, U+FE00..U+FE3F, U+1F000..U+1FFFF, by their UTF-8 bytes; letters
+# of any script stay), the marks of emphasis * _ ` (not inside a word) and an emoji short code (:robot:), each read as a
+# blank. In the first 1024 bytes after the words; a z stands for what follows them, so no name ends where the bound cuts.
+function decorated(g,   i, n, c, b, b2, out) {
+  if (!match(g, /[a-z0-9#]/)) return 0
+  g = substr(g, RSTART)
+  if (!match(g, /^generated[ \t]+(with|by|using)/)) return 0
+  g = substr(g, RLENGTH + 1, 1025); n = length(g); out = ""
+  if (n > 1024) n = 1024
+  T_LEFT -= RLENGTH + n
+  for (i = 1; i <= n; i++) {
+    c = substr(g, i, 1); b = (c in ORD) ? ORD[c] : 0
+    if (index("*_`", c)) { if (i == 1 || substr(g, i - 1, 1) !~ /[a-z0-9]/ || substr(g, i + 1, 1) !~ /[a-z0-9]/) c = " " }
+    else if (b >= 226) {
+      b2 = substr(g, i + 1, 1); b2 = (b2 in ORD) ? ORD[b2] : 0
+      if (b == 226 || (b == 227 && b2 == 128) || (b == 239 && b2 == 184) || (b == 240 && b2 == 159)) {
+        c = " "; while (b2 >= 128 && b2 < 192) { i++; b2 = substr(g, i + 1, 1); b2 = (b2 in ORD) ? ORD[b2] : 0 }
+      }
+    }
+    out = out c
+  }
+  gsub(/:[a-z0-9_+-]+:/, " ", out)
+  if (out !~ /^[ \t]/) return 0
+  return ask(out (length(g) > 1024 ? "z" : ""), "generated with ")
+}
+# A line, after the lines before it (UAK-381): git reads a line that starts with a blank as the trailer above continued
+# (folded), so the identity may be on the next lines ("Co-Authored-By:" and then " Claude <noreply@…>"). The lines of
+# one text come here in order. A line over 4096 bytes as written continues nothing. Every line is judged alone first; a key line that is refused alone is named at once and
+# its fold is not read. A fold is read for 20 lines and 2000 bytes; a blank line, a line at column 0 or the end of the
+# text ends it, and only then is the joined trailer judged, as git would read it unfolded: "Co-authored-by:", " Claude",
+# " <ana@example.org>" is Claude <ana@example.org>, a person. Each line of a fold pays its length and 8 to the budget; no
+# fold begins when that is spent, and one that is being read is dropped unjudged.
+# T_ON: a fold may go on here (T_PV: the value so far, T_PN: its lines). For the reader, which clears them, and only when
+# T_X is set: T_K, a key starts this line; T_C, this line continued a trailer; T_E, a fold ended before this line and its
+# joined trailer is a hit. The reader calls ai_fold() where a text ends. Without a fold a line does no more here than on
+# main but for one test: a text of 5 MB can be millions of lines.
+# Mode guard reads no fold: the guard hands over one line at a time, of several texts, and has no end of a fold to
+# judge at, so there every line is judged alone, as before UAK-381; the hook, the push and CI read the fold.
+# Mode msg (a commit message file): a comment line (#) inside a fold is not there, as git strips it from the message.
+function ai_fold(v, n) { return (n && T_LEFT > 0) ? (ask(v) || idents(v)) : 0 }
+function ai_folded(line,   v, n, t, own) {
+  v = T_PV; n = T_PN; T_ON = 0; own = ai_line(line); T_LEFT -= 8
+  if (!T_K && T_LEFT > 0) {
+    if (mode == "msg" && substr(line, 1, 1) == "#") { T_ON = 1; return own }
+    t = (length(line) <= 4096) ? tolower(nz(line)) : ""
+    if (t ~ /^[ \t]+[^ \t]/) {
+      sub(/^[ \t]+/, "", t)
+      if (n < 20 && length(v) + length(t) <= 2000) { T_LEFT -= length(t); T_ON = T_X = T_C = 1; T_PV = v " " t; T_PN = n + 1; return own }
+    }
+  }
+  if (ai_fold(v, n)) T_X = T_E = 1
+  return own
+}
+function ai_line(line,   t, c, key, u, own) {
+  if (T_ON) return ai_folded(line)
   t = tolower(nz(line)); sub(/^[ \t]+/, "", t)
   c = index(t, ":")
   if (c > 1) {
     key = substr(t, 1, c - 1); sub(/[ \t]+$/, "", key)
     if (key == "claude-session" || key == "link to devin run") return 1
-    if (key == "co-authored-by" || key == "co-developed-by" || key == "signed-off-by") return identity(substr(t, c + 1))
+    if (key == "co-authored-by" || key == "co-developed-by" || key == "signed-off-by") {
+      t = substr(t, c + 1); own = named(t)
+      if (mode != "guard") { T_X = T_K = 1; if (!own && T_LEFT > 0) { T_ON = 1; T_PV = t; T_PN = 0 } }
+      return own
+    }
   }
   u = t; sub(/[ \t]+$/, "", u)
   if (u ~ /^<?https?:\/\/(www\.)?claude\.ai\/code\/session_[^ \t]*$/) return 1
-  return index(t, "generated ") ? generated(t) : 0
+  if (!index(t, "generated")) return 0
+  if (index(t, "generated ") && generated(t)) return 1
+  return (T_LEFT > 0) ? decorated(t) : 0
 }
+# The author or the committer of a commit (UAK-467), as "NAME <ADDRESS>": only the address is judged, with the test of the
+# trailers, never the name. Git lets no < into a name nor > into an address. Shown as a line of the header of the commit, in
+# the shape "SHA … line …: …" that the CI step of an installed project reads.
+function ai_who(s,   a) {
+  a = substr(s, index(s, "<") + 1); sub(/>$/, "", a)
+  return ai_addr(unmask(tolower(nz(a))))
+}
+function who(roles, role, s) { hits++; if (hits <= MAXHITS) printf "  %sheader line %s: %s: %s is an AI tool\047s identity: set git config user.name and user.email to the person\047s\n", sha, roles, clean(s), role }
+function hit(pre, n, line) { hits++; if (hits <= MAXHITS) printf "  %sline %d: %s\n", pre, n, clean(line) }
 # The allow-list of what is printed: see the head of this file.
 function clean(s,   out, i, n, c, b, b2, k, need, j, ok, chars) {
   out = ""; n = length(s); chars = 0; i = 1
@@ -167,6 +303,12 @@ function clean(s,   out, i, n, c, b, b2, k, need, j, ok, chars) {
     out = out c
   }
   return out
+}
+# What the way out of a push deletes: "SHA Nd;Nd;" for each commit with a line that is refused, as sed takes it. A trailer
+# goes whole: a refused key at column 0 takes the lines folded under it (T_GONE), or they would join the trailer above.
+function cut(from, to) {
+  if (T_CUTSHA != sha) { T_PLAN = T_PLAN (T_PLAN == "" ? "" : "\n") sha; T_CUTSHA = sha }
+  for (; from <= to; from++) T_PLAN = T_PLAN from "d;"
 }
 function b3(x, y, z) { return sprintf("%c%c%c", x, y, z) }
 BEGIN {
@@ -202,26 +344,46 @@ BEGIN {
   for (i = 1; i <= n; i++) BOT[w[i]] = 1
   n = split("anthropic.com|cursor.com|cursor.sh|openai.com|cognition.ai|cognition-labs.com|devin.ai|aider.chat|ampcode.com", w, "|")
   for (i = 1; i <= n; i++) TOOLDOMAIN[w[i]] = 1
+  T_SEP = sprintf("%c", 31); T_LEFT = (mode == "guard") ? 6553 : 65536
   SCISSORS = "------------------------ >8 ------------------------"
   HDR = sprintf("%c", 30) tag " "
+  # mode tag: the output of `git cat-file tag` on stdin, tag the name; only the message (after the header) is read.
+  if (mode == "tag") { sha = "tag " clean(tag) " "; while ((getline line) > 0 && line !~ /^\r?$/) continue }
 }
 mode == "clean" { print clean($0); next }
-mode == "log" && index($0, HDR) == 1 { sha = clean(substr($0, length(HDR) + 1)) " "; ln = 0; stop = 0; next }
+mode == "log" && index($0, HDR) == 1 { if (T_ON && ai_fold(T_PV, T_PN)) { hit(sha, pln, pline); cut(pln, ln) } T_ON = T_GONE = 0; sha = clean(substr($0, length(HDR) + 1)) " "; ln = 0; stop = 0; T_WHO = 2; next }
+# After the header of a commit, its author and then its committer; one line for a commit, which says who is the tool in it.
+mode == "log" && T_WHO == 2 { T_WHO = 1; T_A = $0; T_AI = ai_who($0); next }
+mode == "log" && T_WHO {
+  T_WHO = 0; x = ai_who($0)
+  if (T_AI) who(x ? "author and committer" : "author", "author", T_A); else if (x) who("committer", "committer", $0)
+  next
+}
 {
   ln++
   if (stop) next
   line = $0; sub(/\r$/, "", line)
   if (mode == "msg" && index(line, SCISSORS) && line !~ /^[ \t]*[A-Za-z0-9]/) { stop = 1; next }
-  if (ai_line(line)) { hits++; if (hits <= MAXHITS) printf "  %sline %d: %s\n", sha, ln, clean(line) }
+  h = ai_line(line); if (T_GONE && line !~ /^[ \t]+[^ \t]/) T_GONE = 0
+  # A folded trailer is shown joined, at the line of its key, when the fold has ended.
+  if (T_X) {
+    if (T_E) { hit(sha, pln, pline); cut(pln, ln - 1) }
+    if (T_K) { pln = ln; pline = line } else if (T_C) { x = line; sub(/^[ \t]+/, "", x); pline = pline " " x }
+    if (h && T_K && line !~ /^[ \t]/) T_GONE = 1
+    T_X = T_E = T_K = T_C = 0
+  }
+  if (h || T_GONE) cut(ln, ln)
+  if (h) hit(sha, ln, line)
 }
-END { if (hits > MAXHITS) printf "  and %d more\n", hits - MAXHITS; exit hits ? 1 : 0 }'
+END { if (T_ON && ai_fold(T_PV, T_PN)) { hit(sha, pln, pline); cut(pln, ln) } if (hits > MAXHITS) printf "  and %d more\n", hits - MAXHITS; if (T_CUT && mode == "log") printf "%c%s", 30, T_PLAN; if (T_TELL && mode != "clean") printf "%c%d", 30, (T_LEFT > 0) ? T_LEFT : 0; exit hits ? 1 : 0 }'
 
 trailers_scan_text() { LC_ALL=C awk -v mode="${1:-text}" -v tag= "$TRAILERS_AWK"; }
 
-# The commit header carries a tag nobody can know when writing a message, so a message line cannot pose as a header.
+# The commit header carries a tag nobody can know when writing a message, so a message line cannot pose as a header. After it
+# come the author and the committer, one line each (git keeps no newline in them), and then the message.
 trailers_scan_revs() {
   local tag="uak$$.${RANDOM:-0}.$(date +%s 2>/dev/null)"
-  git -c log.showSignature=false log --no-color --format="%x1e$tag %h%n%B" "$@" | LC_ALL=C awk -v mode=log -v tag="$tag" "$TRAILERS_AWK"
+  git -c log.showSignature=false log --no-color --format="%x1e$tag %h%n%an <%ae>%n%cn <%ce>%n%B" "$@" | LC_ALL=C awk -v mode=log -v tag="$tag" "$TRAILERS_AWK"
 }
 
 trailers_clean() { LC_ALL=C awk -v mode=clean -v tag= "$TRAILERS_AWK"; }
@@ -244,9 +406,15 @@ EOF
 }
 
 trailers_msg() {
-  local f=${1:-} hits=
+  local f=${1:-} hits= rc=
   [ -f "$f" ] || { printf '%s\n' "trailers.sh msg: no file ${f:-given}" >&2; return 2; }
-  hits=$(trailers_scan_text msg < "$f") && return 0
+  hits=$(trailers_scan_text msg < "$f"); rc=$?
+  [ "$rc" != 0 ] || return 0
+  if [ "$rc" != 1 ] || [ -z "$hits" ]; then
+    printf '%s\n' "This commit message could not be read (awk ended with status $rc), so nobody knows whether it names an AI tool; nothing was committed." \
+      "Commit again (the message is kept in $f). If it happens again, the awk of this machine does not run the check (.uak/bin/lib/trailers.sh)." >&2
+    return 1
+  fi
   trailers_keep commit "$hits" && return 0
   printf '%s\n' "This commit message names an AI tool as a co-author or as its source; the kit keeps those lines out of the project's history:" \
     "$hits" \
@@ -258,45 +426,119 @@ trailers_msg() {
 }
 
 trailers_range() {
-  local base=${1:-} tip=${2:-} hits=
+  local base=${1:-} tip=${2:-} hits= rc=
   git rev-parse -q --verify "$tip^{commit}" >/dev/null 2>&1 || { printf '%s\n' "trailers.sh range: $(printf '%s' "$tip" | trailers_clean) is not a commit" >&2; return 2; }
   if [ -z "$base" ] || trailers_zeros "$base"; then set -- "$tip" --not --remotes
   else
     git rev-parse -q --verify "$base^{commit}" >/dev/null 2>&1 || { printf '%s\n' "trailers.sh range: $(printf '%s' "$base" | trailers_clean) is not a commit" >&2; return 2; }
     set -- "$base..$tip"
   fi
-  hits=$(trailers_scan_revs "$@") && return 0
+  hits=$(trailers_scan_revs "$@"); rc=$?
+  [ "$rc" != 0 ] || return 0
+  if [ "$rc" != 1 ] || [ -z "$hits" ]; then
+    printf '%s\n' "trailers.sh range: the messages of these commits could not be read (awk ended with status $rc), so nothing was checked" >&2; return 2
+  fi
   printf '%s\n' "These commits name an AI tool as a co-author or as their source:" "$hits" >&2
   return 1
+}
+
+# In a push, what an awk printed (hits) into its lines (hits) and the budget it leaves (left). No number there, as when an
+# awk was cut short: the budget is read as spent.
+trailers_left() {
+  local mark=$'\036' end=$'\n'
+  hits=${hits:-}; left=${hits##*"$mark"}; case "$left" in ''|*[!0-9]*) left=0;; esac
+  hits=${hits%"$mark"*}; hits=${hits%"$end"}
 }
 
 # git's pre-push lines on stdin: "<local ref> <local sha> <remote ref> <remote sha>". What is read: the commits each
 # pushed ref brings that no remote-tracking ref of this clone has, nor the remote's current tip; so history the remote
 # already has (old commits from before the kit) never blocks a push, and a thousand new commits are one git log. A
-# deletion sends nothing; a tag is read through the commit it names; a force push sends its rewritten commits, read so.
+# deletion sends nothing; a force push sends its rewritten commits, read so. A pushed tag is read twice: the commits it
+# brings, through the commit it names, like a branch; and, when it is annotated, its own message and the message of
+# every tag it names (5 deep), also when the remote already has its commit. The tagger of a tag is not read.
 trailers_pre_push() {
   local refs= lref= lsha= rref= rsha= revs= nots= hits= base= bounds= out= rname= where= how=
+  local plan= author= committer= sha= what= drop= yet= theirs= me=
+  local obj= gitrc= rs=$'\036' th= thits= tout= tname= tl= depth= bad= nl= rc= left=65536 all= unread= rest= l=
+  # The budget of the new readings (T_LEFT) is one for the push: each awk that reads a tag or the commits ends its output
+  # with RS and what is left, and the next one starts from there (this TRAILERS_AWK is what the functions called here see).
+  local awk0="$TRAILERS_AWK"
+  local TRAILERS_AWK="$awk0"
+  nl=$(printf '\nx'); nl=${nl%x}
   refs=$(cat)
   while read -r lref lsha rref rsha; do
     [ -n "${rref:-}" ] && ! trailers_zeros "${lsha:-0}" || continue
-    case "$rref" in refs/tags/*) lsha=$(git rev-parse -q --verify "$lsha^{commit}" 2>/dev/null) || continue;; esac
+    case "$rref" in refs/tags/*)
+      # UAK-381: an annotated tag has a message of its own, which no git log of commits shows: it is read here, and the
+      # message of a tag it names (5 deep at most). A lightweight tag is its commit: nothing more is started for it.
+      # The tag is called as this clone calls it (refs/tags/a:refs/tags/other sends the local a; other may not exist).
+      tl=${rref#refs/tags/}; tname=; case "$lref" in refs/tags/*) tl=${lref#refs/tags/}; tname=$tl;; esac
+      obj=$lsha; lsha=$(git rev-parse -q --verify "$obj^{commit}" 2>/dev/null) || lsha=
+      th=; depth=0
+      while [ "$obj" != "$lsha" ] && [ "$depth" -lt 5 ]; do
+        # A tag may name a tree or a blob, which has no message; a git that cannot tell is a message that cannot be read.
+        l=$(git cat-file -t "$obj" 2>/dev/null) || l=tag
+        [ "$l" = tag ] || break
+        TRAILERS_AWK="$awk0${nl}BEGIN { T_TELL = 1; T_LEFT = $left }"
+        # The message goes from git to awk and is never in a variable (5 MB of it took bash seconds). Printed: the first
+        # line of the tag (the object it names), what awk says, and after one more RS how git and awk ended.
+        hits=$(git cat-file tag "$obj" 2>/dev/null | {
+          IFS= read -r l; printf '%s\n' "$l"; LC_ALL=C awk -v mode=tag -v tag="$tl" "$TRAILERS_AWK"
+          }; printf '\036%s' "${PIPESTATUS[*]}")
+        rc=${hits##*"$rs"}; hits=${hits%"$rs"*}; l=${hits%%"$nl"*}; hits=${hits#*"$nl"}
+        gitrc=${rc% *}; rc=${rc#* }
+        trailers_left
+        if [ "$gitrc" != 0 ]; then
+          hits=; unread="$unread$nl  $(printf '%s' "$rref" | trailers_clean) (the tag's own message): git ended with status $gitrc"
+        elif [ "$rc" = 0 ]; then hits=
+        elif [ "$rc" != 1 ] || [ -z "$hits" ]; then
+          hits=; unread="$unread$nl  $(printf '%s' "$rref" | trailers_clean) (the tag's own message): awk ended with status $rc"
+        fi
+        th="$th${th:+${hits:+$nl}}$hits"
+        obj=${l#object }; obj=${obj%%[!0-9a-f]*}; depth=$((depth + 1))
+      done
+      if [ -n "$th" ]; then
+        thits="$thits${thits:+$nl}$th"
+        # The name goes into a command only when it is a local tag's and a shell reads it as one plain word.
+        case "$tname" in ''|-*|*[!A-Za-z0-9._/@+-]*) tname='<the tag>';; esac
+        tout="$tout$nl$(printf '%s' "$rref" | trailers_clean) (the tag's own message):$nl$th$nl  An annotated tag carries a message, and this one holds the line. Write the tag again without it:$nl    git tag -f -a $tname -m \"<the message, without the line>\" $tname^{}$nl  (a local move: the tag still names the same commit), then push again."
+      fi
+      [ -n "$lsha" ] || continue;;
+    esac
     revs="$revs $lsha"
     trailers_zeros "${rsha:-0}" || ! git cat-file -e "$rsha^{commit}" 2>/dev/null || nots="$nots $rsha"
   done <<EOF
 $refs
 EOF
-  [ -n "$revs" ] || return 0
+  [ -n "$revs$thits$unread" ] || return 0
+  hits=; TRAILERS_AWK="$awk0${nl}BEGIN { T_TELL = 1; T_LEFT = $left }"
   # shellcheck disable=SC2086 # object names, one word each
-  hits=$(trailers_scan_revs $revs --not --remotes $nots) && return 0
-  trailers_keep push "$hits" && return 0
+  rc=0; [ -z "$revs" ] || { hits=$(trailers_scan_revs $revs --not --remotes $nots); rc=$?; }
+  trailers_left
+  if [ "$rc" = 1 ] && [ -n "$hits" ]; then bad=1; else hits=; fi
+  if [ "$rc" != 0 ] && [ -z "$bad" ]; then unread="$unread$nl  the commits: awk ended with status $rc"; fi
+  all=$hits; left=65536
+  if [ -n "$unread" ]; then
+    printf '%s\n' "pre-push: messages that this push sends could not be read, so nobody knows whether they name an AI tool; nothing was pushed:$unread" \
+      "Push again. If it happens again, see what git cat-file says of the tag, or whether the awk of this machine runs the check (.uak/bin/lib/trailers.sh)." >&2
+    [ -n "$bad$thits" ] || return 1
+  fi
+  [ -n "$bad$thits" ] || return 0
+  [ -n "$unread" ] || { trailers_keep push "$hits${hits:+${thits:+$nl}}$thits" && return 0; }
   # Only now, on the way out: which ref brought which line, and the commit each one can be rewritten from.
   while read -r lref lsha rref rsha; do
+    [ -n "$bad" ] || continue
     [ -n "${rref:-}" ] && ! trailers_zeros "${lsha:-0}" || continue
     case "$rref" in refs/tags/*) lsha=$(git rev-parse -q --verify "$lsha^{commit}" 2>/dev/null) || continue;; esac
     nots=
     trailers_zeros "${rsha:-0}" || ! git cat-file -e "$rsha^{commit}" 2>/dev/null || nots=$rsha
+    # The second look has one budget of its own, shared by the refs.
+    TRAILERS_AWK="$awk0${nl}BEGIN { T_TELL = T_CUT = 1; T_LEFT = $left }"
     # shellcheck disable=SC2086
-    hits=$(trailers_scan_revs "$lsha" --not --remotes $nots) && continue
+    hits=$(trailers_scan_revs "$lsha" --not --remotes $nots); rc=$?
+    trailers_left
+    plan=${hits##*"$rs"}; hits=${hits%"$rs"*}; hits=${hits%"$nl"}
+    [ "$rc" = 1 ] && [ -n "$hits" ] || continue
     if [ -n "$nots" ] && git merge-base --is-ancestor "$rsha" "$lsha" 2>/dev/null; then base=$(git rev-parse --short "$rsha")
     else
       # shellcheck disable=SC2086
@@ -305,7 +547,67 @@ EOF
       if [ -n "$bounds" ]; then base=$(git log --no-walk --format=%h $bounds | head -n 1); else base=--root; fi
     fi
     rname=$(printf '%s\n%s' "$rref" "${lref#refs/heads/}" | trailers_clean)
-    how="git rebase -i $base    then mark each commit above 'reword' and delete the line (each commit keeps its author and date)"
+    tname=${rref#refs/tags/}; case "$lref" in refs/tags/*) tname=${lref#refs/tags/};; esac
+    # A rebase makes the commits again, and a merge that holds an edit made by hand loses it in silence (review of
+    # a92868307, UAK-467). So only what is refused is rewritten, the names and the lines of the messages: filter-branch
+    # copies the tree of each commit. The commits are named by their ids and the lines by their numbers, never by a text.
+    # This clone only knows what its remote-tracking branches hold: a commit pulled from refs/pull/N/head is listed as new
+    # (review of 2cb61c446). So nothing here says a remote lacks it.
+    author=; committer=; theirs=; l=; drop=; [ -z "$plan" ] || drop=', without the line'
+    yet='No remote-tracking branch of this clone holds these commits; if no remote has them, rewriting them needs no force-push.'
+    while IFS= read -r l; do
+      l=${l#  }; sha=${l%% *}
+      case "$sha" in ''|*[!0-9a-f]*) continue;; esac
+      case "${l#* }" in
+        "header line author and committer: "*) author="$author${author:+|}$sha*"; committer="$committer${committer:+|}$sha*";;
+        "header line author: "*) author="$author${author:+|}$sha*"; theirs="$theirs$(git -c log.showSignature=false log --no-walk --format='%ce%x09%h (committer %cn <%ce>)' "$sha" --)$nl";;
+        "header line committer: "*) committer="$committer${committer:+|}$sha*"; theirs="$theirs$(git -c log.showSignature=false log --no-walk --format='%ae%x09%h (author %an <%ae>)' "$sha" --)$nl";;
+      esac
+    done <<EOF
+$hits
+EOF
+    if [ -n "$author$committer" ]; then
+      # An address of a listed commit that is not user.email is shown, as an address: whose it is, nothing here can know. With
+      # user.email unset or a tool's (the commit header rule of the scan decides), her own commits would be listed: no list.
+      me=$(git config user.email) || me=
+      if [ -z "$me" ] || ! printf '\036x a\n<%s>\n<>\n' "$me" | LC_ALL=C awk -v mode=log -v tag=x "$TRAILERS_AWK" > /dev/null; then theirs=
+      else
+        theirs=$(printf '%s' "$theirs" | UAK_ME=$me LC_ALL=C awk -F '\t' '
+          tolower($1) != tolower(ENVIRON["UAK_ME"]) { sub(/^[^\t]*\t/, ""); if (++n <= 5) print }
+          END { if (n > 5) printf "and %d more\n", n - 5 }' | trailers_clean | awk '{ printf "%s%s", (NR == 1 ? "" : (/^and [0-9]+ more$/ ? " " : ", ")), $0 }')
+        [ -z "$theirs" ] || theirs="These commits also carry an address that is not this clone's user.email: $theirs. "
+      fi
+      l=" --env-filter 'n=\$(git config user.name); e=\$(git config user.email);"
+      [ -z "$author" ] || l="$l case \$GIT_COMMIT in $author) GIT_AUTHOR_NAME=\$n; GIT_AUTHOR_EMAIL=\$e;; esac;"
+      [ -z "$committer" ] || l="$l case \$GIT_COMMIT in $committer) GIT_COMMITTER_NAME=\$n; GIT_COMMITTER_EMAIL=\$e;; esac;"
+      l="$l'"
+    fi
+    sha=$(git rev-parse --short "$lsha")
+    if [ -z "$author$committer" ] && [ "${plan#*"$nl"}" = "$plan" ] && [ "${plan%% *}" = "$(git -c log.showSignature=false log --no-walk --format=%h "$lsha")" ]; then
+      # The last commit alone: an amend with its own message less the line. --only leaves what is staged out of it, and the
+      # test keeps another commit, checked out by mistake, from taking this message.
+      what=${plan#* }; what=${what%;}
+      how="Run this in that checkout (an agent that is refused it: a person runs it). It makes the last commit again without the line, with the same files (each commit keeps its author and date):$nl    [ \"\$(git rev-parse HEAD)\" = $lsha ] && git -c log.showSignature=false log -1 --format=%B | LC_ALL=C sed \"$what\" | git commit --amend --only --cleanup=whitespace -F -"
+      how="$how$nl    Check it: git diff $sha HEAD    prints nothing, as no file changed. What is lost: the signature of a signed commit, unless git signs the new one."
+    else
+      if [ -n "$plan" ]; then
+        l="$l --msg-filter 'export LC_ALL=C; case \$GIT_COMMIT in"
+        while read -r me what; do l="$l $me*) sed \"${what%;}\";;"; done <<< "$plan"
+        l="$l *) cat;; esac'"
+      fi
+      how="n the top folder of that checkout with nothing left to commit, run this one command (an agent that is refused it: a person runs it). It"
+      if [ -z "$author$committer" ]; then how="I$how deletes only those lines: every file, merge, empty commit and the rest of each message stays as it is (each commit keeps its author and date)"
+      else
+        how="${theirs}Correct only commits that are yours.$nl    Then set git config user.name and user.email to the person's and, i$how rewrites only those names and addresses"
+        if [ -z "$plan" ]; then how="$how: every file, merge, empty commit, message and date stays as it is"
+        else how="$how, and deletes only those lines: every file, merge, empty commit, date and the rest of each message stays as it is"; fi
+      fi
+      how="$how:$nl    FILTER_BRANCH_SQUELCH_WARNING=1 git filter-branch --original refs/before-$sha$l -- HEAD --not --remotes${nots:+ $(git rev-parse --short "$nots")}"
+      how="$how$nl    Check it: git diff $sha HEAD    prints nothing, as no file changed (the commits as they were stay at refs/before-$sha).$nl    What is lost: the signature of a signed commit that is rewritten. A commit that a remote-tracking branch of this clone holds is not touched"
+      # A line in a pushed commit has the way out of the CI step, with no force-push (rule 7 of AGENTS.md).
+      if [ -z "$author$committer" ]; then how="$how, and this push is not refused for it: leave it there. If the check of a pull request names it, that check prints the way out: a new branch and a new pull request, no force-push."
+      else how="$how: to correct that one the owner of its branch rewrites it and pushes with --force-with-lease."; fi
+    fi
     case "$rref" in
       refs/tags/*)
         if trailers_zeros "${rsha:-0}"; then where="  The tag points at these commits, which are not on the remote yet: on the branch that holds them,"
@@ -315,8 +617,8 @@ ${rname%%
 *}:
 $hits
 $where
-    $how;
-  then point the tag at the new commit (git tag -f $(printf '%s' "${rref#refs/tags/}" | trailers_clean) <new commit>, a local move) and push again.";;
+    $how
+  Then point the tag at the new commit (git tag -f $(printf '%s' "$tname" | trailers_clean) <new commit>, a local move) and push again.";;
       *)
         case "$lref" in refs/heads/*) where="On ${rname#*
 }:";; *) where="On the branch that holds them:";; esac
@@ -325,15 +627,32 @@ ${rname%%
 *} (from ${rname#*
 }):
 $hits
-  These commits are not on the remote yet, so rewriting them needs no force-push. $where
-    $how; or, as one commit (a squash: the commits' own authors and dates are lost, the new one is yours, dated now):
-    git reset --soft $base && git commit -m \"<the message, without the line>\"
+  $yet $where
+    $how
+    Or, as one commit (a squash: the commits' own authors and dates are lost, the new one is yours, dated now):
+    git reset --soft $base && git commit -m \"<the message$drop>\"
   then push again.";;
     esac
   done <<EOF
 $refs
 EOF
-  printf '%s\n' "pre-push: what is about to be pushed names an AI tool as a co-author or as its source; the kit keeps those lines out of the project's history ('?' stands for a hidden or control character).$out" \
+  # What the first look found and no ref showed in the second (an earlier ref had spent its budget): named without a ref.
+  while IFS= read -r l; do
+    case "$nl$out$nl" in *"$nl$l$nl"*) continue;; esac
+    case "$l" in "  and "*" more") case "$out" in *"$nl  and "*" more$nl"*) continue;; esac;; esac
+    rest="$rest$nl$l"
+  done <<EOF
+$all
+EOF
+  # The headline and the last words say only what was found: a line, an author or committer, or both.
+  what='as a co-author or as its source; the kit keeps those lines'
+  l='Reword each of them on its branch, without the line,'
+  case "$nl$all" in *" header line "*": "*" is an AI tool's identity: "*)
+    what='as a co-author, as its source, or as the author or committer of a commit; the kit keeps those'
+    l='Correct each of them on its branch (delete the line, or amend who made the commit),';;
+  esac
+  [ -z "$bad" ] || [ -z "$rest" ] || out="$out${nl}In the commits being pushed, brought by a ref that was not worked out:$rest$nl  $l then push again."
+  printf '%s\n' "pre-push: what is about to be pushed names an AI tool $what out of the project's history ('?' stands for a hidden or control character).$out$tout" \
     "A human who wants the line on purpose: UAK_KEEP_AI_LINE=1 git push … (logged)." >&2
   return 1
 }

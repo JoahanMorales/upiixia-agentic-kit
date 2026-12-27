@@ -117,21 +117,121 @@ def snapshot(root, claims_dir=None):
     tmp = Path(tempfile.mkdtemp(prefix="uak-dash-"))
     # Before the first claim there is no claims branch: the page shows the backlog, all AVAILABLE.
     # Why: `uak dash` right after /uak-plan failed with "couldn't find remote ref refs/heads/claims".
-    has_claims = run_git("ls-remote", "--exit-code", "--heads", remote, "claims", cwd=root).returncode == 0
+    # UAK-444: the black box, the ledger rows and the token rows live on the branch claims-box (UAK-443), and the older
+    # ones stay on claims. One ls-remote names both branches and one fetch brings both; a missing claims-box is no error.
+    def one_line(raw):
+        text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
+        return re.sub(r"[\x00-\x1f\x7f-\x9f]+", " ", text).strip()[:300]
+
+    heads = run_git("ls-remote", "--heads", remote, "claims", "claims-box", cwd=root)
+    if heads.returncode != 0:
+        # The remote did not answer: say so, never show an empty project as if nothing had happened.
+        raise RuntimeError("cannot read the branches of %s: %s" % (one_line(remote), one_line(heads.stderr) or "git ls-remote failed"))
+    found = {line.split("\t", 1)[1].strip() for line in heads.stdout.decode("utf-8", "replace").split("\n") if "\t" in line}
+    has_claims, has_box = "refs/heads/claims" in found, "refs/heads/claims-box" in found
+    refs = (["+refs/heads/claims:refs/uak/dash-claims"] if has_claims else []) + (["+refs/heads/claims-box:refs/uak/dash-box"] if has_box else [])
+    if refs:
+        got = run_git("fetch", "-q", remote, *refs, cwd=root)
+        if got.returncode != 0:
+            raise RuntimeError("cannot fetch %s from %s: %s" % (" and ".join(r.split(":")[0][12:] for r in refs), one_line(remote), one_line(got.stderr) or "git fetch failed"))
+
+    def members(ref, branch):
+        got = run_git("archive", ref, cwd=root)
+        if got.returncode != 0:
+            raise RuntimeError("cannot read the branch %s: %s" % (branch, one_line(got.stderr) or "git archive failed"))
+        try:
+            t = tarfile.open(fileobj=io.BytesIO(got.stdout))
+        except tarfile.TarError as exc:
+            raise RuntimeError("cannot read the branch %s: %s" % (branch, one_line(exc))) from None
+        # Plain files and directories only: a symlink on claims could point the page at any local file.
+        return t, [m for m in t.getmembers() if not m.name.startswith("/") and ".." not in Path(m.name).parts and (m.isfile() or m.isdir())]
+
+    def lay(t, m):
+        # filter="data" where tarfile has it (3.12+, backports): no DeprecationWarning on stderr, and the
+        # extraction refuses what the check above already skips. Why (QA round C, 2026-11-14, C-11).
+        if hasattr(tarfile, "data_filter"):
+            t.extract(m, tmp, filter="data")
+        else:
+            t.extract(m, tmp)
+
     if has_claims:
-        git("fetch", "-q", remote, "+refs/heads/claims:refs/uak/dash-claims", cwd=root)
-        data = git("archive", "refs/uak/dash-claims", cwd=root)
-        with tarfile.open(fileobj=io.BytesIO(data)) as t:
-            for m in t.getmembers():
-                # Plain files and directories only: a symlink on claims could point the page at any local file.
-                if m.name.startswith("/") or ".." in Path(m.name).parts or not (m.isfile() or m.isdir()):
+        t, ms = members("refs/uak/dash-claims", "claims")
+        with t:
+            for m in ms:
+                lay(t, m)
+    if has_box:
+        # Of claims-box only what lives there: files right under blackbox/, metrics/ and tokens/ whose name is a plain
+        # one of at most 200 characters. A task record, a message or a path with `..` on that branch never reaches the readers.
+        # Nothing is written through what a branch holds: the folder holds only what this function laid (plain files and
+        # folders, never a link: members() above), and a name of claims-box that is a folder here, or under a file here, is skipped.
+        plain = re.compile(r"(?:(?:blackbox|tokens)/[A-Za-z0-9._-]{1,197}\.md|metrics/[A-Za-z0-9._-]{1,196}\.tsv)")
+        t, ms = members("refs/uak/dash-box", "claims-box")
+        dated = {}
+
+        def stamps(ref):
+            # The commit that last wrote each file, looked for in the last 50 commits of the branch (the digest's bound:
+            # status.sh digest_run); the 50th dates nothing unless the branch starts there. One git process.
+            out, when, n = {}, "", 0
+            try:
+                got = run_git("log", "-n", "50", "--format=%x00%ct %P", "--name-only", ref, cwd=root)
+            except RuntimeError:
+                return out
+            for line in (got.stdout.decode("utf-8", "replace").split("\n") if got.returncode == 0 else []):
+                if line.startswith("\0"):
+                    n, parts = n + 1, line[1:].split()
+                    when = parts[0] if parts and (n < 50 or len(parts) == 1) else ""
+                elif line and when.isdigit():
+                    out.setdefault(line, int(when))
+            return out
+
+        def claims_last(name):
+            # True when the copy on claims was committed after the one on claims-box; dates that cannot be read: claims-box is the newer.
+            if not dated:
+                dated["old"], dated["new"] = stamps("refs/uak/dash-claims"), stamps("refs/uak/dash-box")
+            old, new = dated["old"], dated["new"]
+            return name in old and name in new and old[name] > new[name]
+
+        def said(data):
+            # `# Tokens · machine M · updated 2026-12-02T10:00Z · …`: what a token file says of its own age.
+            got = re.match(rb"# Tokens .*? updated (.{17})", data.split(b"\n", 1)[0])
+            return got.group(1) if got and re.fullmatch(rb"\d{4}-\d\d-\d\dT\d\d:\d\dZ", got.group(1)) else None
+
+        def whole(name, old, new):
+            # A black box or ledger file of one machine and day on both branches is read whole (the day a machine moves to
+            # claims-box its morning lines stay on claims): the longer copy when it begins with every line of the other,
+            # else the lines of the copy committed first and then the other's.
+            a, b = old.split(b"\n"), new.split(b"\n")
+            while a and not a[-1]:
+                a.pop()
+            while b and not b[-1]:
+                b.pop()
+            if a == b[:len(a)]:
+                return new
+            if b == a[:len(b)]:
+                return old
+            first, then = (new, old) if claims_last(name) else (old, new)
+            return first + (b"" if first.endswith(b"\n") else b"\n") + then
+
+        with t:
+            for m in ms:
+                if not (m.isfile() and plain.fullmatch(m.name) and ".." not in m.name):
                     continue
-                # filter="data" where tarfile has it (3.12+, backports): no DeprecationWarning on stderr, and the
-                # extraction refuses what the check above already skips. Why (QA round C, 2026-11-14, C-11).
-                if hasattr(tarfile, "data_filter"):
-                    t.extract(m, tmp, filter="data")
-                else:
-                    t.extract(m, tmp)
+                dst = tmp / m.name
+                try:
+                    if not dst.exists():
+                        lay(t, m)
+                        continue
+                    new, old = t.extractfile(m).read(), dst.read_bytes()
+                    if m.name.startswith("tokens/"):
+                        # A token file on both: the newer one, by its own stamp; equal or missing stamps: by the commit.
+                        a, b = said(old), said(new)
+                        if (a > b) if (a and b and a != b) else claims_last(m.name):
+                            continue
+                        dst.write_bytes(new)
+                    else:
+                        dst.write_bytes(whole(m.name, old, new))
+                except (OSError, tarfile.TarError):
+                    continue  # a folder where the file would be, a file where its folder would be, a name this system cannot hold: the entry is skipped
     # TASKS.md and PROJECT.md of the base branch in one git process (UAK-147: the leases are read from the base's PROJECT.md, as status and board do).
     names = ["refs/uak/dash-base:.uak/TASKS.md", "refs/uak/dash-base:.uak/PROJECT.md"]
     blob = run_git("cat-file", "--batch", cwd=root, input="\n".join(names).encode() + b"\n").stdout

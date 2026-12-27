@@ -1,4 +1,4 @@
-# measured on the pull request run 50219856240 (first version, 5 tests): Linux 3.4 s, windows 25.4 s; this version: 11 tests on Linux and macOS (about 12 s on Linux under load), 6 on Windows (about 7 s on Linux); macOS and Windows estimated at 6x and 7.5x of Linux, then the rule
-# rule: max x 1.25 rounded up, never less than max + 2 s
-ci 90
-windows 60
+# measured 2026-12-24 51486123684
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 10.6 s (51486123684), macos 19.1 s (50940980819), windows 43.9 s (51455774648)
+ci 24
+windows 55

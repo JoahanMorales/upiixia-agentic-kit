@@ -1,0 +1,3 @@
+# estimate until CI measures it: about 15 s here; macOS and Windows by the ratio of test_install_light
+ci 40
+windows 130

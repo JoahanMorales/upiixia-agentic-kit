@@ -31,6 +31,9 @@ pr-sync	pr_sync_run	pr_sync_mutate	github.sh	uak_cli	pr-sync [ID]   failed check
 away	tx	away_mutate	claim.sh	uak_cli	away   this identity closed its session (SessionEnd hooks run it): no reviews for it until its next command
 retire	tx	retire_mutate	claim.sh	uak_cli	retire NAME...   an identity that no longer runs leaves the reviewer rotation (its human or itself)
 register-reviewer	tx	register_reviewer_mutate	review-merge.sh	uak_cli	register-reviewer NAME...  (UAK_HUMAN, from the main checkout)
+# uak-region:begin cmd-unregister-reviewer
+unregister-reviewer	tx	unregister_reviewer_mutate	review-merge.sh	uak_cli	unregister-reviewer NAME...  (UAK_HUMAN, from the main checkout) takes the role back
+# uak-region:end cmd-unregister-reviewer
 merge	merge_run	-	review-merge.sh	uak_merge	merge ID
 # uak-region:begin cmd-merge-wait
 merge	-	-	-	-	merge ID --wait   with Merge-Engine: ci, waits for the forge's runs of the candidate (Merge-Train-Wait-Seconds at most), then lands or answers as a second merge does

@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import socket
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -372,7 +373,10 @@ class Server(http.server.ThreadingHTTPServer):
     def server_bind(self):
         if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        super().server_bind()
+        # Not HTTPServer.server_bind: it calls socket.getfqdn(), a reverse DNS lookup that took some 36 s on macOS CI
+        # runners at every start of the picker (as in lib/setup.py and lib/design_round.py). Nothing here reads server_name.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 def make_handler(rnd, k, hosts):

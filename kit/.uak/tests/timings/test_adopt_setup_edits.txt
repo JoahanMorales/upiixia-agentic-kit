@@ -1,0 +1,7 @@
+# measured 2026-12-26 51965180926
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 23.8 s (51965180926), macos 92.0 s (51965180926), windows 395.6 s (51965180926)
+# Estimate: the per-case times of run 51778363327 for the moved cases, plus four new ones, until CI measures it.
+# ci is an estimate until CI measures it again: the entry before, 205 (macOS 157 s x 1.25 = 197), times the ratio measured here
+# (6-core ARM: 46 s against 120 s, 0.38) and about a tenth more; Windows still runs one scene at a time
+ci 115
+windows 495

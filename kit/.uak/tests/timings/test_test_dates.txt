@@ -1,0 +1,3 @@
+# Initial Mac runs took 1.142 s and 2.141 s. Round the maximum plus 2 s up. Windows awaits CI.
+ci 5
+windows 10

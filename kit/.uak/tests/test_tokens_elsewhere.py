@@ -146,7 +146,7 @@ def no_content_leaves_the_machine(r):
     team = tokens(r, f, cfg, "--team")
     expect(SECRET not in team.stdout + team.stderr, "nothing shown")
     clone = f.base / "content-check"
-    r.g(f.base, "clone", "-q", "-b", "claims", f.remote, clone)
+    r.g(f.base, "clone", "-q", "-b", "claims-box", f.remote, clone)
     published = [p for p in (clone / "tokens").glob("*.md")]
     expect(published, "a file was published")
     body = "\n".join(p.read_text(encoding="utf-8") for p in published)

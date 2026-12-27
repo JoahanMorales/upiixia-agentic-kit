@@ -161,7 +161,7 @@ def merge_gate_finds_venv_and_explains_scope(r):
     out = red.stdout + red.stderr
     expect("Smoke red" in out and "uakfixturetool" in out and "(log: " in out, "the reason quotes the log: " + out)
     log = out.split("(log: ")[1].split(")")[0]
-    expect(Path(log).exists(), "the gate log is kept: " + log)
+    expect((f.clones[0] / log).exists(), "the gate log is kept: " + log)
     venv = f.clones[0] / ".venv" / "bin"
     venv.mkdir(parents=True)
     (venv / "uakfixturetool").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")

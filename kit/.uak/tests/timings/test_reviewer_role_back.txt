@@ -1,0 +1,5 @@
+# measured 2026-12-25 51716752312
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 63.7 s (51716752312), windows 242.9 s (51716752312); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (65)
+# UAK-354: estimates from a local run (about 130 s on a loaded 6-core ARM machine), to be measured on CI; Windows skips two cases.
+ci 80
+windows 304

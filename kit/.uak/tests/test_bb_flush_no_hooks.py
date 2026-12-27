@@ -42,7 +42,7 @@ def wait_flushed(pending, seconds=40):
 
 
 def published(f):
-    out = f.r.g(f.remote, "ls-tree", "-r", "--name-only", "claims").stdout
+    out = f.r.g(f.remote, "ls-tree", "-r", "--name-only", "claims-box", allowed=None).stdout
     return "blackbox/" in out
 
 

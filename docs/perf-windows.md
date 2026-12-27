@@ -186,3 +186,7 @@ checkout (UAK-014), bash 3.2 (UAK-013), and a task listed before a dependency no
 `uak merge` itself is not in the scenario (its gate runs the fixture's smoke); the scope check UAK-008 rewrote is
 tested on its own in test_gate_scope.py (the same verdicts and reasons, 200 files, file names that look like
 patterns), not against the old engine.
+
+## Why the runner does not read the files' output on Windows and macOS (UAK-195)
+
+Moved from rule 9 of `AGENTS.md` (UAK-403). An open question, not a proven cause: `windows (3)` of run 45645537660 (job 139315504846) ended with exit code 3840 inside `test_hook_session_start_speed` while the runner read stdout through a pipe, and no mechanism was found; the pipe gives nothing where no browser is declared.

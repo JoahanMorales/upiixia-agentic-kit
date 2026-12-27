@@ -48,7 +48,7 @@ if [ "$mode" != product ] && [ "$mode" != light ]; then
     fi
   done
   [ -n "$python_runtime" ] || { printf '%s\n' 'PACKAGE_UNVERIFIED: tests need Python 3.8+ (standard library).' >&2; exit 2; }
-  PYTHONIOENCODING=utf-8; PYTHONUTF8=1; export PYTHONIOENCODING PYTHONUTF8  # a Windows console is cp1252: "→" crashed a print
+  smoke_py_io=${PYTHONIOENCODING+=$PYTHONIOENCODING} smoke_py_utf8=${PYTHONUTF8+=$PYTHONUTF8}; PYTHONIOENCODING=utf-8; PYTHONUTF8=1; export PYTHONIOENCODING PYTHONUTF8  # a Windows console is cp1252: "→" crashed a print
   # Every .uak/tests/test_*.py, in C order: a new test file runs here with no edit (kit_lint checks the discovery).
   # shellcheck disable=SC2012
   tests=$(LC_ALL=C ls -1 .uak/tests 2>/dev/null | LC_ALL=C grep -E '^test_[A-Za-z0-9_]+[.]py$' || :)
@@ -420,6 +420,22 @@ for line in sys.stdin:
           if (index(s, "Verify:") == 1) { sub(/^Verify:[[:space:]]*/, "", s); print s; exit } }' "$tf")
       fi
     done
+    # uak-region:begin affected-verify · the task's Verify as amended: the claims' answer wins over .uak/TASKS.md (UAK-360).
+    # `plan --amend` writes the new Verify to the claims branch, not to TASKS.md, so an amended task ran the old command. What
+    # the loop above read stays only when the claims give none, and that is said once. As `uak red` reads it.
+    if [ -n "$task" ]; then
+      shown=$(unset UAK_JSON UAK_JSON_META; bash .uak/bin/uak status --task "$task" --full 2>&1) || :
+      amended=$(printf '%s\n' "$shown" | sed -n 's/^Verify: //p' | head -n 1)
+      if [ -n "$amended" ]; then verify=$amended
+      elif [ -n "$verify" ]; then
+        verify=$(printf '%s' "$verify" | tr -d '\r')   # a CRLF checkout of TASKS.md
+        # The claims were read when status names the task on a line of its own, or says that the published backlog lacks it.
+        if printf '%s\n' "$shown" | awk -v id="$task" '($1 == id && $2 == "|") || index($0, id " is not in TASKS.md") { f = 1 } END { exit !f }'; then
+          printf 'Verify read from .uak/TASKS.md: uak status shows no Verify for %s\n' "$task"
+        else printf '%s\n' 'Verify read from .uak/TASKS.md: claims could not be read, so an amended Verify is not seen'; fi
+      fi
+    fi
+    # uak-region:end affected-verify
     # The roadmap of a coordinated repository lives on the claims branch, not in TASKS.md: ask uak, as `uak red` does.
     if [ -n "$task" ] && [ -z "$verify" ]; then verify=$(bash .uak/bin/uak status --task "$task" --full 2>/dev/null | sed -n 's/^Verify: //p' | head -n 1); fi
     verify=${verify#\`}; verify=${verify%\`}
@@ -458,6 +474,130 @@ for line in sys.stdin:
     printf '%s\n' 'PACKAGE_PASS: coordination verified with real Git processes and a local bare remote.'
   fi
 fi
+# uak-region:begin affected-product · `smoke --affected` runs the project's product smoke as the merge gate does (UAK-449).
+# Why (autopsy, 2026-12-16): --affected ended with PRODUCT_UNVERIFIED and never ran .uak/bin/smoke-project; the gate ran
+# it on the candidate, so 8 of 9 failed CI runs and 4 gate refusals of the largest project were lint or type errors found
+# after an approval. Here: the same call the gate's smoke ends with (`smoke-init.sh gate`), once, after the affected
+# tests, with the gate's environment (lib/review-merge.sh rm_gate_env and rm_run_smoke: the checkout's or the main
+# checkout's virtualenv first on PATH, UAK_MAIN_CHECKOUT, a gate port in UAK_PORT, none of the caller's identity, and
+# the caller's own PYTHONIOENCODING and PYTHONUTF8, not the two this file exports for the kit's tests: the gate's call
+# is product mode and never exports them, so a check that printed a tick passed here and failed there), with what `uak`
+# itself exports before any of that (the C locale in LC_ALL, the Git Bash argument rule and, when stdin is no terminal, net_guard's
+# three GIT_* names: under the caller's locale a check of a sorted list passed here and was refused at the gate), without
+# what `uak` unsets (Git's GIT_DIR and the like: started by a Git alias or a pre-push hook in a linked worktree, a check
+# that ran `git ls-files` from a subfolder got no file, passed here with the stamp and was refused there), and both streams
+# in one log, as the gate keeps them (the gate shows none of it on the terminal: it keeps the log raw in a file and
+# quotes one cleaned line; a plain `smoke` prints the adapter's output as it comes, and so does this). No clock is put on it, as the gate puts none (the boot smoke has its own, smoke-init.sh boot).
+# The output is shown whole, then on a failure its first failing line, then the gate's own verdict line as the LAST line
+# of stdout; the exit status is the gate's. On a pass the tip's SHA goes to uak-out/smoke-affected in the main checkout's
+# git dir (the stamp `uak done` reads, UAK-450), only when every file was in that commit before the run and the run
+# changed no tracked file (the gate refuses a smoke that did: rm_commit_and_check). No adapter (the
+# gate looks for a file, so does this), --list, and the gate's own call (it never passes --affected): nothing here runs.
+# Out of reach, so the adapter may still see a difference: a name the caller exports that the kit's scripts also use as a
+# variable of their own (BASE, ID, CMD, ROOT, REMOTE, mode, root, tests: it arrives with the script's value, and the
+# scripts differ), and what differs only because the two commands were started differently (PWD, OLDPWD, SHLVL, the kind
+# of stdin, GIT_CONFIG_PARAMETERS and GIT_EXEC_PATH of the alias that started one of them).
+if [ -n "$affected" ] && [ -z "$list_only" ] && { [ "$mode" = package ] || [ "$mode" = light ]; } && [ -f .uak/bin/smoke-project ]; then
+  # Every name here is given its value once (the region reader counts a name given twice at the top of a file).
+  # As `pwd` writes it, not as Git does: on Git Bash Git answers C:/…, and its colon splits PATH in two (the gate's
+  # own root is a `pwd -P` too).
+  ap_top=$(git rev-parse --show-toplevel >/dev/null 2>&1 && cd "$(git rev-parse --show-toplevel)" 2>/dev/null && pwd -P || :)
+  ap_git=$([ -n "$ap_top" ] && cd "$ap_top" && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P || :)
+  ap_main=$([ -n "$ap_git" ] && cd "$ap_git/.." 2>/dev/null && pwd -P || :)
+  ap_tip=$([ -n "$ap_top" ] && git -C "$ap_top" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || :)
+  # Read before the run: what the smoke itself leaves behind (a build's output) is not a change of the author's.
+  ap_dirty=$([ -n "$ap_top" ] && git -C "$ap_top" status --porcelain 2>/dev/null || printf unknown)
+  ap_venv=$(for v in "$ap_top/.venv" "$ap_main/.venv" "$ap_top/venv" "$ap_main/venv"; do [ -n "$ap_top" ] || break; if [ -d "$v/Scripts" ]; then printf '%s:' "$v/Scripts"; break; fi; if [ -d "$v/bin" ]; then printf '%s:' "$v/bin"; break; fi; done)
+  ap_stamp=${ap_git:+$ap_git/uak-out/smoke-affected}
+  # The gate's port, chosen as rm_gate_env chooses it: above the worktrees' range, from this process id, the next
+  # free pair (not probed on Windows, where a connect to a closed port takes ~2 s). Not the caller's UAK_PORT.
+  ap_gbase=$(case "${UAK_PORT_BASE:-}" in (''|*[!0-9]*) printf 9100;; (*) printf '%s' "$((UAK_PORT_BASE + 1000))";; esac)
+  ap_port=$(p=$(( ap_gbase + ($$ % 80) * 10 )); for t in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40; do
+      case "$(uname -s 2>/dev/null)" in (MINGW*|MSYS*|CYGWIN*) break;; esac
+      (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null || (exec 3<>"/dev/tcp/127.0.0.1/$((p + 1))") 2>/dev/null || break
+      p=$((p + 10)); [ "$p" -lt "$((ap_gbase + 800))" ] || p=$ap_gbase
+    done; printf '%s' "$p")
+  ap_log=$(mktemp "${TMPDIR:-/tmp}/uak-smoke-product.XXXXXX") || exit 2
+  trap "rm -f \"\$ap_log\"; ${smoke_clean:-:}" EXIT
+  printf '%s\n' 'Product smoke: bash .uak/bin/lib/smoke-init.sh gate (it runs .uak/bin/smoke-project, as the merge gate does on the candidate):'
+  # In package mode the line above that exports the two Python variables kept what the caller had ("" when it had
+  # none, "=VALUE" when it had one, empty too): the adapter gets that back. In light mode nothing was exported.
+  ap_rc=$( (unset UAK_SMOKE_TESTS UAK_SMOKE_GATE_NONE UAK_TASK UAK_SESSION UAK_AGENT UAK_AGENT_HUMAN
+    case "$mode:${smoke_py_io-}" in (package:=*) export PYTHONIOENCODING="${smoke_py_io#=}";; (package:*) unset PYTHONIOENCODING;; esac
+    case "$mode:${smoke_py_utf8-}" in (package:=*) export PYTHONUTF8="${smoke_py_utf8#=}";; (package:*) unset PYTHONUTF8;; esac
+    # What `uak` unsets: its first line of code, then its own three (the test reads both lines from bin/uak). Only here,
+    # in the adapter's subshell.
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+    unset UAK_MERGE_ENGINE hack_cmd hack_main
+    # What `uak` exports before it does anything (bin/uak, its first lines; written again here, since that file cannot
+    # be sourced: the test's real `uak merge` is what keeps these two from drifting), then net_guard itself, from the
+    # library `uak` loads: nothing when stdin is a terminal, as in a `uak merge` typed by a person.
+    export LC_ALL=C MSYS2_ARG_CONV_EXCL="refs/;origin/;${UAK_REMOTE:-origin}/;HEAD;FETCH_HEAD;:"
+    { . .uak/bin/lib/net.sh && net_guard; } 2>/dev/null || :
+    # SHLVL is not matched: `uak merge` is a shell that starts the smoke, so the gate's adapter is deeper than this one.
+    PATH="$ap_venv$PATH" UAK_MAIN_CHECKOUT="${ap_main:-$root}" UAK_PORT="$ap_port" bash .uak/bin/lib/smoke-init.sh gate) > "$ap_log" 2>&1 && printf 0 || printf '%s' "$?")
+  # The verdict is the gate's own line; one the status contradicts or that is missing (the adapter printed the last
+  # word, the script died) is written from the status, in the gate's words.
+  ap_said=$(LC_ALL=C grep -E '^PRODUCT_(PASS|FAIL|UNVERIFIED): ' "$ap_log" | tail -n 1)
+  ap_verdict=$(case "$ap_rc:$ap_said" in
+    (0:PRODUCT_PASS:*) printf '%s' "$ap_said";;
+    (0:*) printf '%s' 'PRODUCT_PASS: current adapter exited 0.';;
+    (*:PRODUCT_FAIL:*|*:PRODUCT_UNVERIFIED:*) printf '%s' "$ap_said";;
+    (*) printf 'PRODUCT_FAIL: adapter exit=%s' "$ap_rc";;
+  esac)
+  if [ "$(tail -n 1 "$ap_log")" = "$ap_verdict" ]; then LC_ALL=C sed '$d' "$ap_log"; else cat "$ap_log"; fi
+  if [ "$ap_rc" -ne 0 ]; then
+    # The line is the project's text: it is repeated only through the kit's cleaner (no control byte reaches the
+    # terminal twice, a long line is cut and says by how much). A kit result line or the gate's verdict is not a cause.
+    ap_hit=$(LC_ALL=C grep -n -Ev '^[[:space:]]*$' "$ap_log" | LC_ALL=C grep -Ev '^[0-9]+:[[:space:]]*([A-Z][A-Z0-9_]*(_PASS|_RESULT|_SKIP)([: ]|$)|PRODUCT_(FAIL|UNVERIFIED): )' |
+      LC_ALL=C grep -Ei '^[0-9]+:.*(error|fail|not found|no module|no such file|cannot find|is not recognized)' | head -n 1)
+    ap_first=$(LC_ALL=C grep -n -Ev '^[[:space:]]*$' "$ap_log" | LC_ALL=C grep -Ev '^[0-9]+:PRODUCT_(PASS|FAIL|UNVERIFIED): ' | head -n 1)
+    ap_line=${ap_hit:-$ap_first}
+    ap_show=$( { . .uak/bin/lib/untrusted.sh && printf '%s' "${ap_line#*:}" | uak_clean 300; } 2>/dev/null || :)
+    if [ -z "$ap_line" ]; then :
+    elif [ -z "$ap_show" ]; then
+      printf "Line %s of the product smoke's output above is where to look (not repeated here: this machine could not clean it for display).\n" "${ap_line%%:*}"
+    elif [ -n "$ap_hit" ]; then
+      printf "First failing line (line %s of the product smoke's output): %s\n" "${ap_line%%:*}" "$ap_show"
+    else
+      printf "No line of the product smoke's output says error or fail; its first line: %s\n" "$ap_show"
+    fi
+    # This commit did not pass here any more: its stamp goes. Another commit's (another worktree's run) is not touched.
+    if [ -z "$ap_dirty" ] && [ -n "$ap_tip" ] && [ -f "$ap_stamp" ] && [ "$(cat "$ap_stamp" 2>/dev/null)" = "$ap_tip" ]; then rm -f "$ap_stamp"; fi
+    printf '%s\n' "$ap_verdict"
+    exit "$ap_rc"
+  fi
+  # Read again after the run: a tracked file the check changed (a formatter that fixes, a lock file) is a refusal at
+  # the gate. The entries that were not there before the run; a file that is not tracked is not one.
+  ap_now=$([ -n "$ap_top" ] && git -C "$ap_top" status --porcelain --untracked-files=no 2>/dev/null || :)
+  ap_changed=$(printf '%s\n' "$ap_now" | LC_ALL=C grep -Fvx -e "${ap_dirty:-unknown}" | LC_ALL=C grep . || :)
+  # A check that commits leaves a clean tree on another commit: the pass is of neither. Read after the run too.
+  ap_after=$([ -n "$ap_top" ] && git -C "$ap_top" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || :)
+  if [ -n "$ap_tip" ] && [ "$ap_after" != "$ap_tip" ]; then
+    printf 'Stamp not written: the product smoke moved this checkout from commit %s to %s (a check that commits, or changes the branch), so the commit here now is not the one that was checked: make the check leave the commit as it is, then run it again.\n' \
+      "$(printf '%s' "$ap_tip" | cut -c 1-12)" "$(printf '%s' "${ap_after:-no commit}" | cut -c 1-12)"
+    if [ -f "$ap_stamp" ] && [ "$(cat "$ap_stamp" 2>/dev/null)" = "$ap_tip" ]; then rm -f "$ap_stamp"; fi
+  elif [ -n "$ap_changed" ]; then
+    ap_n=$(printf '%s\n' "$ap_changed" | grep -c . || :)
+    ap_names=$( { . .uak/bin/lib/untrusted.sh && printf '%s\n' "$ap_changed" | head -n 5 | cut -c 4- | tr '\n' ',' | sed 's/,$//;s/,/, /g' | uak_clean 400; } 2>/dev/null || :)
+    printf 'Stamp not written: the product smoke changed %s tracked file%s (%s%s); the merge gate refuses that ("Smoke/Verify modified tracked files of the candidate"): make the check leave tracked files as they are, or commit what it writes, then run it again.\n' \
+      "$ap_n" "$([ "$ap_n" -eq 1 ] || printf s)" "${ap_names:-git status --short lists them}" "$([ "$ap_n" -le 5 ] || [ -z "$ap_names" ] || printf ' and %s more' "$((ap_n - 5))")"
+    if [ -n "$ap_tip" ] && [ -f "$ap_stamp" ] && [ "$(cat "$ap_stamp" 2>/dev/null)" = "$ap_tip" ]; then rm -f "$ap_stamp"; fi
+  elif [ -z "$ap_tip" ] || [ -z "$ap_stamp" ]; then
+    printf '%s\n' 'Stamp not written: this is not a Git checkout with a commit, so the pass is of these files only.'
+  elif [ "$ap_dirty" = unknown ]; then
+    printf 'Stamp not written: git status failed here, so it is not known that the smoke ran on the files of commit %s.\n' "$(printf '%s' "$ap_tip" | cut -c 1-12)"
+  elif [ -n "$ap_dirty" ]; then
+    ap_count=$(printf '%s\n' "$ap_dirty" | grep -c . || :)
+    printf 'Stamp not written: the smoke ran on %s file%s changed or not added since commit %s (git status --short lists them); commit, then run it again for the stamp uak done reads.\n' \
+      "$ap_count" "$([ "$ap_count" -eq 1 ] || printf s)" "$(printf '%s' "$ap_tip" | cut -c 1-12)"
+  elif ! { mkdir -p "$ap_git/uak-out" && printf '%s\n' "$ap_tip" > "$ap_stamp"; } 2>/dev/null; then
+    printf 'Stamp not written: %s cannot be written.\n' "$ap_stamp"
+  fi
+  printf '%s\n' "$ap_verdict"
+  exit 0
+fi
+# uak-region:end affected-product
 if [ "$mode" = package ] || [ "$mode" = light ]; then
   printf '%s\n' 'PRODUCT_UNVERIFIED: --package-only does not run the app nor enable product auto-merge.'
   exit 0

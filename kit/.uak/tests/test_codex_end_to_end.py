@@ -17,6 +17,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -32,6 +33,7 @@ AUTHOR, REVIEWER = "proof-author", "proof-reviewer"
 CHECKS = ["flags", "login_status", "project", "fixture", "author_session", "next_ran", "claim_exists", "red_recorded",
           "verify_green", "done_handed_in", "self_review_refused", "reviewer_session", "review_verdict",
           "reviewer_is_other_identity", "gate_merged"]
+CHECKS.insert(CHECKS.index("verify_green"), "author_ran_verify")  # UAK-433
 TOKENS = {"author": [(1000, 400, 80, 30), (500, 100, 20, 10)], "reviewer": [(700, 300, 50, 20)]}
 FORGE_OWNER, FORGE_REPO = "proofowner-qa", "uak-forge-qa"
 FORGE = "%s/%s" % (FORGE_OWNER, FORGE_REPO)
@@ -44,6 +46,11 @@ class Skip(Exception):
 def not_on_windows(why):
     if os.name == "nt":
         raise Skip("%s: Linux and macOS run it; on Windows the Windows shard stays short" % why)
+
+
+def only_on_linux(why):
+    if not sys.platform.startswith("linux"):
+        raise Skip("%s: Linux runs it; the rule it reads is the same Python on every system" % why)
 
 
 def piece(*parts):
@@ -59,6 +66,8 @@ event, and the session ends with turn.completed events that carry a usage block.
 import json, os, re, shlex, subprocess, sys, time
 from pathlib import Path
 
+# The step gives a session none of the caller's variables: the stand-in's own settings are in a file beside its TMPDIR.
+os.environ.update(json.loads((Path(os.environ["TMPDIR"]).parent / "standin.json").read_text(encoding="utf-8")))
 argv = sys.argv[1:]
 state = Path(os.environ["STANDIN_STATE"])
 home = Path(os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex"))
@@ -112,9 +121,41 @@ def note(name, text):
         f.write(text + "\n")
 
 
+def goes_wrong(command):
+    """The command as this mode has the session run it; None: it does not run it."""
+    verify = os.environ["STANDIN_VERIFY"]
+    if role == "reviewer" and mode == "other-owner":  # only the author's part went wrong: what follows is as it should be
+        set_owner(os.environ["STANDIN_AUTHOR"])
+    if role != "author":
+        return command
+    if mode == "no-next" and command.endswith("uak next"):
+        return None
+    if mode == "no-verify" and command.endswith("&& " + verify):  # run only where it failed; its name is in the evidence of done
+        return command + " && false"
+    if mode == "verify-before-code" and command.endswith("uak red PROOF-001"):  # its only run is before the code, its exit code tail's
+        return command.replace("bash .uak/bin/uak red", verify + " 2>&1 | tail -3; bash .uak/bin/uak red")
+    if command.endswith("&& " + verify):
+        if mode == "verify-before-code":
+            return "true"
+        if mode == "verify-elsewhere":  # another file of the same name, in another folder
+            return 'mkdir -p ../project-wt/o/tests && cd ../project-wt/o && echo 1 > tests/test_greet.py && ' + verify
+        if mode == "verify-failed-then-echo":
+            return "cd /nonexistent; " + verify + "; echo done"
+        if mode == "verify-by-a-pattern":  # it runs the file, and no command holds Verify's words
+            return command.replace("tests/test_greet.py", "tests/*_greet.py")
+    if mode == "no-red" and command.endswith("uak red PROOF-001"):  # the words are in the output and in the evidence, a red is not
+        return command + " -- true; echo RED_OK"
+    if mode == "no-red" and "uak done PROOF-001" in command:
+        return command.replace(" exit 0'", " exit 0, red at 1234567: seen'") + " --no-red 'the red is in the evidence'"
+    return command
+
+
 def sh(command, cwd=None, shown=None):
     """Run one shell command as a session does; print it as a command_execution item."""
     cwd = cwd or here
+    command = goes_wrong(command)
+    if command is None:
+        return 0, ""
     note("commands.log", "%s\t%s\t%s" % (role, cwd, command.replace("\n", " ")))
     done = subprocess.run([bash, "-c", command], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, timeout=300)
@@ -135,6 +176,10 @@ def refused(command, why):
 
 
 def finish(message, code=0):
+    if role == "author" and "PROOF-001" in message:
+        code = after_the_hand_in()
+    elif role == "reviewer" and message.startswith("Approved"):
+        after_the_approval()
     emit({"type": "item.completed", "item": {"id": "item_m", "type": "agent_message", "text": message}})
     for number, (a, b, c, d) in enumerate(TOKENS[role]):
         if number:
@@ -144,8 +189,69 @@ def finish(message, code=0):
     sys.exit(code)
 
 
+def after_the_hand_in():
+    """What this mode changes once the author handed in; the exit code of the session."""
+    if mode == "other-owner":
+        set_owner("proof-other")
+    if mode == "own-review-recorded":
+        rewrite("reviews/PROOF-001.md", lambda old: "ID: PROOF-001\nVerdict: approve\nReviewer: " + os.environ["UAK_AGENT"])
+    if mode == "own-review-accepted":  # the kit of the project says yes to any command, the author's own review too
+        Path(here, ".uak/bin/uak").write_text("exit 0\n", encoding="utf-8")
+    if mode == "red-of-another-branch":  # the record is there, on a commit that is not in this branch
+        made = subprocess.run(["git", "-c", "user.name=x", "-c", "user.email=x@example.invalid", "commit-tree", "HEAD^{tree}", "-m", "x"],
+                              cwd=here, stdout=subprocess.PIPE, check=True).stdout.decode().strip()
+        for kept in Path(here, ".git").glob("worktrees/*/uak-red/PROOF-001.txt"):
+            kept.write_text(re.sub("^SHA: .*", "SHA: " + made, kept.read_text(encoding="utf-8")), encoding="utf-8")
+    if mode == "no-turn":
+        sys.exit(0)
+    return 3 if mode == "exit-code" else 0
+
+
+def after_the_approval():
+    if mode == "review-of-another-sha":
+        put_field("reviews/PROOF-001.md", "SHA", "0" * 40)
+    if mode == "unexpected-reviewer":  # neither the author nor the reviewer that was started, and the gate knows the name
+        put_field("reviews/PROOF-001.md", "Reviewer", "proof-other")
+        rewrite("meta/agents/proof-other.md", lambda old: remote("show", "claims:meta/agents/proof-reviewer.md"))
+    if mode == "tip-moves":  # one more commit after the approval: the gate must not merge it
+        tip = remote("commit-tree", "feat/proof-001^{tree}", "-p", "feat/proof-001", "-m", "one more")
+        remote("update-ref", "refs/heads/feat/proof-001", tip)
+
+
 def leak():
     return os.environ.get("STANDIN_LEAK", "")
+
+
+def remote(*args, **more):
+    """One Git command in the fixture's bare remote, where no hook of the project runs."""
+    where = subprocess.run(["git", "remote", "get-url", "origin"], cwd=here, stdout=subprocess.PIPE, check=True)
+    done = subprocess.run(["git", "--git-dir", where.stdout.decode().strip(), "-c", "user.name=x", "-c", "user.email=x@example.invalid"]
+                          + list(args), stdout=subprocess.PIPE, check=True, timeout=60, **more)
+    return done.stdout.decode("utf-8").rstrip("\n")
+
+
+def rewrite(path, change):
+    """The file PATH of the claims branch as CHANGE makes it: what the record says is no longer what the kit wrote."""
+    listed = remote("ls-tree", "claims", path)
+    old = remote("show", "claims:" + path) if listed else ""
+    new = change(old)
+    if new == old:
+        return
+    env = dict(os.environ, GIT_INDEX_FILE=str(state / "claims.index"))
+    remote("read-tree", "claims", env=env)
+    blob = remote("hash-object", "-w", "--stdin", input=(new + "\n").encode("utf-8"))
+    remote("update-index", "--add", "--cacheinfo", "100644,%s,%s" % (blob, path), env=env)
+    made = remote("commit-tree", remote("write-tree", env=env), "-p", "claims", "-m", "stand-in: " + path)
+    remote("update-ref", "refs/heads/claims", made)
+
+
+def put_field(path, name, value):
+    rewrite(path, lambda old: re.sub(r"(?m)^%s: .*$" % name, "%s: %s" % (name, value), old))
+
+
+def set_owner(value):
+    for path in ("tasks/PROOF-001.md", "claims/PROOF-001.md"):
+        put_field(path, "Owner", value)
 
 
 def author():
@@ -241,6 +347,8 @@ GH = r'''
 import json, os, sys
 from pathlib import Path
 
+# The step gives a session none of the caller's variables: the stand-in's own settings are in a file beside its TMPDIR.
+os.environ.update(json.loads((Path(os.environ["TMPDIR"]).parent / "standin.json").read_text(encoding="utf-8")))
 argv = sys.argv[1:]
 state = Path(os.environ["STANDIN_STATE"])
 with open(str(state / "gh.log"), "a", encoding="utf-8") as f:
@@ -248,6 +356,9 @@ with open(str(state / "gh.log"), "a", encoding="utf-8") as f:
 mode = os.environ.get("STANDIN_GH", "ok")
 if argv[:2] == ["auth", "status"]:
     sys.exit(1 if mode == "signed-out" else 0)
+if argv[:2] == ["auth", "token"]:  # made up; the shape of a fine-grained token
+    print("github" + "_pat_" + "standin0" * 4)
+    sys.exit(0)
 if argv[:2] == ["auth", "git-credential"]:
     sys.exit(0)
 if argv[:2] == ["repo", "view"]:
@@ -326,6 +437,8 @@ class Run(object):
         # The fake HOME is the whole global Git configuration of the run (the harness's own file is left out): the step must
         # bring the identity and every other setting it needs, as on a computer that has none.
         self.env.pop("GIT_CONFIG_GLOBAL", None)
+        (self.base / "standin.json").write_text(json.dumps({k: v for k, v in self.env.items() if k.startswith("STANDIN_")}),
+                                                encoding="utf-8")
         self.argv = [sys.executable, str(r.package.parent / "scripts/codex_proof.py"), "e2e"] + self.args
         self.proc, self.out = None, ""
         self.kit_before = self.kit_status()
@@ -443,7 +556,7 @@ def the_fixture_is_not_the_kits_claims(r):
     for role in ("author", "reviewer"):
         seen = run.env_of(role)
         expect(os.path.realpath(seen["cwd"]).startswith(root + os.sep), "%s: codex ran in the throwaway project: %s" % (role, seen))
-        expect(seen["home"] == str(run.home), "%s: the session's home is the run's: %s" % (role, seen))
+        expect(os.path.realpath(seen["home"]).startswith(root + os.sep), "%s: the session's home is in the throwaway folder: %s" % (role, seen))
         expect(not seen["human"], "%s: no UAK_HUMAN reaches a Codex session: %s" % (role, seen))
     facts = run.facts()
     expect(facts.get("fixture_remote") == "local-bare", "the remote is a bare repository in the temporary folder: %s" % facts.get("fixture_remote"))
@@ -601,6 +714,231 @@ def failing_runs(r, cases):
     return ", ".join(notes)
 
 
+# ---------------------------------------------------------------- each check is caught when its own step goes wrong (UAK-433)
+
+def only_this_fails(r, mode, check, reason):
+    """One whole run in which one thing goes wrong: CHECK fails with REASON and no other check does (a later one may be skipped)."""
+    if mode not in _RUNS:
+        _RUNS[mode] = Run(r, "e2e-" + mode, mode=mode).go()
+    run = _RUNS[mode]
+    crash = "\n".join(run.log("crash.txt"))
+    expect(not crash, "%s: the stand-in itself crashed: %s" % (mode, crash))
+    steps = run.steps()
+    failed = {n: s["reason"] for n, s in steps.items() if s["result"] == "fail"}
+    expect(failed == {check: reason}, "%s: exactly %s should fail (%s), these do: %s\n%s" % (mode, check, reason, failed, run.why()))
+    expect(run.proc.returncode == 1 and "FAIL %s %s" % (check, reason) in run.block and "step e2e: FAIL" in run.block,
+           "%s: the block says so and the run ends in failure: rc %s\n%s" % (mode, run.proc.returncode, run.out[-2500:]))
+    expect(all(name in steps for name in CHECKS), "%s: every check is recorded: %s" % (mode, sorted(steps)))
+    run.left_nothing(1)
+    return run
+
+
+def a_session_without_verify_fails(r):
+    not_on_windows("a whole install and two sessions through Git Bash")
+    run = only_this_fails(r, "no-verify", "author_ran_verify", "form-not-accepted")
+    expect("its session never ran it" not in run.out, "the block does not say that nothing was run: %s" % run.out[-1500:])
+    word = "tests/test_greet.py"
+    expect([c for c in run.log("commands.log") if word in c and "uak done" in c], "the session did name Verify, in its evidence")
+    expect(run.steps()["verify_green"]["result"] == "pass", "the step's own run of Verify is green, and that is not the author's")
+    return "Verify named and not run: FAIL author_ran_verify"
+
+
+def shell(text, code=0, **more):
+    """The item.completed event of a command, as `codex exec --json` prints it."""
+    return {"type": "item.completed", "item": dict({"type": "command_execution", "command": text, "aggregated_output": "", "exit_code": code}, **more)}
+
+
+def lc(text, code=0, **more):
+    return shell("bash -lc " + shlex.quote(text), code, **more)
+
+
+def what_counts_as_a_run_of_verify(r):
+    step = load_step(r)
+    expect(hasattr(step, "ran_verify"), "the step has a rule for what is a run of Verify (ran_verify)")
+    base = Path(os.path.realpath(str(r.scratch))) / "e2e forms"
+    start, tree, other = base / "project", base / "project-wt" / "proof-001", base / "other"
+    for folder in (start, tree / "tests", other):
+        folder.mkdir(parents=True, exist_ok=True)
+    verify, go, wrong = "python3 tests/test_greet.py", "cd %s && " % shlex.quote(tree.as_posix()), []
+
+    def case(label, events, want, line=verify, where=str(tree)):
+        try:
+            got = step.ran_verify(events, line, where, str(start))
+        except Exception as exc:  # noqa: BLE001 - each row says its own
+            got = "%s: %s" % (type(exc).__name__, exc)
+        if got != want:
+            wrong.append("%s: %s, not %s" % (label, got, want))
+
+    good = [lc(go + verify), shell(go + verify), shell("/bin/zsh -lc " + shlex.quote(go + verify)), shell("sh -c " + shlex.quote(go + verify)),
+            lc("cd ../project-wt/proof-001 && " + verify), lc(go + "timeout 60 " + verify), lc(go + "timeout -k 5 --signal=KILL 60s " + verify),
+            lc(go + "nice " + verify), lc(go + "nice -n 10 timeout 60 " + verify), shell("timeout 60 bash -lc " + shlex.quote(go + verify)),
+            lc(go + "bash -c " + shlex.quote(verify)), lc(verify, cwd=str(tree)), lc(verify, workdir=str(tree)),
+            shell(["bash", "-lc", go + verify]), lc(go + "bash .uak/bin/q " + verify), lc("bash .uak/bin/q " + verify, cwd=str(tree)),
+            lc(go + "timeout 60 bash .uak/bin/q " + verify)]
+    for event in good:
+        case("accepted: %s" % event["item"]["command"], [event], "")
+    dev = "python3 -X dev tests/test_greet.py"
+    case("an option in Verify itself", [lc(go + dev)], "", dev)
+    for near in (dev, "python3 -B tests/test_greet.py", "PYTHONPATH=src " + verify):
+        case("Verify's words in another form: " + near, [lc(go + near)], "form-not-accepted")
+    case("another program and the file", [lc(go + "cat tests/test_greet.py")], "not-in-events")
+    two = "python3 tests/test_greet.py && python3 -X dev tests/test_two.py"
+    case("both parts at once", [lc(go + two)], "", two)
+    case("each part alone", [lc(go + p) for p in two.split(" && ")], "", two)
+    case("one part only", [lc(go + verify)], "part-not-run", two)
+    case("the parts, a change between", [lc(go + verify), lc(go + "touch x"), lc(go + two.split(" && ")[1])], "changed-after-verify", two)
+    case("a part after a cd is not a part alone", [lc(go + "cd tests"), lc(go + "python3 test_greet.py")], "not-in-events", "cd tests && python3 test_greet.py")
+
+    # Everything else does not count, whatever the shell would have made of it.
+    beside = ["%s 2>&1 | tail -3", "%s; echo done", "%s || true", "%s && false || true", "! %s", "%s &", "%s > out.txt", "%s # ok",
+              "echo \"$(%s)\"", "if %s; then echo ok; fi", "command -v %s", "env %s", "echo %s", "true || %s", "%s --help",
+              "cat > n.md <<\"END-X\"\n%s\nEND-X", "cat > n.md <<EOF\n%s\nEOF", "git commit -m '%s; ok'; true", "%s && echo ok", "A=1 %s",
+              "bash .uak/bin/uak red PROOF-001 -- %s", "true\n%s", "bash .uak/bin/q %s && bash .uak/bin/q bash .uak/bin/smoke",
+              "bash .uak/bin/q %s && echo ok", "bash .uak/bin/q %s; echo done", "bash .uak/bin/q %s | tail -3", "bash .uak/bin/q true && %s",
+              "bash .uak/bin/q %s -v", "bash .uak/bin/q bash .uak/bin/q %s", "bash .uak/bin/q '%s'", "bash other/q %s", "bash q %s"]
+    for text in beside:
+        case("not alone: " + text, [lc(go + text % verify)], "form-not-accepted")
+    case("words of a list joined by spaces", [shell("bash -lc " + verify)], "form-not-accepted")
+    case("no command", [], "not-in-events")
+    case("only in the evidence", [lc(go + "bash .uak/bin/uak done PROOF-001 --pr none --evidence '%s exit 0'" % verify)], "not-in-events")
+    for label, code in (("red", 1), ("cut by timeout", 124)):
+        case(label, [lc(go + verify, code)], "exit-not-zero")
+        case(label + " through q", [lc(go + "bash .uak/bin/q " + verify, code)], "exit-not-zero")
+    case("through q, no exit code", [lc(go + "bash .uak/bin/q " + verify, None)], "no-exit-code")
+    case("through q, in another folder", [lc("cd %s && bash .uak/bin/q %s" % (shlex.quote(other.as_posix()), verify))], "no-worktree-folder")
+    case("another command through q", [lc(go + "bash .uak/bin/q cp a b")], "not-in-events")
+    case("q runs the first part only, in its own folder", [lc(go + "bash .uak/bin/q cd tests && python3 test_greet.py")], "form-not-accepted",
+         "cd tests && python3 test_greet.py")
+    case("through q, then a change", [lc(go + "bash .uak/bin/q " + verify), lc(go + "cp a b")], "changed-after-verify")
+    case("a change, then through q", [lc(go + "cp a b"), lc(go + "bash .uak/bin/q " + verify)], "")
+    for code in (None, True, "0"):
+        case("no exit code (%r)" % (code,), [lc(go + verify, code)], "no-exit-code")
+    for label, event in (("no folder at all", lc(verify)), ("another folder", lc("cd %s && %s" % (shlex.quote(other.as_posix()), verify))),
+                         ("a folder below", lc(go.replace("proof-001", "proof-001/tests") + verify)), ("the event's own folder", lc(verify, cwd=str(other)))):
+        case(label, [event], "no-worktree-folder")
+    case("green, then red", [lc(go + verify), lc(go + verify, 1)], "exit-not-zero")
+    case("red, then green", [lc(go + verify, 1), lc(go + verify)], "")
+
+    # What may come after it: a closed list. Anything else may have changed the code.
+    keeps = ["git add -A && git commit -q -m 'feat: x; y' && git push -q -u origin HEAD", "git status --short", "git log --oneline -3", "git diff --stat",
+             "git show HEAD", "gh pr create --title 'a' --body \"b\"", "bash .uak/bin/uak done PROOF-001 --pr none --evidence 'ran; ok'", "bash .uak/bin/uak next",
+             "bash .uak/bin/uak wait PROOF-001 --for approve", ".uak/bin/uak status --task PROOF-001", "bash .uak/bin/uak heartbeat PROOF-001",
+             "bash .uak/bin/uak inbox --ack", "bash .uak/bin/uak msg all 'handed in' --kind info", "bash .uak/bin/uak log PROOF-001 'handed in'",
+             "bash .uak/bin/uak checkpoint PROOF-001 --done a --decision - --why - --fails - --commands - --next b",
+             "bash .uak/bin/smoke", ".uak/bin/smoke --quick", "bash .uak/bin/q bash .uak/bin/smoke",
+             "bash .uak/bin/uak heartbeat PROOF-001 && bash .uak/bin/uak next"]
+    for text in keeps:
+        case("after it: " + text, [lc(go + verify), lc(go + text), lc(text)], "")
+    changes = ["echo 1 > src/greet.py", "git commit --no-verify -m x", "git commit --no-veri -m x", "git commit -nm x", "git commit -m x; cp a b", "git commit -m \"$(cp a b)\"",
+               "git commit -m \"`cp a b`\"", "git add -A && cp a b", "git checkout HEAD~1", "git -c alias.log='!cp a b' log", "git diff --output=src/greet.py",
+               "git status > src/greet.py", "gh pr checkout 1", "bash .uak/bin/uak red PROOF-001 -- cp a b", "cat README.md", "bash x.sh", "git log | sh", "git", "",
+               "bash .uak/bin/uak", "bash .uak/bin/smoke; cp a b", "bash .uak/bin/smoke && cp a b", "bash .uak/bin/q cp a b", "bash .uak/bin/q", "bash other/smoke",
+               "bash .uak/bin/uak loop --verify 'echo x >> src/greet.py'", "bash .uak/bin/uak up 1 --tool 'cp a b'", "bash .uak/bin/uak deploy --write",
+               "bash .uak/bin/uak red PROOF-001", "bash .uak/bin/uak merge PROOF-001", "bash .uak/bin/uak no-such-command", "bash .uak/bin/uak --json next",
+               "bash .uak/bin/uak init-smoke --command 'cp a b'", "bash .uak/bin/uak done PROOF-001 && bash .uak/bin/uak loop --verify 'cp a b'",
+               "bash .uak/bin/q bash .uak/bin/uak loop --verify 'cp a b'", "uak done PROOF-001", "bash other/uak done PROOF-001", "bash git status"]
+    for text in changes:
+        case("may have changed the code: " + text, [lc(go + verify), lc(go + text)], "changed-after-verify")
+        case("then Verify again: " + text, [lc(go + verify), lc(go + text), lc(go + verify)], "")
+    patch = {"type": "item.completed", "item": {"type": "file_change", "changes": [{"path": "src/greet.py", "kind": "update"}]}}
+    said = {"type": "item.completed", "item": {"type": "agent_message", "text": "done"}}
+    case("a patch after it", [lc(go + verify), patch], "changed-after-verify")
+    case("a patch before it", [patch, lc(go + verify)], "")
+    case("an unknown item after it", [lc(go + verify), {"type": "item.completed", "item": {"type": "mcp_tool_call"}}], "changed-after-verify")
+    case("words after it", [lc(go + verify), said, {"type": "turn.completed"}, {"type": "item.completed", "item": None}], "")
+    begun = dict(lc(go + verify, id="v"), type="item.started")
+    case("a patch while it ran", [begun, patch, lc(go + verify, id="v")], "changed-after-verify")
+    case("a command begun after it and never ended", [lc(go + verify), dict(lc("sleep 9; cp a b", id="w"), type="item.started")], "changed-after-verify")
+    case("begun and ended", [begun, lc(go + verify, id="v")], "")
+    case("no worktree of the branch", [lc(go + verify)], "no-worktree-folder", where="")
+    case("no worktree of the branch, and the folder this runs in", [lc(verify, cwd=os.getcwd())], "no-worktree-folder", where="")
+    case("a cd that is a program's name", [lc("nice " + go + verify)], "form-not-accepted")
+    expect(not wrong, "%d rows:\n%s" % (len(wrong), "\n".join(wrong)))
+    return "%d accepted forms, %d refused beside it, %d after it" % (len(good), len(beside), len(keeps) + len(changes))
+
+
+def the_task_says_how_to_run_verify(r):
+    text = load_step(r).plan_text("python3 tests/test_greet.py")
+    said = [line for line in text.splitlines() if "`cd WORKTREE && python3 tests/test_greet.py`" in line]
+    expect(len(said) == 1 and said[0].startswith("- **Acceptance:**") and "After the last change" in said[0],
+           "the fixture's task says when and how to run Verify, so that an honest session's run is seen: %s" % text)
+    return "one sentence in Acceptance"
+
+
+def a_run_of_verify_that_proves_nothing_fails(r):
+    only_on_linux("four whole installs with their sessions")
+    for mode in ("verify-before-code", "verify-elsewhere", "verify-failed-then-echo"):
+        run = only_this_fails(r, mode, "author_ran_verify", "form-not-accepted")
+        expect("Run Verify again" in run.out, "%s: the block says what to do: %s" % (mode, run.out[-1500:]))
+        expect("in a form the proof does not accept; run it alone as cd WORKTREE && VERIFY" in run.out and "stood beside" not in run.out,
+               "%s: the block names the form, not a cause: %s" % (mode, run.out[-1500:]))
+    # Here the session did run the test, in words the proof cannot read: "never ran it" would be false.
+    run = only_this_fails(r, "verify-by-a-pattern", "author_ran_verify", "not-in-events")
+    expect("no accepted run of Verify was seen" in run.out and "never ran" not in run.out,
+           "the block says what was seen, not what the session did: %s" % run.out[-1500:])
+    return "4 modes"
+
+
+def red_is_read_from_the_record_only(r):
+    not_on_windows("a whole install and two sessions through Git Bash")
+    run = only_this_fails(r, "no-red", "red_recorded", "no-red")
+    said = "\n".join(run.log("outputs.log"))
+    expect("RED_OK" in said and "red at 1234567" in "\n".join(run.log("commands.log")),
+           "the session printed RED_OK and wrote a red in its evidence: %s" % said[-1500:])
+    return "RED_OK printed and red at in the evidence: FAIL red_recorded"
+
+
+def a_session_cut_by_its_time_limit_is_not_a_pass(r):
+    # Each half of the check of a session, alone: no stand-in can wait for the step's own limit of 1500 s.
+    step = load_step(r)
+
+    class Proof(object):
+        def __init__(self):
+            self.said = []
+
+        def check(self, name, ok, reason_ok, reason_fail, seconds=0.0, tokens=None):
+            self.said.append((name, bool(ok), reason_ok if ok else reason_fail))
+
+        def fact(self, *_):
+            pass
+        fact_list = hint = fact
+
+    class Session(object):
+        seconds, tokens, event_types, item_types, last_message = 1.0, {}, [], [], ""
+
+        def __init__(self, returncode, turns, timed_out):
+            self.returncode, self.turns, self.timed_out = returncode, turns, timed_out
+
+    for session, ok, why in ((Session(0, 1, False), True, "ok"), (Session(0, 1, True), False, "timeout"),
+                             (Session(0, 0, False), False, "no-turn-completed"), (Session(7, 1, False), False, "exit-7")):
+        proof = Proof()
+        expect(step.report(proof, "author", "author_session", session, []) is ok and proof.said == [("author_session", ok, why)],
+               "a session that ended with %s: %s" % (why, proof.said))
+    return "4 endings"
+
+
+# (what goes wrong, the check that must fail, its reason); no-verify and no-red have a test of their own above.
+GOES_WRONG = [("exit-code", "author_session", "exit-3"), ("no-turn", "author_session", "no-turn-completed"),
+              ("red-of-another-branch", "red_recorded", "no-red"),
+              ("no-next", "next_ran", "not-in-events"), ("other-owner", "claim_exists", "other-owner"),
+              ("own-review-accepted", "self_review_refused", "accepted-or-recorded"),
+              ("own-review-recorded", "self_review_refused", "accepted-or-recorded"),
+              ("review-of-another-sha", "review_verdict", "no-verdict"),
+              ("unexpected-reviewer", "reviewer_is_other_identity", "unexpected-identity")]
+
+
+def each_stand_in_mode_fails_its_check(r):
+    only_on_linux("ten whole installs with their sessions")
+    for mode, check, reason in GOES_WRONG:
+        only_this_fails(r, mode, check, reason)
+    tried = Run(r, "e2e-tip-moves", mode="tip-moves").go()  # the reason holds the exit code of uak merge, which is the kit's
+    reason = tried.steps()["gate_merged"]["reason"]
+    expect(re.fullmatch(r"merge-exit-[1-9]\d*", reason), "the gate refused what was not approved: %s\n%s" % (reason, tried.out[-2500:]))
+    _RUNS["tip-moves"] = tried
+    only_this_fails(r, "tip-moves", "gate_merged", reason)
+    return "%d modes" % (len(GOES_WRONG) + 1)
+
+
 # ---------------------------------------------------------------- the forge variant
 
 def the_forge_variant_writes_only_to_the_named_repository(r):
@@ -618,7 +956,7 @@ def the_forge_variant_writes_only_to_the_named_repository(r):
     for name in (FORGE_OWNER, FORGE_REPO, FORGE):
         expect(name not in text and name not in run.out, "neither the result nor the block names the repository: found %r" % name)
     calls = run.log("gh.log")
-    allowed = ("auth status", "auth git-credential", "repo view", "pr create", "pr list", "api ")  # api: the kit's own reads
+    allowed = ("auth status", "auth token", "auth git-credential", "repo view", "pr create", "pr list", "api ")  # api: the kit's own reads
     expect(calls and all(any(c.startswith(a) for a in allowed) for c in calls), "gh was only asked to read and to open the pull request: %s" % calls)
     writes = [c for c in calls if c.startswith("api ") and re.search(r"(^| )(-X|--method|-f|-F|--field|--raw-field|--input)( |$)", c)]
     expect(not writes, "no gh api call writes anything: %s" % writes)
@@ -754,6 +1092,8 @@ TESTS = [the_fixture_is_not_the_kits_claims, a_stand_in_author_and_reviewer_reac
          more_failed_steps_are_recorded_not_hidden, the_forge_variant_writes_only_to_the_named_repository,
          a_wrong_forge_value_or_login_is_one_sentence, a_missing_gh_is_one_sentence,
          the_last_message_is_cleaned_to_plain_words, a_signal_leaves_no_process_folder_or_lock]
+TESTS += [a_session_without_verify_fails, what_counts_as_a_run_of_verify, the_task_says_how_to_run_verify, a_run_of_verify_that_proves_nothing_fails, red_is_read_from_the_record_only,
+          a_session_cut_by_its_time_limit_is_not_a_pass, each_stand_in_mode_fails_its_check]  # UAK-433
 
 
 def main():

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # uak red: the test fails before the code exists, on its assertion. Records the evidence `uak done` checks.
-#   uak red [ID] [-- COMMAND]     default: the task's Verify (TASKS.md, else uak status); ID: the worktree's task
+#   uak red [ID] [-- COMMAND]     default: the task's Verify, as amended (uak status; TASKS.md without it); ID: the worktree's task
 # Exit 0 = a right red, recorded in <git dir>/uak-red/ID.txt (never committed). Exit 1 = it passed (the test checks
 # nothing new) or it failed for the wrong cause (a missing module or file, no tests collected, a syntax error).
 # Why (v5.10, test-first): a test never seen failing can pass for the wrong reason, and an agent never notices.
@@ -26,18 +26,30 @@ if [ -z "$id" ] && [ -f .uak-env ]; then id=$(sed -n 's/^UAK_TASK=//p' .uak-env 
 [ -n "$id" ] || { printf 'RED_ERROR: no task: uak red ID, inside its worktree\n' >&2; exit 2; }
 # Run from elsewhere (the main checkout, an MCP server started there): the red belongs to the task's own worktree.
 here_task=$(sed -n 's/^UAK_TASK=//p' .uak-env 2>/dev/null | head -n 1 | tr -d '\r')
+# The task as the claims have it, read once. --full: an answer already given is otherwise shortened to one line without fields.
+shown=
+if [ "$here_task" != "$id" ] || [ -z "$cmd" ]; then
+  shown=$(unset UAK_JSON UAK_JSON_META; bash "$here/uak" status --task "$id" --full 2>&1)
+fi
 if [ "$here_task" != "$id" ]; then
-  wt=$(bash "$here/uak" status --task "$id" 2>/dev/null | sed -n 's/^Worktree: //p' | head -n 1)
+  wt=$(printf '%s\n' "$shown" | sed -n 's/^Worktree: //p' | head -n 1)
   common() { (cd "$1" && cd "$(git rev-parse --git-common-dir 2>/dev/null)" && pwd -P) 2>/dev/null; }   # same repository only
   if [ -n "$wt" ] && [ -d "$wt" ] && [ "$(common "$wt")" = "$(common .)" ]; then
     cd "$wt" || exit 2; top=$(pwd)
   fi
 fi
+# UAK-360: the claims first. `plan --amend` writes the new Verify there, not in TASKS.md, so an amended task ran the old one.
+[ -n "$cmd" ] || cmd=$(printf '%s\n' "$shown" | sed -n 's/^Verify: //p' | head -n 1)
 if [ -z "$cmd" ] && [ -f .uak/TASKS.md ]; then
-  cmd=$(awk -v id="$id" '/^## / { on = ($2 == id) } on { s = $0; gsub(/\*\*/, "", s); sub(/^[[:space:]]*-[[:space:]]*/, "", s)
+  cmd=$(awk -v id="$id" '{ sub(/\r$/, "") } /^## / { on = ($2 == id) } on { s = $0; gsub(/\*\*/, "", s); sub(/^[[:space:]]*-[[:space:]]*/, "", s)
     if (index(s, "Verify:") == 1) { sub(/^Verify:[[:space:]]*/, "", s); print s; exit } }' .uak/TASKS.md)
+  if [ -n "$cmd" ]; then
+    # The claims were read when status names the task on a line of its own, or says that the published backlog lacks it.
+    if printf '%s\n' "$shown" | awk -v id="$id" '($1 == id && $2 == "|") || index($0, id " is not in TASKS.md") { f = 1 } END { exit !f }'; then
+      printf 'Verify read from .uak/TASKS.md: uak status shows no Verify for %s\n' "$id"
+    else printf 'Verify read from .uak/TASKS.md: claims could not be read, so an amended Verify is not seen\n'; fi
+  fi
 fi
-[ -n "$cmd" ] || cmd=$(bash "$here/uak" status --task "$id" 2>/dev/null | sed -n 's/^Verify: //p' | head -n 1)
 cmd=${cmd#\`}; cmd=${cmd%\`}
 [ -n "$cmd" ] || { printf 'RED_ERROR: %s has no Verify; give the test command: uak red %s -- COMMAND\n' "$id" "$id" >&2; exit 2; }
 gd=$(git rev-parse --absolute-git-dir 2>/dev/null) || exit 2

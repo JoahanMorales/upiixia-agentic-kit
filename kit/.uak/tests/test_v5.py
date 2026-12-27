@@ -74,8 +74,8 @@ def tokens_per_task_and_team(r):
     model = run("--by", "model").stdout
     expect("claude-haiku-5-5" in model and "gpt-5.5-codex" in model and "cache hit" in model, model)
     pub = run("--publish")
-    expect("published to claims:tokens/" in pub.stdout, pub.stdout + pub.stderr)
-    expect([p for p in f.files("tokens/") if p.endswith(".md")], "one file per machine on claims")
+    expect("published to claims-box:tokens/" in pub.stdout, pub.stdout + pub.stderr)
+    expect([p for p in r.g(f.remote, "ls-tree", "-r", "--name-only", "claims-box", "tokens/").stdout.split() if p.endswith(".md")], "one file per machine on claims")
     f.claim(1, "HACK-002")
     team = r.run([r.bash, ".uak/bin/uak", "tokens", "--team", "--by", "agent", "--json"], cwd=f.clones[0], env=env).stdout
     agents = {row["key"] for row in json.loads(team)}

@@ -57,6 +57,29 @@ command that claims the first task.
 In Claude Code, the first time in a folder: run `claude` there once and accept the trust question, or Claude Code
 ignores the repository's settings and an agent started without a window stops at its first command.
 
+<!-- uak-region:begin adopt -->
+## Adopt an existing project
+
+```bash
+bash ~/.uak-kit/install.sh --adopt --pilot server/ .
+git add --pathspec-from-file=.uak/adopt/placed.txt && git commit --pathspec-from-file=.uak/adopt/placed.txt -m 'chore: uak setup' && git push -u origin HEAD:main
+[ ! -f .uak/adopt/proposed.patch ] || git apply .uak/adopt/proposed.patch   # optional: the proposals
+bash .uak/bin/uak adopt issues
+UAK_HUMAN=yourname bash .uak/bin/uak plan .uak/adopt/issues-plan.md
+bash .uak/bin/uak start
+```
+
+You need Git 2.25 or later and the kit's clone in `~/.uak-kit` ([README](../README.md#get-started)). Run it at the top of a
+repository with a commit and no uncommitted change to a tracked file. The installer changes no file the project already has.
+`.uak/ADOPTION.md` lists what it would change: merges by hand and, if any, proposals, each with its own command
+(`.uak/adopt/proposed.patch` holds them all). Apply all, some or none, and commit what changed. Your Git hooks keep running (the
+installer prints how to add the kit's); the test command it finds runs once, 5 minutes at most. `--pilot` names the folders
+tasks may write (`Pilot-Paths` in `.uak/PROJECT.md`). `uak start` prints the commit line, for `.uak/adopt/placed.txt` only; on
+another branch or a protected `main`, do what it says. `uak adopt issues` reads up to 30 open issues with `gh` into
+`.uak/adopt/issues-plan.md` and publishes nothing. A person fills `Paths`, `Tests` and `Verify` of those to keep, takes `DRAFT`
+out of their headings, deletes the rest and publishes with `uak plan`. `uak start` then names what is still missing.
+<!-- uak-region:end adopt -->
+
 ## When nothing can be claimed yet
 
 The first claim needs the kit pushed to `main` (agents read `main`'s copy, not yours), an approved plan, and a
@@ -166,11 +189,12 @@ the files the app writes. Deploy early, so the first version is online while the
 
 ## The black box
 
-Every `uak` error and guard block is recorded as one anonymous line, and agents add one when the kit slows them down
-(`uak bb add friction "..." --fix "..."`). Lines carry no identities, paths, commit IDs or code, and anything that
-looks like a secret is dropped. They go to the `claims` branch under `blackbox/`, so a public repository publishes
-them. The maintainers read the black boxes of public repositories that use the kit to choose what to fix. Turn it off
-with `Blackbox: off` in `.uak/PROJECT.md` or install with `--no-blackbox`. Details:
+Every `uak` error and guard block is recorded as one line, and agents add one when the kit slows them down
+(`uak bb add friction "..." --fix "..."`). The kit takes out e-mail addresses, commit IDs and the paths it knows, and
+drops a line that looks like a secret; a line can still hold names, file names, other paths or code. They go to the
+branch `claims-box` under `blackbox/`, in commits with the Git name and email of the checkout that pushes, so a public
+repository publishes them. The maintainers read the black boxes of public repositories that use the kit to choose what
+to fix. Turn it off with `Blackbox: off` in `.uak/PROJECT.md` or install with `--no-blackbox`. Details:
 [BLACKBOX.md](../kit/.uak/docs/BLACKBOX.md).
 
 ## A hackathon

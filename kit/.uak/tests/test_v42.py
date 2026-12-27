@@ -207,7 +207,7 @@ def blackbox_dedupe_and_harness(r):
     line = "- 2026-10-10T02:35Z | v4.2.0 | codex | sprint | auto | exit3 | uak claim | CONFLICT: FREEZE | fix: -\n"
     (common(f) / "uak-blackbox.pending").write_text(line * 3, encoding="utf-8")
     r.run([r.bash, ".uak/bin/uak", "bb", "flush"], cwd=w)
-    body = "".join(f.show(p) for p in f.files("blackbox/") if p.endswith(".md"))
+    body = "".join(r.g(f.remote, "show", "claims-box:" + p).stdout for p in r.g(f.remote, "ls-tree", "-r", "--name-only", "claims-box", "blackbox/").stdout.split())
     expect(body.count("CONFLICT: FREEZE") == 1 and "(x3)" in body, "identical lines are published once with a count: " + body)
     (gitdir(f) / "uak-harness").write_text("codex\n", encoding="utf-8")
     h = r.run([r.bash, ".uak/bin/bb", "harness"], cwd=w, env={"UAK_HARNESS": ""}).stdout.strip()

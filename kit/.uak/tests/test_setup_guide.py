@@ -229,10 +229,27 @@ def measured(tmp):
                     page.wait_for_timeout(900)
                     out[(width, name)] = page.evaluate(MEASURE)
                 # closed: press Close the wizard once the check the page starts on load is over
+                # UAK-426. That check was not waited for: pressed while it runs, /api/close answers 409 and the page leaves
+                # its button disabled for good (action() in pages/setup/js-05-requests-feedback.js: disabled while the phase
+                # is busy, and nothing enables it later), so the next click waited 30 s and timed out (run 47505373391).
+                closes = []
+                page.on("response", lambda res: closes.append(res) if res.url.endswith("/api/close") else None)
                 page.goto("http://127.0.0.1:%d/?step=dashboard#code=%s" % (srv.server_port, srv.new_code()))
                 page.wait_for_selector("#content:not([data-loading])")
                 for _ in range(40):
                     page.wait_for_timeout(500)
+                    if page.evaluate("document.querySelector('.screen[data-on]').dataset.screen") == "closed":
+                        break  # the answer to the last click came after the look below
+                    quiet, until = 0, time.monotonic() + 30
+                    while quiet < 5 and time.monotonic() < until:  # nothing running on the server for half a second
+                        quiet = 0 if srv.working() else quiet + 1
+                        page.wait_for_timeout(100)
+                    try:
+                        page.wait_for_selector("#close-wizard:not([disabled])", timeout=30000)
+                    except Exception as exc:  # noqa: BLE001 (Playwright's TimeoutError, imported only with a browser)
+                        raise AssertionError("#close-wizard is not enabled after 30 s: %s; the server is %s; the last answer of /api/close: %s" % (
+                            page.evaluate("document.getElementById('close-wizard').outerHTML"), "working" if srv.working() else "idle",
+                            "%d %s" % (closes[-1].status, closes[-1].text()) if closes else "none")) from exc
                     page.click("#close-wizard")
                     page.wait_for_timeout(400)
                     if page.evaluate("document.querySelector('.screen[data-on]').dataset.screen") == "closed":

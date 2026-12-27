@@ -1,0 +1,3 @@
+# estimates until CI measures: 26 s here (ARM Linux) x 1.25 and room for macOS; Windows runs one case, the others skip there
+ci 40
+windows 30

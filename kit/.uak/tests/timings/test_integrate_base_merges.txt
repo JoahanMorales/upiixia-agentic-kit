@@ -1,0 +1,4 @@
+# measured 2026-12-25 51789555319
+# rule: max x 1.25 rounded up; one run: linux 53 s, windows 146 s (the three cases of the acceptance)
+ci 67
+windows 183

@@ -1,0 +1,5 @@
+# measured 2026-12-25 51772506469
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 18.7 s (51772506469), windows 0.1 s (51772506469); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (35)
+# UAK-424: 25 local setup processes on POSIX. Windows skips all three cases. Estimates pending CI.
+ci 35
+windows 3

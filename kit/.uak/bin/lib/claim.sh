@@ -213,7 +213,10 @@ task_progress() {
   wt=$(field "$RECORD" Worktree); [ -d "$wt" ] && same_repo_worktree "$wt" || wt=$ROOT
   [ "$(git -C "$wt" symbolic-ref --short HEAD 2>/dev/null)" = "$(field "$RECORD" Branch)" ] || return 0
   base=$(field "$RECORD" Task-Base)
-  n=$(git -C "$wt" rev-list --count "${base:-HEAD}..HEAD" 2>/dev/null || echo 0)
+  # Exclude the base's history brought in by a merge, but count the merge itself.
+  # A checkout without that remote-tracking ref still reports progress since the claim.
+  n=$(git -C "$wt" rev-list --count "${base:-HEAD}..HEAD" --not "refs/remotes/$REMOTE/$BASE" -- 2>/dev/null ||
+      git -C "$wt" rev-list --count "${base:-HEAD}..HEAD" -- 2>/dev/null || echo 0)
   last=$(git -C "$wt" log -1 --format='%h %s (%cr)' 2>/dev/null | cut -c 1-120 | tr '|' '/')
   dirty=$(git -C "$wt" status --porcelain 2>/dev/null | grep -vc '^??' || true)
   put "$RECORD" Progress "$n commit(s) since the claim · last: ${last:--} · $dirty uncommitted tracked file(s) · at $NOW"
@@ -366,6 +369,9 @@ claim_mutate() {
   coord_tick_mutate; load_task
   [ -n "$REQUEST_NEXT" ] || NEXT_TEXT=$DEFAULT_NEXT
   coord_claim_gate
+  # UAK-361: a release can race wt repair's lookup. Check inside each transaction attempt so
+  # repair cannot fall through to creating a new claim. Ordinary wt new may still create one.
+  if [ "${UAK_WT_REPAIR:-}" = 1 ] && [ "${UAK_WT_RESUME:-}" = 1 ]; then require_owner; fi
   # wt new ID --agent NAME on a claim that already belongs to NAME (after a handover, or a claim made on another
   # machine): a resume, not a new claim. Why (UpiixSol, Nov 2026): "wt new refuses owner of a handed-over claim"; the
   # agent had to git worktree add by hand. Only the owner, only on the claim's own branch, only from wt (UAK_WT_RESUME).

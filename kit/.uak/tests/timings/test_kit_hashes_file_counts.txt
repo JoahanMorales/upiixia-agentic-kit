@@ -1,0 +1,3 @@
+# UAK-397: three throwaway Git repositories, plus the control-character case on POSIX, budgeted from test_kit_hashes_stale.
+ci 6
+windows 6

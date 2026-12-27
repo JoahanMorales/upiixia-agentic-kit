@@ -1,2 +1,5 @@
-ci 70
-windows 420
+# measured 2026-12-24 51664232274
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 30.3 s (51664232274), macos 52.5 s (51664232274), windows 167.6 s (51664232274)
+# UAK-409: 730 to 941 s on Windows before this task made two cases faster.
+ci 66
+windows 210

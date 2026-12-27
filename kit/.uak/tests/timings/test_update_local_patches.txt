@@ -1,5 +1,4 @@
-# measured 2026-12-18 50351651730
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 36.7 s (50351651730), windows 189.8 s (50351651730); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (55)
-# ci (macOS) is not measured: the 13 cases took 189 s there on 2026-12-04 (entry 237); split by the Linux share of each file, times 1.25. Set it from a ci-full run when there is one.
-ci 130
-windows 238
+# measured 2026-12-24 51486123684
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 36.0 s (51455774648), macos 89.3 s (51486123684), windows 228.8 s (51486123684)
+ci 112
+windows 286

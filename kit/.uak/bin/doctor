@@ -196,7 +196,7 @@ $removed
 " in *"
 $en
 "*) true;; *) false;; esac; then ok "external skills: $en removed by your team (.uak/skills-removed)"
-    else warn "external skills: $en missing (offline or no git at install); landings use landing-story alone. Install it: bash .uak/bin/uak start --update (or bash install.sh --update TARGET from the kit clone)"; fi
+    else warn "external skills: $en missing (offline or no git at install); landings use landing-story alone. To fetch it, run the kit's installer again with --update and the same options this project was installed with"; fi
   done < .uak/settings/external-skills.tsv
 fi
 # Kit files an update could not replace because the team edited them.
@@ -223,7 +223,9 @@ grep -qx '.uak-env' .gitignore 2>/dev/null || warn ".gitignore does not ignore .
 if url=$(git config --get "remote.$remote.url"); then
   if git ls-remote --heads "$remote" >/dev/null 2>&1; then ok "remote $remote reachable"
   else bad "remote $remote unreachable: no claims possible (credentials or network)"; fi
-  if git push --dry-run -q "$remote" "HEAD:refs/heads/uak-doctor-probe" >/dev/null 2>&1; then ok "push allowed (dry-run)"
+  # --no-verify: this only asks whether the remote takes a push, and sends nothing. With the hooks on, the team's pre-push ran
+  # its suite at every doctor and start, and a red suite was told as a remote that refuses (UAK-347).
+  if git push --no-verify --dry-run -q "$remote" "HEAD:refs/heads/uak-doctor-probe" >/dev/null 2>&1; then ok "push allowed (dry-run)"
   else bad "push rejected in dry-run: no push means no claims or branches"; fi
   if git ls-remote --exit-code --heads "$remote" claims >/dev/null 2>&1; then ok "claims branch exists"
     # Work merged without a review and not yet reviewed after (UAK-290; the digest, stats and metrics count it the same way).
@@ -358,7 +360,9 @@ if not os.path.isfile(PROJ):
     sys.exit(0)
 try:
     with open(PROJ, "rb") as fh:
-        raw = fh.read()
+        raw = fh.read(131073)
+    if len(raw) > 131072:  # UAK-481: the kit-rules check below says the file is larger than doctor reads; once is enough
+        sys.exit(0)
     text = raw.decode("utf-8-sig")
 except OSError as exc:
     say("W", PROJ + " cannot be read (" + str(exc.strerror) + "): Claude Code reads no settings from it")
@@ -425,7 +429,10 @@ if [ -n "$py38" ] && [ -n "$mode_ok" ]; then
   kh=${UAK_KIT_HOME:-$(git config --get uak.kitHome 2>/dev/null)}; kh=${kh:-$HOME/.uak-kit}
   kq='<kit folder>'
   if [ -f "$kh/install.sh" ]; then
-    case "$kh" in *[!\ -~]*|*[\"\$\`\\]*) ;; *\ *) kq="\"$kh\"";; *) kq=$kh;; esac
+    # The command must run when it is pasted (UAK-481): ./ before a relative folder (`bash -x/install.sh` reads options),
+    # quotes around what the shell would read otherwise, and <kit folder> for what double quotes do not hold.
+    case "$kh" in /*|[A-Za-z]:*) ;; *) kh=./$kh;; esac
+    case "$kh" in *[!\ -~]*|*[\"\$\`\\!]*) ;; *[!A-Za-z0-9_./:@%+=,~-]*) kq="\"$kh\"";; *) kq=$kh;; esac
   fi
   sres=$("$py38" -I -c "$settings_py" "$mode" "bash $kq/install.sh --mode $mode --update ." "$py38" 2>/dev/null)
   while IFS= read -r sl; do
@@ -434,6 +441,11 @@ if [ -n "$py38" ] && [ -n "$mode_ok" ]; then
 $sres
 EOF
 fi
+# uak-region:begin cursor-attribution
+if [ -d .cursor ]; then
+  warn "With Attribution on, Cursor can add a co-author line to local agent commits. The kit refuses those commits. Ask the human to turn off commit trailers in their Cursor client (in the editor, Settings > Source Control > Attribution)."
+fi
+# uak-region:end cursor-attribution
 # The design chain: skills and steps that run on Python 3.8+, and capture screens with Playwright. Why (v6.7.0, 2026-11-21):
 # "design pick fails on python 3.9 … design shoot needs playwright not preinstalled". A project without the chain hears nothing.
 if [ -f .uak/bin/design ] && [ -f .uak/bin/lib/design_round.py ] && { [ -d .claude/skills/product-ui ] || [ -d .claude/skills/frontend-design ]; }; then
@@ -897,6 +909,7 @@ if [ -d .claude ]; then
   # install (install.sh exits 2 without it), none for an adopted project (.uak/ADOPTED: its --update reads its own).
   kr_kh=${UAK_KIT_HOME:-$(git config --get uak.kitHome 2>/dev/null)}; kr_kh=${kr_kh:-$HOME/.uak-kit}; kr_kq='<kit folder>'
   if [ -f "$kr_kh/install.sh" ]; then
+    case "$kr_kh" in /*|[A-Za-z]:*) ;; *) kr_kh=./$kr_kh;; esac  # bash would read -x/install.sh as options (UAK-481)
     case "$kr_kh" in *[!A-Za-z0-9_./:@%+=,\ -]*) ;; *\ *) kr_kq="\"$kr_kh\"";; *) kr_kq=$kr_kh;; esac
   fi
   if [ -f .uak/ADOPTED ] && [ ! -L .uak/ADOPTED ]; then kr_cmd="bash $kr_kq/install.sh --update ."

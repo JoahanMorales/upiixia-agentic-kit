@@ -25,7 +25,7 @@ secret_exception_action() {
   [ "$until" -gt "$NOW" ] && is_reserved "$(field "$claim" State)" || conflict "Task claim expired or inactive."
   owner=$(field "$claim" Owner)
   [ "$owner" != "$AGENT" ] || conflict "An exception needs a reviewer other than the owner."
-  review_identity_eligible "$AGENT" || conflict "Reviewer has no active claim nor registered role."
+  review_identity_eligible "$AGENT" || conflict "Reviewer has no active claim nor registered role.$(unregister_reviewer_mutate --ways "$AGENT")"
   normalize_paths "$SECRET_PATH" > "$TXROOT/secret-path" || die "Invalid exception path."
   normalize_paths "$(field "$claim" Paths)" > "$TXROOT/secret-scope" || die "Invalid claim scope."
   overlaps "$TXROOT/secret-scope" "$TXROOT/secret-path" || conflict "The path is outside the scope of $ID."

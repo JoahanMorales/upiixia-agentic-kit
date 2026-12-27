@@ -69,7 +69,7 @@ def json_envelope_reports_results_and_codes(r):
     odd = 'bo\\g"us\t\x01x' if os.name != "nt" else 'bo\\gus'
     weird = f.hack(0, "--json", odd, allowed=None)
     w = j.loads(weird.stdout)
-    expect(w["code"] == "unknown-command" and odd in w["message"], weird.stdout)
+    expect(w["code"] == "unknown-command" and "Unknown command: %s (" % odd.replace("\t", " ").replace("\x01", "?") in w["message"], weird.stdout)
     # UAK_JSON=1 works for a script of its own too; a command's own --json (after the command) is left alone.
     env = {"UAK_AGENT": "agent-1", "UAK_JSON": "1"}
     g = r.run([r.bash, ".uak/bin/uak", "graph", "--file", ".uak/TASKS.md"], cwd=f.worktrees[0], env=env)

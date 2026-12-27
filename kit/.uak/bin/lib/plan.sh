@@ -397,8 +397,9 @@ plan_waits_readback() {
       done
   done
   [ -s "$d/rt.ov" ] || return 0
-  # The rule is taken only when its end is found inside overlaps(); an awk that still fails says nothing (the fallback answers).
-  rule=$(awk '/^overlaps\(\)/ { f = 1 } f && /^}/ { exit } f && /function region_overlap\(/ { p = 1 } p && /^    }'\''/ { printf "%s    }\n", b; exit } p { b = b $0 "\n" }' "$UAK_BIN/lib/backlog.sh")
+  # The rule is taken from ent(), the first of the functions region_overlap calls, and only when its end is found inside
+  # overlaps(); an awk that still fails says nothing (the fallback answers).
+  rule=$(awk '/^overlaps\(\)/ { f = 1 } f && /^}/ { exit } f && /function ent\(/ { p = 1 } p && /^    }'\''/ { printf "%s    }\n", b; exit } p { b = b $0 "\n" }' "$UAK_BIN/lib/backlog.sh")
   case "$rule" in
     *'function region_overlap('*)
       awk -F'\t' "$rule"'
@@ -541,7 +542,7 @@ def parse(path):
         if m and m.group(1) in KEYS:
             key = m.group(1)
             out[cur][key] = m.group(2)
-        elif key:
+        elif key and key != "Estimate":  # Estimates end on their own line, even before a field outside KEYS.
             out[cur][key] += "\n" + ln
     return out
 

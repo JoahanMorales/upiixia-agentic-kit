@@ -21,6 +21,8 @@ def _harness():
         h = "cursor"
     elif e.get("GEMINI_CLI"):
         h = "gemini-cli"
+    elif e.get("CODEX_CI"):
+        h = "codex"
     else:
         h = "other"
     return h if re.match(r"^[A-Za-z0-9._-]+$", h) else "other"

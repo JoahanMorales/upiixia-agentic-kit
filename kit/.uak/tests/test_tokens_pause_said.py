@@ -136,7 +136,7 @@ def a_failed_publish_says_the_pause(r):
     point_origin(r, f, f.remote)
     done = tidy(r.run([r.bash, "-c", command], cwd=f.clones[0], env=dict(UAK_REMOTE="origin", CLAUDE_CONFIG_DIR=str(cfg),
                  CODEX_HOME=str(Path(cfg) / "nocodex"), UAK_BLACKBOX="off", TMPDIR=tmpdir), allowed=None), "the printed command, remote back")
-    expect(done.returncode == 0 and "TOKENS: published to claims:tokens/" in done.stdout, "the printed command publishes: %r" % (done.stdout + done.stderr))
+    expect(done.returncode == 0 and "TOKENS: published to claims-box:tokens/" in done.stdout, "the printed command publishes: %r" % (done.stdout + done.stderr))
     expect(not stamp.exists(), "a success ends the wait, as the line says")
     expect(pause_lines(done.stdout + done.stderr) == [], "a publish that worked names no pause")
 
@@ -157,7 +157,7 @@ def a_failed_publish_says_the_pause(r):
     spend(r, f, "tk-pause", 900000, 200000)   # new totals, so there is something to push
     refused = run("--publish")
     hook.unlink()
-    expect(len(refused.stderr.splitlines()) == 1 and "push to claims failed" in refused.stderr and "denied by the test remote" in refused.stderr,
+    expect(len(refused.stderr.splitlines()) == 1 and "push to claims-box failed" in refused.stderr and "denied by the test remote" in refused.stderr,
            "a refused push: one line, no pause: %r" % refused.stderr)
     expect(not stamp.exists(), "a refused push sets no pause")
     point_origin(r, f, f.base / "does-not-exist.git")

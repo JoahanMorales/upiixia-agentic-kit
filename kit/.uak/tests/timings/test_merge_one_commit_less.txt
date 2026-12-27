@@ -1,0 +1,8 @@
+# measured 2026-12-26 51965180926
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 80.9 s (51965180926), macos 192.2 s (51965180926), windows 269.5 s (51965180926)
+# UAK-445: an estimate from a local run (about 226 s for the whole file on a loaded 6-core ARM machine, x1.25), to be measured on CI;
+# Windows skips the SIGKILL cases and the two races (the cases that merge one after another remain).
+# ci is an estimate until CI measures it again: macOS 181 s (one run) x 1.25 = 227, times the ratio measured here
+# (6-core ARM: 147 s against 227 s, 0.65) and about a tenth more; Windows still runs one scene at a time
+ci 241
+windows 337

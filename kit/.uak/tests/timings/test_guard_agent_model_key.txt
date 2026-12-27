@@ -1,0 +1,5 @@
+# rule: max x 1.25 rounded up, never less than max + 2 s
+# estimate until a CI run measures it: 9 s for the whole file on the loaded dev machine (68 guard agent calls); macOS and
+# Windows from the number of processes each call starts
+ci 25
+windows 150

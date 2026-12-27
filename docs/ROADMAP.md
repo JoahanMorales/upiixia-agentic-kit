@@ -87,14 +87,19 @@ that are there, writes a short PROJECT.md and a map for a human to trim, takes o
 issues the team already has; a pilot scope (one module's paths) before the whole repo; quality gates that use the
 project's own checks. Two modes stay (sprint, marathon): adoption is a way to install marathon, not a third mode.
 
-**v7.2 · A kit that improves itself, behind a gate.** Scenario evals (`uak eval`): seeded mini-repos that replay each
+**v7.2 · Lighter and faster: a project in the least time possible.** Decided by the human on 2026-12-24. It starts by
+measuring: the same small app built with the kit and without it, reported as time, defects and tokens. Then the cost of
+what an agent reads and runs at every step (rules, skills, hooks, commands, CI minutes) goes down where the measure says
+it is spent, with no guarantee of the gates given up; the small follow-ups found while v7.1 was built go here too.
+
+**v7.3 · A kit that improves itself, behind a gate.** Scenario evals (`uak eval`): seeded mini-repos that replay each
 failure class of the black boxes against the engine, reported as k of n; mutation tests of the guard and the gates (remove
 a rule, a scenario must fail). While agents work: a repeated error in a session brings its lesson into context, and a
 correction made twice becomes a candidate check. After an event: `uak improve` clusters the black box, proposes a
 lesson, a hint or a rule as a PR, and it is adopted only if the evals pass and a human approves; it never edits the guard
 or the gates, and every adoption can be reverted.
 
-**v7.3 · The project's video.** `uak video`: a script built only from the repo's facts, ElevenLabs narration with word
+**v7.4 · The project's video.** `uak video`: a script built only from the repo's facts, ElevenLabs narration with word
 timings, real captures of the app, the terminal and the dashboard, a HyperFrames render with burned captions and a
 measured MP4; `/uak-video` runs it end to end. Plan: `docs/plans/video.md` (written 2026-11-10, not published yet).
 
@@ -106,9 +111,9 @@ Waiting: the fork with the TLA+ model of claims, the revert rate in `stats`, WHY
 - **Process targets of the claims engine.** v6.0 shipped the redesign below (persistent claims repo, reads without a
   checkout, tip-keyed cache, reused worktree), but the counts did not reach their targets: `next` 93 processes (target
   40), `status` 61 (30), `heartbeat` 139 (20), kept as expected failures in `test_claims_perf`. The reads are in v6.8 (UAK-130); `heartbeat` stays open.
-- A harness eval set from black box failures, run per release → v7.2 (`uak eval`; the test of v7.0's engine is its first scenario).
+- A harness eval set from black box failures, run per release → v7.3 (`uak eval`; the test of v7.0's engine is its first scenario).
 - Token budgets per task (`Token-Budget`, warned by `next`) → v6.7.
-- Lessons ranked by how often they were recalled, expiry for stale ones → v7.2.
+- Lessons ranked by how often they were recalled, expiry for stale ones → v7.3.
 - A live Windows Cursor session and a live Codex session with the rewritten hooks, drift recorded with `uak bb`.
 - Antigravity CLI support (the successor of Gemini CLI) once its hook and config docs settle.
 - Cursor token spend, if Cursor publishes a usage API or a local log.

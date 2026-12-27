@@ -1,0 +1,10 @@
+#!/bin/sh
+# Runs the team's own hook of this name in .git/hooks, and nothing of the kit's (one text under every name; $0 says which).
+# Why: with core.hooksPath at the kit's folder git runs no hook of .git/hooks, and Git LFS, a changelog or a ticket number
+# stopped with no word. No hook of the team's: nothing is run or said. Its exit code is this one's.
+h=${0##*/}
+c=$(git rev-parse --git-common-dir 2>/dev/null) && [ -x "$c/hooks/$h" ] || exit 0
+r=${0%/*}/../bin/lib/own-hooks.sh; [ -f "$r" ] || r=${0%/*}/../.uak/bin/lib/own-hooks.sh
+[ -f "$r" ] || r=.uak/bin/lib/own-hooks.sh   # run through a link in .git/hooks
+if bash -n "$r" 2>/dev/null; then exec bash "$r" run "$h" "$0" "$@"; fi
+printf '%s\n' "$h: the kit's own-hooks.sh is missing or damaged, so your own $h in .git/hooks was not run: restore .uak/bin/lib/own-hooks.sh" >&2

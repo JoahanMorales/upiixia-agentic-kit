@@ -406,6 +406,8 @@ coord_freeze_allowed() {
 coord_allow_mutate() {
   local coord_ids= coord_a= coord_c= coord_s=
   if [ "${1:-}" = --args ]; then
+    # A bracketed hint would otherwise get the generic identity error before the transaction.
+    coord_mark_human --check-only
     shift; coord_a=
     for coord_c in "$@"; do [ "$coord_a" = --reason ] || [ "$coord_c" != --until ] || ALLOW_UNTIL=given; coord_a=$coord_c; done
     [ -n "$ALLOW_UNTIL" ] || return 0
@@ -621,7 +623,15 @@ coord_counter_inc() {
 # reviewer rotation never offers them a review. Why (Chilangatón): a human's allow made "Alexis" an identity seen on
 # claims, and 3 review offers went to it, the last PR of the event among them.
 coord_mark_human() {
-  [ -n "$HUMAN" ] && [ "$AGENT" = "$HUMAN" ] || return 0
+  [ -n "$HUMAN" ] || return 0
+  # UAK-463: a copied hint put TU_NOMBRE on an allow decision. Check the signer even when an agent is also named.
+  case "$HUMAN" in
+    [Nn][Aa][Mm][Ee]|[Hh][Uu][Mm][Aa][Nn]|[Yy][Oo][Uu][Rr]_[Nn][Aa][Mm][Ee]|[Uu][Ss][Ee][Rr]|\
+    [Tt][Uu]_[Nn][Oo][Mm][Bb][Rr][Ee]|[Tt][Uu][Nn][Oo][Mm][Bb][Rr][Ee]|[Nn][Oo][Mm][Bb][Rr][Ee]|*'<'*|*'>'*)
+      die "UAK_HUMAN is the person's own name, not the placeholder NAME of the hint";;
+  esac
+  [ "${1:-}" != --check-only ] || return 0
+  [ "$AGENT" = "$HUMAN" ] || return 0
   case "$HUMAN" in *[!A-Za-z0-9_.-]*) return 0;; esac
   local f="$TX/meta/agents/$HUMAN.md"
   mkdir -p "$TX/meta/agents"
@@ -670,6 +680,20 @@ coord_event() {
   else coord_counter_inc "$coord_af" Events-Since-Checkpoint; fi
   coord_put "$coord_af" Last-Session "$coord_sid"; coord_put "$coord_af" Updated "$NOW"
   coord_put "$coord_sf" Updated "$NOW"
+  # UAK-456: where this identity runs, on every write made AS it: `Machine:` (the number tokens and bb publish, never
+  # the host name) and `Machine-Seen:` (this write's time), which identity_case_check (lib/tx.sh) reads on another
+  # machine. One pass with builtins, no process. A CI runner writes neither: its host name is new on every run, and a
+  # name it left there would refuse the machine that name works on. A handover writes nothing of the agent that
+  # receives the task (review of 2026-12-21: the giver's worktree is on the giver's machine, and moving the receiver
+  # there refused her on her own).
+  local coord_m= coord_ml= coord_mo=
+  if [ "${GITHUB_ACTIONS:-}" != true ] && [ "${CI:-}" != true ]; then identity_case_check machine; coord_m=${id_machine:-}; fi
+  if [ -n "$coord_m" ]; then
+    while IFS= read -r coord_ml || [ -n "$coord_ml" ]; do
+      case "$coord_ml" in "Machine: "*|"Machine-Seen: "*) ;; *) coord_mo="$coord_mo$coord_ml"$'\n';; esac
+    done < "$coord_af"
+    printf '%sMachine: %s\nMachine-Seen: %s\n' "$coord_mo" "$coord_m" "$NOW" > "$coord_af"
+  fi
   for coord_stats_key in Events Checkpoints Sessions Last-Checkpoint; do
     coord_put "$RECORD" "$coord_stats_key" "$(coord_read "$coord_taskstats" "$coord_stats_key")"
   done

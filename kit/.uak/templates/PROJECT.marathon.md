@@ -57,5 +57,7 @@ Max-Worktree-Agents: 4
 Blackbox: on
 Live-URL: -
 Additive-Paths: -
+# Git-ignored files the merge gate's checkout needs, comma-separated (local.properties, web/.env). `-`: none.
+Gate-Files: -
 Test-First: yes
 ```

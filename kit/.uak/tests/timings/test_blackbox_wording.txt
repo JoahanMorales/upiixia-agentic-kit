@@ -1,0 +1,3 @@
+# estimate until CI measures it: 5 s here; Windows by the ratio of test_blackbox_wording_install
+ci 10
+windows 30

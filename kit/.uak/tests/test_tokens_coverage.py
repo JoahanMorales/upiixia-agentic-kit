@@ -105,7 +105,7 @@ def this_machine(r):
 
 def machine_tokens(r, f):
     """This machine's tokens file on the remote's claims, or None when it has none yet."""
-    shown = r.g(f.remote, "show", "claims:tokens/%s.md" % this_machine(r), allowed=None)
+    shown = r.g(f.remote, "show", "claims-box:tokens/%s.md" % this_machine(r), allowed=None)
     return shown.stdout if shown.returncode == 0 else None
 
 

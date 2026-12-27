@@ -1412,6 +1412,15 @@ def find_capture(root):
         return [sys.executable, "-c", _PLAYWRIGHT], "playwright (webapp-testing)"
     except ImportError:
         pass
+    node = shutil.which("node")
+    if node:
+        cmd = [node, str(Path(__file__).with_name("design_shoot_node.js").resolve()), str(Path(root).resolve())]
+        try:
+            probe = subprocess.run(cmd + ["--probe"], capture_output=True, timeout=10)
+            if probe.returncode == 0:
+                return cmd, "playwright (node, from the project)"
+        except (OSError, subprocess.SubprocessError):
+            pass
     for d in skill_dirs(root):
         s = d / "motionsites-web-builder" / "scripts" / "shoot.py"
         if s.is_file():
@@ -1521,6 +1530,7 @@ def cmd_shoot(argv):
     cmd, how = find_capture(root) if todo else (None, "")
     if todo and cmd is None:
         print("DESIGN_SHOOT no capture tool (%s): install Playwright (pip install playwright && python -m playwright install chromium) "
+              "or use the project (npm install -D playwright && npx playwright install chromium) "
               "or the MotionSites skill, or set UAK_DESIGN_SHOOT to a command taking index.html OUTDIR. Not captured: %s"
               % (how, " ".join(v.name for v in todo)), file=sys.stderr)
         return 1
@@ -1531,7 +1541,14 @@ def cmd_shoot(argv):
             continue
         try:
             with shoot_lock(rnd):
-                ok, why = capture_one(cmd, html, v)
+                if how == "playwright (node, from the project)":
+                    # Keep the project's JS module mode, paths with spaces and Windows file locking immaterial.
+                    with tempfile.TemporaryDirectory(prefix="uak-probes-") as tmp:
+                        probes = Path(tmp) / "probes.json"
+                        probes.write_text(json.dumps({"QA": QA_JS, "MEDIA": MEDIA_JS, "MASS": MASS_JS}), encoding="utf-8")
+                        ok, why = capture_one(cmd + [str(probes)], html, v)
+                else:
+                    ok, why = capture_one(cmd, html, v)
         except (OSError, subprocess.SubprocessError) as exc:
             ok, why = False, str(exc)[:200]
         (done if ok else failed).append(v.name if ok else (v.name, why or "capture tool failed"))

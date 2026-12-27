@@ -45,9 +45,12 @@ def bash_major(r):
 
 def processes(r, cwd, args, payload, env=None):
     """Distinct processes of one hook call (the hook's own bash included). Bash 3.2 (macOS) has no $BASHPID to tell
-    them apart: there the call runs and counts as 0, and the counts are checked on Linux and Windows."""
+    them apart: there the call runs and counts as 0, and the counts are checked on Linux and Windows. The trace is read
+    by trace_pids of test_gate_scope.py: two processes that write at once can leave two prefixes on one line, and a
+    count of line starts lost one of them (UAK-479)."""
     if bash_major(r) < 4:
         return 0, call(r, cwd, args, payload, env)
+    from test_gate_scope import trace_pids  # here, not at the top: that file imports this one (by test_claims_perf)
     trace = r.scratch / ("v592-trace-%d" % uuid.uuid4().int)
     stdin = r.scratch / ("v592-in-%d" % uuid.uuid4().int)
     stdin.write_text(payload, encoding="utf-8")
@@ -57,7 +60,7 @@ def processes(r, cwd, args, payload, env=None):
     # and fd 9 does not reach it.
     out = r.run([r.bash, "-c", script, "_", trace.as_posix(), shims(r).as_posix(), stdin.as_posix(), "bash"] + args,
                 cwd=cwd, env=env or {}, allowed=None)
-    pids = set(re.findall(r"(?m)^\++([0-9]+) ", trace.read_text(encoding="utf-8", errors="replace")))
+    pids = trace_pids(trace.read_text(encoding="utf-8", errors="replace"))
     expect(pids, "the trace counted nothing: " + out.stderr[-300:])
     return len(pids), out
 

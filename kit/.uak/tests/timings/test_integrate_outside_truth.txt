@@ -1,6 +1,6 @@
-# measured 2026-12-05 47497175982
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 90.3 s (47497175982), windows 137.0 s (47497175982); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (292)
+# measured 2026-12-24 51486123684
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 106.9 s (51486123684), macos 260.9 s (50205909655), windows 242.6 s (51455774648)
 # estimated 2026-12-05 (UAK-316, to be measured on CI): the file lost verdicts_and_first_words_are_unchanged and the boards of NAMED and OTHER to test_integrate_outside_rows
 # scaled by the CPU seconds each file takes here (Linux 368 of 590; Windows boards emulated 109 of 160; macOS boards 368 of 462): linux 73 s, macos 233 s, windows 218 s
-ci 292
-windows 172
+ci 327
+windows 304

@@ -56,9 +56,44 @@ class Case:
         env = {k: v for k, v in os.environ.items() if not k.startswith("UAK_") and k not in ("CI", "BROWSER")}
         env.update({"GIT_CONFIG_GLOBAL": str(self.tmp / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
                     "BROWSER": "%s %s %%s" % (shlex.quote(Path(sys.executable).as_posix()), shlex.quote(self.opener.as_posix())),
-                    "PYTHONDONTWRITEBYTECODE": "1"})
+                    "PYTHONDONTWRITEBYTECODE": "1",
+                    # No install of this file fetches from the network: test_external_skills.py and
+                    # test_install_fetch_bound.py test the fetch, against local remotes (UAK-476).
+                    "UAK_EXTERNAL_SKILLS": "off"})
         env.update(extra)
         return env
+
+    def run(self, argv, d, env, stdin=subprocess.DEVNULL):
+        """The installer, for at most 120 s. Its output goes to a file, so what it had printed is still there when it is
+        cut, and so is each command it ran (`set -x`, put in by BASH_ENV; bash 3.2 cannot write that to a file). Why
+        (UAK-476): two CI runs hung here for 300 s and left no word of where."""
+        self.count += 1
+        out, trace, hook = (self.tmp / ("run%d.%s" % (self.count, kind)) for kind in ("out", "trace", "env"))
+        hook.write_bytes(("unset BASH_ENV\n"
+                          "if [ \"${BASH_VERSINFO[0]}\" -gt 4 ] || { [ \"${BASH_VERSINFO[0]}\" = 4 ] && [ \"${BASH_VERSINFO[1]}\" -ge 1 ]; }; then\n"
+                          "  exec 9>> %s; BASH_XTRACEFD=9; set -x\nfi\n" % shlex.quote(trace.as_posix())).encode("utf-8"))
+        with open(str(out), "wb") as sink:
+            proc = subprocess.Popen(argv, stdin=stdin, stdout=sink, stderr=subprocess.STDOUT, cwd=str(self.tmp),
+                                    env=dict(env, BASH_ENV=hook.as_posix()))
+            try:
+                code = proc.wait(120)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                code = None
+
+        def read(path):
+            return path.read_bytes().decode("utf-8", "replace").replace("\r\n", "\n") if path.exists() else ""
+
+        if code is None:
+            kept = Path(tempfile.mkdtemp(prefix="uak-choice-cut-"))
+            for path in (out, trace):
+                if path.exists():
+                    shutil.copy(str(path), str(kept / path.name))
+            raise AssertionError("the install into %r did not end in 120 s (kept in %s). The last lines it printed:\n%s\n"
+                                 "The last commands it ran:\n%s" % (d.name, kept, "\n".join(read(out).splitlines()[-40:]),
+                                                                    "\n".join(l[:160] for l in read(trace).splitlines()[-6:])))
+        return subprocess.CompletedProcess(argv, code, read(out))
 
     def repo(self, name=None):
         self.count += 1
@@ -80,9 +115,7 @@ class Case:
         """A new installed project (--terminal): one real install per mode, then copies of it."""
         if mode not in self.templates:
             d = self.repo("template-" + mode)
-            out = subprocess.run(self.argv(d, ["--terminal"], mode), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT, universal_newlines=True, env=self.env(), cwd=str(self.tmp),
-                                 timeout=300)
+            out = self.run(self.argv(d, ["--terminal"], mode), d, self.env())
             expect(out.returncode == 0, "install: " + out.stdout[-400:])
             self.templates[mode] = d
         self.count += 1
@@ -91,9 +124,7 @@ class Case:
         return d
 
     def piped(self, d, *args, env=None, stdin=subprocess.DEVNULL):
-        return subprocess.run(self.argv(d, args), stdin=stdin,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True,
-                              env=env or self.env(), timeout=300, cwd=str(self.tmp))
+        return self.run(self.argv(d, args), d, env or self.env(), stdin)
 
     def pty(self, d, keys, *args, env=None, wait_open=False):
         """Install with a pty as stdin and stdout; keys are sent once the question is on screen. Returns (output, code,
@@ -107,7 +138,7 @@ class Case:
         sent = keys is None and wait_open  # a flag answered: nothing to type, just wait for the opener
         opened = False
         base = len(self.opens())
-        deadline = time.time() + 240
+        deadline = time.time() + 120
         try:
             while time.time() < deadline:
                 ready, _, _ = select.select([master], [], [], 0.2)

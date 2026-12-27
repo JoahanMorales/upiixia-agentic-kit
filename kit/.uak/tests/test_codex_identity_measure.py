@@ -53,7 +53,7 @@ from test_coordination import config
 # Every variable a harness is told by; the fixtures start with none of them (a suite run inside Codex or Claude Code
 # must not decide what these cases see).
 MARKERS = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_SESSION_ID", "CODEX_VERSION", "CODEX_SANDBOX", "CODEX_THREAD_ID",
-           "CODEX_HOME", "CURSOR_TRACE_ID", "CURSOR_AGENT", "CURSOR_VERSION", "GEMINI_CLI")
+           "CODEX_HOME", "CODEX_CI", "CURSOR_TRACE_ID", "CURSOR_AGENT", "CURSOR_VERSION", "GEMINI_CLI")
 CODEX_VARS = ("CODEX_SESSION_ID", "CODEX_VERSION", "CODEX_SANDBOX", "CODEX_THREAD_ID", "CODEX_HOME")
 LEAD, SCOUT = "gpt-6.2-sol", "gpt-6-luna"   # balanced and fast tiers of scripts/gen_harness.py TIERS (the Mac's record)
 SID = "019b1c2d-3e4f-7a5b-8c6d-0000000a0001"

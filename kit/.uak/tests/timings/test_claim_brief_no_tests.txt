@@ -1,0 +1,3 @@
+# UAK-359 provisional: six local Git claims and a next, check against the PR matrix.
+ci 20
+windows 105

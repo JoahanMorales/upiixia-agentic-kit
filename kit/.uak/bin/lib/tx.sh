@@ -18,6 +18,23 @@ remote_setup() {
   [ -n "$USER_NAME" ] || USER_NAME=${AGENT:-uak}
   [ -n "$USER_EMAIL" ] || USER_EMAIL=uak@localhost
 }
+tx_plain_tree() {
+  # tx_plain_tree DIR COMMIT: 0 when every entry of the commit is a plain file in plain folders (100644, 100755; a folder is
+  # walked, never listed). 1: TX_ODD is the first other entry as git ls-tree prints it (MODE TYPE SHA<tab>NAME, a name with
+  # a control character, a quote, a backslash or a byte over 127 in C quotes: always one printable line), TX_ODD_N how many
+  # there are. 2: git could not list the commit. One git process and no other on a plain branch, whatever its size: no name
+  # holds a newline there, so what follows one is a mode, and the patterns are every way not to begin 100644 or 100755.
+  local pt_out= nl=$'\n'
+  TX_ODD= TX_ODD_N=0
+  pt_out=$(git -C "$1" -c core.quotePath=true ls-tree -r "$2" 2>/dev/null) || return 2
+  case "$nl$pt_out" in
+    *"$nl"[!1]*|*"$nl"1[!0]*|*"$nl"10[!0]*|*"$nl"100[!67]*|*"$nl"1006[!4]*|*"$nl"10064[!4]*|*"$nl"1007[!5]*|*"$nl"10075[!5]*) ;;
+    *) return 0;;
+  esac
+  pt_out=$(printf '%s\n' "$pt_out" | awk '$1 != "100644" && $1 != "100755" { if (!n++) first = $0 } END { print n + 0 " " first }')
+  TX_ODD_N=${pt_out%% *}; TX_ODD=${pt_out#* }
+  return 1
+}
 fresh_state() {
   TX="$TXROOT/try-$ATTEMPT"
   mkdir "$TX" || gitfail "Cannot create transaction."
@@ -44,18 +61,24 @@ fresh_state() {
   # Claims files are data read line by line: never CRLF. Git for Windows defaults to core.autocrlf=true, and every
   # field then ended in \r ("Presence-Seconds must be an integer" on the second command).
   git -C "$TX" config core.autocrlf false; git -C "$TX" config core.eol lf
-  git -C "$TX" remote add origin "$REMOTE_URL" 2> "$TXROOT/remote-error" || gitfail "Invalid remote $REMOTE ($REMOTE_URL): $(head -n 1 "$TXROOT/remote-error")"
+  # No tags (UAK-495), whatever the person's git config asks for: --no-tags at each fetch here, and for the later fetch of
+  # the base (coord_init) the clone's own config, by this option. One case keeps git's rule for that later fetch:
+  # --integrated COMMIT (done, integrate) may name a tag of the base, which comes with it.
+  local tags=--no-tags
+  [ -z "${MERGE_COMMIT:-}" ] || tags=
+  git -C "$TX" remote add $tags origin "$REMOTE_URL" 2> "$TXROOT/remote-error" || gitfail "Invalid remote $REMOTE ($REMOTE_URL): $(head -n 1 "$TXROOT/remote-error")"
   # One fetch brings claims and the base's config (PROJECT.md, TASKS.md) together: one network round trip instead
   # of three (ls-remote, fetch claims, fetch config). done/integrate/merge prove ancestry on the base, so they
   # fetch it whole later (coord_init). Wi-Fi at events drops for seconds: 3 tries (Reap: 8 "Remote unreachable").
   local refs="+refs/heads/claims:refs/uak/claims"
+  local odd= odd_name= odd_what= odd_more= odd_fix=
   case "$CMD" in done|integrate|merge) ;; *) refs="$refs +refs/heads/$BASE:refs/uak/config";; esac
   net_try=0 HAS_REMOTE=yes
-  until LC_ALL=C git -C "$TX" fetch -q --depth 2 origin $refs 2> "$TXROOT/git-error"; do
+  until LC_ALL=C git -C "$TX" fetch -q --no-tags --depth 2 origin $refs 2> "$TXROOT/git-error"; do
     if grep -qi "couldn't find remote ref refs/heads/claims" "$TXROOT/git-error"; then
       HAS_REMOTE=no
       case "$CMD" in done|integrate|merge) break;; esac
-      LC_ALL=C git -C "$TX" fetch -q --depth 2 origin "+refs/heads/$BASE:refs/uak/config" 2> "$TXROOT/git-error" && break
+      LC_ALL=C git -C "$TX" fetch -q --no-tags --depth 2 origin "+refs/heads/$BASE:refs/uak/config" 2> "$TXROOT/git-error" && break
     fi
     net_try=$((net_try + 1)); [ "$net_try" -lt 3 ] || {
       # What git said decides the extra lines (lib/net.sh); words it does not know leave the message as it was.
@@ -66,7 +89,36 @@ fresh_state() {
   done
   if [ "$HAS_REMOTE" = yes ]; then
     # HEAD^ (depth 2) is enough for the append-only lint; the full claims history (600+ commits at Reap) is not.
-    git -C "$TX" checkout -q -b claims refs/uak/claims || gitfail "checkout claims failed."
+    # UAK-495: a writer stops here when claims holds a link or a submodule: what it writes, moves and removes in $TX would
+    # go through it. The commit looked at is the one checked out, and every retry looks again. A command that only reads
+    # goes on (the branch stays readable while a person repairs it). core.symlinks=false: no link of the branch is ever
+    # made on this disk, it is a text file with the name it points at, so a reader reads nothing behind it either.
+    # A link with a name git checks out nowhere (.git, .gitmodules, ..) stops a reader's checkout too: then it is told the same.
+    case "$CMD:$ATTEMPT" in
+      status:*|next:*|digest:*|lint:*|wait:*|recall:*|inbox:read)
+        git -C "$TX" -c core.symlinks=false checkout -q -b claims refs/uak/claims 2> "$TXROOT/checkout-error" && odd=read;;
+    esac
+    if [ "$odd" != read ]; then
+      tx_plain_tree "$TX" refs/uak/claims || odd=$?
+      [ "$odd" != 2 ] || gitfail "Could not list the files of the claims branch in $TX. Nothing was written there; run the command again."
+      if [ "$odd" = 1 ]; then
+        odd_name=${TX_ODD#*$'\t'}
+        case "$TX_ODD" in 120000*) odd_what='a symbolic link';; 160000*) odd_what='a submodule';; *) odd_what="an entry of mode ${TX_ODD%% *}";; esac
+        # git's C quotes are what $'…' reads in bash and zsh; only the single quote needs its backslash.
+        case "$odd_name" in
+          *[!A-Za-z0-9._/-]*) odd_name=${odd_name#\"}; odd_name=${odd_name%\"}; odd_name="\$'$(printf '%s' "$odd_name" | sed "s/'/\\\\'/g")'";;
+        esac
+        # The same text for every branch: it lists the entries itself, by mode, so no name of the branch is ever shell text.
+        # ls-tree quotes a name as fast-import reads it, one per line; fast-import takes names no index does (.git, ..). With no
+        # such entry awk writes nothing, so there is no commit and the push has nothing to send. Never a forced push.
+        odd_fix="git fetch -q --no-tags $REMOTE +refs/heads/claims:refs/uak/repair && git ls-tree -r --full-tree refs/uak/repair | WHO=\"\$(git var GIT_COMMITTER_IDENT)\" awk '"
+        odd_fix="$odd_fix"'$1 != "100644" && $1 != "100755" { if (n++ == 0) printf "commit refs/uak/repair\ncommitter %s\ndata <<.\nclaims: keep plain files only\n.\nfrom refs/uak/repair^0\n", ENVIRON["WHO"]; sub(/^[^\t]*\t/, "D "); print }'
+        odd_fix="$odd_fix' | git fast-import --quiet && UAK_DIRECT_MAIN=1 git push $REMOTE refs/uak/repair:refs/heads/claims"
+        [ "$TX_ODD_N" -eq 1 ] || odd_more=" (and $((TX_ODD_N - 1)) more)"
+        conflict "the claims branch holds $odd_what at $odd_name$odd_more: uak writes only through plain files and folders, so nothing was written there. A person, not an agent, looks at the branch and then takes every such entry off it, in one commit, with this line in a checkout: $odd_fix"
+      fi
+      git -C "$TX" -c core.symlinks=false checkout -q -b claims refs/uak/claims || gitfail "checkout claims failed."
+    fi
   else
     git -C "$TX" checkout -q --orphan claims || gitfail "Cannot initialize claims."
   fi
@@ -236,12 +288,85 @@ snapshot() {
 # Identities that differ only in case collide on macOS and Windows disks (meta/agents/Ana-1.md opens ana-1.md), and
 # git add then commits one over the other. The name already on claims wins. Why (portability audit, Oct 2026).
 identity_case_check() {
-  local other=
+  # UAK-456: one agent name runs on one machine at a time. coord_event writes `Machine:` (the number tokens and bb
+  # publish: cksum of the host name modulo 100000) and `Machine-Seen:` in meta/agents/NAME.md; a write as that name from
+  # another number while Machine-Seen is within Presence-Seconds is refused here, before the command's mutation. Why
+  # (autopsy of 2026-12-16): one reviewer name worked from two machines in the same hours, a merge included. Never
+  # refused: a human's own name, a stamp a whole window in the future, this checkout under an earlier host name, a CI
+  # runner (`CI` or `GITHUB_ACTIONS` exactly `true`: each run is a new host name; it writes no Machine either) and the
+  # writes the kit itself makes as `scheduler` (`tick`, also with no identity, and `pr-sync` with none) or `github`
+  # (`pr-sync` in the tick workflow). Any other command under those two names (a claim, a done, a review), and a near
+  # name (`scheduler-2`), is an agent's write like any other.
+  # `identity_case_check machine` only sets id_machine and id_machines (the numbers this checkout ran as), from
+  # <common git dir>/uak-machine ("NUMBER HOSTNAME" per line, local, never on claims): hostname and cksum run once per
+  # checkout and host name, not once per transaction, and a renamed machine (a laptop named by the network it joins, a
+  # container started again over the same checkout) is still this machine.
+  local other= l= n= gd= seen= win= age= wait=
+  if [ "${1:-}" = machine ]; then
+    [ -z "${id_machine:-}" ] || return 0
+    id_machine= id_machines=' '
+    git_dir_var "$ROOT"; gd=$GD
+    if [ -n "$gd" ] && [ -f "$gd/commondir" ]; then
+      { IFS= read -r l < "$gd/commondir"; } 2> /dev/null || :; l=${l%$'\r'}
+      case "$l" in '') ;; /*|[A-Za-z]:[\\/]*) gd=$l;; *) gd=$gd/$l;; esac
+    fi
+    if [ -n "$gd" ] && [ -f "$gd/uak-machine" ]; then
+      while IFS= read -r l || [ -n "$l" ]; do
+        l=${l%$'\r'}; n=${l%% *}
+        case "$n" in ''|*[!0-9]*|??????*) continue;; esac
+        id_machines="$id_machines$n "
+        [ -z "${HOSTNAME:-}" ] || [ "$l" != "$n $HOSTNAME" ] || id_machine=$n
+      done < "$gd/uak-machine" 2> /dev/null
+    fi
+    [ -z "$id_machine" ] || return 0
+    n=$( { hostname 2>/dev/null || uname -n; } | cksum 2>/dev/null) || n=
+    n=${n%%[!0-9]*}
+    case "$n" in ''|????????????*) return 0;; esac
+    id_machine=$((10#$n % 100000))
+    case "$id_machines" in *" $id_machine "*) ;; *) id_machines="$id_machines$id_machine ";; esac
+    # Kept for the next command; a file past 64 lines (a new host name per container start) starts again.
+    if [ -n "${HOSTNAME:-}" ] && [ -n "$gd" ] && [ -d "$gd" ]; then
+      l=${id_machines// /}
+      if [ "${#l}" -gt 320 ]; then printf '%s\n' "$id_machine $HOSTNAME" > "$gd/uak-machine"
+      else printf '%s\n' "$id_machine $HOSTNAME" >> "$gd/uak-machine"; fi
+    fi 2> /dev/null || :
+    return 0
+  fi
   # A human's name is matched case-blind already (v5.5: the Mac folded Victor.md into victor.md).
   [ -n "$AGENT" ] && [ "$AGENT" != "$HUMAN" ] || return 0
   other=$(git -C "$TX" ls-tree --name-only HEAD meta/agents/ 2>/dev/null | sed 's#^meta/agents/##; s#\.md$##' |
     awk -v me="$AGENT" 'tolower($0) == tolower(me) && $0 != me { print; exit }')
   [ -z "$other" ] || conflict "Identity $AGENT differs from $other only in case; on macOS and Windows they are one file. Use $other (UAK_AGENT=$other)."
+  case "$AGENT:$CMD" in scheduler:tick|scheduler:pr-sync|github:pr-sync) return 0;; esac
+  [ "${GITHUB_ACTIONS:-}" != true ] && [ "${CI:-}" != true ] || return 0
+  # Builtins only until a name is seen within the window: most writes compare nothing and ask no host name.
+  coord_rv "$TX/meta/agents/$AGENT.md" Machine; other=$coord_r
+  coord_rv "$TX/meta/agents/$AGENT.md" Machine-Seen; seen=$coord_r
+  case "$other" in ''|*[!0-9]*|??????*) return 0;; esac
+  case "$seen" in ''|*[!0-9]*|????????????*) return 0;; esac
+  coord_cfg Presence-Seconds 1800; win=$coord_v
+  case "$win" in ''|*[!0-9]*|??????????*) win=1800;; esac
+  age=$((NOW - 10#$seen)); win=$((10#$win))
+  # Another machine's clock can be ahead: a stamp less than a window ahead counts as seen now, one further is not "seen".
+  [ "$age" -gt "-$win" ] && [ "$age" -lt "$win" ] || return 0
+  # The wait a person can act on is the window plus the skew (a stamp 5 min ahead frees the name in 35 min, not 30).
+  wait=$(((win - age + 59) / 60))
+  [ "$age" -ge 0 ] || age=0
+  identity_case_check machine
+  [ -n "$id_machine" ] && [ "$id_machine" != "$((10#$other))" ] || return 0
+  case "${id_machines:-}" in *" $((10#$other)) "*) return 0;; esac
+  # The ways out named are the ones that work to the letter from where this ran (review of 2026-12-21: in a task
+  # worktree .uak-env names the agent and wins over the shell, so the prefix printed there gave the same refusal, and
+  # `git config uak.name` only sets the prefix of names `wt new` picks). The name offered is the first free on claims.
+  n=2; while [ -e "$TX/meta/agents/$AGENT-$n.md" ] && [ "$n" -lt 99 ]; do n=$((n + 1)); done
+  other="Machine $((10#$other)) wrote last; this one is $id_machine."
+  if [ -f "$ROOT/.uak-env" ]; then
+    while IFS= read -r l || [ -n "$l" ]; do
+      case "${l%$'\r'}" in UAK_AGENT=*[!A-Za-z0-9_.-]*|UAK_AGENT=) ;; UAK_AGENT=*) gd=named;; esac
+    done < "$ROOT/.uak-env"
+  fi
+  [ "$gd" != named ] || conflict "$AGENT is active on another machine (seen $((age / 60)) min ago): wait $wait min (longer if that machine writes again). This worktree's .uak-env names its agent, and UAK_AGENT= in front of a command does not replace it; for new work under a name of your own: bash .uak/bin/wt new ID --agent $AGENT-$n (ID: a free task). $other"
+  conflict "$AGENT is active on another machine (seen $((age / 60)) min ago): wait $wait min (longer if that machine writes again), or, for new work under a name of your own, put UAK_AGENT=$AGENT-$n in front of the command. $other"
 }
 mutate() {
   coord_init
@@ -251,9 +376,11 @@ mutate() {
   # The command's mutation, named in lib/commands.tsv (in claim.sh, done.sh, plan.sh, messages.sh…). MUTATE_NOOP: an
   # idempotent call that already printed its OK (heartbeat of a closed task, integrate of an INTEGRATED one).
   reg_find "$CMD" && [ "$REG_MUTATE" != - ] || die "internal: $CMD has no mutation in lib/commands.tsv."
+  # UAK-442: the inbox read mark this machine keeps (lib/messages.sh, msg_mark_local) rides in the commit of a
+  # command that writes anyway: never a commit of its own, so a command that changes nothing still pushes nothing.
   MUTATE_NOOP=no; "$REG_MUTATE"; [ "$MUTATE_NOOP" = no ] || return 0
   # An idempotent read changes no STATE and creates no empty commit.
-  if [ -n "$(git -C "$TX" status --porcelain)" ]; then snapshot; fi
+  if [ -n "$(git -C "$TX" status --porcelain)" ]; then msg_ack_mutate carry; snapshot; fi
 }
 transaction() {
   ATTEMPT=0

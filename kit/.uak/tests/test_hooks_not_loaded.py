@@ -132,9 +132,9 @@ def bb_lines(f):
     pending = common(f) / "uak-blackbox.pending"
     if pending.exists():
         lines += pending.read_text(encoding="utf-8").splitlines()
-    names = f.r.g(f.remote, "ls-tree", "-r", "--name-only", "claims", "--", "blackbox/", allowed=None).stdout.split()
+    names = f.r.g(f.remote, "ls-tree", "-r", "--name-only", "claims-box", "--", "blackbox/", allowed=None).stdout.split()
     for name in names:
-        lines += f.r.g(f.remote, "show", "claims:" + name).stdout.splitlines()
+        lines += f.r.g(f.remote, "show", "claims-box:" + name).stdout.splitlines()
     return [l for l in lines if "| friction |" in l and "hooks" in l]
 
 

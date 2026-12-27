@@ -110,7 +110,171 @@ fi
 # for every checkout. A joiner's hooks are what doctor --fix sets, so the decision is taken before it runs.
 joining=
 if jpy=$(command -v python3 || command -v python); then joining=$("$jpy" "$here/lib/setup.py" join "$root" --path 2>/dev/null); fi
+# UAK-470: the pathspec limits both the index update and the commit. Never suggest
+# a command for a broken list: an empty pathspec can commit unrelated staged work.
+placed_problem() {
+  # Read the format written by adopt.sh: plain or quoted Git paths with three-digit
+  # octal escapes, plus :(literal) for patterns. A dry-run add also accepts deletions.
+  # Exit 3: the only files gone are ones the project removed in a commit, after it had published the record.
+  # Exit 4: files somebody changed after the adoption and did not commit, all of them. The line would publish the change
+  # (a token added to .claude/settings.json), so the person commits it first. The files the kit's own steps write are left out.
+  [ -n "$jpy" ] || return 1
+  "$jpy" -I - "$1" 2>/dev/null <<'PY'
+import hashlib, os, re, stat, subprocess, sys
+from urllib.parse import quote_from_bytes
+
+# A syntactically valid list can still have a team file appended. Verify the installation
+# receipt before reading any names. A checkout may have converted LF to CRLF.
+receipt = ".uak/adopt/installed.sha"
+if not stat.S_ISREG(os.lstat(receipt).st_mode):
+    sys.exit(1)
+with open(receipt, "rb") as f:
+    rows = f.read().splitlines()
+sums_rows, listed = list(rows), []
+expected = [row.split(b"  ", 1)[0] for row in rows if row.endswith(b"  .uak/adopt/placed.txt")]
+try:
+    with open(".uak/installed-files.txt", "rb") as f:
+        listed = f.read().splitlines()
+    rows += [row[len(b"# publish-only "):] for row in listed if row.startswith(b"# publish-only ")]
+except OSError:
+    pass
+sums = {name: digest for digest, _, name in (row.partition(b"  ") for row in rows)}
+steps = {b".uak/PROJECT.md", b".uak/TASKS.md", b".uak/OWNERS.md", b".uak/VERSION", b".uak/bin/smoke-project",
+         b".uak/bin/.smoke-project.provenance", b".uak/adopt/placed.txt"}
+
+def lf(data):
+    return data.replace(b"\r\n", b"\n")
+
+def shown(raw):
+    name = quote_from_bytes(raw, safe="/ ").replace("..", "%2E%2E")
+    return name[:197] + "..." if len(name) > 200 else name
+
+def git(*args):
+    r = subprocess.run(("git",) + args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return r.stdout if r.returncode == 0 else None
+
+def recorded(raw, data):
+    return sums[raw].decode("ascii", "replace") in (hashlib.sha256(data).hexdigest(), hashlib.sha256(lf(data)).hexdigest())
+
+def receipt_kept(data):
+    """The sums have no sum of their own: they are one line for each file of the list, in its order, and nothing else."""
+    if not all(re.fullmatch(rb"[0-9a-f]{64}  .+", row) for row in sums_rows):
+        return False
+    with open(".uak/installed-files.txt", "rb") as f:
+        if not recorded(b".uak/installed-files.txt", f.read()):
+            return True  # the list was edited, and is named itself
+    return [row[66:] for row in sums_rows] == [row for row in listed if row and row[:1] != b"#" and row != os.fsencode(receipt)]
+
+def changed(raw):
+    """Its bytes are neither the ones adoption wrote nor HEAD's (CRLF read as LF)."""
+    if raw in steps or (raw not in sums and raw != os.fsencode(receipt)):
+        return False
+    with open(raw, "rb") as f:
+        data = f.read()
+    if receipt_kept(data) if raw == os.fsencode(receipt) else recorded(raw, data):
+        return False
+    name = os.fsdecode(raw)
+    blob = git("cat-file", "blob", "HEAD:" + name)
+    if blob is None:
+        return True
+    # A clean filter: what git add would store. git diff is not asked, it trusts a file marked assume-unchanged.
+    return lf(blob) != lf(data) and git("hash-object", "--", name) != git("rev-parse", "--verify", "HEAD:" + name)
+
+found, removed, edited, head = False, "", [], None
+with open(sys.argv[1], "rb") as record:
+    digest = hashlib.sha256()
+    for line in record:
+        digest.update(line.replace(b"\r\n", b"\n"))
+    if expected != [digest.hexdigest().encode("ascii")]:
+        sys.exit(1)
+    record.seek(0)
+    for line in record:
+        raw = line.rstrip(b"\r\n")
+        if raw.startswith(b'"'):
+            if not re.fullmatch(rb'"(?:[^"\\]|\\[0-3][0-7][0-7])*"', raw):
+                sys.exit(1)
+            raw = re.sub(rb"\\([0-3][0-7][0-7])", lambda m: bytes([int(m[1], 8)]), raw[1:-1])
+        if raw.startswith(b":(literal)"):
+            raw = raw[len(b":(literal)"):]
+        elif any(c in raw for c in b"*?["):
+            sys.exit(1)
+        parts = os.fsdecode(raw).split("/")
+        if (any(c in raw for c in b"\\:\0\r\n") or raw.startswith(b"-") or
+                any(p.lower() in ("", ".", "..", ".git") for p in parts)):
+            sys.exit(1)
+        found = True
+        path = ""
+        for i, part in enumerate(parts):
+            path = os.path.join(path, part)
+            try:
+                mode = os.lstat(path).st_mode
+            except OSError:
+                mode = 0
+            if not (stat.S_ISREG(mode) if i == len(parts) - 1 else stat.S_ISDIR(mode)):
+                # Only data in a diagnostic, never interpolated into the suggested command.
+                name = shown(raw)
+                if head is None:
+                    head = set(subprocess.run(["git", "ls-tree", "-rz", "--name-only", "HEAD"],
+                                              stdout=subprocess.PIPE).stdout.split(b"\0"))
+                if os.fsencode(sys.argv[1]) in head and raw not in head:
+                    removed = removed or name
+                    break
+                print(name)
+                sys.exit(0)
+        else:
+            if changed(raw):
+                edited.append(shown(raw))  # a comma in a name is shown as %2C
+if not found:
+    sys.exit(1)
+if edited:
+    print(", ".join(edited))
+    sys.exit(4)
+if removed:
+    print(removed)
+    sys.exit(3)
+PY
+}
+# settled: the refusal matters only while there is something to publish.
+push_code=push_command push_pr= absent= adopted=no settled=no placed_rc=0
+if [ -e .uak/ADOPTED ] || [ -L .uak/ADOPTED ]; then
+  adopted=yes
+  record=.uak/adopt/placed.txt
+  if [ ! -f "$record" ] || [ -L "$record" ] || [ -L .uak/adopt ] || [ -L .uak ]; then
+    push_code=adopt_placed_missing
+    push_cmd=".uak/adopt/placed.txt is missing or is not a regular file. Restore the adoption record before publishing."
+  elif absent=$(placed_problem "$record"); placed_rc=$?; case "$placed_rc" in 0|3|4) false;; esac; then
+    push_code=adopt_placed_invalid
+    push_cmd="Cannot verify .uak/adopt/placed.txt. Check the adoption record before publishing."
+  elif [ "$placed_rc" = 4 ]; then
+    settled=yes push_code=adopt_placed_file_changed
+    push_cmd="Changed after the adoption and not committed: $absent. Commit each change yourself or undo it before publishing."
+  elif [ -n "$absent" ]; then
+    [ "$placed_rc" != 3 ] || settled=yes
+    push_code=adopt_placed_file_missing
+    push_cmd="The recorded file $absent is missing or is not a regular file. Restore it before publishing."
+  else
+    spec_file="--pathspec-from-file=$record"
+    push_cmd="git add $spec_file && git commit $spec_file -m 'chore: uak setup'"
+    ref=$(git symbolic-ref -q HEAD 2>/dev/null) || ref=
+    cur=HEAD
+    case "$ref" in refs/heads/*) cur=${ref#refs/heads/};; esac
+    if [ "$ref" = "refs/heads/$base" ]; then
+      push_cmd="$push_cmd && git push -u $remote HEAD:$base"
+      push_pr="If $base is protected, submit the same commit through a pull request."
+    else
+      push_pr="Merge the commit from $cur into $base."
+    fi
+    push_pr="$push_pr Use Git 2.25 or later. Older versions reject --pathspec-from-file without committing or pushing."
+  fi
+else
+  push_cmd="git add -A && git commit -m 'chore: uak setup' && git push -u $remote HEAD:$base"
+fi
+# A joiner sees the join screens instead of the publication step.
+if [ "$joining" = join ] && [ "$push_code" != push_command ] && [ "$settled" = no ]; then
+  C "$push_code" path="$absent"; note "the kit cannot be published yet: $push_cmd"
+fi
 if [ "$steps" = yes ] && [ "$joining" = join ]; then "$jpy" "$here/lib/setup.py" join "$root" --show; exit 0; fi
+
 # --steps (UAK-161): the journey in the wizard's order and names, read from the project's own files and the remote
 # branches already fetched (no network), so a step done in the browser or in the terminal is done in both. The one
 # next step comes last with its command.
@@ -142,10 +306,12 @@ if [ "$steps" = yes ]; then
     case "$(from Freeze-Epoch < .uak/PROJECT.md)" in ''|0) r=no;; *[!0-9]*) r=no;; *) r=yes;; esac
     step "$r" "Schedule" "bash .uak/bin/uak clock \"YYYY-MM-DD HH:MM\" \"YYYY-MM-DD HH:MM\" America/Mexico_City --write"
   fi
-  cur=$(git symbolic-ref --short HEAD 2>/dev/null || printf '%s' HEAD)
-  if git cat-file -e "refs/remotes/$remote/$base:.uak/PROJECT.md" 2>/dev/null &&
-     git diff --quiet "refs/remotes/$remote/$base" -- .uak/PROJECT.md .uak/VERSION 2>/dev/null; then r=yes; else r=no; fi
-  step "$r" "Publish the kit" "git add -A && git commit -m 'chore: uak setup' && git push -u $remote HEAD:$base"
+  set -- .uak/PROJECT.md .uak/VERSION
+  [ "$adopted" = no ] || set -- "$@" .uak/TASKS.md .uak/OWNERS.md
+  if { [ "$push_code" = push_command ] || [ "$settled" = yes ]; } && git cat-file -e "refs/remotes/$remote/$base:.uak/PROJECT.md" 2>/dev/null &&
+     git diff --quiet "refs/remotes/$remote/$base" -- "$@" 2>/dev/null; then r=yes; else r=no; fi
+  step "$r" "Publish the kit" "$push_cmd"
+  if [ "$r" != yes ] && [ -n "$push_pr" ]; then printf '         %s\n' "$push_pr"; fi
   t=$( { cat .uak/TASKS.md 2>/dev/null; git show "refs/remotes/$remote/claims:backlog/TASKS.md" 2>/dev/null; } | grep -c '^## [A-Z][A-Z0-9]*-[0-9]')
   if [ "$t" -gt 0 ] && [ "$(from Backlog-Approved < .uak/PROJECT.md)" = yes ]; then r=yes; else r=no; fi
   step "$r" "Idea and plan" "open your agent here and run /uak-plan, then set Backlog-Approved: yes in .uak/PROJECT.md"
@@ -158,13 +324,21 @@ if [ "$steps" = yes ]; then
   exit 0
 fi
 
+# A missing project file or remote can end the gate before the publication step.
+finish_before_publish() {
+  if [ "$joining" != join ] && [ "$adopted" = yes ] && [ "$push_code" != push_command ]; then
+    C "$push_code" path="$absent"; need "the kit cannot be published yet: $push_cmd"
+  fi
+  finish
+}
+
 # 1. The kit
 mode=$({ from Mode < .uak/PROJECT.md; } 2>/dev/null)
 case "$mode" in
   sprint|marathon) C kit_installed mode="$mode" version="$(cat "$here/../VERSION" 2>/dev/null)"; ok "kit installed ($mode, uak $(cat "$here/../VERSION" 2>/dev/null))";;
   *) C install_kit; HC install_sprint command='bash ~/.uak-kit/install.sh --mode sprint .'; HC install_marathon command='bash ~/.uak-kit/install.sh --mode marathon .'
      need "install the kit" "bash ~/.uak-kit/install.sh --mode sprint .   (deadline with judges)" \
-          "bash ~/.uak-kit/install.sh --mode marathon .   (a product; add --solo if you are alone on the GitHub repo)"; finish;;
+          "bash ~/.uak-kit/install.sh --mode marathon .   (a product; add --solo if you are alone on the GitHub repo)"; finish_before_publish;;
 esac
 # A project started from an older one keeps that one's kit. Why (HackADA): the repo began as a copy of the previous
 # hackathon's and ran uak 5.3.0, without five releases of fixes (the frontend gate among them).
@@ -236,10 +410,10 @@ fi
 # 2. The remote: claims, branches and reviews all live there.
 url=$(git config --get "remote.$remote.url" 2>/dev/null) ||
   { C remote_missing remote="$remote"; HC remote_add remote="$remote"
-    need "a remote named $remote" "git remote add $remote <URL of the empty GitHub repo>"; finish; }
+    need "a remote named $remote" "git remote add $remote <URL of the empty GitHub repo>"; finish_before_publish; }
 git ls-remote --heads "$remote" >/dev/null 2>&1 ||
   { C remote_unreachable remote="$remote" url="$url"; HC remote_ls_remote remote="$remote"
-    need "reach $remote ($url)" "git ls-remote $remote must work: check credentials (gh auth login) or the network"; finish; }
+    need "reach $remote ($url)" "git ls-remote $remote must work: check credentials (gh auth login) or the network"; finish_before_publish; }
 C remote_reachable remote="$remote"; ok "remote $remote reachable"
 
 # 3. Preflight: doctor's failures are the blockers; its warnings stay in doctor.
@@ -277,13 +451,28 @@ EOF
 fi
 
 # 4. The team reads .uak/ from $remote/$base, never from this checkout.
-cur=$(git symbolic-ref --short HEAD 2>/dev/null || printf '%s' HEAD)
-push_cmd="git add -A && git commit -m 'chore: uak setup' && git push -u $remote HEAD:$base"
-push_code=push_command
-[ "$cur" = "$base" ] || { push_cmd="commit them, then merge $cur into $base and push $base"; push_code=push_command_branch; }
+if [ "$adopted" = no ]; then
+  cur=$(git symbolic-ref --short HEAD 2>/dev/null || printf '%s' HEAD)
+  if [ "$cur" != "$base" ]; then
+    push_cmd="commit them, then merge $cur into $base and push $base"; push_code=push_command_branch
+  fi
+fi
+push_hints() {
+  case "$push_code" in
+    adopt_placed_missing) HC adopt_placed_missing;;
+    adopt_placed_invalid) HC adopt_placed_invalid;;
+    adopt_placed_file_missing) HC adopt_placed_file_missing path="$absent";;
+    adopt_placed_file_changed) HC adopt_placed_file_changed path="$absent";;
+    *) HC "$push_code" command="$push_cmd" branch="$cur" base="$base"
+       if [ "$adopted" = yes ]; then
+         if [ "$ref" = "refs/heads/$base" ]; then HC adopt_protected_base base="$base"
+         else HC adopt_merge_branch branch="$cur" base="$base"; fi
+       fi;;
+  esac
+}
 if ! git fetch -q "$remote" "$base" 2>/dev/null || ! main_project=$(git show "FETCH_HEAD:.uak/PROJECT.md" 2>/dev/null); then
-  C push_kit base="$base" remote="$remote"; HC "$push_code" command="$push_cmd" branch="$cur" base="$base"
-  need "push the kit to $base: agents read .uak/PROJECT.md and .uak/TASKS.md from $remote/$base, and it has none yet" "$push_cmd"
+  C push_kit base="$base" remote="$remote"; push_hints
+  need "push the kit to $base: agents read .uak/PROJECT.md and .uak/TASKS.md from $remote/$base, and it has none yet" "$push_cmd" ${push_pr:+"$push_pr"}
   finish
 fi
 main_tasks=$(git show "FETCH_HEAD:.uak/TASKS.md" 2>/dev/null)
@@ -294,8 +483,10 @@ for f in .uak/PROJECT.md .uak/TASKS.md .uak/OWNERS.md .uak/VERSION; do
   [ -f "$f" ] || continue
   git diff --quiet FETCH_HEAD -- "$f" 2>/dev/null || drift="$drift $f"
 done
-if [ -n "$drift" ]; then C push_changes files="${drift# }" base="$base"; HC "$push_code" command="$push_cmd" branch="$cur" base="$base"
-  need "push your changes to$drift: the agents still read $base's copy" "$push_cmd"
+if [ -n "$drift" ]; then C push_changes files="${drift# }" base="$base"; push_hints
+  need "push your changes to$drift: the agents still read $base's copy" "$push_cmd" ${push_pr:+"$push_pr"}
+elif [ "$push_code" != push_command ] && [ "$adopted" = yes ] && [ "$settled" = no ]; then
+  C "$push_code" path="$absent"; need "the kit cannot be published yet: $push_cmd"
 else C kit_on_main remote="$remote" base="$base" version="$main_version"; ok ".uak/ on $remote/$base matches this checkout${main_version:+ (uak $main_version)}"; fi
 
 # 5. What the gates read on $base: autonomy and the plan's approval.
@@ -349,23 +540,29 @@ EOF2
       trap - INT TERM
     fi
   fi
-  if [ "$(printf '%s\n' "$main_project" | from Pilot-Paths)" = - ]; then
-    C adopt_pilot base="$base"; HC adopt_pilot_map; HC adopt_pilot_set base="$base"
+  # Adoption writes `Pilot-Paths: -` when nobody chose; `Pilot-Chosen: yes` beside it is a person's choice of the whole
+  # repository (UAK-496). MAP.md is named for a proposal only when it holds one.
+  if [ "$(printf '%s\n' "$main_project" | from Pilot-Paths)" = - ] && [ "$(printf '%s\n' "$main_project" | from Pilot-Chosen)" != yes ]; then
+    C adopt_pilot base="$base"; _map=
+    if grep -q '^A proposal, not a decision: ' .uak/MAP.md 2>/dev/null; then HC adopt_pilot_map; _map="the proposal is in .uak/MAP.md, section Proposed pilot"
+    elif [ -f .uak/MAP.md ]; then HC adopt_pilot_none; _map="no pilot is proposed; what adoption found is in .uak/MAP.md"; fi
+    HC adopt_pilot_set base="$base"; HC adopt_pilot_whole base="$base"
     need "choose the pilot: Pilot-Paths is - on $base, so a plan may write anywhere in the repository" \
-         "the proposal is in .uak/MAP.md, section Proposed pilot" \
-         "set Pilot-Paths in .uak/PROJECT.md (folders end in /), then commit it and push it to $base"
+         ${_map:+"$_map"} \
+         "set Pilot-Paths in .uak/PROJECT.md (folders end in /), then commit it and push it to $base" \
+         "or choose the whole repository: add the line Pilot-Chosen: yes to .uak/PROJECT.md, then commit it and push it to $base"
   fi
   if [ -f .uak/bin/.smoke-project.provenance ] && tr -d '\r' < .uak/bin/.smoke-project.provenance | grep -qx 'Product-Result: UNVERIFIED'; then
     if grep -q "^- The project's own check.*: it is red on HEAD" .uak/ADOPTION.md 2>/dev/null; then
       C adopt_check_red; HC adopt_check_adoption; HC adopt_check_again
       need "your own check is red on HEAD: the smoke provenance says UNVERIFIED, so nothing calls it green" \
            ".uak/ADOPTION.md has the command and what happened" \
-           "fix the test or the command, then: bash .uak/bin/uak init-smoke --command 'THE COMMAND'"
+           "fix the test, the command or what it needs, then: bash .uak/bin/uak init-smoke --command 'THE COMMAND'"
     else
       C adopt_check_unverified; HC adopt_check_adoption; HC adopt_check_again
       need "your own check is not verified on HEAD: the smoke provenance says UNVERIFIED, so nothing calls it green" \
            ".uak/ADOPTION.md has the command and what happened" \
-           "fix the test or the command, then: bash .uak/bin/uak init-smoke --command 'THE COMMAND'"
+           "fix the test, the command or what it needs, then: bash .uak/bin/uak init-smoke --command 'THE COMMAND'"
     fi
   fi
   _bt=$(printf '%s\n' "$main_tasks" | grep -c '^## [A-Z][A-Z0-9]*-[0-9]')

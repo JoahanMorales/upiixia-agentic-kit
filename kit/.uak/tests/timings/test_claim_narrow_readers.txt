@@ -1,3 +1,5 @@
+# measured 2026-12-26 51874289692
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 14.6 s (51862885176), macos 27.1 s (51721707851), windows 83.4 s (51859094158)
 # UAK-236: three scenes of real uak on local bare remotes and the readers alone (a copy of the engine per reader put back); provisional, 17 s on a 6-core Linux machine
-ci 60
-windows 200
+ci 34
+windows 105

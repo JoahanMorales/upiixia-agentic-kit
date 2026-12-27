@@ -1,0 +1,3 @@
+# UAK-420: seconds on the author's machine x 1.25; Windows estimated. Set again from CI by the rule.
+ci 40
+windows 40

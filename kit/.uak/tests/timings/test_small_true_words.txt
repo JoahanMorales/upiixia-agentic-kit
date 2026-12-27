@@ -1,0 +1,5 @@
+# measured 2026-12-26 52013581014
+# maxima of that run: linux 24.8 s, macos 64.4 s, windows 155.2 s. Estimated since: the adoption case then grew (Linux and macOS
+# x 1.9, as measured on one machine; Windows a third adoption, + 25 s), so linux 37 s, macos 94 s, windows 181 s, each x 1.25
+ci 118
+windows 227

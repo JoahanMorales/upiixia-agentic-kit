@@ -141,6 +141,48 @@ lint_tests_named() {
 lint_paths_hint() {
   local bl=${1:-$BACKLOG} mapdir=
   [ -s "$bl" ] || return 0
+  # UAK-461: a skeleton that held web/package-lock.json passed lint and plan --check but could not be
+  # claimed. This check needs no code map. Include rows the plan itself would publish (plan_mutate).
+  local id= paths= entry= token= shown= patterns=
+  # check_owners covers npm-shrinkwrap.json and lockfiles and accepts the kit's own scripts without
+  # a row. test_lint_shared_owners compares this list with the claim's patterns.
+  local shared='/package-lock.json/ /npm-shrinkwrap.json/ /pnpm-lock.yaml/ .lock/ .lockb/ /go.sum/ /gradle.lockfile/ /lockfiles/ /migrations/ /db/migration/ /contracts/ /types/ /shared-types/ /.github/workflows/ /.gitlab-ci.yml/ /azure-pipelines.yml/'
+  patterns=$({
+    owner_rows
+    if [ "$#" -gt 0 ]; then
+      grep -E '^\|.*\|[[:space:]]*[A-Z][A-Z0-9]*-[0-9]+[[:space:]]*\|' "$bl" > "$TXROOT/lint-plan-owners" || :
+      OWNERS="$TXROOT/lint-plan-owners" owner_rows
+    fi
+  } | cut -d'|' -f1)
+  normalize_paths "$patterns" > "$TXROOT/lint-owned" 2>/dev/null || :
+  # Skip ordinary tasks in one pass (UAK-268). Use the claim's own normalization and overlap test for
+  # candidates, including brace lists, globs, directory owners and regions. A wrong owner is reported separately.
+  LINT_SHARED=$shared awk '
+    BEGIN { n = split(ENVIRON["LINT_SHARED"], part, " "); for (i = 1; i <= n; i++) gsub(/^\/|\/$/, "", part[i]) }
+    /^## / { id = ($2 ~ /^[A-Z][A-Z0-9]*-[0-9]/ ? $2 : ""); next }
+    id != "" {
+      s = $0; gsub(/\*\*/, "", s); sub(/^[[:space:]]*-[[:space:]]*/, "", s); sub(/^[[:space:]]*/, "", s)
+      if (s !~ /^Paths:/) next
+      sub(/^Paths:[[:space:]]*/, "", s); p = tolower(s); gsub(/`/, "", p)
+      for (i = 1; i <= n; i++) if (index(p, part[i]) || p ~ /[{}\\]|\/\/|\/\.\//) { print id "\n" s; break }
+      id = ""
+    }
+  ' "$bl" > "$TXROOT/lint-shared"
+  while IFS= read -r id <&3 && IFS= read -r paths <&3; do
+    normalize_paths "$paths" > "$TXROOT/lint-paths" 2>/dev/null || :
+    while IFS= read -r entry; do
+      for token in $shared; do
+        case "/$entry/" in *"$token"*) ;; *) continue;; esac
+        if [ -s "$TXROOT/lint-owned" ]; then
+          printf '%s\n' "$entry" > "$TXROOT/lint-one"
+          overlaps "$TXROOT/lint-one" "$TXROOT/lint-owned" && break
+        fi
+        shown=${entry/$'\t'/#}
+        say "LINT WARNING: $id holds $shown, a shared resource (lock file, workflow, migration) with no OWNERS row: the claim will refuse it; add the row ($shown | $id) to .uak/OWNERS.md" >&2
+        break
+      done
+    done < "$TXROOT/lint-paths"
+  done 3< "$TXROOT/lint-shared"
   mapdir=$(git -C "$ROOT" rev-parse --absolute-git-dir 2>/dev/null)/uak-map
   [ -s "$mapdir/symbols.tsv" ] && [ -s "$mapdir/files.tsv" ] || return 0
   awk -v syms="$mapdir/symbols.tsv" -v files="$mapdir/files.tsv" '

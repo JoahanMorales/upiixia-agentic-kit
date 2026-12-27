@@ -1,0 +1,6 @@
+# measured 2026-12-22 51110573400
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 80.2 s (51101945599), windows 201.1 s (51110573400); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (101)
+# round 4: the worktree states moved to test_digest_worktrees.py; two tasks built with the real flow (done, review, retire) and run in sprint and in marathon; one fixture less; the count of processes is not built where it cannot be taken; four commands not run on Windows (round 3: linux 35.7 s, windows 236.4 s, entry 296)
+# round 5: one case more (a branch that moved after its approval, the real flow in sprint and marathon: Linux and macOS only, about 40 s on Linux); on Windows four digests and two pushes fewer (run of round 4's tip there: 189 s, entry 221)
+ci 101
+windows 252
