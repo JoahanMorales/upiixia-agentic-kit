@@ -1,3 +1,4 @@
-# Windows: 92 s in run 52005476188 and one adoption more (13 s), x 1.25; Linux 26 s there; ci an estimate for macOS, not measured.
-ci 90
-windows 132
+# measured 2026-12-26 52013581014
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 24.8 s, macos 64.4 s, windows 155.2 s (52013581014)
+ci 81
+windows 194
