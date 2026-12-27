@@ -4979,6 +4979,9 @@ guard_rule_environment_dump() {
 # HONEST LIMIT: a dynamic subcommand (git $sub), an alias, a function, a ref that is itself dynamic after such a word;
 # and $x after a prefix with a value of its own, a program not in the list or a redirection (timeout 5 $x push origin main,
 # env -u A, nice -n 5, xargs, doas, setsid, stdbuf -o0, a leading >o), which pass as they do before $x reset --hard.
+# And no words at all pass: gr_words drops a quoted text of three words or more, so "$HOME/My Drive/two words/push.sh" alone
+# leaves none, and rightly. When the awk by which gr_words keeps the words of a long command (under bash 3.2 of any) with a
+# quote, a backslash or a TAB ends well and prints nothing, it looks the same here: x=git; "$x" push origin main passes then.
 # Cost: a few cases for a command with no $ or backtick beside push or commit; else gr_words and one awk, linear.
 guard_rule_dynamic_word() {
   local dw_o=
@@ -4992,7 +4995,6 @@ guard_rule_dynamic_word() {
   gr_words
   ((SECONDS<gb_end)) || too_late
   fits later "$GR_WORDS"
-  [ -n "$GR_WORDS" ] || return 1   # (the awk of gr_words ended well and printed nothing: not read, so refused)
   dw_o=$(printf '%s\n' "$GR_WORDS" | DW_BASE=${UAK_BASE:-main} awk '
     BEGIN { B = ENVIRON["DW_BASE"]; PRE = "^(command|exec|env|nice|nohup|time|sudo|builtin|then|do|else|elif|if|while|until|[{]|!|(ba|z|da|k)?sh|eval)$" }
     function base(x) { sub(/^.*:/, "", x); sub(/^[+]/, "", x); sub(/^refs\/heads\//, "", x); return x == "main" || x == "master" || x == "claims" || x == B }
