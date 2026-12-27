@@ -12,7 +12,10 @@ segment and the subcommand anywhere after it, so a wrapper, a value or a redirec
 goes through both rules); and the segment ends where the shell ends it, not at a sign inside quotes.
 Round 3 (review 2 of 2026-12-26): the body of a here-document is read as commands wherever the forced-push rule reads it so
 (HEREDOCS and CODE go through both rules), and a word past a bound of the reading is asked (TOO_LONG).
-Not read (HONEST LIMIT): an option in a variable or made by a substitution ($x, $(…)), a letter range ({p..r}), an alias.
+Round 4 (review 3 of 2026-12-26): the work of the last reading is counted, and past a bound the command is refused as too long
+(TOO_MUCH): 24 KB of braces with a key file after them were answered after the hook's 5 s.
+Not read (HONEST LIMIT): an option in a variable or made by a substitution ($x, $(…)), a letter range ({p..r}), an alias, and
+what LIMIT holds (its rows pin the answer of today, so that a change is seen).
 
 Every row goes through `guard bash claude` with a JSON payload, on the builtin path and with UAK_TEST_SHORT=0 (the path
 of bash 3.2); on Windows on the first alone, and without the forced pushes and the lists that hold one row for each name
@@ -207,6 +210,7 @@ SPLIT2 = [
     ('git log --format="$(echo a)' + NL + '%s" --o\'\'utput=x', "--output"), ('bash <<EOF' + NL + 'echo "$(date) | x"; git log --o\'\'utput=x' + NL + 'EOF', "--output"), ("git log --format='a`b|c' --o''utput=x", "--output"),
     ("git blame --con" + NL + "gh pr view 1 '-q' env", "-q"), ("git diff --no-i" + NL + "gh pr view 1 '-q' env", "-q"), ("git blame --ignore-r" + NL + "gh pr view 1 '-q' env", "-q"), ("rg --hostname-bin" + NL + "gh pr view 1 '-q' env", "-q"),
     (";bash -c \"bash -c \\\"git log --o" + B * 4 + "utput=x" + B + "\"\"", "--output"),
+    ("echo --output;bash -c 'eval \"git log --o" + B * 2 + "utput=x\"'", "--output"),   # (round 4: three levels, the decoy keeps the second reading silent)
 ] + [("{ cat <<'EOF'" + NL + "rg 'a|b' --p''re ./x" + NL + "EOF" + NL + "}|" + p + NL + "ls", "--pre") for p in ("sh", "zsh", "dash", "ksh")] + [
     ("{ cat <<'E'" + NL + "a" + NL + "E" + NL + "cat <<'F'" + NL + "rg 'a|b' --p''re ./x" + NL + "F" + NL + "} | sh" + NL + "ls", "--pre"),
     # A clean text of git after each word that runs it, where runs_code does not see it; the decoy keeps the second reading silent.
@@ -266,6 +270,15 @@ PASSES = [
     'git diff "--ign"ore-revs-file=x', "npm log .git --o''utput=x", "git fetch --o''utput=x", "git log --u''pload-pack=x", "git log --n''o-index", "git fetch --pr''une; ls --u''pload-pack", "git diff --st''at; ls --n''o-index",
     "cat .git log --o''utput", "cat x.git/log '-q'",
 ] + SHORT_ENOUGH
+# A declared limit, not a wish: these pass today. In a body that a shell runs, the end of a quoted text that holds a line
+# break counts as the start of another, which hides what follows up to the next quote of its kind on that line. With the
+# command on the next line, or the other kind of quote, it is asked (LIMIT_ASKED). The last two: an option typed before
+# the command in its segment counts as typed.
+SPLIT_LOG, SPLIT_DQ = "git log --o''utput=x", 'git log --o""utput=x'
+LIMIT = [head + NL + line + NL + "EOF" for head in ("bash <<'EOF'", "bash <<EOF") for line in (
+    "printf 'done" + B + "n'; " + SPLIT_LOG, "echo 'a" + NL + "b'; gh pr view 1 '-q' env", "awk 'BEGIN {" + NL + " print 1 }'; " + SPLIT_LOG,
+    'printf "done' + B + 'n"; ' + SPLIT_DQ)] + ["script -q f gh pr view 1 '-q' env", "A=--output " + SPLIT_LOG]
+LIMIT_ASKED = [head + NL + line + NL + "EOF" for head in ("bash <<'EOF'", "bash <<EOF") for line in ("printf 'done" + B + "n'" + NL + SPLIT_LOG, "printf 'done" + B + "n'; " + SPLIT_DQ)]
 MANY_WORDS = "gh pr view 1 -c''x q" + " a" * 3000   # over 4,200 pieces: mawk 1.3.4 fell over on them, and the command was refused
 LONG = "git log --format='%h %s' " + "'a b' -c x{1,2} " * 60
 
@@ -356,6 +369,85 @@ def commands_without_the_options_pass(r):
     return "%d answers" % n
 
 
+# Round 4: more work than the bound of the last reading. 20 commands, the words of braces of the review; an option that each
+# of the commands is asked about; words that count beside braces that do not reach the bound; keys that are looked for in a long typed text.
+ALL20 = "git log show diff blame rev-list fetch ls-files gh pr view list checks issue view list repo view run list view release list view search rg wc du ''"
+BRACES, KEY_FILE = "-" + "{,a}" * 5 + " ", "; cat ~/.s" + "sh/id_rsa"
+TOO_MUCH = [("the braces of review 3, 8 KB", ALL20 + " " + BRACES * 370), ("the braces of review 3, 64 KB", ALL20 + " " + BRACES * 2900), ("braces behind one command", "git blame '' " + BRACES * 370),
+            ("a word that each command is asked about", ALL20 + " -q" * 2200), ("plain words beside braces", "git blame '' " + BRACES * 310 + "a " * 2500),
+            ("keys looked for in the typed text", "git blame '' " + " ".join("-%s%s%sS" % (a, b, c) for a in "abcdefghij" for b in "abcdefghij" for c in "abcd") + " " + "b" * 60000)]
+ENOUGH = [("braces under the bound", "git blame '' " + BRACES * 250), ("words under the bound", "git log --format='%h' -c x{1,2} --" + " a" * 14000)]
+TOO_MANY, OWN_TIME = "too many words, or words that braces make", 1.5
+
+
+def work_past_the_bound_is_refused_in_time(r):
+    """Review 3: no command is answered late because of this rule. Each shape, a key file after it, is refused by the count of the
+    last reading, so not by the clock and not at the end of the reading (then the rule of key files answers); its answer is
+    inside the guard's 4 s, and the time of this rule alone (it ends the guard, so: less the time of a copy that ends where the
+    rule begins) under OWN_TIME. Under the bound it is read."""
+    n, own, worst = 0, r.package, 0
+    before = length.guard_copy(r, "t378-before", ("guard_rule_asked_options() {", 'guard_rule_asked_options() { block "the rule begins"; }\nao_unused() {\n'))
+    for shell, _limits, what in length.shells(r):
+        for name, cmd in TOO_MUCH[:2] if forms.WINDOWS else TOO_MUCH:
+            rc, out, err, s = length.timed(r, shell, cmd + KEY_FILE, length.AT_LIMIT, length.READ_SHORT)
+            expect(rc == 2 and not out and TOO_MANY in err, "%s, %s: refused by the count: %s %s" % (what, name, rc, (out + err)[:300]))
+            expect(s < length.AT_LIMIT, "%s, %s: answered in %.1f s" % (what, name, s))
+            n += 1
+            if forms.WINDOWS:
+                continue
+            took = []
+            while len(took) < 3 and (not took or min(took) >= OWN_TIME):   # (again when another program had the processor)
+                s = length.ask(r, shell, cmd + KEY_FILE, length.READ_SHORT)[3]
+                r.package = before
+                try:
+                    rc, out, err, base = length.ask(r, shell, cmd + KEY_FILE, length.READ_SHORT)
+                finally:
+                    r.package = own
+                expect(rc == 2 and "the rule begins" in err, "%s, %s: where the rule begins: %s" % (what, name, (out + err)[:300]))
+                took.append(s - base)
+            worst = max(worst, min(took))
+            expect(min(took) < OWN_TIME, "%s, %s: the rule took %.1f s" % (what, name, min(took)))
+        for name, cmd in [] if forms.WINDOWS else ENOUGH:
+            rc, out, err, s = length.timed(r, shell, cmd, length.AT_LIMIT, length.READ_SHORT)
+            expect((rc, out, err) == (0, "", ""), "%s, %s: read and allowed: %s %s" % (what, name, rc, (out + err)[:300]))
+            n += 1
+    return "%d answers, the rule took at most %.1f s%s" % (n, worst, length.skipped(r))
+
+
+def the_bound_fits_the_time_left(r):
+    """With little time left the bound is lower: in a copy whose clock always says 50 ms, a text that is read otherwise is refused."""
+    d, own, call = repo(r, "t378-left"), r.package, "  guard_rules   # UAK-375: every"
+    try:
+        r.package = length.guard_copy(r, "t378-little", (call, "  time_left() { gb_l=50; }\n" + call))
+        out = "".join(guard(r, d, "git blame '' " + BRACES * 100)[1:])
+        expect(TOO_MANY in out, "50 ms left: %s" % out[:300])
+    finally:
+        r.package = own
+    return "1 answer"
+
+
+def an_awk_that_fails_refuses_the_command(r):
+    """Each of the two readings fails, or ends with no answer, in a copy of the guard: the command is refused, naming the rule."""
+    d, own, n = repo(r, "t378-awk"), r.package, 0
+    call = "  guard_rules   # UAK-375: every"
+    try:
+        for which in ("keys=--ou*", "max=*"):
+            for status in (2, 0):
+                r.package = length.guard_copy(r, "t378-awk-%d" % n, (call, '  awk() { local a; for a; do case "$a" in %s) return %d;; esac; done; command awk "$@"; }\n' % (which, status) + call))
+                _rc, out, err = guard(r, d, "git log --oneline 'a' --max-count {1,2}")
+                n += 1
+                expect("guard_rule_asked_options" in err and "failed, so the guard refuses" in err, "%s, status %d: %s" % (which, status, (out + err)[:300]))
+    finally:
+        r.package = own
+    return "%d answers" % n
+
+
+def the_declared_limit_is_as_written(r):
+    d = repo(r, "t378-limit")
+    n = each_path(r, d, [(cmd, "allow") for cmd in LIMIT])
+    return "%d answers" % (n + answers(r, d, [(cmd, "--output of git log") for cmd in LIMIT_ASKED]))
+
+
 def a_long_text_asks_the_clock_first(r):
     """UAK-485: a step that nothing can stop first asks `fits`. In a copy where the Nth question asked by this rule is refused,
     a long command is at the first; one that may hold such an option is at the second, before its words are read, and there is no
@@ -377,7 +469,8 @@ def a_long_text_asks_the_clock_first(r):
 
 TESTS = [a_quote_split_option_is_asked, a_frame_hides_nothing_from_either_rule, what_the_forced_push_rule_reads_as_commands_is_read_here, a_word_past_a_bound_is_asked,
          the_whole_command_is_read, a_plain_option_is_left_to_the_settings, rg_hostname_bin_is_asked,
-         commands_without_the_options_pass, a_long_text_asks_the_clock_first]
+         commands_without_the_options_pass, a_long_text_asks_the_clock_first, work_past_the_bound_is_refused_in_time] + (
+             [] if forms.WINDOWS else [the_bound_fits_the_time_left, an_awk_that_fails_refuses_the_command, the_declared_limit_is_as_written])
 
 
 def main():
