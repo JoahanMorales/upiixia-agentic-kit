@@ -100,6 +100,8 @@ def a_slow_awk_is_refused_after_its_first_call(r):
 
 
 # Commands that reach the programs check_bash, norm_cmd and the rules wait for.
+# (TAB, UTAB: a tab in the command, which the payload writes as \t, and the two letters.)
+TAB = "\t"
 REACH = [COMMIT, PAGE300, GIT + ' add a.txt && ' + GIT + ' commit -m "fix: the parser keeps the last line"', "gh pr view 1 --json title -q '.title'",
          GIT + " " + PUSH + " -u origin feat/a && gh pr view 1", "rm -r build && curl -s http://localhost/a | jq .", "curl http://localhost/@a",
          GIT + " branch -d old", GIT + " clean -n", GIT + " log reset --hax", GIT + " worktree remove ../x", "echo kill; echo sudo_x; docker ps",
@@ -107,19 +109,39 @@ REACH = [COMMIT, PAGE300, GIT + ' add a.txt && ' + GIT + ' commit -m "fix: the p
          "export A=1; ls > o 2>&1", "$x " + PUSH + " a; " + GIT + " tag -m 'by a b'", "cat > p <<'EOF'" + NL + "hello " + B + NL + "EOF" + NL + GIT + " status",
          "echo a" + B + NL + "b; " + GIT + " config user.name 'a b'", 'echo "UAK_HU' + 'MAN=1 is for people" 2>/dev/null', "echo hi | env bash", "echo `date`",
          'gh pr create --title "a' + B + '"b c d" --body "x y z"', "npm install x"]
+HU, KEEP, DIRECT, NOW, CLOCK = ["UAK_" + x for x in ("HU" + "MAN", "KEEP_AI_LINE", "DIRECT_MAIN", "NOW", "TEST_CLOCK")]
+JOIN = B + NL   # a line continuation
+REACH += [
+    GIT + TAB + "status; echo 'a" + TAB + "b' c", "python3 setup_x.py build", "ls $(pwd)", "ls mai" + NL + GIT + " status", GIT + ' log "`date`"',
+    'bash -c "bash -c \'bash -c ' + B + '"l' + B * 4 + "s a" + B + '"\'"', GIT + " worktree list" + B + " x; ls",
+    "rg %s a; rg %s a; rg %s a; rg %s a" % (KEEP, DIRECT, NOW, HU), "echo %s=1" % HU, "gh pr list --search merge; " + GIT + " branch -d x",
+    GIT + " config user.na" + JOIN + 'me "a push b `date`"', "cat > p <<'EOF'" + NL + "a b" + NL + "EOF" + NL + GIT + " config user.na" + JOIN + "me b",
+    "rg UAK_HU" + JOIN + 'MAN "a push b"; ls', "cat > p <<'EOF'" + NL + "a b" + NL + "EOF" + NL + "rg UAK_HU" + JOIN + "MAN b", "rg %s `date` > o" % HU, "$x " + PUSH + "; %s=1 ls" % HU,
+    "rg %s a%s b" % (HU, B), 'rg %s "a `pwd` b c"' % HU, GIT + ' tag -m "by a' + TAB + 'b" v1', GIT + " config user.name x " + "y " * 600]
+# Over 4,096 characters: what weighs a long command before the rules.
+PAD = " b" * 2100
+LONG = ["env A=1 ls" + PAD, "ls token $x" + PAD, "python3 a.py environ" + PAD, "echo $x token" + PAD * 2,
+        "ls " + "a" * 4100 + "; cat > f.txt <<'EOF'" + NL + ";" * 8001 + NL + "EOF"]
+# With the sizes from which quotes are counted set to nothing in the copy; under bash 3.2, a text of over 16,384 characters.
+QUOTED = ["echo 'a b' " + GIT]
+LONG3 = ["ls" + PAD * 4]
+# In a project in marathon mode.
+MARATHON = [GIT + " " + PUSH + " origin feat/release-x; " + GIT + " branch -d x", "npm install; " + GIT + " branch -d x"]
+# Refused by a rule of their own when there is time: the program that finds it is followed by one that words the refusal.
+REFUSED = [GIT + " worktree remove --force ../x", GIT + " " + PUSH + " origin main", GIT + " " + PUSH + " $x main", GIT + " " + PUSH + " $x claims"]
 
 
-# Three helpers outside the paths of UAK-473 start a second or a third program without a look between them, when a command
-# is longer than SHORT: the copy marks what they start with a +, and only that may start late (at most two more). A | is
-# strip_prose, one end of a pipe: its other end starts at the same time.
-MARKED = [("gr_words", "+"), ("runs_code", "+"), ("guard_rule_credential_paths", "+"), ("strip_prose", "|")]
-MARKS = "".join('eval "t473_$(declare -f %s)"; %s() { T473_IN="%s" t473_%s "$@"; }%s' % (f, f, mark, f, NL) for f, mark in MARKED)
+# Three helpers outside the paths of UAK-473 start up to four programs without a look between them, when a command
+# is longer than SHORT: the copy marks what they start with a +, and only that may start late (at most three more). A | is
+# strip_prose, one end of a pipe: its other end starts at the same time. A ! is the black box, after a refusal is said.
+MARKED = [("gr_words", "+"), ("runs_code", "+"), ("guard_rule_credential_paths", "+"), ("strip_prose", "|"), ("block", "!"), ("ask_human", "!")]
+MARKS = "".join('%s() { T473_IN="%s" t473_%s "$@"; }%s' % (f, mark, f, NL) for f, mark in MARKED)
 
 
 def late_ones(ran, k):
     """The programs that started after the k-th and that no helper of MARKED explains."""
     more = ran[k:]
-    if len(more) <= 2 and all(x.endswith("+") for x in ran[k - 1:]):
+    if len(more) <= 3 and all(x.endswith("+") for x in ran[k - 1:]):
         return []
     if len(more) == 1 and any(x.endswith("|") for x in ran[k - 1:]):
         return []
@@ -130,7 +152,7 @@ def no_program_starts_once_the_time_is_gone(r):
     """The clock of this copy counts programs and not seconds: with k of them allowed, for each k up to all that a command
     needs, no other starts after the k-th and the command is refused with the clock's sentence. So a look that is
     missing after a program shows, with no wait."""
-    env, log = stand_ins(r, "count", "", ("awk", "grep", "sed", "tr"))
+    env, log = stand_ins(r, "count", "", ("awk", "grep", "sed", "tr", "git"))
     env["UAK_BLACKBOX"] = "off"
     text, now = guard_text(r), "  gb_now() { # sets gb_ms: the milliseconds gone by" + NL
     expect(text.count(now) == 1, "the guard has no gb_now")
@@ -139,30 +161,47 @@ def no_program_starts_once_the_time_is_gone(r):
     shutil.copytree(own / ".uak" / "bin", r.package / ".uak" / "bin")
     count = '    local xl= xn=0; while read -r xl; do xn=$((xn + 1)); done < "$T473_LOG"; gb_ms=0; [ "$xn" -lt "$T473_K" ] || gb_ms=4000; return 0' + NL
     text = text.replace(LOOK, "too_late").replace(now, now + count)
+    for f, _mark in MARKED:
+        expect(text.count(NL + f + "() {") == 1, "the guard has no " + f)
+        text = text.replace(NL + f + "() {", NL + "t473_" + f + "() {")
     end = text.rindex(NL + 'case "${1')
-    (r.package / ".uak" / "bin" / "guard").write_text(text[:end] + NL + MARKS + text[end:], encoding="utf-8", newline=NL)
+    text, place = text[:end] + NL + MARKS + text[end:], r.package / ".uak" / "bin" / "guard"
+    few = text
+    for was, new in (('    [ "${#1}" -gt 16384 ] || return 0' + NL + '    case "$1" in *[', '    case "$1" in *['), (' -gt "$qu_t" ] || return 0', ' -ge 0 ] || return 0')):
+        expect(few.count(was) == 1, "the guard holds %d times %r" % (few.count(was), was))
+        few = few.replace(was, new)
+    top = r.scratch / "t473-marathon"
+    (top / ".uak").mkdir(parents=True)
+    (top / ".uak" / "PROJECT.md").write_text("Mode: marathon" + NL, encoding="utf-8", newline=NL)
+    product = {"GIT_DIR": (folder(r) / ".git").as_posix(), "GIT_WORK_TREE": top.as_posix()}
     lib = r.package / ".uak" / "bin" / "lib" / "guard_credential_paths.sh"
     lib.write_text(lib.read_text(encoding="utf-8").replace(LOOK, "too_late"), encoding="utf-8", newline=NL)
     bad, n = [], 0
     try:
         for shell, _limits, name in shells(r):
-            for path, short in SHORT_PATHS[:1] if WINDOWS else SHORT_PATHS:
-                for cmd in REACH[:3] if WINDOWS else REACH:
+            # (with SHORT=0, as bash 3.2 has it, every program of the other path starts, and more)
+            for path, short in SHORT_PATHS[:1] if WINDOWS else SHORT_PATHS[1:] if name == "bash 3.2" else SHORT_PATHS:
+                for cmd in REACH[:3] if WINDOWS or not short else REACH + REFUSED + LONG + QUOTED + MARATHON + (LONG3 if name == "bash 3.2" else []):
+                    place.write_text(few if cmd in QUOTED else text, encoding="utf-8", newline=NL)
                     def go(k):
                         log.write_text("", encoding="utf-8")
-                        got = ask(r, shell, cmd, dict(env, T473_K=str(k), **short))
-                        return got, log.read_text(encoding="utf-8").split()
+                        got = ask(r, shell, cmd, dict(env, T473_K=str(k), **dict(short, **(product if cmd in MARATHON else {}))))
+                        return got, [x for x in log.read_text(encoding="utf-8").split() if not x.endswith("!")]
                     (rc, out, err, _s), whole = go(10 ** 6)
-                    expect(rc == ALLOW, "%r (%s, %s): rc %s %r" % (cmd[:60], name, path, rc, (out + err)[:200]))
+                    expect(rc == (BLOCK if cmd in REFUSED else ALLOW), "%r (%s, %s): rc %s %r" % (cmd[:60], name, path, rc, (out + err)[:200]))
                     for k in range(1, len(whole) + 1):
                         (rc, out, err, _s), ran = go(k)
                         n += 1
-                        if rc != BLOCK or LATE + "4 s" not in err or late_ones(ran, k):
+                        # (the last program of a refusal may be the one that words it: refused all the same)
+                        said = LATE + "4 s" in err or cmd in REFUSED and k == len(whole)
+                        if rc != BLOCK or not said or late_ones(ran, k):
                             bad.append("%r (%s, %s): after %d of %d (%s) %d ran, rc %s %r" % (cmd[:60], name, path, k, len(whole), whole[k - 1], len(ran), rc, (out + err)[:120]))
+                    if len(bad) > 2:
+                        break
     finally:
         r.package = own
-    expect(n > (5 if WINDOWS else 100), "only %d places were asked" % n)
     expect(not bad, "%d of %d wrong:%s%s" % (len(bad), n, NL, NL.join(bad[:12])))
+    expect(n > (5 if WINDOWS else 100), "only %d places were asked" % n)
     return "%d places%s" % (n, skipped(r))
 
 
@@ -186,7 +225,7 @@ def a_loop_looks_at_the_clock(r):
             expect(body.count(at + LOOK) == 1, "%s: the loop has no look at the clock (%d)" % (what, body.count(at + LOOK)))
             p.write_text(body.replace(at + LOOK, at + gone + LOOK + "; echo went on >&2"), encoding="utf-8", newline=NL)
             for shell, _limits, name in shells(r):
-                rc, out, err, _s = ask(r, shell, cmd)
+                rc, out, err, _s = ask(r, shell, cmd, {"UAK_TEST_SHORT": "1024"})   # (bash 3.2 reads redirections by awk)
                 n += 1
                 expect(rc == BLOCK and LATE in err and "went on" not in err, "%s (%s): rc %s %r" % (what, name, rc, (out + err)[:200]))
     finally:
