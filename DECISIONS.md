@@ -857,3 +857,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798326376 | deadline abandoned/UAK-500.rejected/1798320105 | ABANDONED | UAK-500 abandoned: owner kit-a194 not seen for 124 min; Claim kept, nothing released.
 - 1798333257 | deadline abandoned/UAK-494.rejected/1798330295 | ABANDONED | UAK-494 abandoned: owner kit-a148 not seen for 111 min; Claim kept, nothing released.
 - 1798337049 | deadline abandoned/UAK-411.rejected/1798333189 | ABANDONED | UAK-411 abandoned: owner kit-a197 not seen for 99 min; Claim kept, nothing released.
+- 1798343004 | deadline abandoned/UAK-502.rejected/1798338397 | ABANDONED | UAK-502 abandoned: owner kit-a202 not seen for 100 min; Claim kept, nothing released.
