@@ -29,14 +29,15 @@ case "$*" in "-u +%%Y-%%m-%%d") echo %s;; "-u +%%Y-%%m-%%dT%%H:%%MZ") echo %s;; 
 ''' % (DAY, MINUTE)
 # git, but for what the case asks in the programs' own temporary repository: the calls of STANDIN_FAILS (NAME:N, the Nth of
 # that command) fail; `init` first makes the folder STANDIN_PLANT, so a file of that name cannot be written; the first push
-# finds the branch removed from the remote STANDIN_GONE and is refused; just before the Nth push the commit named in the file
-# land-N of STANDIN_SEEN, if there is one, gets to the branch in the remote STANDIN_REMOTE, and that push goes on for real.
+# finds the branch removed from the remote STANDIN_GONE and is refused; just before the Nth push (or the Nth call of
+# STANDIN_LANDS) the commit named in the file land-N of STANDIN_SEEN, if there is one, gets to the branch in the remote
+# STANDIN_REMOTE, and that call goes on for real.
 GIT = '''#!/bin/sh
 case "$1:$2" in -C:*/uak-bb.*|-C:*/uak-tokens.*)
   n=$(cat "$STANDIN_SEEN/$3" 2>/dev/null); n=$((${n:-0} + 1)); echo "$n" > "$STANDIN_SEEN/$3"
   [ "$3" != init ] || [ -z "${STANDIN_PLANT:-}" ] || mkdir "$2/$STANDIN_PLANT"
   case "$3:$n:${STANDIN_GONE:-}" in push:1:?*) "REAL" -C "$STANDIN_GONE" update-ref -d refs/heads/claims-box; exit 1;; esac
-  [ "$3" != push ] || [ ! -f "$STANDIN_SEEN/land-$n" ] ||
+  [ "$3" != "${STANDIN_LANDS:-push}" ] || [ ! -f "$STANDIN_SEEN/land-$n" ] ||
     "REAL" -C "$STANDIN_REMOTE" update-ref refs/heads/claims-box "$(cat "$STANDIN_SEEN/land-$n")" || exit 99
   case " ${STANDIN_FAILS:-} " in *" $3:$n "*) printf 'fatal: %s fails here\\nand a second line\\n' "$3" >&2; exit 128;; esac;;
 esac
@@ -50,6 +51,7 @@ def row(command):
 
 
 LEDGER = row("status")
+WAITED = b"- a line that waited\n"
 
 
 class Box:
@@ -335,56 +337,125 @@ def a_second_try_loses_nothing(r):
     return "one push refused"
 
 
+def race(b, folder, landings, start, at="push"):
+    """One publish (bb for "blackbox", else tokens) while other writers push. landings are entries (mode, bytes, name): the Nth
+    is one more commit on the branch, which gets there just before the Nth call of `at`, so after this machine read the
+    branch and before it pushes. start is where the branch is at first (None: there is none). What came out, the files of
+    the others by name, and their last commit."""
+    b.fresh()
+    b.git("update-ref", "refs/heads/" + BOX, b.made)
+    for n, (mode, data, name) in enumerate(landings, 1):
+        b.entry(mode, b.blob(data), name)
+        (b.seen / ("land-%d" % n)).write_bytes(b.tip().encode())
+    last, theirs = b.tip(), b.w.files()
+    b.git("update-ref", *(["refs/heads/" + BOX, start] if start else ["-d", "refs/heads/" + BOX]))
+    env = {"TMPDIR": str(b.temp), "STANDIN_SEEN": b.seen.as_posix(), "STANDIN_REMOTE": Path(b.w.f.remote).as_posix(), "STANDIN_LANDS": at}
+    b.lines.write_bytes(WAITED if folder == "blackbox" else b"")
+    b.rows.write_bytes(LEDGER if folder == "blackbox" else b"")
+    if folder == "blackbox":
+        return b.w.bb(1, "flush", **env), theirs, last
+    # its note about a failure would be one more commit
+    return b.w.tokens(1, 700300, UAK_BLACKBOX="off", **env), theirs, last
+
+
+def tried(b, pushes, what):
+    """So many pushes, with a longer wait before each."""
+    tries = tuple((b.seen / n).read_text().split() if (b.seen / n).exists() else [] for n in ("push", "waits"))
+    expect(tries[0] == [str(pushes)] and tries[1][:pushes - 1] == [str(n) for n in range(1, pushes)],
+           what + "%d pushes, with a longer wait before each: %s %s" % (pushes, *tries))
+
+
+def nothing_got_there(b, folder, out, theirs, last, why, what):
+    """The branch is what the others made of it, byte for byte, the one line says why, and what bb had to publish waits."""
+    files = b.w.files()
+    lost = [n for n in theirs if n not in files]
+    expect(not lost, "%sfiles of other machines are gone: %s; %s" % (what, lost, both(out)))
+    expect(files == theirs and b.tip() == last, what + "the branch is not as the others left it: %s; %s" % (sorted(files), both(out)))
+    if folder == "blackbox":
+        said(out, "", "BB: %s; lines stay pending\n" % why, what)
+    else:
+        said(out, "", "TOKENS: could not publish: %s\n" % why, what)
+    expect(out.returncode == 0, what + both(out))
+    waits = {p.name: p.read_bytes() for p in b.common.glob("uak-*.pending*") if p.read_bytes()}
+    expect(waits == ({b.lines.name: WAITED, b.rows.name: LEDGER} if folder == "blackbox" else {}), what + "what waits: %s" % waits)
+    b.untouched(what)
+
+
 def others_push_between_the_fetch_and_the_push(r):
-    """Another writer's commit gets to the branch after this machine read it and before it pushes, three times in one publish:
-    git refuses each of those pushes, the next try starts from the branch as it is then, and the fourth lands on top. Nobody's
-    file is lost (a forced push erases them and says "published"), nothing waits, and the file that another clone of this very
-    machine wrote meanwhile goes on. Every system runs it."""
+    """Another writer's commit gets to the branch after this machine read it and before it pushes. Git refuses that push and
+    the next try starts from the branch as it is then. Three times in one publish: the fourth push lands on top. Before
+    each of the four: nothing is published, the program says so and what waits is kept. Once, on a remote that had no such
+    branch yet: the second push lands. Nobody's file is lost in any of them (a forced push, in whichever try, erases them and
+    says "published"), and the file that another clone of this very machine wrote meanwhile goes on."""
     b = Box.of(r)
     b.stand_in()
-    seen = b.seen.as_posix()
-    b.program(1, "sleep", '#!/bin/sh\necho "$*" >> "%s/waits"\n' % seen)
+    b.program(1, "sleep", '#!/bin/sh\necho "$*" >> "%s/waits"\n' % b.seen.as_posix())
     mine = {k: "%s/%s" % (k, n) for k, n in b.names.items()}
-    env = {"TMPDIR": str(b.temp), "STANDIN_SEEN": seen, "STANDIN_REMOTE": Path(b.w.f.remote).as_posix()}
-    line, clone = b"- a line that waited\n", b"- a line of another clone\n"
-    flush, tokens = lambda: b.w.bb(1, "flush", **env), lambda: b.w.tokens(1, 700300, **env)
-    for what, run, words, others in (
-            ("bb: ", flush, "BB: published 1 line(s) to claims-box:blackbox/\n",
-             [("blackbox/%s-90001.md" % DAY, b"- a line of machine 90001\n"), (mine["blackbox"], clone), ("metrics/%s-90003.tsv" % DAY, row("other"))]),
-            ("tokens: ", tokens, "TOKENS: published to claims-box:%s\n" % mine["tokens"],
-             [("tokens/90001.md", b"- rows of machine 90001\n"), ("tokens/90002.md", b"- rows of machine 90002\n"), ("blackbox/%s-90003.md" % DAY, b"- its line\n")])):
-        b.fresh()
-        b.git("update-ref", "refs/heads/" + BOX, b.made)
-        for n, (name, data) in enumerate(others, 1):
-            b.entry("100644", b.blob(data), name)
-            (b.seen / ("land-%d" % n)).write_bytes(b.tip().encode())
-        last, theirs = b.tip(), b.w.files()
-        b.git("update-ref", "refs/heads/" + BOX, b.made)
-        if run is flush:
-            b.lines.write_bytes(line)
-            b.rows.write_bytes(LEDGER)
-        out = run()
-        files = b.w.files()
-        said(out, words, "", what)
-        expect(out.returncode == 0, what + both(out))
-        lost = [n for n in theirs if n not in files]
-        expect(not lost, "%sit says published, and the files of other machines are gone: %s; %s" % (what, lost, both(out)))
-        written = [mine["blackbox"], mine["metrics"]] if run is flush else [mine["tokens"]]
-        expect(sorted(files) == sorted({*theirs, *written}), what + "the files of both: %s" % sorted(files))
-        changed = [n for n in theirs if n not in written and files[n] != theirs[n]]
-        expect(not changed, what + "changed: %s" % changed)
-        if run is flush:
-            expect(files[mine["blackbox"]].encode() == clone + line, what + "the day's file goes on: " + files[mine["blackbox"]])
-            expect(commands(files[mine["metrics"]]) == ["status"], what + "each row once: " + files[mine["metrics"]])
-        else:
-            expect(files[mine["tokens"]].count("# Tokens") == 1 and "| 700300 |" in files[mine["tokens"]], what + files[mine["tokens"]])
-        expect(b.git("rev-parse", BOX + "^") == last, what + "one commit on top of theirs: %s" % b.commits(b.made))
-        waits = sorted(p.name for p in b.common.glob("uak-*.pending*") if p.read_bytes())
-        expect(not waits, what + "stays pending: %s" % waits)
-        tries = tuple((b.seen / n).read_text().split() if (b.seen / n).exists() else [] for n in ("push", "waits"))
-        expect(tries == (["4"], ["1", "2", "3"]), what + "four pushes, with a longer wait before each: %s %s" % tries)
-        b.untouched(what)
-    return "three commits of others under one publish, bb and tokens"
+    clone, me = b"- a line of another clone\n", "FixtureAgent <agent@example.invalid>"
+    url = r.g(b.w.f.clones[1], "config", "--get", "remote.origin.url").stdout.strip()
+    plain = lambda *entries: [("100644", data, name) for name, data in entries]  # noqa: E731
+    programs = (
+        ("blackbox", "BB: published 1 line(s) to claims-box:blackbox/\n", OFFLINE, "uak: blackbox +1, metrics +1\n",
+         plain(("blackbox/%s-90001.md" % DAY, b"- a line of machine 90001\n"), (mine["blackbox"], clone),
+               ("metrics/%s-90003.tsv" % DAY, row("other")), ("blackbox/%s-90004.md" % DAY, b"- a line of machine 90004\n"))),
+        ("tokens", "TOKENS: published to claims-box:%s\n" % mine["tokens"], "push to claims-box failed: To %s" % url, "uak: tokens %s\n" % b.w.ids[1],
+         plain(("tokens/90001.md", b"- rows of machine 90001\n"), ("tokens/90002.md", b"- rows of machine 90002\n"),
+               ("blackbox/%s-90003.md" % DAY, b"- its line\n"), ("tokens/90004.md", b"- rows of machine 90004\n"))))
+    # Windows: the first schedule, for the time it takes there; the programs run the same lines on every system.
+    schedules = [(3, b.made)] if os.name == "nt" else [(3, b.made), (1, None)]
+    for folder, words, failure, message, others in programs:
+        for count, start in schedules:
+            what = "%s, %d commit(s) of others%s: " % ("bb" if folder == "blackbox" else folder, count, "" if start else ", a new branch")
+            out, theirs, last = race(b, folder, others[:count], start)
+            files = b.w.files()
+            said(out, words, "", what)
+            expect(out.returncode == 0, what + both(out))
+            lost = [n for n in theirs if n not in files]
+            expect(not lost, "%sit says published, and the files of other machines are gone: %s; %s" % (what, lost, both(out)))
+            written = [mine["blackbox"], mine["metrics"]] if folder == "blackbox" else [mine["tokens"]]
+            expect(sorted(files) == sorted({*theirs, *written}), what + "the files of both: %s" % sorted(files))
+            changed = [n for n in theirs if n not in written and files[n] != theirs[n]]
+            expect(not changed, what + "changed: %s" % changed)
+            if folder == "blackbox":
+                old = clone.decode() if count > 1 else HEAD % mine["blackbox"]
+                expect(files[mine["blackbox"]] == old + WAITED.decode(), what + "the day's file goes on: " + files[mine["blackbox"]])
+                expect(commands(files[mine["metrics"]]) == ["status"], what + "each row once: " + files[mine["metrics"]])
+            else:
+                expect(files[mine["tokens"]].count("# Tokens") == 1 and "| 700300 |" in files[mine["tokens"]], what + files[mine["tokens"]])
+            made = b.commits(last)
+            expect(b.git("rev-parse", BOX + "^") == last and made == [(1, me, me, [], message)], what + "one commit on top of theirs: %s" % made)
+            waits = sorted(p.name for p in b.common.glob("uak-*.pending*") if p.read_bytes())
+            expect(not waits, what + "stays pending: %s" % waits)
+            tried(b, count + 1, what)
+            b.untouched(what)
+        if os.name != "nt":
+            # No try is left without another writer. They get there as soon as the commit is made, so a push that first asks
+            # where the branch is (a lease of that) is caught as well.
+            what = "%s, a commit of others before each push: " % ("bb" if folder == "blackbox" else folder)
+            nothing_got_there(b, folder, *race(b, folder, others, b.made, "commit-tree"), failure, what)
+            tried(b, 4, what)
+    if os.name == "nt":
+        return "three commits of others under one publish, bb and tokens (Windows: four, and a new branch, run on Linux and macOS)"
+    return "three, four and one commits of others under one publish, bb and tokens"
+
+
+def a_link_put_between_two_tries_is_refused(r):
+    """Each try looks again at what is in the place of its file: a link that got there after the first, the second or the third
+    is refused as one that was there at the start, not replaced by a file."""
+    if os.name == "nt":
+        return "not run on Windows, for the time it takes there: the programs run the same lines on Linux and macOS"
+    b = Box.of(r)
+    b.stand_in()
+    for tries, (folder, name) in enumerate(b.names.items(), 1):
+        path, what = "%s/%s" % (folder, name), "a link in the place of the %s file after try %d: " % (folder, tries)
+        others = [("100644", b"- other\n", "elsewhere-%d" % n) for n in range(1, tries)]
+        landings = others + [("120000", os.fsencode(b.own / name), path)]
+        program = "tokens" if folder == "tokens" else "blackbox"
+        out, theirs, last = race(b, program, landings, b.made)
+        nothing_got_there(b, program, out, theirs, last, "%s on the branch claims-box is a link, not a plain file: nothing was published; "
+                          "remove it from that branch" % path, what)
+        expect((b.seen / "push").read_text().split() == [str(tries)], what + "no push after it")
+    return "three files, after one, two and three tries"
 
 
 # (the calls of git that fail, what bb says, what tokens says). bb writes two files, so its second call of a command is for the
@@ -504,7 +575,7 @@ def published_is_said_of_a_push_only(r):
 
 
 TESTS = [an_honest_branch_gets_what_it_got, published_is_said_of_a_push_only, a_second_try_loses_nothing,
-         others_push_between_the_fetch_and_the_push, no_other_entry_is_taken_for_a_folder_or_a_file,
+         others_push_between_the_fetch_and_the_push, a_link_put_between_two_tries_is_refused, no_other_entry_is_taken_for_a_folder_or_a_file,
          nothing_is_written_through_a_link, a_step_that_fails_publishes_nothing]
 
 
