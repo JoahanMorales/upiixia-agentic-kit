@@ -9,8 +9,8 @@ character) refuses a command and stays as text in any other field.
 Two kinds of proof. The guard itself on a payload, as a harness calls it: under and over 4,096 bytes (over it an awk
 reads the field), as Linux reads and with UAK_TEST_SHORT=0. And the reader alone, cut out of the guard, against an
 oracle in Python: on builtins, on the awk of bash 3.2 (a copy with its version test turned) and on a long payload; one
-bash reads all the texts of a table. On Windows the guard runs without UAK_TEST_SHORT=0 (a process is slow there; Linux
-and macOS prove it). No command of the tables is ever run."""
+bash reads all the texts of a table. On Windows the guard runs without UAK_TEST_SHORT=0 and the reader without that
+copy (a process is slow there; Linux and macOS prove both). No command of the tables is ever run."""
 import argparse
 import os
 import random
@@ -139,8 +139,9 @@ def oracle(body, key):
 def readers(r):
     """name → (script, pad): the ways a field is read."""
     if not hasattr(r, "uak474"):
-        r.uak474 = {"builtins": (probe(r, "probe-a.sh"), ""), "the awk of bash 3.2": (probe(r, "probe-b.sh", turn=True), ""),
-                    "a long payload": (probe(r, "probe-c.sh"), PAD)}
+        r.uak474 = {"builtins": (probe(r, "probe-a.sh"), ""), "a long payload": (probe(r, "probe-c.sh"), PAD)}
+        if not WINDOWS:   # Git Bash is bash 5: a short payload never goes to awk there, and a long one shows its awk
+            r.uak474["the awk of bash 3.2"] = (probe(r, "probe-b.sh", turn=True), "")
     return r.uak474
 
 
