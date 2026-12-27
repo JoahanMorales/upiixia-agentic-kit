@@ -1000,6 +1000,7 @@ def config_backup_lives_until_the_restore(r):
            % (res.returncode, out[-1500:]))
     expect("diff ~/uak-codex-proof/%s ~/.codex/config.toml" % step.BACKUP in out and "changed since" in out,
            "it says that config.toml may hold later changes, and how to see them: %s" % out[-1500:])
+    expect("delete what that run kept (rm ~/uak-codex-proof/%s)" % step.BACKUP in out, "what it says to delete is the copy: %s" % out[-1500:])
     expect(str(home) not in out and home.as_posix() not in out, "the message names no absolute path")
     expect(backup.read_bytes() == USER_CFG.encode("utf-8") and (chome / "config.toml").read_bytes() == changed,
            "the backup is not overwritten and nothing else changed")
@@ -1026,6 +1027,7 @@ def config_backup_lives_until_the_restore(r):
     res, _took = run_runner(r, env2)
     expect(res.returncode == 6 and 'rm "$CODEX_HOME/config.toml"' in res.stdout and marker.exists(),
            "a config.toml where there was none: the step stops: %s" % res.stdout[-800:])
+    expect("(rm ~/uak-codex-proof/%s)" % step.BACKUP_ABSENT in res.stdout, "and what it says to delete is the marker: %s" % res.stdout[-800:])
     (chome2 / "config.toml").unlink()
     res, _took = run_runner(r, env2)
     expect(res.returncode == step.EXIT_OWN_SETUP and not marker.exists(), "none again: the marker goes: rc %d" % res.returncode)
