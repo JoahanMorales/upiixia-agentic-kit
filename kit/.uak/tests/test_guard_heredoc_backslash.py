@@ -611,12 +611,12 @@ def review(k, n):
     return ASKED + CRLF + ["<<A|x\nA\n" * ((n - 90) // 10), "bash <<'Z'\n" + "'" * (n - 100) + "\nZ"][k] + "\ngit status\n"
 
 
-def counting(r, turns):
+def counting(r, turns, more=()):
     """A copy that says which awk of strip_heredocs runs (e the small one, y the second reading's) and each reading (x)."""
     say = lambda c: "echo %s >> '%s'" % (c, turns.as_posix())
     loop = '  [ -z "$SEGS" ] || while IFS= read -r seg; do\n    ((SECONDS<gb_end)) || too_late\n    w=$seg;'
     small, big = '  if [ "${2:-}" = ends ]; then\n', '  if [ -n "${2:-}" ]; then\n'
-    return edited(r, "counting", [(loop, "  %s\n%s" % (say("x"), loop)), (small, small + "    %s\n" % say("e")), (big, big + "    %s\n" % say("y"))])
+    return edited(r, "counting", [(loop, "  %s\n%s" % (say("x"), loop)), (small, small + "    %s\n" % say("e")), (big, big + "    %s\n" % say("y"))] + list(more))
 
 
 def a_long_command_with_a_lost_body_is_refused_at_once(r):
@@ -631,7 +631,9 @@ def a_long_command_with_a_lost_body_is_refused_at_once(r):
     # The gate itself, to the character, and which awks and readings run on its two sides.
     if '" = ends ]; then' not in (r.package / ".uak" / "bin" / "guard").read_text("utf-8"):
         raise Failure("no awk asks whether a body is lost before the gate; %s" % "; ".join(bad))
-    one = counting(r, turns)
+    # At the gate the rules start once more only with 3.3 of the 4 s left, which a busy machine may not have: this copy, which
+    # counts, asks for less. two_readings_have_one_budget holds what the guard itself asks for.
+    one = counting(r, turns, [('[ "$((${#cmd} / 5))" -le "$gb_l" ]', '[ "$((${#cmd} / 50))" -le "$gb_l" ]')])
     def sized(n, body=LOST):
         text = body + "echo hello world\n" * 900 + "git status "
         return text + "a" * (n - len(as_payload(text)))
