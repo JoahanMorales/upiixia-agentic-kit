@@ -1,4 +1,5 @@
-# estimated 2026-12-26 from 51979745639
-# rule: that run's seconds (Linux 36, macOS 55 for 947 guard calls; Windows 196 for 593), by the calls of now (1354; Windows 539), x 1.25
-ci 100
-windows 225
+# estimated 2026-12-27 from 52035219543
+# rule: that run's seconds (Linux 33, macOS 64, Windows 158), and for the case of the long commands added since 40 s on macOS
+# (15 s on the dev machine, under each bash there) and nothing on Windows (one such row more, 17 other calls less), x 1.25
+ci 130
+windows 198

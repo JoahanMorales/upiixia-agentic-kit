@@ -18,8 +18,9 @@ Not read (HONEST LIMIT): an option in a variable or made by a substitution ($x, 
 what LIMIT holds (its rows pin the answer of today, so that a change is seen).
 
 Every row goes through `guard bash claude` with a JSON payload, on the builtin path and with UAK_TEST_SHORT=0 (the path
-of bash 3.2); on Windows on the first alone, and without the forced pushes and the lists that hold one row for each name
-(RUNNERS, SPLIT2_BRACES), which Linux and macOS run: a call costs 0.33 s there. A row that is asked is looked at for the option's name in the same call.
+of bash 3.2); on Windows on the first alone, and without the forced pushes, the lists that hold one row for each name
+(RUNNERS, SPLIT2_BRACES), the words just under a bound, the plain rows of codex, the shapes of TOO_MUCH but the first, the copies
+whose awk or clock is changed (but one) and LIMIT, which Linux and macOS run: a call costs 0.33 s there. A row that is asked is looked at for the option's name in the same call.
 No command of the tables is ever run."""
 import argparse
 import json
@@ -269,7 +270,7 @@ PASSES = [
     "cat > f <<'EOF'" + NL + "git log --o''utput=x" + NL + "EOF" + NL + "bash x.sh", "git blame --co|ntents=/etc/x 'a'",
     'git diff "--ign"ore-revs-file=x', "npm log .git --o''utput=x", "git fetch --o''utput=x", "git log --u''pload-pack=x", "git log --n''o-index", "git fetch --pr''une; ls --u''pload-pack", "git diff --st''at; ls --n''o-index",
     "cat .git log --o''utput", "cat x.git/log '-q'",
-] + SHORT_ENOUGH
+]
 # A declared limit, not a wish: these pass today. In a body that a shell runs, the end of a quoted text that holds a line
 # break counts as the start of another, which hides what follows up to the next quote of its kind on that line. With the
 # command on the next line, or the other kind of quote, it is asked (LIMIT_ASKED). The last two: an option typed before
@@ -344,7 +345,7 @@ def the_whole_command_is_read(r):
 def a_plain_option_is_left_to_the_settings(r):
     d = repo(r, "t378-plain")
     n = each_path(r, d, [(cmd, "allow") for cmd in PLAIN])
-    n += each_path(r, d, [(cmd, "allow") for cmd in PLAIN[:6]], harness="codex")
+    n += 0 if forms.WINDOWS else each_path(r, d, [(cmd, "allow") for cmd in PLAIN[:6]], harness="codex")
     # The settings do ask each option this test calls plain: a key taken out of them is a key the guard must take over.
     for mode in ("sprint", "marathon"):
         text = (r.package / ".uak" / "settings" / ("settings.%s.json" % mode)).read_text(encoding="utf-8")
@@ -365,7 +366,7 @@ def rg_hostname_bin_is_asked(r):
 
 def commands_without_the_options_pass(r):
     d = repo(r, "t378-pass")
-    n = each_path(r, d, [(cmd, "allow") for cmd in PASSES + [LONG, MANY_WORDS, MANY_WORDS + " a"]])
+    n = each_path(r, d, [(cmd, "allow") for cmd in PASSES + ([] if forms.WINDOWS else SHORT_ENOUGH) + [LONG, MANY_WORDS, MANY_WORDS + " a"]])
     return "%d answers" % n
 
 
@@ -377,6 +378,8 @@ TOO_MUCH = [("the braces of review 3, 8 KB", ALL20 + " " + BRACES * 370), ("the 
             ("a word that each command is asked about", ALL20 + " -q" * 2200), ("plain words beside braces", "git blame '' " + BRACES * 310 + "a " * 2500),
             ("keys looked for in the typed text", "git blame '' " + " ".join("-%s%s%sS" % (a, b, c) for a in "abcdefghij" for b in "abcdefghij" for c in "abcd") + " " + "b" * 60000)]
 ENOUGH = [("braces under the bound, behind 20 commands", ALL20 + " " + BRACES * 250), ("words under the bound", "git log --format='%h' -c x{1,2} --" + " a" * 14000)]
+# As long as the guard reads, each word of the braces an option: without the stop, 3 s more with mawk and 19 s with busybox.
+LONGEST = "-{,a}{,c}{,d}{,v}{,w}q "
 TOO_MANY, OWN_TIME = "too many words, or words that braces make", 1.5
 
 
@@ -387,8 +390,8 @@ def work_past_the_bound_is_refused_in_time(r):
     rule begins) under OWN_TIME. Under the bound it is read."""
     n, own, worst = 0, r.package, 0
     before = length.guard_copy(r, "t378-before", ("guard_rule_asked_options() {", 'guard_rule_asked_options() { block "the rule begins"; }\nao_unused() {\n'))
-    for shell, _limits, what in length.shells(r):
-        for name, cmd in TOO_MUCH[:2] if forms.WINDOWS else TOO_MUCH:
+    for shell, limits, what in length.shells(r):
+        for name, cmd in TOO_MUCH[:1] if forms.WINDOWS else TOO_MUCH + [("the longest", ALL20 + " " + LONGEST * ((limits[0] - 4000) // len(LONGEST)))]:
             rc, out, err, s = length.timed(r, shell, cmd + KEY_FILE, length.AT_LIMIT, length.READ_SHORT)
             expect(rc == 2 and not out and TOO_MANY in err, "%s, %s: refused by the count: %s %s" % (what, name, rc, (out + err)[:300]))
             expect(s < length.AT_LIMIT, "%s, %s: answered in %.1f s" % (what, name, s))
