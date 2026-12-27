@@ -5511,7 +5511,7 @@ json_field() {
 P_ESC='[\\"]' P_QQ='\\"' P_BB='\\\\' Q='"' B='\' P_SOH=$'\001'
 # One \uXXXX for the loop below, on builtins: no process more for a command that holds one (UAK-474).
 json_unicode() { # $1 a text that starts with \u → JU what the loop keeps of it (\" and \\ still as escapes), JN the characters read; 1: no reading
-  local h=${1:2:4} n
+  local h=${1:2:4} n=
   JU= JN=6
   case "$h" in [0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]) n=$((16#$h));; *) return 1;; esac
   if [ "$n" -ge 55296 ] && [ "$n" -lt 57344 ]; then
