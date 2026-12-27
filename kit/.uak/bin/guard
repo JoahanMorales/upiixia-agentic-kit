@@ -110,30 +110,42 @@ bt_marks() { # sets rs
 # answer can be weaker than without this, and none that was a refusal can come later.
 # hdx[1]: the command was looked at (an array: the environment cannot set it), so no text read inside this one is.
 # Cost: a case for most commands; one awk for a command with such a line; the rules twice only when a body may be lost.
-# Its time: the awk has a budget of steps (in strip_heredocs) that is never more than the time left; past it the command
-# is refused as too long. The two readings share the 4 s of check_bash's clock (UAK-485), whatever the length of the
-# command, also in the subshell. So a long command with such a body may be refused as too long where the same text
-# without it is answered.
+# Its time (review of round 4: 48 KB of quotes after a CRLF body took 5 s with the awk of macOS, where the first reading
+# asked in 0.3 s): a command of over 16,384 characters is not read twice. strip_heredocs ends asks at once, before any
+# rule, whether a body may be lost: if so it is refused as too long, else it is read as before, once. Up to there:
+#   the awk has a budget of steps (in strip_heredocs), never more than the time left pays for;
+#   the rules start once more only when 200 us for each character they read are left of the 4 s of check_bash's clock
+#   (UAK-485): 180 us is the most measured (bash 3.2 with the awk of busybox);
+#   and the clock stops them at 3 s in all, for a text of over 1,000 characters.
+# Measured at 16 KB on an ARM board, 85 texts for each of bash 3.2 with busybox and bash 5 with busybox, original-awk,
+# gawk and mawk: the second reading, awk and rules, took 2.9 s at most and the guard 3.1 s. So a command of hundreds of
+# commands beside such a body may be refused as too long where the same text without it is answered.
 norm_cmd() { # sets cmd
   local c=$1 bs='\'
   if [ -z "${hdx[1]-}" ]; then
     hdx[1]=1
     case "$c" in *'<<'*|*"<$bs$bs"n'<'*|*"<$bs"$'\n<'*)
-      case "$c" in *"$bs$bs"n*|*"$bs"$'\n'*|*"${bs}r${bs}n"*|*$'\r'*) : && guard_rule_zz_lost_body() {
+      case "$c" in *"$bs$bs"n*|*"$bs"$'\n'*|*"${bs}r${bs}n"*|*$'\r'*)
+        if [ "${#c}" -gt 16384 ]; then
+          strip_heredocs "$c" ends
+          case "$cmd" in kept) ;; lost) block "this command is too long for the guard to read in time (${#c} characters; a line of it ends in a backslash or a CR, and one reading cannot tell where its here-documents end: the limit for such a command is 16384), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE.";; *) block "$swfail";; esac
+        else : && guard_rule_zz_lost_body() {
         local cmd= zb_a= zb_s=0
         [ "$gb_end" -le 4 ] || gb_end=4   # up to 1,000 characters check_bash sets no limit: for one reading
         time_left
         strip_heredocs "$GR_RAW" read; zb_s=$?
         case "$zb_s$cmd" in 0=) return 0;; 0+*) ;; 7*) too_late would;; *) block "$swfail";; esac
+        time_left; [ "$((${#cmd} / 5))" -le "$gb_l" ] || too_late would   # (the rules once more: 200 us a character)
         # In a subshell whose block and ask_human only say their words (as plain text: gr_ask writes the question for Claude
         # Code below, once), without this rule, and without the ERR trap of guard_rules, which would run at each test that fails.
         zb_a=$(trap - ERR; unset -f guard_rule_zz_lost_body; GUARD_HARNESS=check
           block() { printf '%s' "$*"; exit 2; }; ask_human() { printf '%s' "$*"; exit 3; }
+          [ "${#cmd}" -le 1000 ] || gb_end=3
           check_bash "${cmd#+}"; exit 0)
         zb_s=$?
         case $zb_s in 0) ;; 2) block "$zb_a";; 3) [ -n "$human_cmd$keep_cmd$direct_cmd$dyn" ] || gr_ask "$zb_a";; *) block "$swfail";; esac
         return 0
-      };; esac;;
+      }; fi;; esac;;
     esac
   fi
   if [ "${#c}" -gt "$SHORT" ]; then   # a Makefile or Go heredoc has a tab on every line
@@ -1791,28 +1803,101 @@ ask_human() {
 # unless the command that reads it runs it (a shell, an interpreter, ssh, eval, xargs, sudo). Why (review of UAK-111):
 # `git commit -F - <<'EOF'` with `git push` or backticks in the message must not block or ask. One awk, and only
 # for a command with `<<` and a quote; JSON keeps \n as two characters, so those split lines too.
-# UAK-494: strip_heredocs TEXT read → cmd: = when the text above finds the end of every body, else + and TEXT written so
+# UAK-494: strip_heredocs TEXT ends → cmd: kept when the text above finds the end of every here-document of TEXT where
+# bash does, lost when it may not, nothing when its awk failed. It says kept only for what it can read in plain sight: each
+# here-document alone on its line, outside quotes, comments and arithmetic, its delimiter one plain word (quoted whole
+# or not), its last line there and not after a line that ends in a backslash. Anything else is lost. The bodies it has the
+# end of are not read (but one that a program runs, and that holds a <<, is), so what a page or a script written so
+# holds does not matter. One pass; W stops a long line of many quotes, a square in the gsub of mawk.
+# strip_heredocs TEXT read → cmd: = when the text above finds the end of every body, else + and TEXT written so
 # that every reader here finds it: the same command, its continuations joined, its comments gone, each here-document
 # with a plain delimiter of its own (quoted when it was quoted in any part), the second one of a line on a line of its
 # own, no line of a quoted body ending in a backslash, no CR at the end of a line, and a << that opens nothing (in quotes,
 # in arithmetic) written another way. The body of a reader that runs it (ex) is read as commands, the here-documents
-# in it too; the quoted body of any other reader is left out, but for a pipe, a commit or gh. It is only a second reading: what it gets wrong cannot let through what the first one refuses.
-strip_heredocs() { # $1 text, $2 read (UAK-494) or nothing → cmd
+# in it too; the quoted body of any other reader is left out, but for a pipe, a commit or gh. It is only a second
+# reading: what it gets wrong cannot let through what the first one refuses.
+strip_heredocs() { # $1 text, $2 read or ends (UAK-494) or nothing → cmd
+  if [ "${2:-}" = ends ]; then
+    cmd=$(printf '%s' "$1" | LC_ALL=C awk 'BEGIN { RS = "\001"; b = sprintf("%c", 92); ORS = "" }
+    # (exit in a function of END ends the awk)
+    function lost() { if (!said) print "lost"; said = 1; exit }
+    # The line x read from the state st (a quote that is open, or none) on: its quoted parts, escapes and comment as Q, st set.
+    # (more: the line before goes on in this one, so a # that starts it may be no comment.)
+    function lex(x, more,   p, t) {
+      if (st == "\047") { p = index(x, "\047"); if (!p) return ""; x = "Q" substr(x, p + 1); st = "" }
+      else if (st != "") {
+        if (match(x, /^([^"\\`$]|\\.|[$][^("\\`$])*[$]?"/)) { x = "Q" substr(x, RLENGTH + 1); st = "" }
+        else { if (x ~ /[`"]|[$][(]/) lost(); return "" }
+      } else if (more) { if (substr(x, 1, 1) == "#") lost() }
+      else x = " " x
+      t = x; p = gsub(/["\047\\`$(#]/, "", t); if (!p) return x
+      if ((W += p * length(x)) > 100000000) lost()
+      if (index(x, "$\047")) lost()
+      gsub(/[ \t;&|()]#.*|\\.|\047[^\047]*\047|"([^"\\`$]|\\.|[$][^("\\`$]|[$][(]([^"\047`()\\]|"[^"\047`()\\]*"|\047[^"\047`()\\]*\047)*[)])*[$]?"|`[^`"\047\\<]*`/, "Q", x)
+      if (index(x, "${")) { gsub(/[$][{][^{}"\047`]*[}]/, "Q", x); if (index(x, "${")) lost() }
+      if (index(x, "`") || index(x, "$[")) lost()
+      if (index(x, "((")) { t = x; for (p = 0; p < 6; p++) gsub(/[(][^()]*[)]/, "Q", t); if (index(t, "(")) lost() }   # (arithmetic that ends on its line)
+      if (match(x, /["\047]/)) {
+        st = substr(x, RSTART, 1); t = substr(x, RSTART + 1)
+        if (st == "\"" && t ~ /["`]|[$][(]/) lost()
+        x = substr(x, 1, RSTART - 1)
+      }
+      return x
+    }
+    { if (NR > 1) lost(); s = $0 }
+    END {
+      if (said || NR != 1) exit   # (an awk that read nothing says nothing, and the caller refuses)
+      gsub(/\\n/, "\n", s); if (index(s, "\\t")) gsub(/\\t/, "\t", s); if (index(s, "\002")) gsub(/\002/, "\t", s); n = split(s, L, "\n"); s = ""; st = ""; d = 0; E[0] = n + 1
+      for (i = 1; i <= n; i++) {
+        if (d && i == E[d]) { if (st != "") lost(); d--; continue }
+        x = L[i]; if (x ~ /(\\r|\r)$/) lost()
+        k = split(x, P, "<<") - 1; cut = (substr(x, length(x), 1) == b)
+        if (k < 1) { if (cut && x ~ /<\\$/) lost(); lex(x, more); more = cut; continue }
+        # A here-document: one that opens in plain sight, alone on its line, its delimiter one plain word, or lost.
+        if (k > 1 || cut || more || !match(P[2], /^-?[ \t]*([A-Za-z0-9_]+|\\[A-Za-z_][A-Za-z0-9_]*|\047[A-Za-z0-9_]+\047|"[A-Za-z0-9_]+")/)) lost()
+        w = substr(P[2], 1, RLENGTH); y = substr(P[2], RLENGTH + 1)
+        if (y !~ /^([ \t;&|()<>]|$)/ || P[1] ~ /[<\\]$/) lost()
+        h = (substr(w, 1, 1) == "-"); sub(/^-?[ \t]*/, "", w); u = (w ~ /^[A-Za-z0-9_]/); gsub(/[\\"\047]/, "", w)
+        # git commit -m "$(cat <<EOF, quoted, then )": the one that opens in double quotes.
+        sub_ = 0
+        if (P[1] ~ /"[$][(]cat[ \t]*$/ && y ~ /^[ \t]*$/) { sub_ = 1; p = P[1]; sub(/"[$][(]cat[ \t]*$/, "", p); lex(p, 0); if (st != "") lost() }
+        else {
+          p = lex(P[1], 0); if (st != "") lost()
+          gsub(/\[[^]]*\]/, "", p); if (index(p, "[")) lost()
+          if (p ~ /Q$/ && P[1] ~ /(^|[ \t;&|()])#/) lost()
+          y = lex(y, 1); if (st != "") lost()
+        }
+        for (k = i + 1; k < E[d]; k++) { x = L[k]; if (h) sub(/^\t+/, "", x); if (x == w) break }
+        if (k >= E[d] || substr(L[k - 1], length(L[k - 1]), 1) == b) lost()
+        run = (L[i] ~ /(^|[^A-Za-z0-9_])(sh|bash|zsh|dash|ksh|ssh|eval|xargs|source|sudo|python[0-9.]*|node|perl|ruby|php)([^A-Za-z0-9_]|$)/ || index(L[i], "|"))
+        if (u || run) {
+          for (j = i + 1; j < k && !index(L[j], "<<"); j++) ;
+          if (j < k) { if (u || sub_ || d > 3) lost(); E[++d] = k; continue }
+        }
+        i = k
+        if (sub_) { if (L[i + 1] !~ /^[ \t]*[)][ \t]*"/) lost(); i++; x = L[i]; sub(/^[ \t]*[)][ \t]*"/, "Q", x); if (index(x, "<<") || x ~ /<\\$/ || x ~ /(\\r|\r)$/) lost(); lex(x, 1); more = (substr(x, length(x), 1) == b) }
+      }
+      if (st != "") lost()
+      print "kept"
+    }') || cmd=
+    return 0
+  fi
   if [ -n "${2:-}" ]; then
     # Its work has a budget (reviews of rounds 2 and 3: three scans took the square of the text, 6 s for 48 KB, and no
     # clock stops an awk). W counts it: every turn of every loop and every step on a string calls use before it is done, a
     # turn with what its steps cost, a step on a string with the characters it may look at too. Past WM the awk ends at once with
     # status 7 and nothing printed, and the caller refuses. So the bound holds for any text, also one nobody thought of.
     # WM is 128 units a character of the text (an ordinary command takes 40 to 90, whatever its length) and 16,384 more,
-    # and never more than the time left (gb_l, milliseconds) pays for, at 5,000 units a millisecond: on an ARM board
-    # busybox does 6,000 or more, original-awk (macOS) 5,000, gawk 20,000, mawk 60,000. A loop or a step added without
-    # use breaks the bound.
+    # and never more than the time left (gb_l, milliseconds) pays for, at 2,500 units a millisecond: the slowest texts of
+    # 147 did 3,421 under busybox on an ARM board, 8,125 under original-awk (macOS), 14,445 under gawk. A loop or a step
+    # added without use breaks the bound, and so does a pattern made from a string: busybox compiles it again at each call
+    # (0.15 ms for the one of runs; the budget did not see it, and 82 KB took 5 s).
     cmd=$(printf '%s' "$1" | LC_ALL=C awk -v left="${gb_l:-0}" 'BEGIN { RS = "\001"; ORS = ""; q = sprintf("%c", 39); D = sprintf("%c", 34)
       b = sprintf("%c", 92); CR = sprintf("%c", 13); TM = sprintf("%c", 2); BQ = sprintf("%c", 96)
-      re = "<<-?[ \t]*(\\\\[A-Za-z_][A-Za-z0-9_]*|" q "[^" q "]*" q "|\"[^\"]*\")"
-      ex = "(^|[^A-Za-z0-9_])(sh|bash|zsh|dash|ksh|ssh|eval|xargs|source|sudo|python[0-9.]*|node|perl|ruby|php)([^A-Za-z0-9_]|$)"
       split("", NOM); split(q D b BQ "<()[]{}$#ce", X0, ""); for (i0 in X0) SP[X0[i0]] }
     function use(n) { if ((W += n) > WM) exit 7 }
+    # Where the name of a program that runs what it reads stands in x (0: nowhere).
+    function runs(x) { use(48 + 2 * length(x)); return match(x, /(^|[^A-Za-z0-9_])(sh|bash|zsh|dash|ksh|ssh|eval|xargs|source|sudo|python[0-9.]*|node|perl|ruby|php)([^A-Za-z0-9_]|$)/) }
     # The m texts of A as one, joined in halves (one after the other is a square in some awks).
     function glue(A, m,   i, h) {
       for (; m > 1; m = h) { h = 0; for (i = 1; i <= m; i += 2) { h++; if (i < m) A[h] = A[i] A[i + 1]; else A[h] = A[i]; use(24 + length(A[h])) } }
@@ -2021,12 +2106,12 @@ strip_heredocs() { # $1 text, $2 read (UAK-494) or nothing → cmd
         # Who reads each here-document of this line: 1 a program that runs what it reads.
         if (g) {
           use(64 + 4 * V["n"])
-          e = match(ln, ex) ? RSTART + (RSTART > 1 || substr(ln, 1, 1) !~ /[A-Za-z]/) : 0
+          e = runs(ln) ? RSTART + (RSTART > 1 || substr(ln, 1, 1) !~ /[A-Za-z]/) : 0
           y = ln ~ /[|]&?[ \t]*$/; w = !(index(ln, "commit") || index(ln, "gh") || index(ln, "|"))
           for (j = 1; j <= g; j++) {
             use(12); if (PL[j] != 1) continue
             PL[j] = 0; use(96 + 2 * V["n"]); x = substr(ln, PX[j]); h = index(x, "|")
-            PX[j] = ((e && e < PX[j]) || y || (h && substr(x, h) ~ ex)) ? 1 : 0
+            PX[j] = ((e && e < PX[j]) || y || (h && runs(substr(x, h)))) ? 1 : 0
             if (w && !PU[j] && !PX[j]) { PL[j] = 3; continue }
             if (j == 1 && f && PK[1] >= d) { PL[1] = 2; PT = "HDEND" TOK (++tn); M[PP] = "<<" (PU[1] || PX[1] ? PT : q PT q) }
           }
@@ -2072,13 +2157,13 @@ strip_heredocs() { # $1 text, $2 read (UAK-494) or nothing → cmd
     # room for the whole text at each). In an unquoted one a here-document with a quoted delimiter opens for the
     # readers here: one whose end they do not find in the body is written < <.
     # A quote that stands an odd number of times in the body (don t) is no quote of the command: it is left out.
-    function put(x, u, g) { use(24 + 2 * length(x)); if (g != "") gsub(g, "", x); out(u && tail(x) == 1 ? x : data(x)) }
+    function put(x, u, g) { use(24 + 2 * length(x)); if (g % 2) gsub(/\047/, "", x); if (g > 1) gsub(/"/, "", x); out(u && tail(x) == 1 ? x : data(x)) }
     function body(a, z, u,   i, j, x, w, h, p, g) {
-      for (i = a; i <= z; i++) { use(32 + 2 * LN[i]); x = L[i]; if (index(x, q)) h += gsub(q, "", x); if (index(x, D)) p += gsub(D, "", x) }
-      g = (h % 2 && p % 2) ? "[" q D "]" : (h % 2) ? q : (p % 2) ? D : ""
+      for (i = a; i <= z; i++) { use(32 + 2 * LN[i]); x = L[i]; if (index(x, q)) h += gsub(/\047/, "", x); if (index(x, D)) p += gsub(/"/, "", x) }
+      g = h % 2 + 2 * (p % 2)
       for (i = a; i <= z; i++) {
         use(32 + 2 * LN[i]); x = L[i]
-        if (u && index(x, "<<") && match(T1[i], re)) {
+        if (u && index(x, "<<") && match(T1[i], /<<-?[ \t]*(\\[A-Za-z_][A-Za-z0-9_]*|\047[^\047]*\047|"[^"]*")/)) {
           w = substr(T1[i], RSTART, RLENGTH); use(64 + 3 * RLENGTH); h = (substr(w, 3, 1) == "-"); sub(/^<<-?[ \t]*/, "", w); gsub(/[\\"\047]/, "", w)
           j = next_is(w, h, i + 1, 1)
           if (j && j <= z) { if (OD[j - 1]) df = 1; for (; i <= j; i++) { use(12); put(L[i], u, g) } i = j; continue }
@@ -2089,7 +2174,7 @@ strip_heredocs() { # $1 text, $2 read (UAK-494) or nothing → cmd
     }
     { R0[NR] = (NR > 1 ? "\001" : "") $0; N0 += length($0) + 1 }
     END {
-      WM = 128 * N0 + 16384; if (WM > 5000 * left) WM = 5000 * left
+      WM = 128 * N0 + 16384; if (WM > 2500 * left) WM = 2500 * left
        use(32 * NR); s0 = glue(R0, NR); use(4 * N0)
       SEP = index(s0, "\n") ? "\n" : "\\n"; TOK = ""; while (index(s0, "HDEND" TOK)) { use(N0); TOK = TOK "Q" }
       gsub(/\\n/, "\n", s0); m0 = split(s0, L, "\n"); JN = 0
@@ -2097,14 +2182,14 @@ strip_heredocs() { # $1 text, $2 read (UAK-494) or nothing → cmd
         x0 = L[i0]; use(160 + 8 * length(x0)); if (index(x0, "\\r")) sub(/\\r$/, CR, x0); if (index(x0, "\\t")) gsub(/\\t/, TM, x0); L[i0] = x0; LN[i0] = length(x0)
         OD[i0] = tail(x0); if (OD[i0] == 1) JN = 1
         if (substr(x0, LN[i0], 1) == CR) RC[i0] = df = 1; else RC[i0] = 0
-        if (index(x0, TM)) gsub(TM, "\t", x0); T1[i0] = x0; NA[i0] = (x0 in HA) ? HA[x0] : 0; HA[x0] = i0
+        if (index(x0, TM)) gsub(/\002/, "\t", x0); T1[i0] = x0; NA[i0] = (x0 in HA) ? HA[x0] : 0; HA[x0] = i0
         if (substr(x0, 1, 1) == "\t") sub(/^\t+/, "", x0); S1[i0] = x0; NS[i0] = (x0 in HS) ? HS[x0] : 0; HS[x0] = i0
       }
       OD[0] = 0
       code(1, m0, 1)
       if (!df) { print "="; exit }
       use(16 * no); print "+"   # (all counted before the first line is printed)
-      for (i0 = 1; i0 <= no; i0++) { x0 = O[i0]; if (index(x0, TM)) gsub(TM, "\\t", x0); print x0 }
+      for (i0 = 1; i0 <= no; i0++) { x0 = O[i0]; if (index(x0, TM)) gsub(/\002/, "\\t", x0); print x0 }
     }')
     return $?
   fi

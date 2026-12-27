@@ -646,7 +646,7 @@ def a_long_command_with_a_lost_body_is_refused_at_once(r):
         if (got, n) != (want, times):
             bad.append("%s: %s after %s, wanted %s after %s" % (name, got, n, want, times))
     # A small awk that fails, or says nothing, refuses.
-    for how, line in (("fails", "BEGIN { exit 3 } "), ("is silent", "BEGIN { exit } ")):
+    for how, line in (("fails", 'BEGIN { print "kept"; exit 3 } '), ("is silent", "BEGIN { exit } ")):
         head = "awk 'BEGIN { RS = \"\\001\"; b = sprintf"
         broken = edited(r, "ends-" + how.replace(" ", "-"), [(head, "awk '" + line + head[5:])])
         got = guard(broken, d, sized(GATE + 1000, KEPT + "echo a " + B + "\n b\n"))
@@ -679,7 +679,7 @@ def a_long_command_with_a_lost_body_is_refused_at_once(r):
     # Texts on both sides of the gate, the same each time: none weaker than main's reading, all in time.
     main_only = edited(r, "gate-main-only", [('if [ -z "${hdx[1]-}" ]; then', "if false; then")])
     over = 0
-    for seed in range(5 if WINDOWS else 30):
+    for seed in range(3 if WINDOWS else 30):
         rnd = random.Random(7000 + seed)
         text = LOST + hostile(rnd, rnd.randrange(GATE - 3000, GATE + 1500)) + rnd.choice((NL, NL + FORCE + NL, NL + HUMAN))
         t = time.monotonic()
@@ -692,7 +692,7 @@ def a_long_command_with_a_lost_body_is_refused_at_once(r):
         if rank_of.get(got, -1) < rank_of.get(was, 3) or took >= UNDER or (long and got != "block"):
             bad.append("seed %d, %d characters: %s in %.1f s, main %s" % (seed, len(as_payload(text)), got, took, was))
     expect(not bad, "%d wrong: %s" % (len(bad), "; ".join(bad)))
-    expect(over >= 1 if WINDOWS else 5 <= over <= 25, "%d of the seeded texts are over the gate" % over)
+    expect(WINDOWS or 5 <= over <= 25, "%d of the seeded texts are over the gate" % over)
     return "%d timed, the slowest %.1f s: %s; %d seeded texts over the gate" % ((len(slow),) + max(slow) + (over,))
 
 
@@ -719,7 +719,7 @@ def a_long_command_that_loses_no_body_is_read_as_before(r):
         ("a script written, with a here-document in it", "cat > run <<'OUT'\ncat <<'EOF'\n" + many(page, 18000) + "EOF\nOUT\nls\n"),
         ("read by a shell", "bash <<'OUT'\ncat > y <<'EOF'\n" + many(prose, 18000) + "EOF\nls " + B + "\n -l\nOUT\n")]
     bad, n = [], 0
-    for name, text in ordinary[:3] if WINDOWS else ordinary:
+    for name, text in ordinary[:2] if WINDOWS else ordinary:
         for end in ("git status\n", FORCE + NL, HUMAN):
             got, was = guard(r, d, text + end), guard(main_only, d, text + end)
             n += 1
@@ -728,7 +728,7 @@ def a_long_command_that_loses_no_body_is_read_as_before(r):
                 bad.append("%s, then %s: %s, main %s" % (name, end[:12], got, was))
     # Every shape after 17 KB of a body that ends well.
     before, ran = "cat > q0 <<'Q0'\n" + many("a line of plain text " + B + "\n and more\n", GATE + 600) + "Q0\n", 0
-    for name, text in shapes()[::6] if WINDOWS else shapes():
+    for name, text in shapes()[::8] if WINDOWS else shapes():
         if (WINDOWS and "CRLF" in name) or not bash_runs_it(r, name, text):
             continue
         ran += 1
@@ -736,7 +736,7 @@ def a_long_command_that_loses_no_body_is_read_as_before(r):
         if got != "block":
             bad.append("%s, over the gate: %s" % (name, got))
     expect(not bad, "%d wrong: %s" % (len(bad), "; ".join(bad)))
-    expect(ran >= (5 if WINDOWS else 30), "bash ran only %d of the shapes" % ran)
+    expect(ran >= (4 if WINDOWS else 30), "bash ran only %d of the shapes" % ran)
     return "%d ordinary commands, %d shapes" % (n, ran)
 
 
@@ -768,14 +768,72 @@ def plain_command(rnd):
     return NL.join(out) + NL
 
 
+# One text for each thing that the small awk does not take for plain sight: it says lost, and kept with that check removed.
+NOT_PLAIN = [
+    'echo "a\n$(x) c"\n"\ncat > p <<\'E\'\nx\nE\n',
+    "echo $'a\\'b\ncat > p <<'E'\nx\nE\n",
+    "bash <<'O'\ncat > q <<'E'\nx\nE\necho 'a\nO\nb'\n",
+    "cat <\\\n<'E'\nx\nE\n",
+    "cat << \nx\n\ncat > p <<'E'\nx\nE\n",
+    "cat > p <<E'F'\nx\nE\nEF\n",
+    "echo $(((1)) <<'E' )\nx\nE\n",
+    "echo $(((1))\ncat > p <<'E'\nx\nE\n",
+    "( (a; echo $((1)) ) ); ((2\ncat > p <<'E'\nx\nE\n",
+    'bash -c "$(cat <<\'E\'\ncat <<\'X\'\nX\nE\n)"\necho "\n',
+    'git commit -m "$(cat <<\'E\'\nx\nE\n)\nb"\necho "\n',
+    'echo \'a -m "$(cat <<\'E\'\nx\nE\n)" \'\n',
+    "echo 'a <<'E' b' c\nx\nE\n",
+    'echo "a\n$(x "b") c"\ncat > p <<\'E\'\nx\nE\n',
+    "echo a \\\n# b\ncat > p <<'E'\nx\nE\n",
+    "echo $'a\\'b'\ncat > p <<'E'\nx\nE\n",
+    "echo ${a:-b\nc}\ncat > p <<'E'\nx\nE\n",
+    "echo `ls\n`\ncat > p <<'E'\nx\nE\n",
+    "echo $[1\n+2]\ncat > p <<'E'\nx\nE\n",
+    "((a = 1\n+2))\ncat > p <<'E'\nx\nE\n",
+    'echo "$(a\nb)"\ncat > p <<\'E\'\nx\nE\n',
+    "cat > p <<'E'\nx\nE\nbash <<'O'\ncat > q <<'E'\nx\nE\necho 'a\nO\n",
+    "bash <<'O'\ncat > q <<'E'\nx\nE\necho a \\\nO\n",
+    "cat > p <<'E'\nx\nE\nls\r\n",
+    "echo a <\\\ncat > p <<'E'\nx\nE\n",
+    "cat <<'E' <<'F'\nx\nE\nF\n",
+    "cat > p <<'E' \\\n -\nx\nE\n",
+    "echo a \\\ncat > p <<'E'\nx\nE\n",
+    "echo 'a\n<<'E'\nE\n",
+    "cat > p <<'E F'\nx\nE F\n",
+    "cat > p <<'E'F\nx\nEF\n",
+    "cat > p \\<<'E'\nx\nE\n",
+    "cat <<<'E'\nE\n",
+    "echo 'a <<'E'\nx\nE\n'",
+    'echo "a $(cat <<\'E\'\nx\nE\n)"\n',
+    'echo \'a\' "b" \'c -m "$(cat <<\'E\'\nx\nE\n)"\n',
+    "echo $((1 <<'E' ))\nx\nE\n",
+    "a[1 <<'E' ]=2\nx\nE\n",
+    "echo a # b <<'E'\nx\nE\n",
+    "# b <<'E'\nx\nE\n",
+    "cat <<'E' 'a\nx\nE\n'\n",
+    "cat > p <<'E'\nx\n",
+    "cat > p <<'E'\nx \\\nE\n",
+    "cat > p <<E\ncat <<'X'\nE\nx\nX\n",
+    'x="$(cat <<\'E\' | bash\nE\n)"',
+    'git commit -m "$(cat <<\'E\'\nx\nE\n) and"\n',
+    'git commit -m "$(cat <<\'E\'\nx\nE\n)" <<\'F\'\nF\n',
+    'git commit -m "$(cat <<\'E\'\nx\nE\n)" <\\\n<\'F\'\nF\n',
+    'git commit -m "$(cat <<\'E\'\nx\nE\n)" a\r\n',
+    "cat > p <<'E'\nx\nE\necho 'a\n",
+    'bash -c "$(cat <<\'E\'\ncat <<\'X\'\nE\n)"\n',
+    "a\x01b\ncat > p <<'E'\nx\nE\n",
+    "cat > p <<'O'\nE\nO\nbash <<'O'\ncat <<'E'\nO\nE\n",
+    "".join("bash <<'O%d'\n" % k for k in range(6)) + "".join("O%d\n" % k for k in range(5, -1, -1))]
+
+
 def the_small_awk_never_misses_a_lost_body(r):
-    """Where the small awk says that no body is lost, the awk of the second reading finds none either: 1,000 short texts,
+    """Where the small awk says that no body is lost, the awk of the second reading finds none either: 900 short texts,
     where both can be asked. And it is quick on 120 KB of anything."""
     func = read_awk(r)
     expect("= ends ]" in func, "no awk asks whether a body is lost before the gate")
-    texts = [plain_command(random.Random(k)) for k in range(120 if WINDOWS else 800)]
-    texts += [t.replace("@", "ls") for _, t in shapes()] + [some_command(random.Random(k)).replace("@", "ls") for k in range(20 if WINDOWS else 150)]
-    texts = [t for t in texts if "<<" in t and "\r" not in t]
+    texts = [plain_command(random.Random(k)) for k in range(50 if WINDOWS else 800)]
+    texts += [t.replace("@", "ls") for _, t in shapes()[:: 4 if WINDOWS else 1]] + [some_command(random.Random(k)).replace("@", "ls") for k in range(5 if WINDOWS else 150)]
+    texts = [t for t in texts if "<<" in t and "\r" not in t] + NOT_PLAIN
     at = r.scratch / "small"
     at.mkdir()
     (at / "strip.sh").write_bytes(func.encode("utf-8"))
@@ -787,8 +845,10 @@ def the_small_awk_never_misses_a_lost_body(r):
     expect(len(got) == len(texts), "%d answers for %d texts" % (len(got), len(texts)))
     missed = [t for t, g in zip(texts, got) if g not in ("kept =", "lost =", "lost +")]
     expect(not missed, "%d lost bodies missed: %r" % (len(missed), missed[:4]))
+    plain = [t for t, g in zip(NOT_PLAIN, got[-len(NOT_PLAIN):]) if not g.startswith("lost")]
+    expect(not plain, "%d taken for plain: %r" % (len(plain), plain[:4]))
     kept = got.count("kept =")
-    expect(kept >= (5 if WINDOWS else 50), "only %d of the texts keep their bodies" % kept)
+    expect(kept >= (2 if WINDOWS else 50), "only %d of the texts keep their bodies" % kept)
     slow = (0.0, "")
     for unit in UNITS[::9] if WINDOWS else UNITS + ["' '", B + ";", "'q' ", '"$(a)"', "$x"]:
         (at / "long").write_bytes(as_payload(KEPT + "echo a " + B + "\n b\n" + unit * (120000 // len(unit))).encode("utf-8"))

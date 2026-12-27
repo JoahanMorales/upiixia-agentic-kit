@@ -1,4 +1,3 @@
-# measured in run 51980068422 (2026-12-26): Linux 86 s, macOS 142 s, Windows 186 s (macOS and Windows with one wrong row each)
-# rule: max x 1.25 rounded up, never less than max + 2 s
-ci 178
-windows 233
+# estimate for round 5 (Linux here 205 s at load 2 to 3, x 1.25; Windows: run 51980068422 plus the new cases), until CI measures
+ci 257
+windows 260
