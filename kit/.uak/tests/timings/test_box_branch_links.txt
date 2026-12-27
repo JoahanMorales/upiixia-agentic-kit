@@ -1,4 +1,4 @@
-# An estimate, not a measure of this file: CI measured 17 s (Linux) and 122 s (Windows) on 2026-12-26 with five cases; the six
-# of now share one pair of clones and take 0.77 of that time here (39 s to 30 s): 13 s and 94 s, by the rule 17 and 118.
-ci 17
-windows 118
+# An estimate from measures: CI took 17 s (Linux), 59 s (macOS) and 88 s (Windows) with six cases (run 52023165563, 2026-12-26).
+# The seventh (three commits of others under one publish) is 2 s of 30 here: 19, 64 and 101 s, by the rule 80 and 127.
+ci 80
+windows 127
