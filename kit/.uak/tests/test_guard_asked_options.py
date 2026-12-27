@@ -364,7 +364,7 @@ def a_long_text_asks_the_clock_first(r):
     call = "  guard_rules   # UAK-375: every"
     first, both = "gh pr view 1 --j''q .a", "gh pr view 1 '-c' q --json title"
     try:
-        for at, cmd, refused in ((1, first, "message"), (1, both, "message"), (2, first, "words"), (2, both, None), (3, first, None), (1, "gh pr view 1 '-c'", None)):
+        for at, cmd, refused in ((1, first, "message"), (1, both, "message"), (2, first, "message"), (2, both, None), (3, first, None), (1, "gh pr view 1 '-c'", None)):
             r.package = length.guard_copy(r, "t378-late-%d" % n, (call, "  gx=0; fits() { [ \"$GR_RUN\" != guard_rule_asked_options ] || "
                                           "{ gx=$((gx + 1)); [ $gx -ne %d ] || block \"late: $1 ${#2}\"; }; }\n" % at + call))
             _rc, out, err = guard(r, d, cmd + " a" * 3000)

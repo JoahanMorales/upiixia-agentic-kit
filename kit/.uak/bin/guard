@@ -4205,7 +4205,8 @@ guard_rule_asked_options() {
   fi
   # UAK-485: the reading first asks whether it fits, and once more before shell_words for what is left of the text then;
   # and the clock is looked at after each program it waits for. Its first awk costs what the step message does (31 KB
-  # of quotes and TABs under bash 3.2: 0.6 to 0.8 s, other texts 0.2 to 0.5 s).
+  # of quotes and TABs under bash 3.2: 0.6 to 0.8 s, other texts 0.2 to 0.5 s), and so does the rest at most (shell_words
+  # and the second awk: 1 to 11 us a character there; as words, 20 KB of gh pr view 1 -q 'a' were refused, and had time).
   fits message "$GR_RAW"
   # Out: a line for each command that may hold such an option (wanted), quotes kept, and a dot at the end. What the
   # settings see and the shell does not: a joined line is \003, and blanks that end in a TAB are \005 (no \t is left, so
@@ -4347,7 +4348,7 @@ guard_rule_asked_options() {
   case "$ao_s" in .) return 0;; *"$NL".) ao_s=${ao_s%"$NL".};; *) return 1;; esac
   ao_w=$ao_s
   case "$ao_s" in *$'\003'*) ao_w=$(printf '%s' "$ao_s" | tr -d '\003'); ((SECONDS<gb_end)) || too_late;; esac
-  fits words "$ao_w"; shell_words "$ao_w" "$ao_l" || block "$swfail"
+  fits message "$ao_w"; shell_words "$ao_w" "$ao_l" || block "$swfail"
   ((SECONDS<gb_end)) || too_late
   # The segments as typed (of the second reading: the payload), a line \001, then what shell_words says: the words alone
   # (SWN 1), or a text and its words for each segment.
