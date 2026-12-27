@@ -228,6 +228,7 @@ def every_guard_rule_has_a_layer_under_codex(r):
     # What pre-push does since UAK-498 (git_hooks_refuse_their_rows_in_a_codex_install plays it with no backlog).
     expect("with or without a backlog" in block and "only in a project with a backlog" not in block and "`claims-box`" in block,
            "the block says that pre-push needs no backlog, and names claims-box")
+    expect("unless `UAK_DIRECT_MAIN=1` is set" in block, "and says what lets such a push through")
     lost = block[block.index("not trusted"):] if "not trusted" in block else ""
     for words in ("reset --hard", "branch -D", "worktree remove --force", "clean -f"):
         expect("`%s`" % words in lost, "the block says an untrusted project loses `%s`" % words)
@@ -291,6 +292,8 @@ def git_hooks_refuse_their_rows_in_a_codex_install(r):
         expect(res.returncode != 0 and "pre-push: refs/heads/%s refused" % target.split(":")[-1] in res.stderr,
                "with no backlog pre-push refuses git push origin %s (rc %d)\n%s" % (target, res.returncode, res.stderr[-1500:]))
         expect(r.g(top, "ls-remote", "origin").stdout == before, "and the remote is as it was: %s" % target)
+    res = r.run([r.git, "-C", str(top), "push", "--dry-run", "origin", "main"], env={"UAK_DIRECT_MAIN": "1"}, allowed=None, timeout=120)
+    expect(res.returncode == 0, "UAK_DIRECT_MAIN=1 lets it through, as the block says (rc %d)\n%s" % (res.returncode, res.stderr[-1500:]))
     away.rename(tasks)
     rows = {n: (c, l) for n, c, l, _w in TABLE}
     order = [n for n, _c, l, _w in TABLE if "githooks" in l] + [n for n, _c, l, _w in TABLE if "githooks" not in l]
