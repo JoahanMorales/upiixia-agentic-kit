@@ -5458,12 +5458,48 @@ check_prompt() {
 # backslash keeps the next character, and a lone one at the end is kept). One match(), not a loop that added a
 # character at a time. Why (Windows): that loop took 35 s on a 300-line heredoc, past the 5 s hook timeout, and a
 # timed-out hook lets the command run.
+# UAK-474: \uXXXX is the character the harness runs. The text is cut at its backslashes and written piece by piece, in one
+# pass, so \\u0073 stays the text \u0073; \u000a, \u000d and \u0009 are \n, \r and \t as the reader leaves them. An escape with
+# no reading stays as text; in a command it gives one \001 (no value holds one: it is RS) and json_field_var refuses.
+# $2: a command longer than this is left as it is, for guard_read_bound to refuse it as before, at once.
 json_field() {
-  awk -v key="$1" 'BEGIN {RS="\001"} {
+  awk -v key="$1" -v max="${2:-0}" 'BEGIN {RS="\001"}
+  function hex(h,  i, d, v) {   # the value of four hex digits, or -1
+    if (h in V) return V[h]
+    for (i = 1; i <= 4; i++) { d = index("0123456789abcdef", tolower(substr(h, i, 1))); if (!d || length(h) < 4) return (V[h] = -1); v = v * 16 + d - 1 }
+    return (V[h] = v)
+  }
+  function utf8(c) {
+    if (c < 128) return sprintf("%c", c)
+    if (c < 2048) return sprintf("%c%c", 192 + int(c / 64), 128 + c % 64)
+    if (c < 65536) return sprintf("%c%c%c", 224 + int(c / 4096), 128 + int(c / 64) % 64, 128 + c % 64)
+    return sprintf("%c%c%c%c", 240 + int(c / 262144), 128 + int(c / 4096) % 64, 128 + int(c / 64) % 64, 128 + c % 64)
+  }
+  {
     k="\"" key "\""; i=index($0,k); if(!i) exit
     s=substr($0,i+length(k)); sub(/^[[:space:]]*:[[:space:]]*"/,"",s)
     match(s, /^([^"\\]|\\.)*/); out=substr(s, 1, RLENGTH)
     if (substr(s, RLENGTH + 1) == "\\") out = out "\\"
+    if (index(out, "\\u") && !(max && length(out) > max)) {
+      n = split(out, P, "\\"); printf "%s", P[1]
+      for (i = 2; i <= n; i++) {
+        p = P[i]; c = substr(p, 1, 1)
+        if (p == "") { i++; printf "\\%s", (i > n ? "" : P[i]); continue }
+        if (c == "\"") { printf "%s", p; continue }
+        if (c != "u") { printf "\\%s", p; continue }
+        v = hex(substr(p, 2, 4))
+        if (v >= 55296 && v < 57344) {
+          w = (v < 56320 && length(p) == 5 && i < n && substr(P[i + 1], 1, 1) == "u") ? hex(substr(P[i + 1], 2, 4)) : -1
+          if (w >= 56320 && w < 57344) { v = 65536 + (v - 55296) * 1024 + w - 56320; p = P[++i] } else v = -1
+        }
+        if (v == 10) c = "\\n"; else if (v == 13) c = "\\r"; else if (v == 9) c = "\\t"
+        else if (v >= 32 && v != 127) c = utf8(v)
+        else if (key == "command") { print "\001"; exit }
+        else { printf "\\%s", p; continue }
+        printf "%s%s", c, substr(p, 6)
+      }
+      print ""; next
+    }
     gsub(/\\"/,"\"",out); gsub(/\\\\/,"\\",out); print out}'
 }
 # The same field, read by builtins into JF. Why (Windows): command substitution, printf and awk were three of the
@@ -5471,11 +5507,31 @@ json_field() {
 # reads it; awk also reads a payload with \001, its record separator.
 # A backslash in an expanded pattern escapes the next character, as in a literal one.
 P_ESC='[\\"]' P_QQ='\\"' P_BB='\\\\' Q='"' B='\' P_SOH=$'\001'
+# One \uXXXX for the loop below, on builtins: no process more for a command that holds one (UAK-474).
+json_unicode() { # $1 a text that starts with \u → JU what the loop keeps of it (\" and \\ still as escapes), JN the characters read; 1: no reading
+  local h=${1:2:4} n
+  JU= JN=6
+  case "$h" in [0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]) n=$((16#$h));; *) return 1;; esac
+  if [ "$n" -ge 55296 ] && [ "$n" -lt 57344 ]; then
+    [ "$n" -lt 56320 ] || return 1
+    case "${1:6:6}" in \\u[Dd][CDEFcdef][0-9A-Fa-f][0-9A-Fa-f]) ;; *) return 1;; esac
+    h=${1:8:4}; n=$((65536 + (n - 55296) * 1024 + 16#$h - 56320)) JN=12
+  fi
+  case "$n" in 10) JU='\n'; return 0;; 13) JU='\r'; return 0;; 9) JU='\t'; return 0;; 34) JU='\"'; return 0;; 92) JU='\\'; return 0;; 127) return 1;; esac
+  if [ "$n" -lt 32 ]; then return 1
+  elif [ "$n" -lt 128 ]; then printf -v h '\\x%x' "$n"
+  elif [ "$n" -lt 2048 ]; then printf -v h '\\x%x' $((192 + n / 64)) $((128 + n % 64))
+  elif [ "$n" -lt 65536 ]; then printf -v h '\\x%x' $((224 + n / 4096)) $((128 + n / 64 % 64)) $((128 + n % 64))
+  else printf -v h '\\x%x' $((240 + n / 262144)) $((128 + n / 4096 % 64)) $((128 + n / 64 % 64)) $((128 + n % 64)); fi
+  printf -v JU "$h"
+}
 json_field_var() { # $1 key, $2 JSON → JF
-  local s=$2 k="\"$1\"" t pre o=
+  local s=$2 k="\"$1\"" t pre o= m=131072 \
+    ju="the guard cannot read an escape of this command (\\uXXXX that is not four hex digits, half of a surrogate pair, or a control character it has no reading for), so the command is refused. Write the character itself."
   JF=
   # Bash 3.2 (macOS): its pattern operations are slow and a process is cheap there; awk reads it.
-  [ "${BASH_VERSINFO[0]}" -ge 4 ] || o=1
+  # m: the bytes past which guard_read_bound refuses any command (bash 3.2: more when the text holds <<).
+  [ "${BASH_VERSINFO[0]}" -ge 4 ] || { o=1 m=65536; case "$s" in *'<<'*) m=81920;; esac; }
   [ "${#s}" -le 4096 ] || o=1
   case "$s" in *$P_SOH*) o=1;; esac
   if [ -n "$o" ]; then
@@ -5484,8 +5540,9 @@ json_field_var() { # $1 key, $2 JSON → JF
     # a newline; for a payload with no such key nothing, and it exits 0); else refused under every bash. Why (amend
     # of UAK-377, run 50253634437): an empty command is allowed, so a failing awk let every command through, on bash
     # 3.2 always and on any bash past 4096 bytes (main let git push --force through with 5,000 characters of comment).
-    o=$(printf '%s' "$s" | json_field "$1" && printf .)
+    o=$(printf '%s' "$s" | json_field "$1" "$m" && printf .)
     case "$o" in
+      *$P_SOH*) block "$ju";;
       *"$NL".) JF=${o%"$NL".}; return 0;;
       .) case "$s" in *"$k"*) ;; *) return 0;; esac;;
     esac
@@ -5502,7 +5559,13 @@ json_field_var() { # $1 key, $2 JSON → JF
     JF=$JF$pre
     [ "${#pre}" -lt "${#s}" ] || break
     s=${s:${#pre}}
-    case "$s" in \\*) JF=$JF${s:0:2}; s=${s:2};; *) break;; esac
+    case "$s" in
+      \\u*)
+        if json_unicode "${s:0:12}"; then JF=$JF$JU; s=${s:JN}
+        else [ "$1" != command ] || block "$ju"; JF=$JF${s:0:2}; s=${s:2}; fi;;
+      \\*) JF=$JF${s:0:2}; s=${s:2};;
+      *) break;;
+    esac
   done
   JF=${JF//$P_QQ/"$Q"}; JF=${JF//$P_BB/"$B"}   # kit-lint: ok (at most 4 KB, and bash 3.2 returned to awk above)
   while :; do case "$JF" in *"$NL") JF=${JF%"$NL"};; *) break;; esac; done
