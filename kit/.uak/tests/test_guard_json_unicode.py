@@ -79,7 +79,8 @@ def probe(r, name, turn=False):
         expect(code.count('"${BASH_VERSINFO[0]}" -ge 4 ]') == 1, "the version test of json_field_var was not found once")
         code = code.replace('"${BASH_VERSINFO[0]}" -ge 4 ]', '"${BASH_VERSINFO[0]}" -ge 40 ]')
     at = r.scratch / name
-    at.write_text(NL.join(["set -u", "LC_ALL=C; export LC_ALL", "NL=$'" + B + "n'", "block() { printf 'REFUSED %s' \"$*\"; exit 2; }", code,
+    at.write_text(NL.join(["set -u", "LC_ALL=C; export LC_ALL", "NL=$'" + B + "n'", "block() { printf 'REFUSED %s' \"$*\"; exit 2; }",
+                           "check_bash() { :; }", code,
                            'while IFS=" " read -r key f; do',
                            '  IFS= read -r -d "" input < "$f" || true',
                            '  (json_field_var "$key" "$input"; printf %s "$JF") > "$f.out" 2> "$f.err"',
@@ -208,6 +209,10 @@ UNREAD = [U + "d83d", U + "00zz", U + "0000", U + "001b"]
 def an_escape_the_guard_cannot_read_refuses_the_command(r):
     d = repo(r, "t474-unread")
     n = each(r, d, [("echo " + e, 2, SENTENCE) for e in UNREAD])
+    # A rule that refuses the rest says so, as it did (test_guard_ai_trailer.py holds its words); a rule's question is not put.
+    n += each(r, d, [("git pu" + U + "0073h --force; echo " + U + "001b", 2, FORCE), ("UAK_" + "HUMAN=x uak plan; echo " + U + "001b", 2, SENTENCE)])
+    got = guard(r, d, tool("UAK_" + "HUMAN=x uak plan; echo " + U + "001b"))
+    expect("permissionDecision" not in got[1], "a refused command is also asked: %r" % got[1][:200])
     more = [U, U + "0", U + "004", U + " 041", U + "+041", U + "0x41", U + "de00", U + "d83d" + U + "0041", U + "d83d" + U + "d83d", U + "d83d " + U + "de00",
             U + "d83d" + B + B + "ude00", U + "d83d" + B + "n", U + "d83d" + B + "ndc00", U + "d83d" + B + Q + "dc00",
             U + "d83d" + U + "de0", U + "dbff" + U + "e000", U + "dfff" + U + "dc00", U + "007f", U + "007F",
@@ -220,7 +225,7 @@ def an_escape_the_guard_cannot_read_refuses_the_command(r):
         got = guard(r, d, tool(start + (U + "0061") * size))
         n += 1
         expect(got[0] == 2 and "too long for the guard to read in time" in got[1], "%s and %d escapes: %d %r" % (start, size, got[0], got[1][:200]))
-    return "%d answers and readings" % n
+    return "%d answers and readings" % (n + 1)
 
 
 def a_prompt_with_an_escape_is_read_decoded(r):
