@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798356150
+Updated: 1798356157
 AVAILABLE: UAK-333 UAK-345 UAK-390 UAK-395 UAK-410 UAK-474 UAK-475 UAK-488 
 CLAIMED: UAK-330 UAK-378 UAK-473 
 BLOCKED: -
@@ -17,11 +17,11 @@ UAK-500 | REVIEW | kit-a194 | until 1798424720
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798337049 | deadline abandoned/UAK-411.rejected/1798333189 | ABANDONED | UAK-411 abandoned: owner kit-a197 not seen for 99 min; Claim kept, nothing released.
 - 1798343004 | deadline abandoned/UAK-502.rejected/1798338397 | ABANDONED | UAK-502 abandoned: owner kit-a202 not seen for 100 min; Claim kept, nothing released.
 - 1798345482 | deadline abandoned/UAK-500.rejected/1798340909 | ABANDONED | UAK-500 abandoned: owner kit-a194 not seen for 119 min; Claim kept, nothing released.
 - 1798346690 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-378 | Why: scope or criteria fixed before review
 - 1798356119 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-473 | Why: scope or criteria fixed before review
+- 1798356157 | allow | JoahanMorales | test change: UAK-473 | Why: test_guard_read_length.py, the test of UAK-485: one row changes as UAK-473's contract asks (ls padded to 1,000 ch
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
