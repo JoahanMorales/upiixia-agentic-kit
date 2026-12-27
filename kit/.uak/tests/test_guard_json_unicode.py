@@ -221,8 +221,9 @@ def an_escape_the_guard_cannot_read_refuses_the_command(r):
     n += as_oracle(r, more + ["a" + e + "b" for e in UNREAD])
     # A payload whose escapes alone put the command over the bound keeps the answer it has without them (UAK-485).
     # Bash 3.2 (macOS) has a lower bound, and a higher one for a command that holds <<.
-    from test_v592 import bash_major
-    for start, size in (("echo ", 22000),) if bash_major(r) >= 4 else (("echo ", 22000), ("echo ", 11000), ("cat << 'a' ", 13700)):
+    # Asked of the bash that runs the guard: on Windows the first `bash` of PATH may be another one (run 52092518203).
+    old = r.run([r.bash, "-c", 'echo "${BASH_VERSINFO[0]}"'], cwd=d).stdout.strip() == "3"
+    for start, size in (("echo ", 22000),) if not old else (("echo ", 22000), ("echo ", 11000), ("cat << 'a' ", 13700)):
         got = guard(r, d, tool(start + (U + "0061") * size))
         n += 1
         expect(got[0] == 2 and "too long for the guard to read in time" in got[1], "%s and %d escapes: %d %r" % (start, size, got[0], got[1][:200]))
@@ -241,7 +242,7 @@ def a_prompt_with_an_escape_is_read_decoded(r):
 def no_escape_no_extra_process(r):
     from test_v592 import bash_major, processes  # here, not at the top: that file brings its own fixtures
     if bash_major(r) < 4:
-        return "not counted: bash 3.2 has no BASHPID"
+        return "not counted: test_v592 counts with a bash 4 or later that is the first of PATH; Linux counts"
     d = repo(r, "t474-processes")
     g, seen = [str(r.package / ".uak" / "bin" / "guard"), "bash", "claude"], []
     for cmd, escaped in (("ls -la src", "ls " + U + "002dla src"), ("git status", "git " + U + "0073tatus")):
