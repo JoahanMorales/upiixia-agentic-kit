@@ -208,13 +208,18 @@ def an_escape_the_guard_cannot_read_refuses_the_command(r):
     d = repo(r, "t474-unread")
     n = each(r, d, [("echo " + e, 2, SENTENCE) for e in UNREAD])
     more = [U, U + "0", U + "004", U + " 041", U + "+041", U + "0x41", U + "de00", U + "d83d" + U + "0041", U + "d83d" + U + "d83d", U + "d83d " + U + "de00",
-            U + "d83d" + B + B + "ude00", U + "d83d" + B + "n", U + "d83d" + U + "de0", U + "dbff" + U + "e000", U + "dfff" + U + "dc00", U + "007f", U + "007F",
+            U + "d83d" + B + B + "ude00", U + "d83d" + B + "n", U + "d83d" + B + "ndc00", U + "d83d" + B + Q + "dc00",
+            U + "d83d" + U + "de0", U + "dbff" + U + "e000", U + "dfff" + U + "dc00", U + "007f", U + "007F",
             U + "001f", U + "000b", U + "0008", U + "000c", U + "0001", "ok " + U + "0041" + U + "0000 git push --force"]
     n += as_oracle(r, more + ["a" + e + "b" for e in UNREAD])
     # A payload whose escapes alone put the command over the bound keeps the answer it has without them (UAK-485).
-    got = guard(r, d, tool("echo " + (U + "0061") * 22000))
-    expect(got[0] == 2 and "too long for the guard to read in time" in got[1], "132,005 bytes of escapes: %d %r" % (got[0], got[1][:200]))
-    return "%d answers and readings" % (n + 1)
+    # Bash 3.2 (macOS) has a lower bound, and a higher one for a command that holds <<.
+    from test_v592 import bash_major
+    for start, size in (("echo ", 22000),) if bash_major(r) >= 4 else (("echo ", 22000), ("echo ", 11000), ("cat << 'a' ", 13700)):
+        got = guard(r, d, tool(start + (U + "0061") * size))
+        n += 1
+        expect(got[0] == 2 and "too long for the guard to read in time" in got[1], "%s and %d escapes: %d %r" % (start, size, got[0], got[1][:200]))
+    return "%d answers and readings" % n
 
 
 def a_prompt_with_an_escape_is_read_decoded(r):
