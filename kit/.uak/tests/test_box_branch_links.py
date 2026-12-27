@@ -54,6 +54,16 @@ LEDGER = row("status")
 WAITED = b"- a line that waited\n"
 
 
+def meanwhile(n):
+    """The black box line and the ledger row that another agent of this machine records during the Nth wait between two tries."""
+    return b"- the minute | recorded by another agent in wait %s\n" % str(n).encode(), row("in-wait-%s" % n)
+
+
+def outside(n):
+    """A file that is no business of these programs, in a folder of its own or in none."""
+    return "docs/of-others-%d.md" % n if n % 2 else "elsewhere-%d.txt" % n
+
+
 class Box:
     """A world whose branch claims-box has something of machine 0 in each folder, and a person's own folder. The cases share
     it (its two clones are a third of the time of the file): of() gives it as it was made."""
@@ -78,6 +88,10 @@ class Box:
         me = self.w.ids[1]
         self.names = {"blackbox": "%s-%s.md" % (DAY, me), "metrics": "%s-%s.tsv" % (DAY, me), "tokens": me + ".md"}
         self.made = self.tip()
+        if self.made:  # as_made says it when not
+            oid = self.blob(b"not of the kit\n")
+            self.entry("100755", oid, outside(9), ("100644", oid, outside(0)))
+            self.shared = self.tip()
 
     def as_made(self):
         expect(self.made, "machine 0 published nothing on a remote without the branch: %s" % {k: both(o) for k, o in self.first.items()})
@@ -106,6 +120,18 @@ class Box:
         self.program(1, "sleep", "#!/bin/sh\nexit 0\n")
         self.program(1, "git", GIT.replace("REAL", Path(self.r.git).as_posix()))
 
+    def others_record(self):
+        """The wait between two tries: it is written down, and another agent of this machine records a line and a row in it."""
+        line, a_row = (x.decode() for x in meanwhile("$1"))
+        self.program(1, "sleep", '#!/bin/sh\necho "$1" >> "%s/waits"\nprintf %%s "%s" >> "%s"\nprintf %%s "%s" >> "%s"\n' % (
+            self.seen.as_posix(), line, self.lines.as_posix(), a_row, self.rows.as_posix()))
+
+    def recorded(self):
+        """What others_record() left in the waits so far: the lines and the rows."""
+        waits = self.seen / "waits"
+        got = [meanwhile(n) for n in (waits.read_text().split() if waits.exists() else [])]
+        return [line for line, _ in got], [a_row for _, a_row in got]
+
     def fresh(self):
         remove_tree(self.seen)
         self.seen.mkdir()
@@ -124,13 +150,14 @@ class Box:
         path.write_bytes(data)
         return self.git("hash-object", "-w", "--no-filters", path)
 
-    def entry(self, mode, oid, name):
-        """One more commit on claims-box, with this entry (none without a mode) in the place of what has its name."""
+    def entry(self, mode, oid, name, *more):
+        """One more commit on claims-box, with this entry (none without a mode) in the place of what has its name, and with
+        more entries that are new or files already."""
         tip = self.git("rev-parse", BOX)
         self.git("read-tree", tip)
         self.git("rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", name)
         if mode:
-            self.git("update-index", "--add", "--cacheinfo", "%s,%s,%s" % (mode, oid, name))
+            self.git("update-index", "--add", *(a for e in ((mode, oid, name), *more) for a in ("--cacheinfo", "%s,%s,%s" % e)))
         self.git("update-ref", "refs/heads/" + BOX, self.git("commit-tree", self.git("write-tree"), "-p", tip, "-m", "an entry"))
         return tip
 
@@ -337,18 +364,20 @@ def a_second_try_loses_nothing(r):
     return "one push refused"
 
 
-def race(b, folder, landings, start, at="push"):
+def race(b, folder, landings, new=False, at="push"):
     """One publish (bb for "blackbox", else tokens) while other writers push. landings are entries (mode, bytes, name): the Nth
     is one more commit on the branch, which gets there just before the Nth call of `at`, so after this machine read the
-    branch and before it pushes. start is where the branch is at first (None: there is none). What came out, the files of
-    the others by name, and their last commit."""
+    branch and before it pushes. Each also brings a file outside the kit's three folders, and two such are on the branch
+    from the start (new: there is no branch at the start). What came out, the files of the others by name, and their last
+    commit."""
     b.fresh()
-    b.git("update-ref", "refs/heads/" + BOX, b.made)
+    b.git("update-ref", "refs/heads/" + BOX, b.shared)
     for n, (mode, data, name) in enumerate(landings, 1):
-        b.entry(mode, b.blob(data), name)
+        oid = b.blob(data)
+        b.entry(mode, oid, name, ("100755" if n % 2 else "100644", oid, outside(n)))
         (b.seen / ("land-%d" % n)).write_bytes(b.tip().encode())
     last, theirs = b.tip(), b.w.files()
-    b.git("update-ref", *(["refs/heads/" + BOX, start] if start else ["-d", "refs/heads/" + BOX]))
+    b.git("update-ref", *(["-d", "refs/heads/" + BOX] if new else ["refs/heads/" + BOX, b.shared]))
     env = {"TMPDIR": str(b.temp), "STANDIN_SEEN": b.seen.as_posix(), "STANDIN_REMOTE": Path(b.w.f.remote).as_posix(), "STANDIN_LANDS": at}
     b.lines.write_bytes(WAITED if folder == "blackbox" else b"")
     b.rows.write_bytes(LEDGER if folder == "blackbox" else b"")
@@ -365,8 +394,27 @@ def tried(b, pushes, what):
            what + "%d pushes, with a longer wait before each: %s %s" % (pushes, *tries))
 
 
+def what_waits(b, lines, rows, what):
+    """Exactly these lines and rows wait, each once and whole, in any order, and no other file of what waits is left."""
+    got = {p.name: sorted(p.read_bytes().splitlines(True)) for p in b.common.glob("uak-*.pending*") if p.read_bytes()}
+    want = {p.name: sorted(x) for p, x in ((b.lines, lines), (b.rows, rows)) if x}
+    expect(got == want, "%swhat waits: %s instead of %s" % (what, got, want))
+
+
+def the_next_flush_sends_it_once(b, what):
+    """What another agent recorded in the waits, and what was refused, is on the branch once after the next flush."""
+    lines, rows = b.recorded()
+    b.fresh()
+    out = b.w.bb(1, "flush", TMPDIR=str(b.temp), STANDIN_SEEN=b.seen.as_posix())
+    text, ledger = b.w.one("blackbox", 1), b.w.one("metrics", 1)
+    counts = [text.count(l.decode()) for l in [WAITED, *lines]] + [ledger.count(l.decode()) for l in [LEDGER, *rows]]
+    expect(set(counts) == {1}, "%sthe next flush: each line and row once: %s; %s\n%s\n%s" % (what, counts, both(out), text, ledger))
+    what_waits(b, [], [], what + "the next flush: ")
+
+
 def nothing_got_there(b, folder, out, theirs, last, why, what):
-    """The branch is what the others made of it, byte for byte, the one line says why, and what bb had to publish waits."""
+    """The branch is what the others made of it, byte for byte, the one line says why, and what bb had to publish waits, with
+    what another agent recorded while it tried."""
     files = b.w.files()
     lost = [n for n in theirs if n not in files]
     expect(not lost, "%sfiles of other machines are gone: %s; %s" % (what, lost, both(out)))
@@ -376,8 +424,8 @@ def nothing_got_there(b, folder, out, theirs, last, why, what):
     else:
         said(out, "", "TOKENS: could not publish: %s\n" % why, what)
     expect(out.returncode == 0, what + both(out))
-    waits = {p.name: p.read_bytes() for p in b.common.glob("uak-*.pending*") if p.read_bytes()}
-    expect(waits == ({b.lines.name: WAITED, b.rows.name: LEDGER} if folder == "blackbox" else {}), what + "what waits: %s" % waits)
+    lines, rows = b.recorded()
+    what_waits(b, lines + [WAITED] * (folder == "blackbox"), rows + [LEDGER] * (folder == "blackbox"), what)
     b.untouched(what)
 
 
@@ -386,10 +434,11 @@ def others_push_between_the_fetch_and_the_push(r):
     the next try starts from the branch as it is then. Three times in one publish: the fourth push lands on top. Before
     each of the four: nothing is published, the program says so and what waits is kept. Once, on a remote that had no such
     branch yet: the second push lands. Nobody's file is lost in any of them (a forced push, in whichever try, erases them and
-    says "published"), and the file that another clone of this very machine wrote meanwhile goes on."""
+    says "published"), inside the kit's folders or outside them, and the file that another clone of this very machine wrote
+    meanwhile goes on. What another agent of this machine records in the waits is not lost either, nor sent twice."""
     b = Box.of(r)
     b.stand_in()
-    b.program(1, "sleep", '#!/bin/sh\necho "$*" >> "%s/waits"\n' % b.seen.as_posix())
+    b.others_record()
     mine = {k: "%s/%s" % (k, n) for k, n in b.names.items()}
     clone, me = b"- a line of another clone\n", "FixtureAgent <agent@example.invalid>"
     url = r.g(b.w.f.clones[1], "config", "--get", "remote.origin.url").stdout.strip()
@@ -402,11 +451,11 @@ def others_push_between_the_fetch_and_the_push(r):
          plain(("tokens/90001.md", b"- rows of machine 90001\n"), ("tokens/90002.md", b"- rows of machine 90002\n"),
                ("blackbox/%s-90003.md" % DAY, b"- its line\n"), ("tokens/90004.md", b"- rows of machine 90004\n"))))
     # Windows: the first schedule, for the time it takes there; the programs run the same lines on every system.
-    schedules = [(3, b.made)] if os.name == "nt" else [(3, b.made), (1, None)]
+    schedules = [(3, False)] if os.name == "nt" else [(3, False), (1, True)]
     for folder, words, failure, message, others in programs:
-        for count, start in schedules:
-            what = "%s, %d commit(s) of others%s: " % ("bb" if folder == "blackbox" else folder, count, "" if start else ", a new branch")
-            out, theirs, last = race(b, folder, others[:count], start)
+        for count, new in schedules:
+            what = "%s, %d commit(s) of others%s: " % ("bb" if folder == "blackbox" else folder, count, ", a new branch" if new else "")
+            out, theirs, last = race(b, folder, others[:count], new)
             files = b.w.files()
             said(out, words, "", what)
             expect(out.returncode == 0, what + both(out))
@@ -416,6 +465,8 @@ def others_push_between_the_fetch_and_the_push(r):
             expect(sorted(files) == sorted({*theirs, *written}), what + "the files of both: %s" % sorted(files))
             changed = [n for n in theirs if n not in written and files[n] != theirs[n]]
             expect(not changed, what + "changed: %s" % changed)
+            rest = [[l for l in b.git("ls-tree", "-r", at).splitlines() if l.split("\t")[1] not in written] for at in (last, BOX)]
+            expect(rest[0] == rest[1], what + "the entries of the others: %s instead of %s" % (rest[1], rest[0]))
             if folder == "blackbox":
                 old = clone.decode() if count > 1 else HEAD % mine["blackbox"]
                 expect(files[mine["blackbox"]] == old + WAITED.decode(), what + "the day's file goes on: " + files[mine["blackbox"]])
@@ -424,38 +475,45 @@ def others_push_between_the_fetch_and_the_push(r):
                 expect(files[mine["tokens"]].count("# Tokens") == 1 and "| 700300 |" in files[mine["tokens"]], what + files[mine["tokens"]])
             made = b.commits(last)
             expect(b.git("rev-parse", BOX + "^") == last and made == [(1, me, me, [], message)], what + "one commit on top of theirs: %s" % made)
-            waits = sorted(p.name for p in b.common.glob("uak-*.pending*") if p.read_bytes())
-            expect(not waits, what + "stays pending: %s" % waits)
+            lines, rows = b.recorded()
+            expect(len(lines) == count, what + "another agent recorded in %d waits" % len(lines))
+            what_waits(b, lines, rows, what)
             tried(b, count + 1, what)
             b.untouched(what)
+            if folder == "blackbox" and new:
+                the_next_flush_sends_it_once(b, what)
         if os.name != "nt":
             # No try is left without another writer. They get there as soon as the commit is made, so a push that first asks
             # where the branch is (a lease of that) is caught as well.
             what = "%s, a commit of others before each push: " % ("bb" if folder == "blackbox" else folder)
-            nothing_got_there(b, folder, *race(b, folder, others, b.made, "commit-tree"), failure, what)
+            nothing_got_there(b, folder, *race(b, folder, others, at="commit-tree"), failure, what)
             tried(b, 4, what)
+            if folder == "blackbox":
+                the_next_flush_sends_it_once(b, what)
     if os.name == "nt":
         return "three commits of others under one publish, bb and tokens (Windows: four, and a new branch, run on Linux and macOS)"
     return "three, four and one commits of others under one publish, bb and tokens"
 
 
 def a_link_put_between_two_tries_is_refused(r):
-    """Each try looks again at what is in the place of its file: a link that got there after the first, the second or the third
-    is refused as one that was there at the start, not replaced by a file."""
+    """Each try looks again at what is in the place of its file and of its folder: a link that got there after the first, the
+    second or the third is refused as one that was there at the start, not replaced by a file."""
     if os.name == "nt":
         return "not run on Windows, for the time it takes there: the programs run the same lines on Linux and macOS"
     b = Box.of(r)
     b.stand_in()
-    for tries, (folder, name) in enumerate(b.names.items(), 1):
-        path, what = "%s/%s" % (folder, name), "a link in the place of the %s file after try %d: " % (folder, tries)
-        others = [("100644", b"- other\n", "elsewhere-%d" % n) for n in range(1, tries)]
-        landings = others + [("120000", os.fsencode(b.own / name), path)]
+    b.others_record()
+    files = [(tries, folder, "%s/%s" % (folder, name), b.own / name, "file") for tries in (1, 2, 3) for folder, name in b.names.items()]
+    folders = [(tries, folder, folder, b.own, "folder") for tries, folder in enumerate(b.names, 1)]
+    for tries, folder, path, target, word in files + folders:
+        what = "a link in the place of %s after try %d: " % (path, tries)
+        landings = [("100644", b"- other\n", "blackbox/other-%d.md" % n) for n in range(1, tries)] + [("120000", os.fsencode(target), path)]
         program = "tokens" if folder == "tokens" else "blackbox"
-        out, theirs, last = race(b, program, landings, b.made)
-        nothing_got_there(b, program, out, theirs, last, "%s on the branch claims-box is a link, not a plain file: nothing was published; "
-                          "remove it from that branch" % path, what)
+        out, theirs, last = race(b, program, landings)
+        nothing_got_there(b, program, out, theirs, last, "%s on the branch claims-box is a link, not a plain %s: nothing was published; "
+                          "remove it from that branch" % (path, word), what)
         expect((b.seen / "push").read_text().split() == [str(tries)], what + "no push after it")
-    return "three files, after one, two and three tries"
+    return "three files after one, two and three tries, three folders after one of them each"
 
 
 # (the calls of git that fail, what bb says, what tokens says). bb writes two files, so its second call of a command is for the
@@ -483,6 +541,12 @@ FAILS = [
     ("push:1 push:2 push:3 push:4", OFFLINE, "push to claims-box failed: fatal: push fails here"),
     # The second try cannot read the branch: it does not go on from what the first one read.
     ("push:1 fetch:2", OFFLINE, "fetch of claims-box failed: fatal: fetch fails here"),
+    # A later try that cannot read what is there does not take it for empty: the second of bb, the third of tokens where the
+    # row refuses two pushes (tokens reads one file where bb reads two).
+    ("push:1 push:2 ls-tree:5", "blackbox" + UNREAD, "tokens" + UNREAD),
+    ("push:1 push:2 cat-file:3", OFFLINE, "{tokens}" + UNREAD),
+    ("push:1 cat-file:4", OFFLINE, None),
+    ("push:1 read-tree:2", "git cannot read the files of the branch claims-box", "git cannot read the files of the branch claims-box"),
 ]
 
 
