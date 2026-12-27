@@ -19,7 +19,8 @@
                                              exact prefixes, alternatives, the strictest decision; a plain chain split
                                              part by part); each rule's own match / not_match examples hold; a row is
                                              forbidden exactly when the table gives it the rules layer; honest commands pass
-  doctor_fails_an_untrusted_codex_project    doctor in a project with .codex/: FAIL with the one line that trusts it when
+  doctor_fails_an_untrusted_codex_project    doctor in a project with a piece of the kit in .codex/ (none of the kit's: no
+                                             word of Codex): FAIL with the one line that trusts it when
                                              the person's config.toml ($CODEX_HOME, else ~/.codex) does not (that line,
                                              run, makes it pass), FAIL on trust_level untrusted, both folders of a task
                                              worktree; WARN for a Codex older than 0.173.0; neither without Codex (a line
@@ -511,6 +512,21 @@ def doctor_fails_an_untrusted_codex_project(r):
     lines, _ = doctor_lines(r, top, dict(env, CODEX_HOME=str(home4)), cwd=wt)
     expect(not any(l.startswith("FAIL") for l in lines), "both trusted: %s" % lines)
     done.append("worktree")
+    # A .codex/ of the team's own (an adoption with --harness claude leaves it as it was): the kit has no hook or rule there
+    # for Codex to load, so doctor says nothing of Codex. A piece of the kit there, either one, and it checks again.
+    (top / ".codex/hooks.json").unlink()
+    old = dict(env, CODEX_HOME=str(r.scratch / "codex-home-none"), STANDIN_CODEX_VERSION="0.172.0")
+    team = '{"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "make lint"}]}]}}\n'
+    for what, hooks in (("config.toml alone", None), ("hooks of its own", team)):
+        if hooks is not None:
+            (top / ".codex/hooks.json").write_text(hooks, encoding="utf-8")
+        lines, _ = doctor_lines(r, top, old)
+        expect(not lines, "the team's own .codex (%s): no Codex line: %s" % (what, lines))
+    (top / ".codex/rules").mkdir()
+    shutil.copy2(str(r.package / ".codex/rules/uak.rules"), str(top / ".codex/rules/uak.rules"))
+    lines, _ = doctor_lines(r, top, old)
+    expect([l.split()[0] for l in lines] == ["WARN", "FAIL"], "the kit's rules file beside them: both checks run: %s" % lines)
+    done.append("the team's own .codex")
     # A project without .codex/: no Codex line at all.
     shutil.rmtree(str(top / ".codex"))
     lines, _ = doctor_lines(r, top, env)
