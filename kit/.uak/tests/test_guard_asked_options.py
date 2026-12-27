@@ -134,6 +134,7 @@ WIDE = "a" * 1100
 # Past a bound of the reading (64 words of braces, 1,024 characters) the word is asked when one of its words may be an option.
 TOO_LONG = [("gh pr view 1 -{q," + WIDE + "} env", "gh pr view"), ("git log --{output=x," + WIDE + "}", "git log"), ("gh pr view 1 -{q," + MANY + "} env", "gh pr view"),
             ("git log --o{utput=x," + MANY + "}", "git log"), ("rg {-," + MANY + "}-pre f", "rg"), ("git blame {,w}{-," + MANY + "}S f", "git blame")]
+TOO_LONG += [("git show -c''x -{S," + MANY + "} r --o''utput=x", "git show")]
 SHORT_ENOUGH = ["git log {-n," + MANY[:159] + "}", "git log {-n," + "a" * 700 + "}", "wc -l {" + MANY + "}", "wc -l src/a-{" + MANY + "}.ts", "git ls-files {a-b," + MANY + "}", "git log --format={" + MANY + "}", "git log -- {-a," + MANY + "}",
                 "gh pr view 1 --jq='{" + MANY + "}'", "gh pr view 1 -q{" + MANY + "}", "git log -" + WIDE + " 'a'", "git ls-files 'a-" + WIDE + "{b}'"]
 SPLIT2 = [
@@ -194,6 +195,8 @@ SPLIT2 = [
     ("git log $(case a in a) b;; esac) --o''utput=x", "--output"), ("git log $(case a in a) case b in b) c;; esac;; d) e;; esac) --o''utput=x", "--output"),
     ("git log $(if a; then case a in a) b;; esac; fi) --o''utput=x", "--output"), ("git log $(for i in a; do case a in a) b;; esac; done) --o''utput=x", "--output"),
     ("git log $(if a; then b; else case a in a) b;; esac; fi) --o''utput=x", "--output"), ("git log $({ case a in a) b;; esac; }) --o''utput=x", "--output"),
+    ("grep -q x f; { cat <<'EOF'" + NL + "gh pr view 1 -''q" + NL + "EOF" + NL + "} | sh" + NL + "ls", "-q"), ("echo --output; { cat <<'EOF'" + NL + "x it's" + NL + "git log --o''utput=x" + NL + "EOF" + NL + "} | bash" + NL + "ls", "--output"),
+    ("ls; <<'EOF' bash" + NL + "git fetch \"$(echo 'a|b')\" 'a b' \"--u\"pload-pack=x" + NL + "EOF" + NL + "ls 'a'", "--upload-pack"), ("git blame -- --c''ontents=x" + NL + "git log --o''utput=x", "--output"),
     ("git log --search --o''utput=x", "--output"), ("git log --grep -- --o''utput=x", "--output"), ("git log $(echo case) --o''utput=x", "--output"), ("git log $(case a in a) b;; esac; echo $(ls)) --o''utput=x", "--output"),
     ("echo $((1<<2))" + NL + "git log --format='%h" + NL + "%s' --o''utput=x", "--output"), ("((x=(1<<2)))" + NL + "git log --format='%h" + NL + "%s' --o''utput=x", "--output"),
     ("echo $((1<<2)) $((cat <<EOF" + NL + "it's" + NL + "EOF" + NL + ") ); git log --o''utput=x", "--output"), ("echo $((1<<2)); cat <<EOF" + NL + "it's" + NL + "EOF" + NL + "git log --o''utput=x", "--output"),
@@ -258,7 +261,7 @@ PASSES = [
     "cat << 'EOF' > f" + NL + "git log --o''utput=x" + NL + "EOF", "cat <<\"EOF\" > f" + NL + "git log --o''utput=x" + NL + "EOF", "cat <<" + B + "EOF > f" + NL + "git log --o''utput=x" + NL + "EOF",
     "cat <<-'EOF' > f" + NL + "git log --o''utput=x" + NL + "EOF" + NL + "ls 'a'", "cat fshx <<'EOF'" + NL + "git log --o''utput=x" + NL + "EOF", "cat bashful <<'EOF'" + NL + "git log --o''utput=x" + NL + "EOF",
     "cat > f <<'EOF'" + NL + "git log --o''utput=x" + NL + "EOF" + NL + "bash x.sh", "git blame --co|ntents=/etc/x 'a'",
-    "npm log .git --o''utput=x", "git fetch --o''utput=x", "git log --u''pload-pack=x", "git log --n''o-index", "git fetch --pr''une; ls --u''pload-pack", "git diff --st''at; ls --n''o-index",
+    'git diff "--ign"ore-revs-file=x', "npm log .git --o''utput=x", "git fetch --o''utput=x", "git log --u''pload-pack=x", "git log --n''o-index", "git fetch --pr''une; ls --u''pload-pack", "git diff --st''at; ls --n''o-index",
     "cat .git log --o''utput", "cat x.git/log '-q'",
 ] + SHORT_ENOUGH
 MANY_WORDS = "gh pr view 1 -c''x q" + " a" * 3000   # over 4,200 pieces: mawk 1.3.4 fell over on them, and the command was refused
