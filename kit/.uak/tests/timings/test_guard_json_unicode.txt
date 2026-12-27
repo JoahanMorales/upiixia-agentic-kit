@@ -1,0 +1,4 @@
+# not measured in CI yet: the dev machine takes 9 s for the whole file (load 6); windows is an estimate
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 9 s, windows 60 s
+ci 12
+windows 75
