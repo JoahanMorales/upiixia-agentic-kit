@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798481822
+Updated: 1798487815
 AVAILABLE: UAK-333 UAK-345 UAK-390 UAK-395 UAK-410 UAK-475 UAK-488 
 CLAIMED: UAK-330 
 BLOCKED: -
@@ -10,7 +10,7 @@ INTEGRATED: (440; last 12) ... UAK-491 UAK-492 UAK-493 UAK-495 UAK-496 UAK-497 U
 CANCELLED: UAK-002 UAK-005 UAK-149 UAK-494 UAK-501 
 
 Claims (first 24; status --task ID shows detail):
-UAK-330 | CLAIMED | kit-a203 | until 1798459937 (EXPIRED: release --expired --read-summary TOKEN)
+UAK-330 | CLAIMED | kit-a203 | until 1798502215
 UAK-473 | REVIEW | kit-a201 | until 1798536036
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
