@@ -297,3 +297,16 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-amend-503-three-at-a-time.md`](v71-amend-503-three-at-a-time.md) | v7.1 amend: UAK-503, the slowest test files finish sooner | written 2026-12-26 |
 | [`v71-amend-503-paths.md`](v71-amend-503-paths.md) | v7.1 amend: UAK-503, its ten test files named one by one | written 2026-12-26 |
 | [`v71-amend-407-security-whole.md`](v71-amend-407-security-whole.md) | v7.1 amend: UAK-407 holds SECURITY.md whole | written 2026-12-26 |
+| [`v71-amend-345-page-files.md`](v71-amend-345-page-files.md) | v7.1 amend: UAK-345 holds the two files where the option lives | written 2026-12-25 |
+| [`v71-amend-378-every-spelling.md`](v71-amend-378-every-spelling.md) | v7.1 amend: UAK-378 asks the option in every spelling | written 2026-12-26 |
+| [`v71-amend-378-same-way.md`](v71-amend-378-same-way.md) | v7.1 amend: UAK-378 finds its command as the forced-push rule does | written 2026-12-26 |
+| [`v71-amend-390-same-zones.md`](v71-amend-390-same-zones.md) | v7.1 amend: UAK-390 changes the four zones that its own purpose changes | written 2026-12-25 |
+| [`v71-amend-473-after-each-wait.md`](v71-amend-473-after-each-wait.md) | v7.1 amend: UAK-473 asks only for what UAK-485 left open | written 2026-12-26 |
+| [`v71-amend-473-read-length.md`](v71-amend-473-read-length.md) | v7.1 amend: UAK-473 also holds the test of UAK-485 that its change meets | written 2026-12-26 |
+| [`v71-amend-494-heredoc-backslash.md`](v71-amend-494-heredoc-backslash.md) | v7.1 amend: UAK-494, a quoted here-document ending in a backslash hides nothing | written 2026-12-24 |
+| [`v71-amend-500-box-links.md`](v71-amend-500-box-links.md) | v7.1 amend: UAK-500, the black box and the token rows write to their branch only | written 2026-12-26 |
+| [`v71-amend-501-landed-unreviewed.md`](v71-amend-501-landed-unreviewed.md) | v7.1 amend: UAK-501, what landed beyond the approved commit is recorded as unreviewed | written 2026-12-26 |
+| [`v71-amend-502-true-words.md`](v71-amend-502-true-words.md) | v7.1 amend: UAK-502, small texts that said something untrue | written 2026-12-26 |
+| [`v71-amend-502-adopt-opt-outs.md`](v71-amend-502-adopt-opt-outs.md) | v7.1 amend: UAK-502, an adoption obeys --no-blackbox and --solo, and the help names every option | written 2026-12-26 |
+| [`v71-amend-504-picker-time.md`](v71-amend-504-picker-time.md) | v7.1 amend: UAK-504, the design picker's test at the time macOS measured | written 2026-12-26 |
+| [`v71-amend-504-picker-anchor.md`](v71-amend-504-picker-anchor.md) | v7.1 amend: UAK-504, the design picker's test leaves the table of slow files | written 2026-12-26 |
