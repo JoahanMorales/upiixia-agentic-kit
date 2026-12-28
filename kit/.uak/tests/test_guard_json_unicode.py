@@ -15,6 +15,7 @@ import argparse
 import os
 import random
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -180,7 +181,7 @@ def an_escaped_letter_is_read_as_the_letter(r):
 
 def surrogate_pairs_become_one_character(r):
     n = as_oracle(r, ["git pu" + U + "d83d" + U + "de00sh", U + "D83D" + U + "DE00", U + "d800" + U + "dc00", U + "dbff" + U + "dfff",
-                      (U + "d83d" + U + "de00") * 2 + U + "0073"], ("command",))
+                      (U + "d83d" + U + "de00") * 2 + U + "0073", U + "d8c0" + U + "dc00", U + "dbbf" + U + "dfff"], ("command",))
     script, pad = readers(r)["builtins"]
     got = read_all(r, script, "command", [tool("git pu" + U + "d83d" + U + "de00sh")])[0]
     expect(got == b"git pu\xf0\x9f\x98\x80sh", "not the four UTF-8 bytes: %r" % got)
@@ -221,13 +222,79 @@ def an_escape_the_guard_cannot_read_refuses_the_command(r):
     n += as_oracle(r, more + ["a" + e + "b" for e in UNREAD])
     # A payload whose escapes alone put the command over the bound keeps the answer it has without them (UAK-485).
     # Bash 3.2 (macOS) has a lower bound, and a higher one for a command that holds <<.
-    # Asked of the bash that runs the guard: on Windows the first `bash` of PATH may be another one (run 52092518203).
-    old = r.run([r.bash, "-c", 'echo "${BASH_VERSINFO[0]}"'], cwd=d).stdout.strip() == "3"
-    for start, size in (("echo ", 22000),) if not old else (("echo ", 22000), ("echo ", 11000), ("cat << 'a' ", 13700)):
+    for start, size in (("echo ", 22000),) if not bash3(r) else (("echo ", 22000), ("echo ", 11000), ("cat << 'a' ", 13700)):
         got = guard(r, d, tool(start + (U + "0061") * size))
         n += 1
         expect(got[0] == 2 and "too long for the guard to read in time" in got[1], "%s and %d escapes: %d %r" % (start, size, got[0], got[1][:200]))
     return "%d answers and readings" % (n + 2)
+
+
+def bash3(r):
+    """Asked of the bash that runs the guard: on Windows the first `bash` of PATH may be another one (run 52092518203)."""
+    return r.run([r.bash, "-c", 'echo "${BASH_VERSINFO[0]}"'], cwd=r.scratch).stdout.strip() == "3"
+
+
+def as_bash3(r):
+    """A copy of the kit whose guard takes any bash for bash 3.2, so its bounds and its reader are proved on Linux too."""
+    to, turn = r.scratch / "kit-as-bash3", '"${BASH_VERSINFO[0]}" -ge 4 ]'
+    shutil.copytree(r.package / ".uak", to / ".uak", ignore=shutil.ignore_patterns("tests", "__pycache__"))
+    at = to / ".uak" / "bin" / "guard"
+    text = at.read_text(encoding="utf-8")
+    expect(text.count(turn) >= 3, "the version tests of the guard were not found")
+    at.write_text(text.replace(turn, turn.replace("4", "40")), encoding="utf-8", newline=NL)
+    return to
+
+
+def page(shape, size, pairs, tail, pair=B + Q):
+    """A command as it stands in the JSON: an ordinary text with `pairs` escaped signs goes to a file, then tail on a line
+    of its own. size: its bytes once each pair is one sign, which is what the bound counts (the tail's escape is six)."""
+    head, end = {"printf": ("printf '%s' '", "' > page.txt" + B + "n"),
+                 "here-document": ("cat > page.txt <<'EOF'" + B + "n", B + "nEOF" + B + "n")}[shape]
+    fill = size - len(head) - len(end) - len(tail) - pairs
+    text, step = ("some words of an ordinary text, " * (fill // 32 + 1))[:fill], fill // pairs
+    return head + "".join(text[i * step:(i + 1) * step] + pair for i in range(pairs)) + text[pairs * step:] + end + tail
+
+
+def no_length_leaves_an_escape_unread_and_allowed(r):
+    """Round 1 left the escapes of a command unread when its JSON was over the bound, while guard_read_bound counts the text
+    after each \\" and \\\\ became one sign: between the two lengths the command was neither decoded nor refused."""
+    d, native = repo(r, "t474-length"), bash3(r)
+    push, esc, over = "git pu" + U + "0073h --force", "echo " + U + "001b", "the limit here is"
+    five, three = {"printf": 131072, "here-document": 131072}, {"printf": 65536, "here-document": 81920}
+    # The reader alone, to the byte: at the bound the text is decoded (or refused), one byte over it is left as it is.
+    n, wrong = 0, []
+    for name, (script, pad) in readers(r).items():
+        if pad:
+            continue   # these texts are long themselves
+        limits = three if native or name == "the awk of bash 3.2" else five
+        rows = []
+        for shape, limit in limits.items():
+            for pair, pairs in ((B + Q, 300), (B + Q, limit // 3), (B + B, 300)):
+                for tail in (push, esc):
+                    body = page(shape, limit, pairs, tail, pair)
+                    rows.append((shape, len(body), limit, body, oracle(body, "command")))
+                body = page(shape, limit + 1, pairs, push, pair)
+                rows.append((shape, len(body), limit + 1, body, body.replace(B + Q, Q).replace(B + B, B).encode()))
+        for (shape, long, size, body, want), got in zip(rows, read_all(r, script, "command", ['{"command": "%s"}' % x[3] for x in rows])):
+            n += 1
+            if got != (("REFUSED " + SENTENCE).encode() if want is None else want):
+                wrong.append("%s, %s of %d bytes (%d once read) and %s: ends %r" % (name, shape, long, size, body[-22:], got[-60:]))
+    expect(not wrong, "%d of %d readings wrong: %s" % (len(wrong), n, " | ".join(wrong[:6])))
+    # And the guard: its answer is the one of the plain spelling. A slow macOS may reach the guard's own clock first: refused too.
+    kits = [("this bash", r.package, three if native else five)]
+    if not WINDOWS and not native:
+        kits.append(("as bash 3.2", as_bash3(r), three))
+    for name, kit, limits in kits:
+        for shape, limit in limits.items():
+            for size, tail, words in ((limit - 200, "git push --force", FORCE), (limit - 200, push, FORCE), (limit - 200, esc, SENTENCE), (limit + 1, push, over)):
+                body = page(shape, size, 300, tail)
+                expect(size > limit or len(body) > limit, "the row is not over the bound: %d" % len(body))
+                got = guard(r, d, tool(body), package=kit)
+                n += 1
+                if got[0] != 2 or not (words in got[1] or native and "the guard's own limit" in got[1]):
+                    wrong.append("%s, %s of %d bytes (%d once read) and %s: %d %r" % (name, shape, len(body), size, tail, got[0], got[1][:160]))
+    expect(not wrong, "%d answers wrong: %s" % (len(wrong), " | ".join(wrong[:6])))
+    return "%d answers and readings" % n
 
 
 def a_prompt_with_an_escape_is_read_decoded(r):
@@ -255,7 +322,8 @@ def no_escape_no_extra_process(r):
 
 
 TESTS = [an_escaped_letter_is_read_as_the_letter, surrogate_pairs_become_one_character, an_escaped_backslash_keeps_its_letters,
-         an_escape_the_guard_cannot_read_refuses_the_command, a_prompt_with_an_escape_is_read_decoded, no_escape_no_extra_process]
+         an_escape_the_guard_cannot_read_refuses_the_command,
+         no_length_leaves_an_escape_unread_and_allowed, a_prompt_with_an_escape_is_read_decoded, no_escape_no_extra_process]
 
 
 def main():
