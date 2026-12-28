@@ -1,6 +1,6 @@
-# measured 2026-12-28 52225213388
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 23.9 s, macos 43.0 s, windows 82.1 s (52225213388 plus an estimate)
+# measured 2026-12-28 52255785165
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 19.1 s (52255785165), macos 30.3 s (52255785165), windows 61.0 s (52255785165)
 # estimated 2026-12-28: that run measured linux 12.9 s, macos 16.8 to 23.0 s and windows 52.1 s without the case of round 2,
 # no_length_leaves_an_escape_unread_and_allowed (15.8 s on the maintainer's ARM board): linux 11 s, macos 20 s and windows 30 s more
-ci 54
-windows 103
+ci 38
+windows 77
