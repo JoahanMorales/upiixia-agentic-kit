@@ -140,12 +140,15 @@ REACH += [
     GIT + " worktree remove a" + B + " b " + KEEP]
 # Over 4,096 characters: what weighs a long command before the rules.
 PAD = " b" * 2100
-LONG = ["env A=1 ls" + PAD, "ls token $x" + PAD, "python3 a.py environ" + PAD, "echo $x token" + PAD * 2,
-        "ls 'a b c' " + "a" * 4100 + "; cat > f.txt <<'EOF'" + NL + ";" * 8001 + NL + "EOF"]
+LONG = ["ls token $x" + PAD, "echo $x token" + PAD * 2, "ls 'a b c' " + "a" * 4100 + "; cat > f.txt <<'EOF'" + NL + ";" * 8001 + NL + "EOF"]
+# Those whose weight for the rule on dumps is taken, by their words. test_guard_rule_functions reads the texts of a list of strings
+# and shows them to a guard without the line that sets GR_CMD; since UAK-485 check_bash reads that name itself for these (over
+# 4,096 characters, with env, environ, ...), so that copy ends with "GR_CMD: unbound variable", made from main as well.
+WEIGHED = {"env": "env A=1 ls" + PAD, "environ": "python3 a.py environ" + PAD}
 # With the sizes from which quotes are counted set to nothing in the copy; under bash 3.2, a text of over 16,384 characters.
 QUOTED = ["echo 'a b' " + GIT]
 LONG3 = ["ls" + PAD * 4]
-LONG4 = ["python3 a.py '~/a b c' environ token $x" + PAD * 2]   # (bash 4 and later: bash 3.2 needs over 3 s for it)
+WEIGHED4 = {"environ": "python3 a.py '~/a b c' environ token $x" + PAD * 2}   # (bash 4 and later: bash 3.2 needs over 3 s for it)
 # In a project in marathon mode.
 MARATHON = ["echo " + GIT + " " + PUSH + " origin feat/release-x npm", GIT + " " + PUSH + " origin feat/release-x; " + GIT + " branch -d x", "npm install; " + GIT + " branch -d x"]
 # Refused by a rule of their own when there is time: the program that finds it is followed by one that words the refusal.
@@ -202,7 +205,7 @@ def no_program_starts_once_the_time_is_gone(r):
         for shell, _limits, name in shells(r):
             # (with SHORT=0, as bash 3.2 has it, every program of the other path starts, and more)
             for path, short in SHORT_PATHS[:1] if WINDOWS else SHORT_PATHS[1:] if name == "bash 3.2" else SHORT_PATHS:
-                for cmd in REACH[:3] if WINDOWS or not short else REACH + REFUSED + LONG + QUOTED + MARATHON + (LONG3 if name == "bash 3.2" else LONG4):
+                for cmd in REACH[:3] if WINDOWS or not short else REACH + REFUSED + LONG + list(WEIGHED.values()) + QUOTED + MARATHON + (LONG3 if name == "bash 3.2" else list(WEIGHED4.values())):
                     place.write_text(few if cmd in QUOTED else text, encoding="utf-8", newline=NL)
                     def go(k):
                         log.write_text("", encoding="utf-8")
