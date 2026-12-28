@@ -233,10 +233,16 @@ def no_program_starts_once_the_time_is_gone(r):
     return "%d places%s" % (n, skipped(r))
 
 
+WHOLE = ["1000 1", "2000 2", "3000 3"]
+
+
 def the_time_before_the_first_look_is_told_right(r):
     """What the clock says has gone by at its first look, in a copy that prints it. Linux tells the start of a process in
     hundredths, Git Bash in thousandths (its CLOCKS_PER_SEC is 1,000): read as hundredths it was no time at all, and the whole
-    seconds of SECONDS, up to 1 s too many, refused on Windows what main answers. SECONDS=3 is what the session says."""
+    seconds of SECONDS, up to 1 s too many, refused on Windows what main answers.
+    SECONDS is what the session says. Where the start is known, 3 is put right, however late the call is. Where it is not,
+    the guard takes the whole seconds, and one more for each second of the clock that ends before the first look, however
+    short the call: so those rows begin at 1 and any of 1, 2 and 3 is right; from 4 on the guard refuses, as it must."""
     own, r.package = r.package, r.scratch / "t473-start-guard"
     shutil.copytree(own / ".uak" / "bin", r.package / ".uak" / "bin")
     place, first = r.package / ".uak" / "bin" / "guard", '  gb_look' + NL + '  guard_read_bound "$1" ||'
@@ -249,12 +255,14 @@ def the_time_before_the_first_look_is_told_right(r):
     try:
         for shell, _limits, name in shells(r):
             place.write_text(files, encoding="utf-8", newline=NL)
-            for what, start, want in (("hundredths", "499850", "gone 1500 2"), ("thousandths", "4998500", "gone 1500 2"), ("another program's", "400000", "gone 3000 3"), ("nothing", "", "gone 3000 3")):
+            for what, start, says, wants in (("hundredths", "499850", "3", ["1500 2"]), ("thousandths", "4998500", "3", ["1500 2"]),
+                                             ("another program's", "400000", "1", WHOLE), ("nothing", "", "1", WHOLE)):
                 stat.write_text("77 (bash) R " + "1 " * 18 + start + " 5 6" + NL, encoding="utf-8", newline=NL)
-                rc, out, err, _s = ask(r, shell, "ls", {"SECONDS": "3", "T473_UP": up.as_posix(), "T473_STAT": stat.as_posix()})
+                rc, out, err, _s = ask(r, shell, "ls", {"SECONDS": says, "T473_UP": up.as_posix(), "T473_STAT": stat.as_posix()})
                 n += 1
-                # (a second may end between the two: SECONDS says one more)
-                expect(rc == ALLOW and err.strip() in (want, want[:-1] + str(int(want[-1]) + 1)), "%s (%s): rc %s %r, want %s" % (what, name, rc, (out + err)[:200], want))
+                # (a second may also end after the time is taken and before it is printed: SECONDS says one more)
+                right = ["gone " + w for w in wants] + ["gone %s%d" % (w[:-1], int(w[-1]) + 1) for w in wants]
+                expect(rc == ALLOW and err.strip() in right, "%s (%s): rc %s %r, want one of %s" % (what, name, rc, (out + err)[:200], right))
             if WINDOWS or Path("/proc/self/stat").exists():   # this machine's own: SECONDS=3 is not what it says
                 place.write_text(text, encoding="utf-8", newline=NL)
                 for turn in range(3):
