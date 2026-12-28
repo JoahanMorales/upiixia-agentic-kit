@@ -865,3 +865,10 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798356309 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-474 | Why: scope or criteria fixed before review
 - 1798356576 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-330 | Why: scope or criteria fixed before review
 - 1798366710 | deadline abandoned/UAK-500.rejected/1798361757 | ABANDONED | UAK-500 abandoned: owner kit-a194 not seen for 106 min; Claim kept, nothing released.
+- 1798428692 | deadline lease/UAK-330/1798381110 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798428692 | deadline lease/UAK-473/1798382707 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798428692 | deadline lease/UAK-474/1798381914 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798428692 | deadline abandoned/UAK-330.lease/1798381110 | ABANDONED | UAK-330 abandoned: lease expired 793 min ago; Claim kept, nothing released.
+- 1798428692 | deadline abandoned/UAK-473.lease/1798382707 | ABANDONED | UAK-473 abandoned: lease expired 766 min ago; Claim kept, nothing released.
+- 1798428692 | deadline abandoned/UAK-500.rejected/1798368386 | ABANDONED | UAK-500 abandoned: owner kit-a194 not seen for 1032 min; Claim kept, nothing released.
+- 1798428692 | deadline abandoned/UAK-474.lease/1798381914 | ABANDONED | UAK-474 abandoned: lease expired 779 min ago; Claim kept, nothing released.
