@@ -111,8 +111,20 @@ def a_slow_awk_is_refused_after_its_first_call(r):
         slowest = max(slowest, s)
         if rc != BLOCK or not err.startswith(SAYS) or n > 2 or s >= 5:
             bad.append("a rule's own refusal (%s): rc %s in %.1f s, %d awks started %r" % (name, rc, s, n, (out + err)[:160]))
+    # An escape with no reading (UAK-474): check_bash then runs in a shell of its own, after an awk has read the payload. The
+    # clock counts from the start of the guard, not of that shell: 3 awks of 1.35 s fit before the refusal, not 4.
+    env, log = stand_ins(r, "escape", "1.35")
+    env["UAK_BLACKBOX"] = ""
+    for shell, _limits, name in shells(r):
+        for turn in range(2):
+            rc, out, err, s = ask(r, shell, GIT + ' commit -m "~/a b c ' + "x" * 5000 + ' \ud83d"', env)
+            if s < 5:
+                break
+        slowest = max(slowest, s)
+        if rc != BLOCK or out or s >= 5:
+            bad.append("an escape with no reading (%s): rc %s in %.1f s %r" % (name, rc, s, (out + err)[:160]))
     expect(not bad, "%d wrong:%s%s" % (len(bad), NL, NL.join(bad)))
-    return "%d commands, %.1f s at most%s" % (len(rows) + 1, slowest, skipped(r))
+    return "%d commands, %.1f s at most%s" % (len(rows) + 2, slowest, skipped(r))
 
 
 # Commands that reach the programs check_bash, norm_cmd and the rules wait for.
@@ -245,10 +257,11 @@ def the_time_before_the_first_look_is_told_right(r):
     place, first = r.package / ".uak" / "bin" / "guard", '  gb_look' + NL + '  guard_read_bound "$1" ||'
     text, n, told = guard_text(r), 0, []
     whole = ["1000 1", "2000 2", "3000 3"]
-    expect(text.count(first) == 1 and text.count("< /proc/uptime && ") == 1 and text.count("< /proc/self/stat;") == 1, "the guard reads its start in another way")
+    own_stat = "< /proc/$$/stat;"   # ($$: the guard itself, also in a shell it starts)
+    expect(text.count(first) == 1 and text.count("< /proc/uptime && ") == 1 and text.count(own_stat) == 1, "the guard reads its start in another way")
     text = text.replace(first, '  echo "gone $gb_pre $SECONDS" >&2' + NL + first)
     up, stat = r.scratch / "t473-uptime", r.scratch / "t473-stat"
-    files = text.replace("< /proc/uptime && ", '< "$T473_UP" && ').replace("< /proc/self/stat;", '< "$T473_STAT";')
+    files = text.replace("< /proc/uptime && ", '< "$T473_UP" && ').replace(own_stat, '< "$T473_STAT";')
     up.write_text("5000.00 9000.00" + NL, encoding="utf-8", newline=NL)
     try:
         for shell, _limits, name in shells(r):
