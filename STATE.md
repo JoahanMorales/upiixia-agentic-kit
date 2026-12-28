@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798487898
+Updated: 1798487929
 AVAILABLE: UAK-333 UAK-345 UAK-390 UAK-395 UAK-410 UAK-475 UAK-488 
 CLAIMED: UAK-330 
 BLOCKED: -
@@ -15,11 +15,11 @@ UAK-473 | REVIEW | kit-a201 | until 1798574298
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798445099 | deadline abandoned/UAK-330.lease/1798443192 | ABANDONED | UAK-330 abandoned: lease expired 31 min ago; Claim kept, nothing released.
 - 1798445099 | deadline abandoned/UAK-474.rejected/1798440685 | ABANDONED | UAK-474 abandoned: owner kit-a204 not seen for 90 min; Claim kept, nothing released.
 - 1798465980 | deadline lease/UAK-330/1798459937 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798465980 | deadline abandoned/UAK-330.lease/1798459937 | ABANDONED | UAK-330 abandoned: lease expired 100 min ago; Claim kept, nothing released.
 - 1798465980 | deadline abandoned/UAK-473.rejected/1798452705 | ABANDONED | UAK-473 abandoned: owner kit-a201 not seen for 272 min; Claim kept, nothing released.
+- 1798487929 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-475 Paths: kit/.uak/bin/guard#strip_prose,#guard_rule_environment_dump, kit/.uak/docs/WHY.md#new:row:UAK-47
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
