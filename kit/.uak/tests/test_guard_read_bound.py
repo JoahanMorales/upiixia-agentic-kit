@@ -233,9 +233,6 @@ def no_program_starts_once_the_time_is_gone(r):
     return "%d places%s" % (n, skipped(r))
 
 
-WHOLE = ["1000 1", "2000 2", "3000 3"]
-
-
 def the_time_before_the_first_look_is_told_right(r):
     """What the clock says has gone by at its first look, in a copy that prints it. Linux tells the start of a process in
     hundredths, Git Bash in thousandths (its CLOCKS_PER_SEC is 1,000): read as hundredths it was no time at all, and the whole
@@ -247,6 +244,7 @@ def the_time_before_the_first_look_is_told_right(r):
     shutil.copytree(own / ".uak" / "bin", r.package / ".uak" / "bin")
     place, first = r.package / ".uak" / "bin" / "guard", '  gb_look' + NL + '  guard_read_bound "$1" ||'
     text, n, told = guard_text(r), 0, []
+    whole = ["1000 1", "2000 2", "3000 3"]
     expect(text.count(first) == 1 and text.count("< /proc/uptime && ") == 1 and text.count("< /proc/self/stat;") == 1, "the guard reads its start in another way")
     text = text.replace(first, '  echo "gone $gb_pre $SECONDS" >&2' + NL + first)
     up, stat = r.scratch / "t473-uptime", r.scratch / "t473-stat"
@@ -256,7 +254,7 @@ def the_time_before_the_first_look_is_told_right(r):
         for shell, _limits, name in shells(r):
             place.write_text(files, encoding="utf-8", newline=NL)
             for what, start, says, wants in (("hundredths", "499850", "3", ["1500 2"]), ("thousandths", "4998500", "3", ["1500 2"]),
-                                             ("another program's", "400000", "1", WHOLE), ("nothing", "", "1", WHOLE)):
+                                             ("another program's", "400000", "1", whole), ("nothing", "", "1", whole)):
                 stat.write_text("77 (bash) R " + "1 " * 18 + start + " 5 6" + NL, encoding="utf-8", newline=NL)
                 rc, out, err, _s = ask(r, shell, "ls", {"SECONDS": says, "T473_UP": up.as_posix(), "T473_STAT": stat.as_posix()})
                 n += 1
