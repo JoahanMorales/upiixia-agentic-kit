@@ -10,6 +10,7 @@ Every command is only shown to the guard (a JSON payload on stdin) in a throwawa
 program writes one line and then becomes the real one, called by its absolute path."""
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -70,7 +71,7 @@ def stand_ins(r, name, wait="", programs=("awk",)):
             (at / p).write_text(sh, encoding="utf-8", newline=NL)
             (at / p).chmod(0o755)
     log = r.scratch / ("t473-" + name + ".log")
-    return {"PATH": "%s:%s" % (at.as_posix(), r.env["PATH"]), "T473_LOG": log.as_posix()}, log
+    return {"PATH": at.as_posix() + os.pathsep + r.env["PATH"], "T473_LOG": log.as_posix()}, log
 
 
 def a_slow_awk_is_refused_after_its_first_call(r):
@@ -160,6 +161,9 @@ REFUSED = [GIT + " worktree remove --force ../x", GIT + " " + PUSH + " origin ma
 # strip_prose, one end of a pipe: its other end starts at the same time. A ! is the black box, after a refusal is said.
 MARKED = [("gr_words", "+"), ("runs_code", "+"), ("guard_rule_credential_paths", "+"), ("strip_prose", "|"), ("block", "!"), ("ask_human", "!")]
 MARKS = "".join('%s() { T473_IN="%s" t473_%s "$@"; }%s' % (f, mark, f, NL) for f, mark in MARKED)
+COUNTED = ("awk", "grep", "sed", "tr", "git")
+if WINDOWS:   # Git's bash.exe puts its own folders first in PATH, before the stand-ins: there the copy counts by functions
+    MARKS += "".join('%s() { echo "%s${T473_IN-}" >> "$T473_LOG"; command %s "$@"; }%s' % (p, p, p, NL) for p in COUNTED)
 
 
 def late_ones(ran, k):
@@ -176,7 +180,7 @@ def no_program_starts_once_the_time_is_gone(r):
     """The clock of this copy counts programs and not seconds: with k of them allowed, for each k up to all that a command
     needs, no other starts after the k-th and the command is refused with the clock's sentence. So a look that is
     missing after a program shows, with no wait."""
-    env, log = stand_ins(r, "count", "", ("awk", "grep", "sed", "tr", "git"))
+    env, log = stand_ins(r, "count", "", () if WINDOWS else COUNTED)
     env["UAK_BLACKBOX"] = "off"
     text, now = guard_text(r), "  gb_now() { # sets gb_ms: the milliseconds gone by" + NL
     expect(text.count(now) == 1, "the guard has no gb_now")
@@ -229,6 +233,43 @@ def no_program_starts_once_the_time_is_gone(r):
     return "%d places%s" % (n, skipped(r))
 
 
+def the_time_before_the_first_look_is_told_right(r):
+    """What the clock says has gone by at its first look, in a copy that prints it. Linux tells the start of a process in
+    hundredths, Git Bash in thousandths (its CLOCKS_PER_SEC is 1,000): read as hundredths it was no time at all, and the whole
+    seconds of SECONDS, up to 1 s too many, refused on Windows what main answers. SECONDS=3 is what the session says."""
+    own, r.package = r.package, r.scratch / "t473-start-guard"
+    shutil.copytree(own / ".uak" / "bin", r.package / ".uak" / "bin")
+    place, first = r.package / ".uak" / "bin" / "guard", '  gb_look' + NL + '  guard_read_bound "$1" ||'
+    text, n, told = guard_text(r), 0, []
+    expect(text.count(first) == 1 and text.count("< /proc/uptime && ") == 1 and text.count("< /proc/self/stat;") == 1, "the guard reads its start in another way")
+    text = text.replace(first, '  echo "gone $gb_pre $SECONDS" >&2' + NL + first)
+    up, stat = r.scratch / "t473-uptime", r.scratch / "t473-stat"
+    files = text.replace("< /proc/uptime && ", '< "$T473_UP" && ').replace("< /proc/self/stat;", '< "$T473_STAT";')
+    up.write_text("5000.00 9000.00" + NL, encoding="utf-8", newline=NL)
+    try:
+        for shell, _limits, name in shells(r):
+            place.write_text(files, encoding="utf-8", newline=NL)
+            for what, start, want in (("hundredths", "499850", "gone 1500 2"), ("thousandths", "4998500", "gone 1500 2"), ("another program's", "400000", "gone 3000 3"), ("nothing", "", "gone 3000 3")):
+                stat.write_text("77 (bash) R " + "1 " * 18 + start + " 5 6" + NL, encoding="utf-8", newline=NL)
+                rc, out, err, _s = ask(r, shell, "ls", {"SECONDS": "3", "T473_UP": up.as_posix(), "T473_STAT": stat.as_posix()})
+                n += 1
+                # (a second may end between the two: SECONDS says one more)
+                expect(rc == ALLOW and err.strip() in (want, want[:-1] + str(int(want[-1]) + 1)), "%s (%s): rc %s %r, want %s" % (what, name, rc, (out + err)[:200], want))
+            if WINDOWS or Path("/proc/self/stat").exists():   # this machine's own: SECONDS=3 is not what it says
+                place.write_text(text, encoding="utf-8", newline=NL)
+                for turn in range(3):
+                    rc, out, err, _s = ask(r, shell, "ls", {"SECONDS": "3"})
+                    gone = int((re.findall(r"^gone (-?\d+) ", err) or ["9999"])[0])
+                    if gone < 2500:
+                        break
+                n += 1
+                told.append("%d ms" % gone)
+                expect(rc == ALLOW and 0 <= gone < 2500, "this machine (%s): rc %s %r, want under 2500 ms gone" % (name, rc, (out + err)[:200]))
+    finally:
+        r.package = own
+    return "%d checks; here %s%s" % (n, ", ".join(told) or "no /proc", skipped(r))
+
+
 def a_loop_looks_at_the_clock(r):
     """The loops of the two rules that read words one by one: with the time gone at their first turn, they stop there."""
     text, own, n = guard_text(r), r.package, 0
@@ -275,7 +316,7 @@ BEFORE = [("ls -la src", 1), (GIT + " status", 1), (PAGE300, 17)]
 
 def a_quick_command_costs_no_process_more(r):
     if bash_major(r) < 4:
-        return "SKIPPED: bash 3.2 cannot tell its processes apart; counted on Linux and Windows"
+        return "SKIPPED: the bash first in PATH is not bash 4 or later (bash 3.2 cannot tell its processes apart); counted on Linux"
     told = []
     for cmd, before in BEFORE:
         n, out = processes(r, folder(r), [(r.package / ".uak" / "bin" / "guard").as_posix(), "bash", "claude"], bash_payload(cmd))
@@ -311,7 +352,7 @@ def ordinary_commands_answer_as_before(r):
     return "%d answers%s" % (n, skipped(r))
 
 
-TESTS = [the_limit_is_under_every_hook_timeout, a_slow_awk_is_refused_after_its_first_call, no_program_starts_once_the_time_is_gone,
+TESTS = [the_limit_is_under_every_hook_timeout, a_slow_awk_is_refused_after_its_first_call, no_program_starts_once_the_time_is_gone, the_time_before_the_first_look_is_told_right,
          a_loop_looks_at_the_clock, a_quick_command_costs_no_process_more, ordinary_commands_answer_as_before]
 
 
