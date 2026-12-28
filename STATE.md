@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798441180
+Updated: 1798445099
 AVAILABLE: UAK-333 UAK-345 UAK-390 UAK-395 UAK-410 UAK-475 UAK-488 
 CLAIMED: UAK-330 UAK-473 
 BLOCKED: -
@@ -10,19 +10,19 @@ INTEGRATED: (437; last 12) ... UAK-490 UAK-491 UAK-492 UAK-493 UAK-495 UAK-496 U
 CANCELLED: UAK-002 UAK-005 UAK-149 UAK-494 UAK-501 
 
 Claims (first 24; status --task ID shows detail):
-UAK-330 | CLAIMED | kit-a203 | until 1798443192
+UAK-330 | CLAIMED | kit-a203 | until 1798443192 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-378 | REVIEW | kit-a196 | until 1798515166
-UAK-473 | CLAIMED | kit-a201 | until 1798455580
+UAK-473 | CLAIMED | kit-a201 | until 1798459499
 UAK-474 | REVIEW | kit-a204 | until 1798526070
 UAK-500 | REVIEW | kit-a194 | until 1798521467
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798428692 | deadline lease/UAK-474/1798381914 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
-- 1798428692 | deadline abandoned/UAK-330.lease/1798381110 | ABANDONED | UAK-330 abandoned: lease expired 793 min ago; Claim kept, nothing released.
-- 1798428692 | deadline abandoned/UAK-473.lease/1798382707 | ABANDONED | UAK-473 abandoned: lease expired 766 min ago; Claim kept, nothing released.
 - 1798428692 | deadline abandoned/UAK-500.rejected/1798368386 | ABANDONED | UAK-500 abandoned: owner kit-a194 not seen for 1032 min; Claim kept, nothing released.
 - 1798428692 | deadline abandoned/UAK-474.lease/1798381914 | ABANDONED | UAK-474 abandoned: lease expired 779 min ago; Claim kept, nothing released.
+- 1798445099 | deadline lease/UAK-330/1798443192 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798445099 | deadline abandoned/UAK-330.lease/1798443192 | ABANDONED | UAK-330 abandoned: lease expired 31 min ago; Claim kept, nothing released.
+- 1798445099 | deadline abandoned/UAK-474.rejected/1798440685 | ABANDONED | UAK-474 abandoned: owner kit-a204 not seen for 90 min; Claim kept, nothing released.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
