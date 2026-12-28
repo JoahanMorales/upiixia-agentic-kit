@@ -657,9 +657,13 @@ def ended(signum, frame):
         if isinstance(proc, subprocess.Popen) and proc.poll() is None:
             if os.name == "nt":
                 subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
-            else:
-                os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait()
+                proc.wait()
+            else:  # not proc.wait(): the wait this signal cut may hold the lock of Popen, and it never ended (1 run in 33)
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                    os.waitpid(proc.pid, 0)
+                except (ProcessLookupError, ChildProcessError):
+                    pass  # it had ended, or it was waited for already
         frame = frame.f_back
     for folder in SCRATCH:
         remove_tree(folder)
