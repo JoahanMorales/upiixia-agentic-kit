@@ -2889,9 +2889,10 @@ check_bash() {
   # goes on to the 4 s: the microseconds of bash 5, or for an older bash the hundredths of /proc/uptime. Where there is
   # neither (macOS) SECONDS alone is asked, and the guard may stop up to 1 s earlier.
   # gb_pre: the milliseconds gone before this line, as an awk has read a payload of over 4,096 characters (every one
-  # under bash 3.2) by now: from the start of the guard in /proc/$$/stat (its field 22: hundredths on Linux,
+  # under bash 3.2) by now: from the start of this process in /proc/self/stat (its field 22: hundredths on Linux,
   # thousandths in Git Bash, so more there than the hundredths of /proc/uptime), else the whole seconds of SECONDS.
-  # ($$ and not self: json_field_var asks about a command with an escape it cannot read in a shell of its own, UAK-474.)
+  # (json_field_var asks about a command with an escape it cannot read in a shell of its own, UAK-474: there it is the
+  # start of the guard, $$. Only there: a shell that runs many guards one after the other, as the tests do, is not one.)
   # SECONDS starts with the shell, but bash takes its first value
   # from the environment: one that /proc does not bear out, or that is not 0 to 4, is set anew. (A process of over 6 s
   # was another program before, as the hook would be cut by then: SECONDS is asked.) The gb_ names are
@@ -2901,9 +2902,10 @@ check_bash() {
   # In any other subshell it waits: the shell that called check_bash looks at the clock when that one ends.
   gb_sub=$BASH_SUBSHELL
   [[ " ${FUNCNAME[*]:1} " == *" check_bash "* ]] || {
-    gb_end=4 gb_us= gb_up= gb_l= gb_st=() gb_pre=-1 gb_ms=0 gb_c=0
+    gb_end=4 gb_us= gb_up= gb_l= gb_st=(self) gb_pre=-1 gb_ms=0 gb_c=0
     [ "${BASH_VERSINFO[0]}" -lt 5 ] || gb_us=${EPOCHREALTIME/[!0-9]/}
-    { read -r gb_up gb_l < /proc/uptime && read -r -a gb_st < /proc/$$/stat; } 2>/dev/null
+    [ "${FUNCNAME[1]-}" != json_field_var ] || gb_st=($$)
+    { read -r gb_up gb_l < /proc/uptime && read -r -a gb_st < "/proc/${gb_st[0]}/stat"; } 2>/dev/null
     gb_l='^[0-9]+[.][0-9][0-9]$'; [[ $gb_up =~ $gb_l ]] || gb_up=
     gb_up=${gb_up/./}; [ -z "$gb_up" ] || ((gb_up = 10#$gb_up))
     gb_l='^[(][^ ]*[)] [0-9]+$'

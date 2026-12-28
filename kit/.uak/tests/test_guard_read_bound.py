@@ -257,7 +257,7 @@ def the_time_before_the_first_look_is_told_right(r):
     place, first = r.package / ".uak" / "bin" / "guard", '  gb_look' + NL + '  guard_read_bound "$1" ||'
     text, n, told = guard_text(r), 0, []
     whole = ["1000 1", "2000 2", "3000 3"]
-    own_stat = "< /proc/$$/stat;"   # ($$: the guard itself, also in a shell it starts)
+    own_stat = '< "/proc/${gb_st[0]}/stat";'   # (self, or $$ in the shell json_field_var starts)
     expect(text.count(first) == 1 and text.count("< /proc/uptime && ") == 1 and text.count(own_stat) == 1, "the guard reads its start in another way")
     text = text.replace(first, '  echo "gone $gb_pre $SECONDS" >&2' + NL + first)
     up, stat = r.scratch / "t473-uptime", r.scratch / "t473-stat"
