@@ -5458,10 +5458,11 @@ check_prompt() {
 # backslash keeps the next character, and a lone one at the end is kept). One match(), not a loop that added a
 # character at a time. Why (Windows): that loop took 35 s on a 300-line heredoc, past the 5 s hook timeout, and a
 # timed-out hook lets the command run.
-# UAK-474: \uXXXX is the character the harness runs. The text is cut at its backslashes and written piece by piece, in one
+# UAK-474: \uXXXX is the character the harness runs. The text is cut at its escapes and written piece by piece, in one
 # pass, so \\u0073 stays the text \u0073; \u000a, \u000d and \u0009 are \n, \r and \t as the reader leaves them. An escape with
 # no reading stays as text; in a command a \001 (no value holds one: it is RS) then follows, and json_field_var refuses.
-# $2: a command longer than this is left as it is, for guard_read_bound to refuse it as before, at once.
+# $2: a command longer than this keeps its escapes, as guard_read_bound refuses it. The length is the one that function counts,
+# not the longer one of the JSON: between the two a command would be neither read nor refused, and run.
 json_field() {
   awk -v key="$1" -v max="${2:-0}" 'BEGIN {RS="\001"}
   function hex(h,  i, d, v) {   # the value of four hex digits, or -1
@@ -5480,27 +5481,29 @@ json_field() {
     s=substr($0,i+length(k)); sub(/^[[:space:]]*:[[:space:]]*"/,"",s)
     match(s, /^([^"\\]|\\.)*/); out=substr(s, 1, RLENGTH)
     if (substr(s, RLENGTH + 1) == "\\") out = out "\\"
-    esc = index(out, "\\u") && !(max && length(out) > max)
-    if (esc) { p = out; gsub(/\\\\/, "", p); esc = index(p, "\\u") }   # (C:\\users holds no escape: it is read as below)
-    if (esc) {
-      n = split(out, P, "\\"); printf "%s", P[1]
-      for (i = 2; i <= n; i++) {
-        p = P[i]; c = substr(p, 1, 1)
-        if (p == "") { printf "\\%s", P[++i]; continue }
-        if (c == "\"") { printf "%s", p; continue }
-        if (c != "u") { printf "\\%s", p; continue }
-        v = hex(substr(p, 2, 4))
-        if (v >= 55296 && v < 57344) {
-          w = (v < 56320 && length(p) == 5 && substr(P[i + 1], 1, 1) == "u") ? hex(substr(P[i + 1], 2, 4)) : -1
-          if (w >= 56320 && w < 57344) { v = 65536 + (v - 55296) * 1024 + w - 56320; p = P[++i] } else v = -1
+    if (index(out, "\\u")) {
+      # Each \\ and each \" is one byte from here, so p is as long as the text that guard_read_bound counts, and every \u
+      # left in it is an escape (C:\\users holds none: it is read by the last line).
+      p = out; gsub(/\\\\/, "\001", p); gsub(/\\"/, "\"", p)
+      if (index(p, "\\u") && !(max && length(p) > max)) {
+        n = split(p, P, /\\u/)
+        for (i = 1; i <= n; i++) {
+          p = P[i]; c = ""
+          if (i > 1) {
+            v = hex(substr(p, 1, 4))
+            if (v >= 55296 && v < 57344) {
+              w = (v < 56320 && length(p) == 4 && i < n) ? hex(substr(P[i + 1], 1, 4)) : -1
+              if (w >= 56320 && w < 57344) { v = 65536 + (v - 55296) * 1024 + w - 56320; p = P[++i] } else v = -1
+            }
+            if (v == 10) c = "\\n"; else if (v == 13) c = "\\r"; else if (v == 9) c = "\\t"
+            else if (v >= 32 && v != 127) c = utf8(v)
+            if (c != "") p = substr(p, 5); else { bad = 1; c = "\\u" }
+          }
+          gsub(/\001/, "\\", p); printf "%s%s", c, p
         }
-        if (v == 10) c = "\\n"; else if (v == 13) c = "\\r"; else if (v == 9) c = "\\t"
-        else if (v >= 32 && v != 127) c = utf8(v)
-        else { bad = 1; printf "\\%s", p; continue }
-        printf "%s%s", c, substr(p, 6)
+        print ""; if (bad && key == "command") printf "\001"
+        next
       }
-      print ""; if (bad && key == "command") printf "\001"
-      next
     }
     gsub(/\\"/,"\"",out); gsub(/\\\\/,"\\",out); print out}'
 }
