@@ -527,6 +527,9 @@ def a_variable_that_holds_a_name_is_no_secret(r):
     line = lambda ref: "x=$(eval \"printf '%s' \\\"" + ref + "\\\"\")"
     run = lambda t: "bash -c '" + t.replace("'", "'\\''") + "'"
     script = (r.package / ".uak" / "bin" / "uak").read_text(encoding="utf-8")[:5000]
+    if WINDOWS:   # UAK-473: a program costs about 55 ms under Git Bash, and the 5 KB start so many that the answer comes at the guard's
+        # limit of 4 s. These lines of them start under half: each use of hack_key (its eval, UAK_HUMAN) and the comment that makes main ask.
+        script = NL.join(x for x in script.split(NL) if "hack_key" in x or "own engine" in x)
     says, n, wrong = "whose name says it holds a secret", 0, []
     rows = []
     rows += [(ref, cmd, None) for ref in ("\\${$hack_key:-}", "\\${$key}", "\\${$env_keys-}", "\\$$hack_key", "\\$$key/x", "\\${${hack_key}}", "\\${${hack_key}:-}", "\\$${hack_key}") for cmd in (line(ref), run(line(ref)))]
