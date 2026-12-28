@@ -284,6 +284,20 @@ def the_time_before_the_first_look_is_told_right(r):
                 n += 1
                 told.append("%d ms" % gone)
                 expect(rc == ALLOW and 0 <= gone < 2500, "this machine (%s): rc %s %r, want under 2500 ms gone" % (name, rc, (out + err)[:200]))
+            # The shell json_field_var starts for an escape it cannot read (UAK-474), 1.2 s after the guard began: they count,
+            # with the short payload (builtins) and with the long one (awk). macOS counts them by SECONDS.
+            asks = '(check_bash "'
+            expect(text.count(" " + asks) == 2, "json_field_var asks in another way")
+            place.write_text(text.replace(" " + asks, " sleep 1.2; " + asks), encoding="utf-8", newline=NL)
+            for what, pad in (("short", ""), ("long", "x" * 5000)):
+                for turn in range(3):
+                    rc, out, err, _s = ask(r, shell, "echo " + pad + "\ud83d")
+                    gone = int((re.findall(r"^gone (-?\d+) ", err) or ["-1"])[0])
+                    if 1000 <= gone < 3000:
+                        break
+                n += 1
+                expect(rc == BLOCK and 1000 <= gone < 3000 and "cannot read an escape" in err and len(err.splitlines()) == 2,
+                       "a shell of its own, %s (%s): rc %s %r, want 1000 to 3000 ms gone and one refusal" % (what, name, rc, (out + err)[:300]))
     finally:
         r.package = own
     return "%d checks; here %s%s" % (n, ", ".join(told) or "no /proc", skipped(r))
