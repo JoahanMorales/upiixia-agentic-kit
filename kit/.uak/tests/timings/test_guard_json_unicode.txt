@@ -1,6 +1,6 @@
-# measured 2026-12-27 52092518203
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 9.4 s, macos 23.0 s, windows 35.7 s (all 52092518203)
-# windows: the test failed in that run on its last bash 3.2 row, after every row that Windows runs; the fix only leaves that
-# row out, so 35.7 s (35.0 s in the second run) is read by hand from the log: ci_timings.py does not count a file that failed
-ci 29
-windows 45
+# measured 2026-12-28 52225213388
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 23.9 s, macos 43.0 s, windows 82.1 s (52225213388 plus an estimate)
+# estimated 2026-12-28: that run measured linux 12.9 s, macos 16.8 to 23.0 s and windows 52.1 s without the case of round 2,
+# no_length_leaves_an_escape_unread_and_allowed (15.8 s on the maintainer's ARM board): linux 11 s, macos 20 s and windows 30 s more
+ci 54
+windows 103
