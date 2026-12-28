@@ -2889,8 +2889,9 @@ check_bash() {
   # goes on to the 4 s: the microseconds of bash 5, or for an older bash the hundredths of /proc/uptime. Where there is
   # neither (macOS) SECONDS alone is asked, and the guard may stop up to 1 s earlier.
   # gb_pre: the milliseconds gone before this line, as an awk has read a payload of over 4,096 characters (every one
-  # under bash 3.2) by now: from the start of this process in /proc/self/stat (its field 22, in hundredths, as Linux and
-  # Git Bash give it), else the whole seconds of SECONDS. SECONDS starts with the shell, but bash takes its first value
+  # under bash 3.2) by now: from the start of this process in /proc/self/stat (its field 22: hundredths on Linux,
+  # thousandths in Git Bash, so more there than the hundredths of /proc/uptime), else the whole seconds of SECONDS.
+  # SECONDS starts with the shell, but bash takes its first value
   # from the environment: one that /proc does not bear out, or that is not 0 to 4, is set anew. (A process of over 6 s
   # was another program before, as the hook would be cut by then: SECONDS is asked.) The gb_ names are
   # set here, so none comes from the environment, and there is no switch for a test: the test edits a line in a copy.
@@ -2906,6 +2907,7 @@ check_bash() {
     gb_up=${gb_up/./}; [ -z "$gb_up" ] || ((gb_up = 10#$gb_up))
     gb_l='^[(][^ ]*[)] [0-9]+$'
     [ -z "$gb_up" ] || ! [[ "${gb_st[1]-} ${gb_st[21]-}" =~ $gb_l ]] || ((gb_pre = (gb_up - ${gb_st[21]}) * 10))
+    ((gb_pre >= -10)) || ((gb_pre = gb_up * 10 - ${gb_st[21]}))   # (Git Bash; -1: not read)
     [ -z "$gb_us" ] || gb_up=
     gb_l=$SECONDS
     ((gb_pre >= 0 && gb_pre <= 6000)) || { gb_pre=0; [[ $gb_l != [0-4] ]] || ((gb_pre = gb_l * 1000)); }
