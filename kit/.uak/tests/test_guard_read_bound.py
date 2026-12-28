@@ -147,7 +147,7 @@ LONG = ["ls token $x" + PAD, "echo $x token" + PAD * 2, "ls 'a b c' " + "a" * 41
 WEIGHED = {"env": "env A=1 ls" + PAD, "environ": "python3 a.py environ" + PAD}
 # With the sizes from which quotes are counted set to nothing in the copy; under bash 3.2, a text of over 16,384 characters.
 QUOTED = ["echo 'a b' " + GIT]
-LONG3 = ["ls" + PAD * 4]
+LONG3 = ["ls" + PAD * 4, "ls 'a'" + PAD * 4]
 WEIGHED4 = {"environ": "python3 a.py '~/a b c' environ token $x" + PAD * 2}   # (bash 4 and later: bash 3.2 needs over 3 s for it)
 # In a project in marathon mode.
 MARATHON = ["echo " + GIT + " " + PUSH + " origin feat/release-x npm", GIT + " " + PUSH + " origin feat/release-x; " + GIT + " branch -d x", "npm install; " + GIT + " branch -d x"]
