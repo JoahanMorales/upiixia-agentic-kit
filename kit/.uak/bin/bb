@@ -124,6 +124,7 @@ ledger_merge() { # $1 existing file (may not exist) $2 new lines → stdout
 publish() { # $1 file with black box lines (may be empty) · $2 ledger lines (optional)
   url=$(git config --get "remote.$REMOTE.url" 2>/dev/null) || return 1
   case "$url" in /*|[A-Za-z]:*|*://*|*@*:*) ;; *) url="${common:-$top/.git}/../$url";; esac
+  . "$here/lib/box.sh" || return 1
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/uak-bb.XXXXXX") || return 1
   host=$( (hostname 2>/dev/null || uname -n) | cksum | awk '{print $1 % 100000}')
   day=$(date -u +%Y-%m-%d); rel="blackbox/$day-$host.md"; mrel="metrics/$day-$host.tsv"
@@ -138,27 +139,28 @@ publish() { # $1 file with black box lines (may be empty) · $2 ledger lines (op
   # project were these, each one a push that every claim and verdict had to win. What is on claims stays there.
   for attempt in 1 2 3 4; do
     if git -C "$tmp" ls-remote --exit-code --heads origin refs/heads/claims-box >/dev/null 2>&1; then
-      git -C "$tmp" fetch -q --depth 1 origin refs/heads/claims-box && git -C "$tmp" checkout -q -B box FETCH_HEAD || break
+      git -C "$tmp" fetch -q --depth 1 origin refs/heads/claims-box && base=$(git -C "$tmp" rev-parse -q --verify 'FETCH_HEAD^{commit}') || break
     else
       # Never the first branch of a remote: GitHub makes that one the default of the repository. The lines wait.
       if heads=$(git -C "$tmp" ls-remote --heads origin 2>/dev/null) && [ -z "$heads" ]; then break; fi
-      # A new orphan each time, empty: the lines of an attempt whose push failed are not added on top of themselves.
-      git -C "$tmp" checkout -q --orphan "box-$attempt" 2>/dev/null && git -C "$tmp" rm -rfq --ignore-unmatch . || break
+      base=
     fi
+    # The branch is not checked out: a link on it would lead what is written here out of $tmp (lib/box.sh). Each attempt
+    # starts from the branch as it is now (a new one empty), so lines whose push failed are not added twice.
+    box_start "$tmp" "$base" || break
     nb=$(awk 'END{print NR+0}' "$1"); nl=0
     if [ "$nb" -gt 0 ]; then
-      mkdir -p "$tmp/blackbox"
-      [ -f "$tmp/$rel" ] || printf '# Black box · %s\n\nOne line per event: time | kit | harness | mode | source | kind | command | what | fix\n\n' "$rel" > "$tmp/$rel"
-      cat "$1" >> "$tmp/$rel"; git -C "$tmp" add "$rel" || break
+      box_old "$tmp" "$rel" "$tmp/box.md" || break
+      [ -n "$BOX_OID" ] || printf '# Black box · %s\n\nOne line per event: time | kit | harness | mode | source | kind | command | what | fix\n\n' "$rel" > "$tmp/box.md"
+      cat "$1" >> "$tmp/box.md" && box_put "$tmp" "$rel" "$tmp/box.md" || break
     fi
     if [ -n "${2:-}" ]; then
-      nl=$(awk 'END{print NR+0}' "$2"); mkdir -p "$tmp/metrics"; : >> "$tmp/$mrel"
-      ledger_merge "$tmp/$mrel" "$2" > "$tmp/ledger.new" && mv "$tmp/ledger.new" "$tmp/$mrel" || break
-      git -C "$tmp" add "$mrel" || break
+      nl=$(awk 'END{print NR+0}' "$2"); box_old "$tmp" "$mrel" "$tmp/ledger.old" || break
+      ledger_merge "$tmp/ledger.old" "$2" > "$tmp/ledger.new" && box_put "$tmp" "$mrel" "$tmp/ledger.new" || break
     fi
     # Never signed: with the person's identity, commit.gpgsign would ask for a passphrase from a background hook.
-    git -C "$tmp" commit -q --no-gpg-sign -m "uak: blackbox +$nb, metrics +$nl" || break
-    if git -C "$tmp" push -q origin HEAD:refs/heads/claims-box 2>/dev/null; then ok=0; break; fi
+    box_commit "$tmp" "uak: blackbox +$nb, metrics +$nl" || break
+    if git -C "$tmp" push -q origin "$BOX_COMMIT:refs/heads/claims-box" 2>/dev/null; then ok=0; break; fi
     sleep "$attempt"
   done
   rm -rf "$tmp"
@@ -198,7 +200,8 @@ flush() {
   else
     cat "$snap" >> "$pending"; rm -f "$snap"
     [ -z "$lsnap" ] || { cat "$lsnap" >> "$lpend"; rm -f "$lsnap"; }
-    [ -n "$quiet" ] || say "BB: could not push to claims-box (offline, or a remote with no branch yet?); lines stay pending" >&2
+    if [ -n "${BOX_WHY:-}" ]; then [ "$quiet" = --quiet ] || say "BB: $BOX_WHY; lines stay pending" >&2
+    else [ -n "$quiet" ] || say "BB: could not push to claims-box (offline, or a remote with no branch yet?); lines stay pending" >&2; fi
   fi
   return 0
 }
@@ -247,7 +250,7 @@ case "$cmd" in
     l=$(line "$kind" agent "$c" "$text" "$fix")
     [ -n "$l" ] || die "dropped: the text looks like it contains a secret, a credential URL or is empty."
     printf '%s\n' "$l" >> "$pending"
-    say "BB: recorded ($kind)"; flush --quiet;;
+    say "BB: recorded ($kind)"; flush --add;;  # quiet, but for an entry of the branch that a person has to remove
   flush) enabled || exit 0; flush "${1:-}";;
   show)
     n=${1:-20}; case "$n" in ''|*[!0-9]*) n=20;; esac

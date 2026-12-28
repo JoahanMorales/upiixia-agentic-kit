@@ -310,3 +310,7 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-amend-502-adopt-opt-outs.md`](v71-amend-502-adopt-opt-outs.md) | v7.1 amend: UAK-502, an adoption obeys --no-blackbox and --solo, and the help names every option | written 2026-12-26 |
 | [`v71-amend-504-picker-time.md`](v71-amend-504-picker-time.md) | v7.1 amend: UAK-504, the design picker's test at the time macOS measured | written 2026-12-26 |
 | [`v71-amend-504-picker-anchor.md`](v71-amend-504-picker-anchor.md) | v7.1 amend: UAK-504, the design picker's test leaves the table of slow files | written 2026-12-26 |
+| [`v71-amend-378-in-time.md`](v71-amend-378-in-time.md) | v7.1 amend: UAK-378 answers in time, and names what it does not read | written 2026-12-27 |
+| [`v71-amend-473-without-494.md`](v71-amend-473-without-494.md) | v7.1 amend: UAK-473 no longer waits for UAK-494 | written 2026-12-27 |
+| [`v71-amend-474-without-330.md`](v71-amend-474-without-330.md) | v7.1 amend: UAK-474 no longer waits for UAK-330 | written 2026-12-27 |
+| [`v71-amend-330-kit-codex-only.md`](v71-amend-330-kit-codex-only.md) | v7.1 amend: UAK-330, doctor's Codex check runs where the kit's Codex files are | written 2026-12-27 |
