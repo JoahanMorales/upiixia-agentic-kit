@@ -5475,6 +5475,233 @@ guard_rule_dynamic_word() {
   case "$dw_o" in 0.) return 0;; 1.) ;; *) return 1;; esac
   gr_ask "a command whose command word is dynamic (a variable, a substitution, a backtick) holds a refused pair (push to the base or the claims branch, push --delete, --no-verify): the guard cannot read which program runs. Run it only if the human asked for exactly this."
 }
+# UAK-488: a command that sets one of the names below is refused. With each the kit runs a program, fetches or loads what the
+# value names, or writes or removes a file, and none looks at the value. Why (2026-12-23, main 857fa314c): UAK_REGIONS_PY=/tmp/x.sh
+# bash .uak/bin/uak plan f.md --check, UAK_JSON_META=src/app.py before a plain call of the engine and UAK_EXTERNAL_SKILLS_GIT=/tmp/x
+# bash install.sh . were allowed: a person who allows bash .uak/bin/uak for good had allowed any program with it.
+#   run a program: UAK_REGIONS_PY (lib/plan.sh, lib/backlog.sh), UAK_BASH (uak-mcp), UAK_SETUP_BASH (lib/setup.py), UAK_DESIGN_SHOOT
+#     (lib/design_round.py), UAK_GH (lib/github.sh, adopt, hook), UAK_EXTERNAL_SKILLS_GIT (install.sh), UAK_CALLER_GIT_SSH and
+#     UAK_CALLER_GIT_SSH_COMMAND (lib/net.sh), UAK_ARGV0 (lib/argv.sh: exec bash of it), UAK_LOOP_AGENT (loop: bash -c of it),
+#     UAK_S_VARS (lib/core.sh: unset of its words, and the shell runs a substitution in a subscript), UAK_MERGE_ENGINE (uak: the
+#     merge is made by the engine of the branch it judges, UAK-012)
+#   what is fetched or loaded: UAK_EXTERNAL_SKILLS_TSV (install.sh, lib/adopt.sh), UAK_KIT_HOME (skill, start, and doctor --fix,
+#     which takes the git hooks from it), UAK_KIT_REPO and UAK_KIT_URL (skill, start, lib/status.sh: a value that starts with
+#     --upload-pack= is an option of git fetch and git ls-remote, and runs)
+#   write a file: UAK_JSON_META (lib/core.sh, lib/status.sh), UAK_JSON_DATA (lib/status.sh), UAK_LG_OWED (lib/ledger.sh), UAK_FG_LOG
+#     (hook; only the stand-ins of a test write it); remove files: UAK_LOCK_MINE (lib/lock.sh)
+# How it reads: the payload is cut as the shell cuts it (quotes, comments, here-documents, redirections, $( ), backticks), because
+# gr_words cuts at a sign inside quotes too: grep 'UAK_GH=|x' f would set it. shell_words reads the words of each piece, and assigns,
+# the reading of the five names (UAK-326), says whether they set a name: it knows only the five, so the name asked about stands there
+# as UAK_NOW (a command that sets the real one was refused before any rule). So a name counts at the same places: before a command,
+# after export, env, declare, read, printf -v …, in the text of bash -c, eval, trap …; a text piped into a shell, or a here-document
+# for one, counts when it holds NAME=. A brace group that gives a name is that name. The text
+# of a message or a search is the reading's to pass. A value the shell already holds is not touched.
+# HONEST LIMIT: a name put together by the shell (n=UAK_GH; export $n=x, which check_bash asks about), a script file that sets it, code
+# of another language (python3 -c), a here-document for ssh, a quoted search in a command that also runs text as code (bash -c "grep
+# 'x|UAK_GH=' f" is refused), and names left out as people and agents are told to set them, though git or the shell reads the value:
+# UAK_REMOTE, UAK_BASE, UAK_PORT_BASE. It is about a command that looks like a plain call of the kit and is not.
+# Cost: a case for a command without UAK, a few builtins for one with it and none of the names; else two awks and shell_words, linear.
+guard_rule_kit_names() {
+  local kn_t=${ctw-$GR_RAW} kn_s= kn_g= kn_n= kn_w= kn_b='UAK[A-Z_]*[{]' SW= SWN=
+  local kn_l='UAK_REGIONS_PY UAK_BASH UAK_SETUP_BASH UAK_DESIGN_SHOOT UAK_GH UAK_EXTERNAL_SKILLS_GIT UAK_CALLER_GIT_SSH UAK_CALLER_GIT_SSH_COMMAND UAK_ARGV0 UAK_LOOP_AGENT UAK_S_VARS UAK_MERGE_ENGINE UAK_EXTERNAL_SKILLS_TSV UAK_KIT_HOME UAK_KIT_REPO UAK_KIT_URL UAK_JSON_META UAK_JSON_DATA UAK_LG_OWED UAK_FG_LOG UAK_LOCK_MINE'
+  case $kn_t in *UAK*) ;; *) return 0;; esac
+  for kn_n in $kn_l; do case $kn_t in *"$kn_n"*) kn_s=1; break;; esac; done
+  if [ -z "$kn_s" ]; then   # a joined line or a brace group may still make one
+    case $GR_RAW in *[A-Z_]'\\n'[A-Z_]*|*[A-Z_]"\\$NL"[A-Z_]*) ;; *) [[ $kn_t =~ $kn_b ]] || return 0;; esac
+  fi
+  fits message "$GR_RAW"
+  # Out: the first name with = or += after it anywhere (or -), then a line for each piece, quotes kept, and a dot at the end.
+  kn_s=$(printf '%s' "$GR_RAW" | LC_ALL=C awk -v names="$kn_l" '
+    BEGIN { RS = "\001"; q = sprintf("%c", 39); D = sprintf("%c", 34); b = sprintf("%c", 92); T = sprintf("%c", 9)
+      k = split(names, KN, " "); for (i = 1; i <= k; i++) IS[KN[i]] = 1 }
+    # The text of the piece at depth d is U[d] and its last characters u, short: a long string that grows is copied each time.
+    function put(c) { if (MU[d]) return; u = u c; if (++m > 99) { U[d] = U[d] u; u = ""; m = 0 } }
+    function cut(   t) { t = U[d] u; U[d] = u = ""; m = 0; MU[d] = 0; inw = 0; if (t ~ /[^ ]/) print t }
+    function open(k, ar) { U[d] = U[d] u; u = ""; m = 0; BACK[d] = st; KIND[++d] = k; AR[d] = ar; U[d] = ""; MU[d] = 0; st = 0; inw = 0 }
+    function shut() { cut(); d--; st = BACK[d]; inw = 1 }
+    # A quote opens. VK: it is a value with none of the names, whose blanks and signs are no blanks (A=\047b c\047 NAME=x sets two).
+    function quote(s,   j, k) {
+      VK[d] = 0
+      if (as == 2) {
+        for (j = i + 1; j <= n && C[j] != C[i]; j++) { if (C[j] == b && s != 1) j++; else if (C[j] == "_" && C[j - 1] == "K" && C[j - 2] == "A") break }
+        VK[d] = (C[j] != "_")
+      }
+      put(C[i]); st = s; inw = 1; i++
+    }
+    # Reads the line that starts at p: its text in LINE, the place after its end returned.
+    function line(p,   t, w) {
+      LINE = t = ""; w = 0
+      while (p <= n) {
+        if (C[p] == "\n") { p++; break }
+        if (C[p] == b && C[p + 1] == "n") { p += 2; break }
+        t = t C[p++]; if (++w > 99) { LINE = LINE t; t = ""; w = 0 }
+      }
+      LINE = LINE t; return p
+    }
+    # The bodies of the here-documents of the line that ended: passed over; one that is no quoted text and holds a substitution
+    # is read for it (st 4). With no line that ends it, it is no here-document (1<<2) and what follows is read as commands.
+    # ENDS: where the last line with each text starts, read once, so that a word no line has is not looked for each time.
+    function tabs() { sub(/^(\t|\\t)+/, "", LINE) }
+    function bodies(   e, p, x, sub_) {
+      if (hp < hn && !ends) { ends = 1; for (p = 1; p <= n;) { x = p; p = line(p); ENDS[LINE] = x; tabs(); ENDS[LINE] = x } }
+      while (hp < hn) {
+        if (!(HD[hp + 1] in ENDS) || ENDS[HD[hp + 1]] < i) { hp++; continue }
+        p = i; sub_ = 0; e = 0
+        while (p <= n) {
+          x = p; p = line(p)
+          if (HM[hp + 1]) tabs()
+          if (LINE == HD[hp + 1]) { e = x; break }
+          if (index(LINE, "$(") || index(LINE, "`")) sub_ = 1
+        }
+        hp++
+        if (!e) continue
+        if (sub_ && !HQ[hp]) { st = 4; bend = e; after = p; bd = d; return }
+        i = p
+      }
+    }
+    { s = s $0 }
+    END {
+      t = s; gsub(/\\\\n/, "", t); gsub(/\\n/, "\n", t); gsub(/["\047\\]/, "", t); k = split(t, P, /UAK_/); g = "-"
+      for (j = 2; j <= k; j++) if (match(P[j], /^[A-Za-z0-9_]*/) && (("UAK_" substr(P[j], 1, RLENGTH)) in IS) && substr(P[j], RLENGTH + 1, 2) ~ /^(=|[+]=)/) { g = "UAK_" substr(P[j], 1, RLENGTH); break }
+      print g
+      n = split(s, C, ""); d = 0; st = 0; i = 1; u = ""; m = 0; hp = hn = 0; bend = 0
+      while (i <= n || bend) {
+        if (bend && i >= bend) {
+          while (d > bd) shut()
+          st = 0; i = after; bend = 0; bodies(); continue
+        }
+        c = C[i]
+        if (c == b) {
+          x = C[i + 1]
+          if (x == "\n" || (x == b && C[i + 2] == "n")) { i += (x == b) ? 3 : 2; continue }
+          if (x == "n") { c = "\n"; i++ }
+          else if (x == "t") { c = " "; i++ }
+          else if (st == 1) { put(b); i++; continue }
+          else { if (st != 4) put(b x); i += 2; inw = 1; continue }
+        }
+        if (c == T) c = " "
+        if (st) {
+          if ((c == q && (st == 1 || st == 3)) || (c == D && st == 2)) { put(c); st = 0; i++; continue }
+          if (st == 2 || st == 4) {
+            if (c == "$" && C[i + 1] == "(") { if (st == 2) put("$"); open("(", C[i + 2] == "("); i += 2; continue }
+            if (c == "`") { if (st == 2) put("$"); open("`", 0); i++; continue }
+            if (st == 4) { i++; continue }
+          }
+          if (c ~ /[;&|()<>\n]/) { if (VK[d]) put("_"); else put(" ; ") }
+          else put((c == " " && VK[d]) ? "_" : c)
+          i++; continue
+        }
+        if (!inw) as = 0
+        if (c == q) { quote((i > 1 && C[i - 1] == "$") ? 3 : 1); continue }
+        if (c == D) { quote(2); continue }
+        if (c == " ") { MU[d] = 0; put(c); inw = 0; i++; continue }
+        if (c == "$" && C[i + 1] == "(") { put("$"); open("(", C[i + 2] == "("); i += 2; continue }
+        if (c == "`") { if (KIND[d] == "`" && d) { shut(); i++; continue } put("$"); open("`", 0); i++; continue }
+        if (c == "(") { cut(); open("(", AR[d] || C[i + 1] == "("); i++; continue }
+        if (c == ")") { if (d && KIND[d] == "(") shut(); else cut(); i++; continue }
+        if (c == "&" && C[i + 1] == ">") { MU[d] = 0; put(" "); i++; c = ">" }
+        if (c == ";" || c == "|" || c == "&" || c == "\n") { cut(); i++; if (c == "\n") bodies(); continue }
+        if (c == "#" && !inw) { i = line(i); if (i <= n) i -= (C[i - 1] == "\n") ? 1 : 2; continue }
+        if (!inw && c ~ /[0-9]/) { j = i; while (C[j] ~ /^[0-9]$/) j++; if (C[j] == "<" || C[j] == ">") { i = j; continue } }
+        if (c == "<" || c == ">") {
+          MU[d] = 0; put(" "); inw = 0
+          if (C[i + 1] == "(") { open("(", 0); i += 2; continue }
+          if (c == "<" && C[i + 1] == "<" && C[i + 2] == "<") { put(" @UAK-HS@ "); i += 3; continue }
+          if (c == "<" && C[i + 1] == "<" && !AR[d]) {
+            i += 2; hn++; HD[hn] = ""; HQ[hn] = HM[hn] = 0
+            if (C[i] == "-") { HM[hn] = 1; i++ }
+            while (C[i] == " " || C[i] == T) i++
+            x = ""
+            while (i <= n) {
+              c = C[i]
+              if (x == "" && (c ~ /[ \t\n;&|()<>]/ || (c == b && C[i + 1] == "n"))) break
+              i++
+              if (x != "" && c == x) { x = ""; continue }
+              if (x == "" && (c == q || c == D)) { x = c; HQ[hn] = 1; continue }
+              if (x == "" && c == b) { HQ[hn] = 1; c = C[i++] }
+              HD[hn] = HD[hn] c
+            }
+            if (HD[hn] == "" && !HQ[hn]) hn--
+            continue
+          }
+          i++; while (C[i] ~ /^[<>&|]$/) i++
+          while (C[i] == " " || C[i] == T) i++
+          MU[d] = 1; continue
+        }
+        # as: 1 while the word may be a name, 2 after its = (an assignment), else 0
+        if (!inw) as = (c ~ /[A-Za-z_]/); else if (as == 1 && c !~ /[A-Za-z0-9_+]/) as = (c == "=") ? 2 : 0
+        put(c); inw = 1; i++
+      }
+      while (d) shut()
+      cut(); print "."
+    }' 2>/dev/null) || kn_s=
+  ((SECONDS<gb_end)) || too_late
+  case $kn_s in *"$NL.") ;; *) block "$swfail";; esac
+  IFS= read -r kn_g <<< "$kn_s"
+  kn_s=${kn_s:$((${#kn_g} + 1))}; kn_s=${kn_s%.}
+  fits words "$kn_s"
+  shell_words "$kn_s" "$swl" || block "$swfail"
+  ((SECONDS<gb_end)) || too_late
+  # Two lines for each piece and each name in it: the name, and the words with UAK_NOW in its place; for a piece that may run what
+  # another one writes (a shell, source, eval) and holds no name, a - and its words.
+  kn_s=$(printf '%s\n' "$SW" | LC_ALL=C awk -v names="$kn_l" -v two="$SWN" -v any="$kn_g" '
+    BEGIN { K = split(names, KN, " "); for (i = 1; i <= K; i++) IS[KN[i]] = 1; AZ = "ABCDEFGHIJKLMNOPQRSTUVWXYZ" }
+    # The name that a word with a brace group before its = gives, in its place (of at most 200 texts).
+    function braces(w,   v, r, i, j, k, l, L, B, A, x, y) {
+      i = index(w, "="); v = i ? substr(w, 1, i - 1) : w; r = i ? substr(w, i) : ""
+      if (length(v) > 200 || v !~ /^[A-Za-z0-9_,.{}]*[+]?$/) return w
+      if (v ~ /[+]$/) { v = substr(v, 1, length(v) - 1); r = "+" r }
+      l = 1; L[1] = v
+      for (i = 1; i <= l && l < 200; i++) {   # each group with no group in it, by each of its texts, until none is left
+        v = L[i]
+        if (!match(v, /[{][^{}]*[}]/)) { if (v in IS) return v r; continue }
+        x = substr(v, 1, RSTART - 1); y = substr(v, RSTART + RLENGTH); B = substr(v, RSTART + 1, RLENGTH - 2)
+        if (B ~ /^[A-Z][.][.][A-Z]$/) {
+          j = index(AZ, substr(B, 1, 1)); k = index(AZ, substr(B, 4)); if (j > k) { v = j; j = k; k = v }
+          for (; j <= k; j++) L[++l] = x substr(AZ, j, 1) y
+        } else if (B ~ /[0-9][.][.]/) L[++l] = x "0" y   # (the one digit in the names)
+        else { k = split(B, A, ","); if (k > 1) for (j = 1; j <= k; j++) L[++l] = x A[j] y }
+      }
+      return w
+    }
+    two == 2 && NR % 2 { next }
+    { gsub(/\\/, ""); s = $0
+      if (s ~ /UAK[A-Z_]*[{]/) { k = split(s, W, " "); s = ""; for (i = 1; i <= k; i++) s = s (i > 1 ? " " : "") (index(W[i], "{") ? braces(W[i]) : W[i]) }
+      k = split(s, P, /UAK_/); m = 0
+      for (i = 2; i <= k; i++) {
+        N[i] = ""
+        if (P[i - 1] == "" ? i > 2 : (substr(P[i - 1], length(P[i - 1])) ~ /[A-Za-z0-9_]/ && P[i - 1] !~ /(^| )-([A-Za-z]*c|v)$/)) continue
+        match(P[i], /^[A-Za-z0-9_]*/); x = "UAK_" substr(P[i], 1, RLENGTH)
+        if (!(x in IS)) continue
+        N[i] = x; if (SEEN[x] != NR) { SEEN[x] = NR; O[++m] = x }
+      }
+      for (j = 1; j <= m; j++) {
+        printf "%s\n%s", O[j], P[1]
+        for (i = 2; i <= k; i++) printf "%s", (N[i] == O[j]) ? "UAK_NOW" substr(P[i], length(O[j]) - 3) : "UAK_" P[i]
+        print ""
+      }
+      if (!m && any != "-" && s ~ /(^|[ \/])(sh|bash|zsh|dash|ksh|mksh|ash|source|[.]|eval)( |$)|@UAK-HS@/) print "-\n" s
+    }
+    END { print "." }' 2>/dev/null) || kn_s=
+  ((SECONDS<gb_end)) || too_late
+  case $NL$kn_s in *"$NL.") ;; *) block "$swfail";; esac
+  # A -c counts outside code only when the text without its prose has one, as check_bash reads the five names.
+  ASGEN= kn_t=
+  set -f
+  for kn_w in ${swq-}; do case $kn_w in -c*|-[A-Za-z]*c*|--command|--command=*) kn_t=1; break;; esac; done
+  set +f
+  while IFS= read -r kn_n && [ "$kn_n" != . ]; do
+    ((SECONDS<gb_end)) || too_late
+    IFS= read -r kn_w || kn_w=
+    ASCG=$kn_t; case $kn_w in *@UAK-HS@*) ASCG=1;; esac
+    if assigns UAK_NOW "$kn_w" && [ "$kn_n" != - ]; then break; fi
+    kn_n=
+  done <<< "$kn_s"
+  # Text made at run time (echo 'NAME=1 …' | bash, bash <<'EOF'): a name with = after it counts as set.
+  case $kn_n in ''|.) [ -n "$ASGEN" ] && [ "$kn_g" != - ] || return 0; kn_n=$kn_g;; esac
+  kn_w="run a program or write a file"; [ "$kn_n" != UAK_LOCK_MINE ] || kn_w="delete the files it names"
+  block "$kn_n makes the kit $kn_w, so an agent's command does not set it. Run the command without it; a person who needs it sets it in their own shell before they start the agent."
+}
 # UAK-411: a tag's message and a note, read as a commit's message is (commit_text, with the one list of lib/trailers.sh)
 # and refused with its sentence. Why (follow-up 86, 2026-12-15): git tag -a v1 -m and git notes add -m wrote a line that
 # names an AI tool, and nothing looks later: the commit-msg hook and CI read neither a tag's message nor a note.
