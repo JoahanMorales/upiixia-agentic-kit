@@ -79,6 +79,10 @@ MORE += ["bash -c 'A=\"b c\" {N}=x" + CMD + "'", "bash -c \"A='b c' {N}=x" + CMD
          "bash -c \"bash -c 'A=" + B + "\"b c" + B + "\" {N}=x" + CMD + "'\"", "eval \"$(echo {N}=x)\"" + CMD, "GIT_SSH_COMMAND=env" + B + " {N}=x" + B + " ssh git fetch", "make CC=\"env {N}=x cc\" all",
          "bash <<'EOF'" + NL + "export {N}" + NL + "EOF", "echo 'read {N} < f; export {N};" + CMD + "' | bash", "echo '{N}=x" + CMD + "' | $SHELL", "echo '{N}=x a' | bash -n +n",
          "{N}=x" + CMD + NL + "echo \"", "echo ${x; {N}=x" + CMD]
+# The same with the quotes that a program writes around a text ('…'"'"'…'), and one such text in another.
+IN = "'" + '"' + "'" + '"' + "'"
+MORE += ["bash -c 'A=" + IN + "b c" + IN + " {N}=x" + CMD + "'", "alias q='env " + IN + "{N}=x" + IN + CMD + "'", "env -S 'bash -c \"A=" + IN + "b c" + IN + " {N}=x" + CMD + "\"'", "env bash -c 'A=\"b c\" {N}=x" + CMD + "'",
+         "bash -c \"eval A=1 'A=" + B + "\"b c" + B + "\" {N}=x" + CMD + "'\"", "bash -c A=1' env \"{N}=x\"" + CMD + "'", "bash -c \"A='b c' {N}=x $(ls)\""]
 # `make NAME=x` and `let` are forms of UAK-326 too. Nothing in FORMS is left out.
 PASS = ["grep -rnE '{N}=|UAK_NOTHING=' kit", "grep -rn \"a;{N}=x\" kit | head -5", "rg '({N}=)' kit && ls", "echo ${N}", "echo \"${{N}:-gh}\"", "unset {N}", "bash .uak/bin/uak status; unset {N}",
         "git commit -m \"docs: {N}=x is refused\"", "git commit -m '{N}=x'", "git commit -m 'a; {N}=x uak status' && git log -1",
@@ -130,7 +134,7 @@ def every_name_of_the_table_is_refused_in_each_form(r):
     rows += [("env UAK_ARGV{0..3}=x bash .uak/bin/uak status", "UAK_ARGV0", "refused"), ("env UAK_G{A..Z}=x bash .uak/bin/uak status", "UAK_GH", "refused"),
              # more texts than are read: a name that starts and ends as the word does is taken for it
              ("env UAK_{A..Z}{A..Z}=x bash .uak/bin/uak status", "UAK_REGIONS_PY", "refused"), ("env {UAK,X}_GH=x bash .uak/bin/uak status", "UAK_GH", "refused")]
-    rows += [(c, "UAK_GH", "refused") for c in ("printf -vUAK_G{H,X} a", "env -SUAK_G{H,X}=1 ls", "(export UAK_G{H,I})", "env -S'UAK_G{H,X}=1 ls'", "echo $(env UAK_G{H,X}=1 ls)", "env U{A,B}K_GH=1 ls", "env UA{K,B}_GH=1 ls")]
+    rows += [(c, "UAK_GH", "refused") for c in ("printf -vUAK_G{H,X} a", "env -SUAK_G{H,X}=1 ls", "env -S{UAK,B}_GH=1 ls", "(export UAK_G{H,I})", "env -S'UAK_G{H,X}=1 ls'", "echo $(env UAK_G{H,X}=1 ls)", "env U{A,B}K_GH=1 ls", "env UA{K,B}_GH=1 ls")]
     n = rows_are(r, d, rows)
     n += rows_are(r, d, [(form(PLAIN[0], x), x, "refused") for x in (FIRST, "UAK_LOCK_MINE")], harness="codex")
     # Two names in one command: the one that is set is the one named.
