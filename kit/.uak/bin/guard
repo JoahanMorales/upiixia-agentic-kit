@@ -4577,14 +4577,34 @@ guard_rule_asked_options() {
   gr_ask "this command uses ${ao_o%.}: an option that reads any file, writes one, runs a program or filters with the environment at hand, which the kit's settings ask about, or would if it were typed plainly. Run it only if the human asked for exactly this."
 }
 strip_prose() {
-  awk 'BEGIN { q = sprintf("%c", 39); re = "\"[^\"]*\"|" q "[^" q "]*" q }
+  # UAK-475: a span of three words or more that may be a path to .env or /proc is kept, as one word, so that the rules for
+  # them read it (cat "my dir x/.env" passed). Kept: a span that names .env, proc, environ or env and a glob, and has the
+  # shape of a path: a /, a \ (not one of the escapes named next), or . or ~ at its start. Over 4,096 characters no system
+  # takes it as a path. In it every blank becomes the character ␠, and so does what could end the word or its reading:
+  # ; | & ( ) < > # : a backtick, a quote of the other kind, the payload's line end, and an escaped quote, $ or backtick as
+  # check_bash hides it; and push and UAK_, so that no other rule reads the span with a word beside it (gh pr create -d
+  # --body "docs/.env: git push it" is no deleted branch). Not a control character: shell_words makes those blanks. A /proc
+  # right after a ␠ loses its /: it begins a path of its own in a sentence (never read /proc/self/environ). A command that
+  # already holds ␠ is read as before. prose() of guard_rule_environment_dump decides alike: change both
+  # (test_guard_quoted_paths compares them).
+  local keep=1
+  case "$1" in *␠*) keep=;; esac
+  awk -v keep="$keep" 'BEGIN { q = sprintf("%c", 39); re = "\"[^\"]*\"|" q "[^" q "]*" q; b = sprintf("%c%c", 92, 92)
+      H = sprintf("%c%c%c%c", 28, 29, 30, 31); PS = "/|^.[.~]|" b "[^n" H "]"; PN = "[.]env|proc[^a-z]|environ[^m]|env[*?[]"
+      PZ = b "[n" H "]|[[:space:];&|()<>#:`\"" q "]|push|UAK_" }
   {
     s = $0; out = ""
     while (match(s, re)) {
       t = substr(s, RSTART, RLENGTH); n = split(t, w, /[[:space:]]+/)
       # A double-quoted span with $( or a backtick runs a command: the rules read it (audit of v6.5.0, #3).
       sub_ = (substr(t, 1, 1) == "\"" && (index(t, "$(") || index(t, "`")))
-      out = out substr(s, 1, RSTART - 1) (n >= 3 && !sub_ ? "\"\"" : t); s = substr(s, RSTART + RLENGTH)
+      if (n >= 3 && !sub_) {
+        c = substr(t, 1, 1)
+        if (keep && length(t) <= 4098 && t ~ PN && t ~ PS) {
+          t = substr(t, 2, length(t) - 2); gsub(PZ, "␠", t); gsub(/␠[.]*\/proc/, "␠proc", t); t = c t c
+        } else t = "\"\""
+      }
+      out = out substr(s, 1, RSTART - 1) t; s = substr(s, RSTART + RLENGTH)
     }
     print out s }' <<< "$1"
 }
@@ -4680,7 +4700,7 @@ strip_prose() {
 # secret's word (KEY, TOKEN, SECRET, PASSW) with echo, print or declare, or env (not in venv or .venv) or ENV with a
 # language's name.
 guard_rule_environment_dump() {
-  local t=${ctw-$GR_RAW} f= x= seg w c o ign ao rest way em ct af IFS=$' \t\n' gw hk= hw= hl=
+  local t=${ctw-$GR_RAW} f= x= seg w c o ign ao rest way em ct af IFS=$' \t\n' gw hk= hw= hl= zz=␠ zt=
   local wb='[!A-Za-z0-9_.-]' we='[!A-Za-z0-9_-]'
   case "$t" in
     *printenv*|*environ*|*export*|*declare*|*typeset*|*readonly*|*compgen*) f=1;;
@@ -4703,6 +4723,9 @@ guard_rule_environment_dump() {
   af="the guard could not read this command (its awk failed or stopped short), so the command is refused instead of let through. Check that awk works (awk 'BEGIN { print 1 }') and run the command again."
   way='Secrets are never printed (AGENTS.md §1.5). To know whether a variable is set without printing its value: [ -n "${NAME:-}" ] && echo set; a variable whose name holds none of KEY, TOKEN, SECRET, PASSWORD and PASSWD can be read by its name: printenv HOME.'
   em="env with no command to run, or printenv with no variable named, writes every exported variable with its value to its output: the screen, a file, the next program of a pipe or, inside \$( ) or backticks, the command around it (a variable that holds it, an argument), none of which the guard reads, so a key or token exported in this shell can be shown. $way"
+  # UAK-475: a quoted text of three words or more that strip_prose kept is one word here, its blanks ␠: it may name /proc,
+  # but it is no operand, as when it was dropped. A command that holds ␠ itself has no such word.
+  case "$GR_RAW" in *"$zz"*) zz=;; esac
   # UAK-473: the clock of check_bash is asked at every turn of the loops here, and after each awk.
   if [ -n "$f" ]; then
     # A redirection is cut out of the words before they are read (review of round 1: 2>&1, 2>/dev/null and 1>x were
@@ -4726,6 +4749,8 @@ guard_rule_environment_dump() {
               stop = " \t;&|()<>\n" q D "`"; SHL = "^(sh|bash|zsh|dash|ksh|mksh|ash|fish|csh|tcsh|[$][{]?(SHELL|BASH)[}]?)$"
               KW = "^(then|do|else|elif|if|while|until|time|command|builtin|[{]|!)$"
               RE = D "[^" D "]*" D "|" q "[^" q "]*" q; QB = "[" sprintf("%c%c", 92, 92) q D "]"
+              H = sprintf("%c%c%c%c", 28, 29, 30, 31); PS = "/|^.[.~]|" sprintf("%c%c", 92, 92) "[^n" H "]"
+              PN = "[.]env|proc[^a-z]|environ[^m]|env[*?[]"; PZ = sprintf("%c%c", 92, 92) "[n" H "]|[[:space:];&|()<>#:`" D q "]|push|UAK_"
               TRG = "env|set|ps|export|declare|readonly|compgen|proc" }
             # A line ends at a newline, or at \n as the payload wrote it.
             function br(j) { return C[j] == "\n" ? 1 : (C[j] == "\\" && C[j + 1] == "n") ? 2 : 0 }
@@ -4776,12 +4801,18 @@ guard_rule_environment_dump() {
               }
               hd0 = hn; return j
             }
-            # Quoted prose of 3 words or more dropped, as strip_prose does (a double-quoted span with $( or a backtick stays).
-            function prose(s,   o, t, nw) {
+            # Quoted prose of 3 words or more dropped, as strip_prose does (a double-quoted span with $( or a backtick stays;
+            # one that may be a path to .env or /proc is kept as one word: UAK-475, strip_prose says how).
+            function prose(s,   o, t, nw, c) {
               o = ""
               while (match(s, RE)) {
                 t = substr(s, RSTART, RLENGTH); nw = split(t, WW, /[[:space:]]+/)
-                if (nw >= 3 && !(substr(t, 1, 1) == D && (index(t, "$(") || index(t, "`")))) t = D D
+                c = substr(t, 1, 1)
+                if (nw >= 3 && !(c == D && (index(t, "$(") || index(t, "`")))) {
+                  if (!index(S, "␠") && length(t) <= 4098 && t ~ PN && t ~ PS) {
+                    t = substr(t, 2, length(t) - 2); gsub(PZ, "␠", t); gsub(/␠[.]*\/proc/, "␠proc", t); t = c t c
+                  } else t = D D
+                }
                 o = o substr(s, 1, RSTART - 1) t; s = substr(s, RSTART + RLENGTH)
               }
               return o s
@@ -4932,7 +4963,16 @@ guard_rule_environment_dump() {
       done
       # A word that begins with # is a comment: it and the words after it are no operand (env # all prints all).
       gw=()
-      for w do ((SECONDS<gb_end)) || too_late; case "$w" in '#'*) break;; esac; gw[${#gw[@]}]=$w; done
+      for w do
+        ((SECONDS<gb_end)) || too_late
+        case "$w" in '#'*) break;; esac
+        case "${zz:+$w}" in *␠*)
+          # (shell_words took the backslashes of a span in double quotes: so the text without them is asked too)
+          [ -n "$zt" ] || { zt=$GR_CMD; [ "${#zt}" -gt 4096 ] || zt=$zt$NL${zt//\\/}; }   # kit-lint: ok (at most 4,096 chars)
+          case "$zt" in *[\"\']"$w"[\"\']*) continue;; esac;;
+        esac
+        gw[${#gw[@]}]=$w
+      done
       set -- ${gw[@]+"${gw[@]}"}
       # The prefix: NAME=VALUE, and the programs and words that run the command after them.
       while [ $# -gt 0 ]; do
@@ -5024,7 +5064,7 @@ guard_rule_environment_dump() {
       esac
     done <<< "$GR_WORDS"
     [ -n "$hk" ] || break
-    hl=$GR_CMD GR_CMD=$hk GR_WREAD= GR_WORDS= hk=
+    hl=$GR_CMD GR_CMD=$hk GR_WREAD= GR_WORDS= hk= zt=
     hk="This was read in a here-document's body, which was read as shell lines: the command names a shell or a command that runs shell lines ($hw) as a word of its own outside every body (unquoted, or quoted alone or with options only as in 'bash -s'; inside \$( ), backticks and <( ) too), so that body may be run as shell. If a body is only text, give the here-document a command of its own without that word, or write the word inside a quoted text that is no command (-m \"bash fix\")."
     em="${em%"$way"}$hk $way" way="$hk $way" hk=
     done
