@@ -892,3 +892,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798563109 | deadline abandoned/UAK-410.lease/1798559727 | ABANDONED | UAK-410 abandoned: lease expired 56 min ago; Claim kept, nothing released.
 - 1798563676 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-475 | Why: scope or criteria fixed before review
 - 1798564480 | UAK-333 | Use the current clean PR head for the standalone Mac proof. Hook approval is manual. The first claim ran on the temporary remote. | Why: UAK-330 integrated. Only the four UAK-333 files remain.
+- 1798565125 | UAK-395 | Keep the wrapper check in the new block inside the hook mode loop. Check settings metadata before reading and avoid waiting on replacement FIFOs. | Why: The source wrapper is skipped by the installed hook loop. The original scope includes the new block and settings_py. No broader change was needed.
