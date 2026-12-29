@@ -887,3 +887,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798545584 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-475 | Why: scope or criteria fixed before review
 - 1798545777 | deadline lease/UAK-390/1798545692 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798546085 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-475 | Why: scope or criteria fixed before review
+- 1798555939 | UAK-488 | UAK_MERGE_ENGINE left out of the table | Why: a test of main sends the text of bin/uak, which sets it
