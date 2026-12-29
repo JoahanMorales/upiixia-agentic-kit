@@ -316,6 +316,12 @@ def the_option_and_the_proposals_stay_in_sight(root, tmp):
                 expect(page.inner_text("#install") == "Continuar", "the button goes on: %s" % page.inner_text("#install"))
                 page.click("#install")
                 page.wait_for_selector("#screen-rules[data-on]")
+                # The next step reads the state again, now without the installer's words: going back still says what was done.
+                page.click("#rules-confirm")
+                page.wait_for_selector("#screen-people[data-on]", timeout=20000)
+                page.evaluate("history.go(-2)")
+                page.wait_for_selector("#screen-install[data-on]")
+                expect(page.query_selector("#adopt-proposals") and count.group(1) in page.inner_text("#install-says"), "back on Install: %s" % page.inner_text("#screen-install"))
                 expect(not git("diff", "--name-only", "HEAD").strip(), "git sees no change in a tracked file")
         # 2. An install over before the first poll; the project's own test cut at 60 s is said. 390 px.
         for how, wait in (("cut", "0"), ("ok", "2")):
