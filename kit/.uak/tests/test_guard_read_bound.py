@@ -28,6 +28,7 @@ PAGE = "cat > f.txt <<'EOF'" + NL + "a line, of a page" + NL
 PAGE300 = PAGE + ("a line, of a page" + NL) * 299 + "EOF" + NL + "ls"
 SHORT_PATHS = [("as it is", {}), ("UAK_TEST_SHORT=0", {"UAK_TEST_SHORT": "0"})]
 LOOK = "((SECONDS<gb_end)) || too_late"
+NOT_READ = "cannot read an escape of this command"
 
 
 def guard_text(r):
@@ -123,8 +124,46 @@ def a_slow_awk_is_refused_after_its_first_call(r):
         slowest = max(slowest, s)
         if rc != BLOCK or out or s >= 5:
             bad.append("an escape with no reading (%s): rc %s in %.1f s %r" % (name, rc, s, (out + err)[:160]))
+    # The black box on, as it is by default, and refusals said before 2 s: its programs, as slow as the ones before them,
+    # are waited for only up to the guard's 4 s. The short text with an escape is refused by json_field_var when no rule
+    # refuses it (6.9 s before, where the clock of check_bash was not asked); a push by force came after 12.1 s.
+    for wait, what, cmd, says in (("1.35", "a short escape with no reading", COMMIT[:-1] + ' \ud83d"', NOT_READ), ("4", "an escape and no awk before", "ls \ud83d", NOT_READ),
+                                  ("4", "a push by force", GIT + " " + PUSH + " --force", "forced push"), ("1.8", "a key", "cat ~/.ssh/id_rsa", "")):
+        env, log = stand_ins(r, "box-" + wait, wait)
+        env["UAK_BLACKBOX"] = ""
+        for shell, _limits, name in shells(r):
+            for turn in range(2):
+                rc, out, err, s = ask(r, shell, cmd, env)
+                if s < 5:
+                    break
+            slowest = max(slowest, s)
+            if rc != BLOCK or out or not err.startswith(SAYS) or not (says in err or LATE in err) or len(err.splitlines()) != 1 or s >= 5:
+                bad.append("%s, an awk of %s s (%s): rc %s in %.1f s %r" % (what, wait, name, rc, s, (out + err)[:160]))
     expect(not bad, "%d wrong:%s%s" % (len(bad), NL, NL.join(bad)))
-    return "%d commands, %.1f s at most%s" % (len(rows) + 2, slowest, skipped(r))
+    return "%d commands, %.1f s at most%s" % (len(rows) + 6, slowest, skipped(r))
+
+
+def a_quick_refusal_is_in_the_black_box(r):
+    """Each refusal and question said in time leaves its line in the black box, once, and the line is there when the guard
+    has ended: it waits for the black box, also for one that takes 0.3 s more. In the posix mode of an older bash too, which
+    does not read <( )."""
+    pending, n = folder(r) / ".git" / "uak-blackbox.pending", 0
+    rows = [(c, err) for c, rc, out, err in ORDINARY if rc == BLOCK] + [("UAK_HU" + "MAN=Ana bash .uak/bin/uak plan p.md", "ask: UAK_HU" + "MAN"), ("ls \ud83d", NOT_READ),
+            (GIT + " " + PUSH + " --force \ud83d", "forced push"), ("ls " + "x" * 5000 + "\ud83d", NOT_READ)]
+    late = {} if WINDOWS else stand_ins(r, "box", "0.3")[0]
+    for shell, _limits, name in shells(r):
+        for what, env, some in (("as it is", {}, rows), ("posix", {"POSIXLY_CORRECT": "1"}, rows[:1] + rows[-3:-2]), ("a slow awk", late, rows[:1] + rows[-3:-2])):
+            for cmd, says in some:
+                says = says.replace(SAYS, "").strip()[:40]
+                for turn in range(3):   # (past 2 s, on a busy machine, nothing is written)
+                    pending.write_text("", encoding="utf-8")
+                    rc, out, err, s = ask(r, shell, cmd, dict(env, UAK_BLACKBOX=""))
+                    lines = pending.read_text(encoding="utf-8").splitlines()
+                    if len(lines) == 1 or s < 2:
+                        break
+                n += 1
+                expect(len(lines) == 1 and says in lines[0], "%r (%s, %s): rc %s in %.1f s, the black box holds %r, want one line with %r" % (cmd[:50], name, what, rc, s, lines, says))
+    return "%d refusals%s" % (n, skipped(r))
 
 
 # Commands that reach the programs check_bash, norm_cmd and the rules wait for.
@@ -385,7 +424,7 @@ def ordinary_commands_answer_as_before(r):
     return "%d answers%s" % (n, skipped(r))
 
 
-TESTS = [the_limit_is_under_every_hook_timeout, a_slow_awk_is_refused_after_its_first_call, no_program_starts_once_the_time_is_gone, the_time_before_the_first_look_is_told_right,
+TESTS = [the_limit_is_under_every_hook_timeout, a_slow_awk_is_refused_after_its_first_call, a_quick_refusal_is_in_the_black_box, no_program_starts_once_the_time_is_gone, the_time_before_the_first_look_is_told_right,
          a_loop_looks_at_the_clock, a_quick_command_costs_no_process_more, ordinary_commands_answer_as_before]
 
 
