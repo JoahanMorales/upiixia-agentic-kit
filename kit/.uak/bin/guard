@@ -4963,9 +4963,7 @@ guard_rule_environment_dump() {
       done
       # A word that begins with # is a comment: it and the words after it are no operand (env # all prints all).
       gw=()
-      for w do
-        ((SECONDS<gb_end)) || too_late
-        case "$w" in '#'*) break;; esac
+      for w do ((SECONDS<gb_end)) || too_late; case "$w" in '#'*) break;; esac
         case "${zz:+$w}" in *␠*)
           # (shell_words took the backslashes of a span in double quotes: so the text without them is asked too)
           [ -n "$zt" ] || { zt=$GR_CMD; [ "${#zt}" -gt 4096 ] || zt=$zt$NL${zt//\\/}; }   # kit-lint: ok (at most 4,096 chars)
