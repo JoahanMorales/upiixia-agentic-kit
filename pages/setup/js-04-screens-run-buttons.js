@@ -145,7 +145,7 @@
           setLabel(el("install"), UAKWorkspace.t(done ? "Continue" : "Install the kit"));
           if (adopt) el("repair").hidden = true;
           drawWindow("install", folderName(data.target) + " · " + UAKWorkspace.t(done ? "what was written" : "what will be written"), done ? adoptRows(k, folderName(data.target), true) : installRows(data),
-            done ? [[done.files, "new files"], [done.proposals, "proposals for you"], ["0", "files of yours changed"]] : installFigs(data));
+            done ? [[done.files, "new files"], [done.proposals, done.proposals === "1" ? "proposal for you" : "proposals for you"], ["0", "files of yours changed"]] : installFigs(data));
           // The end of an install moves the page on (render): after an adoption it comes back at once, before anything is painted,
           // and waits here, so that the person sees how many proposals there are.
           if (done && adoptWaits) {

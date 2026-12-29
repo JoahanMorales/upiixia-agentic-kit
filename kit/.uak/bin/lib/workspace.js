@@ -1315,6 +1315,7 @@
     ["none changed", "sin cambios"],
     ["new files", "archivos nuevos"],
     ["proposals for you", "propuestas para ti"],
+    ["proposal for you", "propuesta para ti"],
     ["files of yours changed", "archivos tuyos cambiados"],
     ["commits made", "commits hechos"],
     ["Setup adds the kit's files to {folder} and changes none of yours.", "El asistente agrega los archivos del kit a {folder} y no cambia ninguno de los tuyos."],

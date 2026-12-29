@@ -680,7 +680,7 @@ h1[tabindex="-1"]:focus, h1[tabindex="-1"]:focus-visible { outline: none; }
 <label class="choice"><input type="radio" name="mode" value="sprint" required /><span><strong>Hackathon or prototype <em class="tag" id="tag-sprint" hidden>Proposed</em></strong><small>A deadline and a freeze before the demo. Reviewed changes merge by themselves after the checks pass.</small></span></label>
 </div><p class="hint" id="mode-reason"></p></fieldset>
 <fieldset class="q" id="adopt-choice" hidden><legend>Your files</legend>
-<label class="choice"><input id="adopt" type="checkbox" checked /><span><strong>Adopt (keep every file of yours)</strong><small>Setup only adds new files. A change the kit would make to one of your files is written down as a proposal, and you decide. Without this, setup adds lines to files such as .gitignore.</small></span></label></fieldset>
+<label class="choice" style="margin-top: 0"><input id="adopt" type="checkbox" checked /><span><strong>Adopt (keep every file of yours)</strong><small>Setup only adds new files. A change the kit would make to one of your files is written down as a proposal, and you decide. Without this, setup adds lines to files such as .gitignore.</small></span></label></fieldset>
 <fieldset class="q"><legend>Which coding tools do you use?</legend>
 <div class="tools">
 <label><input type="checkbox" name="harness" value="claude" checked />Claude Code</label>
@@ -2701,7 +2701,7 @@ Not deployed yet. When your app is online, add its link under More.
           setLabel(el("install"), UAKWorkspace.t(done ? "Continue" : "Install the kit"));
           if (adopt) el("repair").hidden = true;
           drawWindow("install", folderName(data.target) + " · " + UAKWorkspace.t(done ? "what was written" : "what will be written"), done ? adoptRows(k, folderName(data.target), true) : installRows(data),
-            done ? [[done.files, "new files"], [done.proposals, "proposals for you"], ["0", "files of yours changed"]] : installFigs(data));
+            done ? [[done.files, "new files"], [done.proposals, done.proposals === "1" ? "proposal for you" : "proposals for you"], ["0", "files of yours changed"]] : installFigs(data));
           // The end of an install moves the page on (render): after an adoption it comes back at once, before anything is painted,
           // and waits here, so that the person sees how many proposals there are.
           if (done && adoptWaits) {
