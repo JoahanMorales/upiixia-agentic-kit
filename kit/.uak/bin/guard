@@ -5567,7 +5567,7 @@ guard_rule_kit_names() {
     function wanted(s,   t, j, k, P) {
       if (index(s, b) && (index(s, "$" q) || index(s, "$" D))) return 1
       t = s; gsub(/["\047\\]/, "", t)
-      # (echo and a search set nothing and run nothing, whatever stands after them, but ${NAME:=x}; all is read of no other command)
+      # (for time: echo and a search set nothing and run nothing, whatever stands after them, but ${NAME:=x})
       if (t ~ /^ *(echo|grep|egrep|fgrep|rg) / && !index(t, "${") && !index(t, "--pre")) return 0
       if (index(t, "{") && index(t, "K")) return 1
       if (g != "-" && t ~ /(^|[ \/])(sh|bash|zsh|dash|ksh|mksh|ash|source|[.]|eval|ssh|trap|watch|su)( |$)|[$][{]?(SHELL|BASH)|@UAK-HS@/) return t !~ /^ *([^ =]*\/)?(ba|z|da|k|mk|a)?sh +-[vx]*n[vx]* *$/

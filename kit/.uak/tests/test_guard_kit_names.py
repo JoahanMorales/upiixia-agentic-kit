@@ -82,7 +82,9 @@ MORE += ["bash -c 'A=\"b c\" {N}=x" + CMD + "'", "bash -c \"A='b c' {N}=x" + CMD
 # The same with the quotes that a program writes around a text ('…'"'"'…'), and one such text in another.
 IN = "'" + '"' + "'" + '"' + "'"
 MORE += ["bash -c 'A=" + IN + "b c" + IN + " {N}=x" + CMD + "'", "alias q='env " + IN + "{N}=x" + IN + CMD + "'", "env -S 'bash -c \"A=" + IN + "b c" + IN + " {N}=x" + CMD + "\"'", "env bash -c 'A=\"b c\" {N}=x" + CMD + "'",
-         "bash -c \"eval A=1 'A=" + B + "\"b c" + B + "\" {N}=x" + CMD + "'\"", "bash -c A=1' env \"{N}=x\"" + CMD + "'", "bash -c \"A='b c' {N}=x $(ls)\""]
+         "bash -c \"eval A=1 'A=" + B + "\"b c" + B + "\" {N}=x" + CMD + "'\"", "bash -c A=1' env \"{N}=x\"" + CMD + "'", "bash -c \"A='b c' {N}=x $(ls)\"", "bash -c \"$(echo '{N}=x a')\"", "eval 'export' '{N}'",
+         "export A=$UAK_BASH$UAK_ARGV0$UAK_KIT_URL$UAK_KIT_REPO$UAK_LG_OWED {N}=x",   # (more names than are asked about at once)
+         "echo \"${x:-'}\"; {N}=x" + CMD + "; echo \"'}\""]   # (the last: a quote for bash, none for zsh and sh)
 # `make NAME=x` and `let` are forms of UAK-326 too. Nothing in FORMS is left out.
 PASS = ["grep -rnE '{N}=|UAK_NOTHING=' kit", "grep -rn \"a;{N}=x\" kit | head -5", "rg '({N}=)' kit && ls", "echo ${N}", "echo \"${{N}:-gh}\"", "unset {N}", "bash .uak/bin/uak status; unset {N}",
         "git commit -m \"docs: {N}=x is refused\"", "git commit -m '{N}=x'", "git commit -m 'a; {N}=x uak status' && git log -1",
@@ -93,7 +95,7 @@ PASS = ["grep -rnE '{N}=|UAK_NOTHING=' kit", "grep -rn \"a;{N}=x\" kit | head -5
         "cat > f <<'EOF'" + NL + "$({N}=x uak) `{N}=x uak`" + NL + "EOF", "git commit -m 'a; {N}=x uak' && bash -c ls", "bash -c ls && grep 'a|{N}=x' f", "diff <(grep {N}= a) <(grep {N}= b)", "x=$(grep '{N}=' f); ls", "docker run -e {N}=x img", "bash .uak/bin/q rg '{N}=|b' kit", "cat f | xargs grep '{N}=;x'", "echo '{N}=x; uak' > f", "env UAK_NO{1..3}=x true", "test -z \"${N}\" && echo unset",
         # review 1: a pattern of case, a search beside a shell that reads its input and runs none of it, an option handed on by make
         "case \"$x\" in {N}=*|UAK_BASH=*) echo 1;; esac", "case $x in a) :;; {N}=*|b) echo 1;; esac", "cat f | bash -n; grep '{N}=' f", "sed 's/;{N}=x/a/' f | bash -n", "make test ARGS=\"-k {N}=\"",
-        "bash -c 'case \"$x\" in {N}=*|b) echo 1;; esac'", "bash -c \"grep 'x|{N}=' f\"", "timeout 60 bash -c 'grep -rnE \"{N}=|UAK_BASH=\" kit'", "git grep -c '{N}='", "echo \"$(case $x in {N}=*|a) echo 1;; esac)\"", "echo \"${x#{N}=}\"; ls"]
+        "bash -c 'case \"$x\" in {N}=*|b) echo 1;; esac'", "bash -c \"grep 'x|{N}=' f\"", "timeout 60 bash -c 'grep -rnE \"{N}=|UAK_BASH=\" kit'", "git grep -c '{N}='", "echo \"$(case $x in {N}=*|a) echo 1;; esac)\"", "echo \"${x#{N}=}\"; ls", "echo \"${x#'a'}\"; grep 'b;{N}=x' f", "ls # it's a note; {N}=x uak", "bash -c ls; grep -c {N}=x f"]
 AGENT = ["UAK_AGENT=kit-a1 UAK_HARNESS=claude-code UAK_MODEL=claude-opus-5-6 "]
 KIT = ["bash .uak/bin/uak next", "bash .uak/bin/uak status --task UAK-1 --full", "bash .uak/bin/uak claim UAK-1", "bash .uak/bin/uak done UAK-1 --pr https://x/pull/1 --evidence 'a b c' --note \"d; e\"",
        "bash .uak/bin/uak heartbeat UAK-1", "bash .uak/bin/uak msg UAK-1 --kind reply 'one (two); three'", "bash .uak/bin/wt new UAK-1 --agent kit-a1", "bash .uak/bin/uak red UAK-1 -- python3 t.py"]
@@ -199,11 +201,13 @@ def a_reading_that_fails_or_is_late_refuses(r):
     """An awk of the rule that ends without an answer, and a clock that has run out inside it, refuse; a long text that
     only mentions a name still gets its answer."""
     d, own = repo(r, "t488-late"), r.package
-    cmd = form(PASS[0], FIRST)
+    cmd = form("make X={N}=", FIRST)
+    expect(told(guard(r, d, cmd), FIRST) == "allow", "%s is allowed" % cmd)
     text = (own / ".uak" / "bin" / "guard").read_text(encoding="utf-8")
     expect("guard_rule_kit_names() {" in text, "assertion failed: the guard has no guard_rule_kit_names")
     head = "guard_rule_kit_names() {" + NL
-    edits = {"no answer": (head + "  awk() { cat > /dev/null; }" + NL, "awk failed"), "late": (head + "  gb_end=0 gb_us= gb_up=; SECONDS=9" + NL, "too long for the guard to read in time")}
+    edits = {"no answer": (head + "  awk() { cat > /dev/null; }" + NL, "awk failed"), "no answer of the second": (head + "  awk() { case $* in *five=*) cat > /dev/null;; *) command awk \"$@\";; esac; }" + NL, "awk failed"),
+             "late": (head + "  gb_end=0 gb_us= gb_up=; SECONDS=9" + NL, "too long for the guard to read in time")}
     for what, (new, why) in edits.items():
         r.package = length.guard_copy(r, "t488-" + what.replace(" ", "-"), (head, new))
         try:
@@ -222,7 +226,7 @@ def a_reading_that_fails_or_is_late_refuses(r):
         rc, _out, err = guard(r, d, many)
         took = time.monotonic() - start
         expect(took < 5 and (rc == ALLOW or "too long for the guard" in err), "here-documents without an end: rc %d in %.1f s %s" % (rc, took, err[-300:]))
-    return "2 copies, %d characters" % len(NL.join(lines))
+    return "3 copies, %d characters" % len(NL.join(lines))
 
 
 def awks(r):
@@ -248,7 +252,7 @@ def a_long_line_is_answered_as_without_the_rule(r):
     d, own = repo(r, "t488-long"), r.package
     bare = length.guard_copy(r, "t488-long-bare", ("guard_rule_kit_names() {", "guard_rule_kit_names() { return 0; }" + NL + "kn_unused() {"))
     n, head = 24000 if WINDOWS else 56000, forms.HUMAN + "=1 bash .uak/bin/uak plan f.md; echo UAK_GH "
-    lines = {"UAK_": head + "UAK_" * (n // 4), "UAKUAK": head + "UAKUAK" * (n // 6), "nested braces": head + "UAK{,{,{,{,{,{,{,a}}}}}}} " * (n // 26),
+    lines = {"UAK_": head + "UAK_" * (n // 4), "UAKUAK": head + "UAKUAK" * (n // 6), "nested braces": head + "".join("UAK{,{,{,{,{,{,{,a%d}}}}}}} " % i for i in range(n // 30)),
              "the names": head + (" ".join(NAMES) + " ") * (n // len(" ".join(NAMES) + " ")), "a mention": head.replace("GH ", "GH=; ls ") + "UAK_" * (n // 4),
              "a[": head.replace("GH ", "GH=; ls ") + "a[ " * (n // 3), "28 KB of exports": NL.join("export UAK_AGENT_%d=\"$UAK_TASK\" UAK_MODEL=m; echo \"UAK_GH= $UAK_BASH\"" % i for i in range(120 if WINDOWS else 400))}
     said_, late = [], []
