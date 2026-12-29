@@ -2922,10 +2922,19 @@ check_bash() {
     [ -z "$gb_up" ] || ! read -r u v < /proc/uptime || { ((gb_ms = gb_pre + (10#${u/./} - gb_up) * 10)); return 0; }
     ((gb_ms = SECONDS * 1000)); return 0
   }
-  # block and ask_human write what they say in the black box, a bash with a git and awks of its own, and wait for it: past
-  # 2 s they, as slow as the programs before them, could end after the hook, and the refusal with it (an awk of 3 s: cat
-  # ~/.netrcx was refused after more than 12 s). So from then on it is only said: a bash started here does nothing.
-  bash() { gb_now; [ "$gb_ms" -ge 2000 ] || command bash "$@"; }
+  # block and ask_human write what they say in the black box, a bash with a git and awks of its own, and wait for it: as
+  # slow as the programs before them, they could end after the hook, and the refusal with it (an awk of 3 s: cat ~/.netrcx
+  # was refused after more than 12 s; one of 4 s: git push --force, which needs no awk, after 12.1 s). So past 2 s it is
+  # only said: a bash started here does nothing. Before, that bash is waited for up to the 4 s: read ends when it has
+  # ended (it and its programs hold the pipe, fd 3) or after the whole seconds left, 2 or 3 (bash 3.2 reads no parts of
+  # one), and it goes on alone to write its line. One process, as the plain call. An older bash in posix mode does not
+  # read <( ), so it stands in an eval; there the black box is waited for as before.
+  bash() {
+    local bx_l=
+    gb_now; [ "$gb_ms" -lt 2000 ] || return 0
+    case ":$SHELLOPTS:" in *:posix:*) command bash "$@"; return 0;; esac
+    eval 'IFS= read -r -t "$(((3999 - gb_ms) / 1000))" bx_l < <(exec bash "$@" 3>&1 > /dev/null)' || :
+  }
   too_late() { # $1 empty: refuses when the time is gone; "would": the next step does not fit in it
     [ "$BASH_SUBSHELL" = "$gb_sub" ] || return 0
     [ -n "${1-}" ] || { gb_now; [ "$gb_ms" -ge "${gb_end}000" ] || return 0; }
@@ -2933,6 +2942,15 @@ check_bash() {
     block "this command is too long for the guard to read in time (it ${1:-did} not come to its end within the guard's own limit of $gb_end s), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Split it into smaller commands, or put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE."
   }
   gb_look() { ((SECONDS<gb_end)) || too_late; }
+  # json_field_var asks about a command with an escape it cannot read in a subshell of its own, and refuses it when no rule
+  # did. There the bash above is not known, so the black box held that refusal (6.9 s with an awk of 1.35 s). So this
+  # subshell says it itself as it ends in any way but a refusal (status 2): by hb_trap, which guard_rules sets as the EXIT
+  # trap when the rules end (check_bash ends well only after them), and runs in its own until then, with the status in gr_x;
+  # the end of a rule that failed (GR_RUN) is worded there.
+  if [ "${FUNCNAME[1]-}" = json_field_var ]; then
+    gb_ju=$ju gr_x= GR_RUN=
+    hb_trap='gb_q=${gr_x:-$?}; [ "$gb_q" = 2 ] || [ -n "$GR_RUN" ] || { SUBQ=; block "$gb_ju"; }'
+  fi
   gb_look
   guard_read_bound "$1" || block "$swfail"
   gb_look

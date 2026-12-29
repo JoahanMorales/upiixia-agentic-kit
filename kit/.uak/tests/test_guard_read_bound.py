@@ -166,6 +166,28 @@ def a_quick_refusal_is_in_the_black_box(r):
     return "%d refusals%s" % (n, skipped(r))
 
 
+def an_escape_with_no_reading_is_refused_once(r):
+    """The shell json_field_var starts says the refusal itself as it ends: once, in the same words, and not when a rule or the
+    clock has refused, nor in the place of what the guard says of a rule that failed. The rules named here are of a copy."""
+    own, r.package, n = r.package, r.scratch / "t473-once-guard", 0
+    shutil.copytree(own / ".uak" / "bin", r.package / ".uak" / "bin")
+    place, text = r.package / ".uak" / "bin" / "guard", guard_text(r)
+    end = text.rindex(NL + 'case "${1')
+    try:
+        for rule, cmd, says in (("", "ls \ud83d", NOT_READ), ("", 'echo "a `pwd` b" \ud83d', NOT_READ), ("", "UAK_HU" + "MAN=Ana bash .uak/bin/uak plan p.md \ud83d", NOT_READ),
+                                ("", GIT + " " + PUSH + " --force \ud83d", "forced push"), ("exit 5", "ls \ud83d", "ended the guard (status 5"),
+                                ("return 1", "ls \ud83d", "returned status 1"), ("gb_end=0", "ls \ud83d", LATE)):
+            place.write_text(text[:end] + (rule and NL + "guard_rule_z_t473() { %s; }" % rule) + text[end:], encoding="utf-8", newline=NL)
+            for shell, _limits, name in shells(r):
+                rc, out, err, _s = ask(r, shell, cmd)
+                n += 1
+                expect(rc == BLOCK and not out and says in err and len(err.splitlines()) == 1 and (says != NOT_READ or err.endswith("Write the character itself." + NL)),
+                       "%r, the rule %r (%s): rc %s %r, want once %r" % (cmd[:50], rule, name, rc, (out + err)[:400], says))
+    finally:
+        r.package = own
+    return "%d refusals%s" % (n, skipped(r))
+
+
 # Commands that reach the programs check_bash, norm_cmd and the rules wait for.
 # (TAB, UTAB: a tab in the command, which the payload writes as \t, and the two letters.)
 TAB = "\t"
@@ -424,7 +446,7 @@ def ordinary_commands_answer_as_before(r):
     return "%d answers%s" % (n, skipped(r))
 
 
-TESTS = [the_limit_is_under_every_hook_timeout, a_slow_awk_is_refused_after_its_first_call, a_quick_refusal_is_in_the_black_box, no_program_starts_once_the_time_is_gone, the_time_before_the_first_look_is_told_right,
+TESTS = [the_limit_is_under_every_hook_timeout, a_slow_awk_is_refused_after_its_first_call, a_quick_refusal_is_in_the_black_box, an_escape_with_no_reading_is_refused_once, no_program_starts_once_the_time_is_gone, the_time_before_the_first_look_is_told_right,
          a_loop_looks_at_the_clock, a_quick_command_costs_no_process_more, ordinary_commands_answer_as_before]
 
 
