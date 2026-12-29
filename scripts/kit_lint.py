@@ -559,8 +559,8 @@ def _split(tests, n, seconds=None):
 WINDOWS_SETUP_S = 15
 WINDOWS_BOUND_S = 45 * 60
 WINDOWS_MARGIN = 0.80
-WINDOWS_MAX_SHARDS = 24   # 37 jobs a commit on main since the suite went to 6 shards a system on 2026-12-05 (33 with 4 shards, the cap the human set on 2026-12-05; 22 and 31 earlier the same day: the 22 reached 80.4 %; 20 and 29 since 2026-12-03: the 20 reached 81.3 %; 16 and 25 since 2026-12-01; 13 and 22 since 2026-11-24: the 13 were full
-                          # at 1444 to 1445 s each): discover (1) + 6 shards x 2 OS (12) + these. Only the count the margin needs is used.
+WINDOWS_MAX_SHARDS = 24   # 39 jobs a commit on main since the human raised the suite to 7 shards a system on 2026-12-29 (37 with 6 shards since 2026-12-05; 33 with 4 shards, the cap the human set on 2026-12-05; 22 and 31 earlier the same day: the 22 reached 80.4 %; 20 and 29 since 2026-12-03: the 20 reached 81.3 %; 16 and 25 since 2026-12-01; 13 and 22 since 2026-11-24: the 13 were full
+                          # at 1444 to 1445 s each): discover (1) + 7 shards x 2 OS (14) + these. Only the count the margin needs is used.
                           # 2026-12-17: the 24 were full (1438 of 1440 s); the human raised WINDOWS_BOUND_S to 45 minutes, not this cap,
                           # and the same table then needs 16 shards (29 jobs), the longest 2148 of 2700 s (79.6 %).
 
@@ -633,8 +633,8 @@ def windows_shard_report(seconds=None, tests=None):
     n = windows_shard_count(seconds, tests)
     loads = [(windows_seconds(s, seconds), s["n"]) for s in _split(tests, n, seconds)]
     longest, k = max(loads, key=lambda x: (x[0], -x[1]))
-    return "%d Windows shards (%d jobs with discover and 12 suite shards); the longest is windows (%d): %d of %d s, %.1f %% (at most %d %%)" % (
-        n, 1 + 12 + n, k, longest, WINDOWS_BOUND_S, 100.0 * longest / WINDOWS_BOUND_S, round(WINDOWS_MARGIN * 100))
+    return "%d Windows shards (%d jobs with discover and 14 suite shards); the longest is windows (%d): %d of %d s, %.1f %% (at most %d %%)" % (
+        n, 1 + 14 + n, k, longest, WINDOWS_BOUND_S, 100.0 * longest / WINDOWS_BOUND_S, round(WINDOWS_MARGIN * 100))
 
 
 def check_test_discovery(findings):

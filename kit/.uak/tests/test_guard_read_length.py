@@ -487,7 +487,7 @@ def the_guards_own_clock_refuses_what_it_has_not_read(r):
     copies = [(guard_copy(r, "t485-late", (ARMED, ARMED.replace("gb_end=4", "gb_end=0"))), "no time at all", rows),
               # (an older bash is given 2 s here: its SECONDS may go from 3 to 4 at any moment)
               (guard_copy(r, "t485-near", (ARMED, ARMED + gone(3) + '  [ -n "$gb_us$gb_up" ] || SECONDS=2' + NL)), "3 s gone", [(pad("ls", 2000), None), (pad("ls", 60000), None)]),
-              (guard_copy(r, "t485-late4", (ARMED, ARMED + gone(4))), "4 s gone", [(pad("ls", 60000), LATE + "4 s"), (pad("ls", 1001), LATE + "4 s"), (pad("ls", 1000), None)])]
+              (guard_copy(r, "t485-late4", (ARMED, ARMED + gone(4))), "4 s gone", [(pad("ls", 60000), LATE + "4 s"), (pad("ls", 1001), LATE + "4 s"), (pad("ls", 1000), LATE + "4 s")])]
     major = lambda shell: int(r.run([shell, "-c", "echo ${BASH_VERSINFO[0]}"], cwd=r.scratch).stdout)
     copies.append((guard_copy(r, "t485-tick", (ARMED, ARMED + gone(3) + "  SECONDS=4" + NL)), "SECONDS at 4 with 3 s gone", [(pad("ls", 2000), "tick")]))
     loops = [("words", '    while [ "$#" -gt 0 ]; do' + NL + "      " + LOOK, "env A=1 " + "a " * 600 + HUMAN[2:]),
@@ -810,7 +810,9 @@ def every_long_step_is_asked_about_before_it_begins(r):
     for was, new, times in ((ARMED, ARMED.replace("gb_end=4", "gb_end=99999"), 1), (NL + "block() {", NL + GAPS + "block() { gb_gap;", 1),
                             ('    time_left; [ "$gb_c" -le "$gb_l" ] || too_late would' + NL, '    gb_gap "$gb_c"' + NL, 1),
                             ('[ "$((gb_d + gb_x))" -le "$gb_l" ] || too_late would', 'gb_gap "$((gb_d + gb_x))"', 1),
-                            ("  # One question names every reason", "  gb_gap" + NL + "  # One question names every reason", 1), (look, "gb_gap", 0)):
+                            ("  # One question names every reason", "  gb_gap" + NL + "  # One question names every reason", 1),
+                            # UAK-473: the looks after each program are left out, as they would cut the step that gives the speed.
+                            ("  gb_look() { " + look + "; }", "  gb_look() { :; }", 1), (look, "gb_gap", 0)):
         expect(text.count(was) == times or not times and text.count(was) > 8, "the guard holds %d times %r" % (text.count(was), was))
         text = text.replace(was, new)
     own, bad, n, told = r.package, [], 0, []
