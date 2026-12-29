@@ -25,16 +25,18 @@
 # not give GR_RAW again: read both ways, nothing taken out.
 # TIME: linear. Over 131,072 characters, or past 3 s of the guard's run (the hook's 5 s let it run unread), it refuses.
 #    (Only from where this rule starts: check_bash reads first, and on bash 3.2 some long texts keep it longer than that.)
+#    The clock of check_bash (4 s, UAK-473) is asked as well, at every turn of the loops (the first comes right after the awk).
 # The functions read the locals of gr_credential_paths_full (dynamic scope); called any other way they fail.
 # $1 a path under a home folder → gr_why when it names a place of the list.
 gr_cp_rest() {
   [ -n "${gr_fp+set}" ] || return 1
   local IFS=/ c= np= e= ep= k= j= pc= ec= ok= P=()
-  for c in $1; do case $c in ''|.) ;; ..) np=${np%/*};; *) np=$np/$c;; esac; done
+  for c in $1; do ((SECONDS<gb_end)) || too_late; case $c in ''|.) ;; ..) np=${np%/*};; *) np=$np/$c;; esac; done
   np=${np#/}
   set -- $np
   IFS=$gr_ifs
   for e in $gr_pl; do
+    ((SECONDS<gb_end)) || too_late
     ep=${e#*:}; ep=${ep%%:*}; ok=
     case $np in
       "$ep"|"$ep"/*|"$ep"[!A-Za-z0-9._/-]*) ok=1;;
@@ -44,6 +46,7 @@ gr_cp_rest() {
         k=${#P[@]} j=1 ok=1
         [ "$#" -ge "$k" ] || continue
         while [ "$j" -lt "$k" ]; do
+          ((SECONDS<gb_end)) || too_late
           ec=${P[$j]}; j=$((j + 1)); pc=${!j}
           case $pc in "$ec"|*'{'*) ;; "$ec"[!A-Za-z0-9._-]*) ;; *) case $ec in $pc) ;; *) ok=;; esac;; esac
         done;;
@@ -434,13 +437,14 @@ gr_credential_paths_full() {
   [ "${#GR_RAW}" -le 131072 ] ||
     block "this command is longer than the guard reads in time (131072 characters) and it holds the first part of the name of a credential place (.ssh, .aws, .netrc, .config, .env, environ and the like), so the guard refuses it instead of letting it through unread. Nothing ran. Split it into smaller commands, or put the long text in a file."
   local gr_dl=3 gr_late="the guard could not finish reading this command in time (3 s). It refuses it instead of letting it through unread. Nothing ran. Split it into smaller commands."
+  local gb_end=${gb_end:-999999999}   # check_bash always sets it; who calls this file with no clock has no limit from it
   local gr_why= gr_pl= gr_ifs=$IFS gr_f=$- gr_pw= gr_ph= gr_hv=${HOME:-} gr_depth=-1 gr_out= x= p= c=
   # Where the guard runs and the home folder as the file system spells them; gr_depth: how many levels under it (-1: not).
   x=$(pwd -P 2>/dev/null; cd -P -- "$HOME" 2>/dev/null && pwd -P) || x=
   case $x in *"$NL"*) gr_pw=${x%%"$NL"*} gr_ph=${x#*"$NL"};; esac
   [ "$gr_ph" != / ] || gr_ph=
   case ${gr_ph:-/-}:$gr_pw/ in "${gr_ph:-:}:$gr_ph"/*)
-    gr_depth=0 p=${gr_pw#"$gr_ph"}; while [ -n "$p" ]; do p=${p%/*}; gr_depth=$((gr_depth + 1)); done;;
+    gr_depth=0 p=${gr_pw#"$gr_ph"}; while [ -n "$p" ]; do ((SECONDS<gb_end)) || too_late; p=${p%/*}; gr_depth=$((gr_depth + 1)); done;;
   esac
   [ "$SECONDS" -lt "$gr_dl" ] || block "$gr_late"
   gr_cp_read "$gr_hv$NL$gr_ph" || block "$swfail"
@@ -449,12 +453,14 @@ gr_credential_paths_full() {
   [ -n "$gr_nc" ] || shopt -s nocasematch
   # The places whose first part the text holds: the only ones a path is compared with.
   for x in $gr_list; do
+    ((SECONDS<gb_end)) || too_late
     p=${x#*:}; p=${p%%[:/]*}
     case ${x%%:*}:" $gr_fp " in [df]:*" $p "*) gr_pl="$gr_pl $x";; esac
   done
   IFS=$NL
   for c in $gr_out; do
     IFS=$gr_ifs
+    ((SECONDS<gb_end)) || too_late
     [ "$SECONDS" -lt "$gr_dl" ] || block "$gr_late"
     case $c in
       .) ;; L) block "$gr_late";;
