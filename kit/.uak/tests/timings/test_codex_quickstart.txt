@@ -1,0 +1,3 @@
+# Estimate for a Codex install, doctor and the first local claim.
+ci 55
+windows 110

@@ -54,6 +54,22 @@ Then, in your coding tool: `/uak-setup` and `/uak-plan` (in Codex `$uak-setup` a
 Gemini CLI read `AGENTS.md` by themselves. Run `bash .uak/bin/uak start` again until it prints `START READY` and the
 command that claims the first task.
 
+<!-- uak-region:begin codex-quickstart -->
+### With Codex
+
+Use Codex CLI 0.173.0 or newer. In a new Git project on `main` with a writable `origin`, use the clone above and install once.
+1. `bash ~/.uak-kit/install.sh --mode marathon --harness codex .`
+2. If you trust this project, accept the trust prompt in Codex. As doctor says, “open codex here and approve the kit's hooks in /hooks”.
+   Check again after updates because “a changed hook is skipped until approved”.
+3. `bash .uak/bin/doctor` must report no FAIL. Follow its trust instructions if needed, then check again.
+4. `codex mcp list --json` should show the uak server enabled.
+5. Run `$uak-setup` and `$uak-plan` in Codex. Review, approve and publish the kit and plan on the main branch.
+6. Ask Codex for `$uak-start` to make the first claim and open the worktree it prints.
+   To make that same claim by hand instead, use the ID returned by the first command in place of APP-001.
+   - `bash .uak/bin/uak next`
+   - `bash .uak/bin/wt new APP-001`
+<!-- uak-region:end codex-quickstart -->
+
 In Claude Code, the first time in a folder: run `claude` there once and accept the trust question, or Claude Code
 ignores the repository's settings and an agent started without a window stops at its first command.
 
