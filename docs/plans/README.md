@@ -314,3 +314,4 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-amend-473-without-494.md`](v71-amend-473-without-494.md) | v7.1 amend: UAK-473 no longer waits for UAK-494 | written 2026-12-27 |
 | [`v71-amend-474-without-330.md`](v71-amend-474-without-330.md) | v7.1 amend: UAK-474 no longer waits for UAK-330 | written 2026-12-27 |
 | [`v71-amend-330-kit-codex-only.md`](v71-amend-330-kit-codex-only.md) | v7.1 amend: UAK-330, doctor's Codex check runs where the kit's Codex files are | written 2026-12-27 |
+| [`v71-amend-475-closed-terminal.md`](v71-amend-475-closed-terminal.md) | v7.1 amend: UAK-475 also ends the setup server whose terminal was closed | written 2026-12-28 |
