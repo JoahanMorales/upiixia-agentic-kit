@@ -1,0 +1,3 @@
+ci 25
+windows 85
+# Estimate for one installation and up to seven doctor runs, pending CI measurements.
