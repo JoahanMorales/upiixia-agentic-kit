@@ -179,8 +179,29 @@ def the_pieces_read_for_the_branch_rule_are_counted(r):
     return "%d answers" % W.each_path(r, d, rows)
 
 
+def long_lines_of_these_shapes_end_in_time(r):
+    """The first version of UAK-410 matched these with one pattern each, and mawk (Ubuntu's awk) never came to an end on
+    the first two: two awks ran on for an hour after their guard was gone (2026-12-29). Read word by word they take no
+    longer than on main. A slow runner once: only a second time over the limit counts (as test_guard_command_words)."""
+    d = W.repo(r, "t410-long-lines")
+    slowest = 0
+    for piece, end in ((GIT + " -C 'a b' ", ""), (GIT + ' -c "' + B + '"a' + B + '"', " " + BRANCH + " -D "),
+                       ("find -exec ", EXE)):
+        c = piece * (30000 // len(piece)) + end
+        for _ in (1, 2):
+            t = time.monotonic()
+            got = W.answer(*W.guard(r, d, c, path="awk", prefix="ulimit -t 20; "))
+            took = time.monotonic() - t
+            if took < 5:
+                break
+        expect(got in ("allow", "block:branch") and took < 5, "30 KB of %r: %s in %.1f s" % (piece, got, took))
+        slowest = max(slowest, took)
+    return "3 lines of 30 KB, the slowest %.1f s" % slowest
+
+
 TESTS = [git_exe_is_git, a_quoted_folder_after_C_keeps_the_rule, a_backslash_newline_joins_a_word,
-         a_long_command_is_read_the_same_way, the_pieces_read_for_the_branch_rule_are_counted]
+         a_long_command_is_read_the_same_way, the_pieces_read_for_the_branch_rule_are_counted,
+         long_lines_of_these_shapes_end_in_time]
 
 
 def main():
