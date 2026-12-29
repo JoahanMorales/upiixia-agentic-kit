@@ -71,7 +71,7 @@ def pull_request_runs_the_first_tier(r):
     expect(tier == "first", "a pull request with an ordinary change runs the first tier, got %r (%s)" % (tier, why))
     m = cs.matrices(tier, cs.select(changed))
     linux = [s for s in m["shards"] if s["os"] == "ubuntu-latest"]
-    expect(len(linux) == 6, "Linux runs 6 shards: %s" % linux)
+    expect(len(linux) == 7, "Linux runs 7 shards: %s" % linux)
     names = sorted(t for s in linux for t in s["tests"].split())
     expect(names == every_test(), "the Linux shards hold the whole suite exactly once: missing %s" % sorted(set(every_test()) - set(names)))
     mac = [s for s in m["shards"] if s["os"] == "macos-latest"]
@@ -95,13 +95,13 @@ def main_runs_the_whole_matrix(r):
     per_os = {}
     for s in m["shards"]:
         per_os.setdefault(s["os"], []).append(s)
-    expect(sorted(per_os) == ["macos-latest", "ubuntu-latest"] and all(len(v) == 6 for v in per_os.values()), "6 shards on Linux and on macOS: %s" % {k: len(v) for k, v in per_os.items()})
+    expect(sorted(per_os) == ["macos-latest", "ubuntu-latest"] and all(len(v) == 7 for v in per_os.values()), "7 shards on Linux and on macOS: %s" % {k: len(v) for k, v in per_os.items()})
     expect(len(m["wshards"]) == lint.windows_shard_count(), "every Windows shard runs: %d of %d" % (len(m["wshards"]), lint.windows_shard_count()))
     for os_name, shards in per_os.items():
         names = sorted(t for s in shards for t in s["tests"].split())
         expect(names == every_test(), "%s runs the whole suite once" % os_name)
     jobs = cs.job_count(m)
-    expect(jobs <= 37, "the whole matrix is at most 37 jobs (discover, 12 suite shards, Windows shards; the human raised it from 29 to 31 and then to 33 on 2026-12-05, and to 37 with 6 suite shards a system the same day): %d" % jobs)
+    expect(jobs <= 39, "the whole matrix is at most 39 jobs (discover, 14 suite shards, Windows shards; the human raised it from 29 to 31 and then to 33 on 2026-12-05, to 37 with 6 suite shards a system the same day, and to 39 with 7 suite shards a system on 2026-12-29): %d" % jobs)
     ci = workflow()
     head = ci.split("\njobs:")[0]
     expect(re.search(r"(?s)push:.*branches:\s*\[\s*main\s*,\s*'uak-train/\*\*'\s*\]", head) is not None and re.search(r"(?s)push:.*tags:", head) is not None, "main and tags are triggers")
@@ -245,7 +245,7 @@ def red_main_opens_one_issue(r):
     return "create, comment, close"
 
 
-def first_tier_is_at_most_nine_jobs(r):
+def first_tier_is_at_most_ten_jobs(r):
     cs = select_module()
     lint = lint_module()
     samples = [[("M", "kit/.uak/docs/WHY.md")], [("M", "scripts/kit_lint.py")], [("M", "kit/.uak/tests/test_policy.py"), ("A", "kit/.uak/tests/test_new_a.py")],
@@ -254,7 +254,7 @@ def first_tier_is_at_most_nine_jobs(r):
         sel = cs.select(changed)
         m = cs.matrices("first", sel)
         jobs = cs.job_count(m)
-        expect(jobs <= 9, "%s: %d jobs on a pull request, over 9 (discover, 6 Linux, at most 2 Windows; no macOS job)" % (changed, jobs))
+        expect(jobs <= 10, "%s: %d jobs on a pull request, over 10 (discover, 7 Linux, at most 2 Windows; no macOS job)" % (changed, jobs))
         pred = cs.predict(sel)
         for system in ("macos", "windows"):
             for s in pred[system]["shards"]:
@@ -266,8 +266,8 @@ def first_tier_is_at_most_nine_jobs(r):
     for s in pred["windows"]["shards"]:
         expect(s["seconds"] < FIRST_TIER_BOUND_S, "and each of the two is under 10 minutes: %s" % pred["windows"]["shards"])
     everything = cs.matrices("first", cs.select([("M", "kit/.uak/tests/%s.py" % t) for t in every_test()]))
-    expect(cs.job_count(everything) <= 9, "even a change that edits every test file stays at 9 jobs (discover, 6 Linux, 2 Windows): %d" % cs.job_count(everything))
-    return "at most 9 jobs, %d predicted seconds on Windows for the big sample" % pred["windows"]["seconds"]
+    expect(cs.job_count(everything) <= 10, "even a change that edits every test file stays at 10 jobs (discover, 7 Linux, 2 Windows): %d" % cs.job_count(everything))
+    return "at most 10 jobs, %d predicted seconds on Windows for the big sample" % pred["windows"]["seconds"]
 
 
 def one_final_job_gates_the_run(r):
@@ -345,7 +345,7 @@ def no_workflow_level_path_filter(r):
 
 TESTS = [pull_request_runs_the_first_tier, main_runs_the_whole_matrix, selection_has_changed_tests_named_tests_and_the_portability_set,
          selection_never_escalates_to_the_whole_suite, ci_full_label_runs_everything, workflow_change_runs_everything,
-         new_test_file_runs_on_three_systems, red_main_opens_one_issue, first_tier_is_at_most_nine_jobs, one_final_job_gates_the_run,
+         new_test_file_runs_on_three_systems, red_main_opens_one_issue, first_tier_is_at_most_ten_jobs, one_final_job_gates_the_run,
          flaky_pass_is_reported_not_hidden, no_workflow_level_path_filter]
 
 
@@ -1210,7 +1210,7 @@ def first_tier_plans_no_macos_job(r):
 def whole_matrix_still_runs_macos(r):
     cs = select_module()
     lint = lint_module()
-    linux = lint.ci_shards(6)
+    linux = lint.ci_shards(7)
     want = ([dict(s, os="ubuntu-latest", checks=s["n"] == 1) for s in linux] + [dict(s, os="macos-latest", checks=s["n"] == 1) for s in linux])
     ordinary = [("M", "scripts/kit_lint.py")]
     for what, args, kw in (("the label ci-full", ("pull_request", ["ci-full"], "", ordinary), {}),
@@ -1223,11 +1223,11 @@ def whole_matrix_still_runs_macos(r):
         tier, why = cs.decide(*args, **kw)
         expect(tier == "full", "%s runs the whole matrix: %s %s" % (what, tier, why))
         m = cs.matrices(tier, cs.select(args[3]))
-        expect(m["shards"] == want, "%s: 6 Linux and 6 macOS shards, the same files, checks on shard 1: %s" % (what, [(s["os"], s["n"]) for s in m["shards"]]))
+        expect(m["shards"] == want, "%s: 7 Linux and 7 macOS shards, the same files, checks on shard 1: %s" % (what, [(s["os"], s["n"]) for s in m["shards"]]))
         expect(len(m["wshards"]) == lint.windows_shard_count(), "%s: every Windows shard" % what)
         text = cs.report(tier, why, args[3], cs.select(args[3]), m, markdown=True)
         expect("did not run" not in text, "%s: the summary of the whole matrix says nothing ran short: %s" % (what, text))
-    return "7 triggers, 6 macOS shards each"
+    return "7 triggers, 7 macOS shards each"
 
 
 def ci_judges_a_run_with_no_macos_shard(r):
