@@ -890,3 +890,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798555939 | UAK-488 | UAK_MERGE_ENGINE left out of the table | Why: a test of main sends the text of bin/uak, which sets it
 - 1798563109 | deadline lease/UAK-410/1798559727 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798563109 | deadline abandoned/UAK-410.lease/1798559727 | ABANDONED | UAK-410 abandoned: lease expired 56 min ago; Claim kept, nothing released.
+- 1798563676 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-475 | Why: scope or criteria fixed before review
