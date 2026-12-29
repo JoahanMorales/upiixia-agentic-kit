@@ -120,6 +120,7 @@ norm_cmd() { # sets cmd
       function joins(s, i, n,   a, w, b, c, k, h, bad) {
         if (!match(s, /(git[.])?[A-Za-z0-9_-]+$/)) return 0
         a = w = substr(s, RSTART); s = substr(s, 1, RSTART - 1)
+        if (s ~ /([=<>][ \t]*|[$])$/) return 0   # (the second half may be a command of its own there: A=re\\nset; $re is no word)
         for (k = i; ; k++) {
           if (!index(J1 J2, " " w) && w !~ /^-[DdfnrRxq]+$/) return 0   # (no word starts so: as a rule after one step)
           match(P[k], /^[A-Za-z0-9_.-]*/); b = substr(P[k], 1, RLENGTH); c = substr(P[k], RLENGTH + 1, 200); w = w b
@@ -131,7 +132,7 @@ norm_cmd() { # sets cmd
         if (bad) return 0
         if (index(J1, " " w " ")) return (h && c ~ JS) ? 0 : k
         if (w == "--hard" && a == "-") return (s a) ~ JR ? k : 0
-        if (index(J2, " " w " ")) return (a !~ /^--/ || (w ~ /e-/ ? (a ~ J4 && s !~ /push/) : c ~ /^=/)) ? 0 : k
+        if (index(J2, " " w " ")) return (w ~ /e-/ ? (a ~ J4 && s !~ /push/) : c ~ /^=/) ? 0 : k
         return (a ~ /^-/ && w ~ J3) ? k : 0
       }
       { gsub(/\\\\n/, "\001"); gsub(/\\\n/, "\001"); gsub(/\\t/, "\t"); n = split($0, P, /\001/); g = 0; t = ""
@@ -153,6 +154,7 @@ norm_cmd() { # sets cmd
       ! [[ $s =~ (git[.])?[A-Za-z0-9_-]+$ ]] || a=${BASH_REMATCH[0]}
       case "$r" in [A-Za-z0-9_.-]*) ;; *) a=;; esac
       s=${s%"$a"}
+      ! [[ $s =~ ([=\<\>][[:space:]]*|[$])$ ]] || a=
       w=$a
       while [ -n "$a" ]; do
         b=${r%%[!A-Za-z0-9_.-]*}; r=${r#"$b"}; w=$w$b
@@ -166,7 +168,6 @@ norm_cmd() { # sets cmd
       elif [[ $J1 = *" $w "* ]]; then [ -z "$k" ] || ! [[ $r =~ $JS ]] || a=
       elif [ "$a$w" = ---hard ]; then [[ $s$a =~ $JR ]] || a=
       elif [[ $J2 = *" $w "* ]]; then
-        case "$a" in --*) ;; *) a=;; esac
         case "$w" in *e-*) case "$s" in *push*) ;; *) ! [[ $a =~ $J4 ]] || a=;; esac;; *) case "$r" in =*) a=;; esac;; esac
       else case "$a" in -*) [[ $w =~ $J3 ]] || a=;; *) a=;; esac; fi
       if [ -n "$a" ]; then o=$o${w#"$a"} c=$r; else o="$o "; fi
@@ -2491,7 +2492,7 @@ shell_words() { # $1 segments, one per line; $2 levels (1 or 3) → SW, SWN
       # bu: the pieces of values read in this text, at most 1,500 (0.13 s with the awk of busybox); a text with more is
       # read as before UAK-410 (4 KB of git -c and a quoted value, over and over, took 3.7 s: each git reads on over the rest).
       function sw_branch(s,   r) {
-        while (bu <= 1500 && match(s, /(^|[ \t\/"\047])(git|'"$g"')["\047]?[ \t]+["\047]?-/)) {
+        while (match(s, /(^|[ \t\/"\047])(git|'"$g"')["\047]?[ \t]+["\047]?-/)) {
           r = substr(s, RSTART + RLENGTH - 2, 4000); s = substr(s, RSTART + RLENGTH); sub(/^[ \t]/, "", r)
           while (r ~ /^["\047]?-/) {
             if (match(r, /'"$XQ"'/)) r = substr(r, RLENGTH + 1)
@@ -2587,7 +2588,7 @@ shell_words() { # $1 segments, one per line; $2 levels (1 or 3) → SW, SWN
     case "$line" in *-*branch*) case "$line" in *[\\\'\"]*)
       if [[ $line =~ $QF ]] || { [[ $line =~ $Qd ]] && [[ $line =~ $Qf ]]; }; then
         x=$line
-        while [ "$n" -le 1500 ] && [[ $x =~ (^|[[:space:]/\"\'])(git|$g)[\"\']?[[:space:]]+[\"\']?- ]]; do
+        while [[ $x =~ (^|[[:space:]/\"\'])(git|$g)[\"\']?[[:space:]]+[\"\']?- ]]; do
           c=${BASH_REMATCH[0]}; c=${x%%"$c"*}$c; x=${x#"$c"}; o=-$x
           case "$c" in *[\"\']-) c=${c%-}; o=${c#"${c%?}"}$o;; esac
           while [[ $o =~ ^[\"\']?- ]]; do
