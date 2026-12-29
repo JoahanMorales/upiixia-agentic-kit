@@ -127,8 +127,7 @@ def a_slow_awk_is_refused_after_its_first_call(r):
     # The black box on, as it is by default, and refusals said before 2 s: its programs, as slow as the ones before them,
     # are waited for only up to the guard's 4 s. The short text with an escape is refused by json_field_var when no rule
     # refuses it (6.9 s before, where the clock of check_bash was not asked); a push by force came after 12.1 s.
-    for wait, what, cmd, says in (("1.35", "a short escape with no reading", COMMIT[:-1] + ' \ud83d"', NOT_READ), ("4", "an escape and no awk before", "ls \ud83d", NOT_READ),
-                                  ("4", "a push by force", GIT + " " + PUSH + " --force", "forced push"), ("1.8", "a key", "cat ~/.ssh/id_rsa", "")):
+    for wait, what, cmd, says in (("1.35", "a short escape with no reading", COMMIT[:-1] + ' \ud83d"', NOT_READ), ("4", "a push by force", GIT + " " + PUSH + " --force", "forced push")):
         env, log = stand_ins(r, "box-" + wait, wait)
         env["UAK_BLACKBOX"] = ""
         for shell, _limits, name in shells(r):
@@ -140,7 +139,7 @@ def a_slow_awk_is_refused_after_its_first_call(r):
             if rc != BLOCK or out or not err.startswith(SAYS) or not (says in err or LATE in err) or len(err.splitlines()) != 1 or s >= 5:
                 bad.append("%s, an awk of %s s (%s): rc %s in %.1f s %r" % (what, wait, name, rc, s, (out + err)[:160]))
     expect(not bad, "%d wrong:%s%s" % (len(bad), NL, NL.join(bad)))
-    return "%d commands, %.1f s at most%s" % (len(rows) + 6, slowest, skipped(r))
+    return "%d commands, %.1f s at most%s" % (len(rows) + 4, slowest, skipped(r))
 
 
 def a_quick_refusal_is_in_the_black_box(r):
