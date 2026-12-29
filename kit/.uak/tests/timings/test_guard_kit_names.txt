@@ -1,0 +1,3 @@
+# estimate: seconds on the ARM board x 1.25 until CI measures; windows: about 130 guard calls
+ci 60
+windows 60

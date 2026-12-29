@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""UAK-488: a command that sets a variable with which the kit runs a program, or writes or removes a file, is refused, and
+the engine never takes its Python from the environment.
+
+Why (seen on 2026-12-23 on main 857fa314c, and again on 78c3b8daf): `UAK_REGIONS_PY=/tmp/x.sh bash .uak/bin/uak plan f.md
+--check`, `UAK_JSON_META=src/app.py bash .uak/bin/uak status`, `export UAK_JSON_DATA=/tmp/f; bash .uak/bin/uak status` and
+`UAK_EXTERNAL_SKILLS_GIT=/tmp/x bash install.sh .` were allowed, while UAK_NOW=1 before the same call was refused. A person
+who allows `bash .uak/bin/uak` for good had allowed any program with it.
+
+Every row goes through `guard bash claude` as a JSON payload, on the builtin path and with UAK_TEST_SHORT=0 (the path of
+bash 3.2); on Windows on the first alone. The forms and the mentions are those of test_guard_assign_forms (UAK-326), with a
+name of this table in them. No command of the tables is ever run."""
+import argparse
+import os
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+import test_guard_assign_forms as forms
+import test_guard_read_length as length
+from test_guard_assign_forms import ALLOW, ARGS, BLOCK, BRACES, FORMS, form, guard, repo
+from test_coordination import config
+from test_hack import Failure, Runner, expect, resolve_binary
+from test_plan_check import plan_file, timed
+from test_v592 import bash_major, bash_payload, processes
+
+B, NL, T = chr(92), chr(10), chr(9)
+WINDOWS = os.name == "nt"
+SETS, DELETES = "makes the kit run a program or write a file", "makes the kit delete the files it names"
+REST = (", so an agent's command does not set it. Run the command without it; a person who needs it sets it in their own shell "
+        "before they start the agent.")
+
+# The names, each with where the engine reads it.
+NAMES = {
+    # the plan's: run a program
+    "UAK_REGIONS_PY": "lib/plan.sh plan_waits_notice, lib/backlog.sh regions_py", "UAK_BASH": "uak-mcp", "UAK_SETUP_BASH": "lib/setup.py",
+    "UAK_DESIGN_SHOOT": "lib/design_round.py", "UAK_GH": "lib/github.sh, adopt, hook", "UAK_EXTERNAL_SKILLS_GIT": "install.sh ext_fetch",
+    "UAK_CALLER_GIT_SSH": "lib/net.sh", "UAK_CALLER_GIT_SSH_COMMAND": "lib/net.sh",
+    # the plan's: what is fetched; a file it names is written
+    "UAK_EXTERNAL_SKILLS_TSV": "install.sh, lib/adopt.sh", "UAK_JSON_META": "lib/core.sh result_code", "UAK_JSON_DATA": "lib/status.sh",
+    "UAK_LG_OWED": "lib/ledger.sh", "UAK_FG_LOG": "hook",
+    # found when the rest was read again
+    "UAK_ARGV0": "lib/argv.sh: exec bash of it", "UAK_LOOP_AGENT": "loop: bash -c of it", "UAK_S_VARS": "lib/core.sh state_load: unset of its words, and a subscript runs",
+    "UAK_MERGE_ENGINE": "uak: the branch's own engine merges", "UAK_KIT_HOME": "skill, doctor --fix (git hooks), start: files and install.sh from it",
+    "UAK_KIT_REPO": "skill: git fetch of it", "UAK_KIT_URL": "start, lib/status.sh: git ls-remote of it", "UAK_LOCK_MINE": "lib/lock.sh uak_lock_exit: rm of each line",
+}
+# Of each name on every system; the first alone gets every form.
+FIRST = "UAK_GH"
+PLAIN = ["{N}=/tmp/x.sh bash .uak/bin/uak plan f.md --check", "export {N}=/tmp/f; bash .uak/bin/uak status", "{N}+=x bash .uak/bin/uak status",
+         "UAK_AGENT=a-1 UAK_HARNESS=claude-code {N}=x bash .uak/bin/uak next"]
+MORE = ["env {N}=x bash .uak/bin/uak status", "declare -x {N}=x", "typeset -x {N}=x", "readonly {N}=x", "local {N}=x", "read {N} < f", "printf -v {N} x", "export {N}",
+        "bash .uak/bin/uak status && {N}=x bash .uak/bin/uak status", "echo \"$({N}=x bash .uak/bin/uak status)\"", "echo `{N}=x bash .uak/bin/uak status`",
+        "echo \"a $(echo \"b\"; {N}=x bash .uak/bin/uak status) c\"", "cat <<EOF" + NL + "$({N}=x bash .uak/bin/uak status)" + NL + "EOF",
+        "cat <<'A' <<B" + NL + "it's" + NL + "A" + NL + "x" + NL + "B" + NL + "{N}=x bash .uak/bin/uak status", "echo $((1<<2))" + NL + "{N}=x bash .uak/bin/uak status",
+        "cat <<'EOF'" + NL + "it's" + NL + "EOF" + NL + "{N}=x bash .uak/bin/uak status", "echo x 2>&1 | {N}=x bash .uak/bin/uak inbox", "&>/dev/null {N}=x bash .uak/bin/uak status",
+        "{N}=x" + T + "bash .uak/bin/uak status", "git status" + NL + "# it's a note" + NL + "{N}=x bash .uak/bin/uak status", "{N}='a b c d' bash .uak/bin/uak status",
+        "echo don" + B + "'t; {N}=x bash .uak/bin/uak status", "bash -c \"$(cat f); {N}=x bash .uak/bin/uak status\"", "env UAK_\"\"{R}=x bash .uak/bin/uak status"]
+# `make NAME=x` and `let` are forms of UAK-326 too. Nothing in FORMS is left out.
+PASS = ["grep -rnE '{N}=|UAK_NOTHING=' kit", "grep -rn \"a;{N}=x\" kit | head -5", "rg '({N}=)' kit && ls", "echo ${N}", "echo \"${{N}:-gh}\"", "unset {N}", "bash .uak/bin/uak status; unset {N}",
+        "git commit -m \"docs: {N}=x is refused\"", "git commit -m '{N}=x'", "git commit -m 'a; {N}=x uak status' && git log -1",
+        "cat > n.md <<'EOF'" + NL + "{N}=x bash .uak/bin/uak status" + NL + "EOF", "cat > n.md <<EOF" + NL + "it's {N}=x; {N}=y uak" + NL + "EOF" + NL + "ls",
+        "UAK_AGENT=a-1 UAK_HARNESS=claude-code UAK_MODEL=m bash .uak/bin/uak learn \"{N}=x is refused; {N}=y uak too\"", "bash .uak/bin/uak msg UAK-1 --kind reply '({N}=x)'",
+        "gh pr create --title t --body '{N}=x; {N}=y uak'", "sed -n '/{N}=/p' kit/.uak/bin/adopt", "awk -F= '/^{N}=/ { print $2 }' f", "python3 -c \"print('a; {N}=x')\"",
+        "ls # {N}=x uak status", "{N}_LIST=x bash .uak/bin/uak status", "X{N}=x bash .uak/bin/uak status", "echo x > {N}=y", "test -z \"${N}\" && echo unset"]
+AGENT = ["UAK_AGENT=kit-a1 UAK_HARNESS=claude-code UAK_MODEL=claude-opus-5-6 "]
+KIT = ["bash .uak/bin/uak next", "bash .uak/bin/uak status --task UAK-1 --full", "bash .uak/bin/uak claim UAK-1", "bash .uak/bin/uak done UAK-1 --pr https://x/pull/1 --evidence 'a b c' --note \"d; e\"",
+       "bash .uak/bin/uak heartbeat UAK-1", "bash .uak/bin/uak msg UAK-1 --kind reply 'one (two); three'", "bash .uak/bin/wt new UAK-1 --agent kit-a1", "bash .uak/bin/uak red UAK-1 -- python3 t.py"]
+SETTINGS = ["UAK_SESSION=s1 bash .uak/bin/uak next", "UAK_TASK=UAK-1 bash .uak/bin/uak inbox", "UAK_RAW=1 git diff", "UAK_EXTERNAL_SKILLS=off bash install.sh .",
+            "UAK_EXTERNAL_SKILLS_SECONDS=30 bash install.sh .", "UAK_FORGE_READ_SECONDS=20 bash .uak/bin/uak pr-sync UAK-1", "UAK_LEASE_SECONDS=900 bash .uak/bin/uak claim UAK-1",
+            "UAK_REMOTE=origin UAK_BASE=main bash .uak/bin/uak status", "export UAK_AGENT=kit-a1; bash .uak/bin/uak next", "UAK_KIT_PIN=1 bash .uak/bin/uak start", "UAK_CACHE=off bash .uak/bin/uak status"]
+
+
+def said(name):
+    return name + " " + (DELETES if name == "UAK_LOCK_MINE" else SETS) + REST
+
+
+def told(got, name):
+    """What one answer is: allow, refused (by this rule, with the name), or what else it was."""
+    rc, out, err = got
+    if rc == ALLOW and not out.strip() and not err.strip():
+        return "allow"
+    return "refused" if rc == BLOCK and said(name) in err and not out.strip() else "rc %d: %s%s" % (rc, out[-200:], err[-300:])
+
+
+def rows_are(r, d, rows, harness="claude"):
+    """rows: (command, name, want), each on the paths of this system."""
+    wrong, n = [], 0
+    calls = [(cmd, path, harness) for cmd, _n, _w in rows for path in forms.ROW_PATHS]
+    meant = [(cmd, name, want, path) for cmd, name, want in rows for path in forms.ROW_PATHS]
+    for (cmd, name, want, path), (_a, *got) in zip(meant, forms.answers(r, d, calls)):
+        n += 1
+        if told(got, name) != want:
+            wrong.append("%r (%s): %s, not %s" % (cmd, path, told(got, name), want))
+    expect(not wrong, "assertion failed: %d of %d answers wrong: %s" % (len(wrong), n, " | ".join(wrong[:8])))
+    return n
+
+
+def every_name_of_the_table_is_refused_in_each_form(r):
+    d = repo(r, "t488-forms")
+    rows = [(form(t, x), x, "refused") for x in NAMES for t in (PLAIN[:2] if WINDOWS else PLAIN)]
+    rows += [(form(t, FIRST), FIRST, "refused") for t in (FORMS[::4] if WINDOWS else FORMS) + MORE + BRACES]
+    n = rows_are(r, d, rows)
+    n += rows_are(r, d, [(form(PLAIN[0], x), x, "refused") for x in (FIRST, "UAK_LOCK_MINE")], harness="codex")
+    # Two names in one command: the one that is set is the one named.
+    n += rows_are(r, d, [("echo UAK_BASH=1; UAK_GH=x uak status", "UAK_GH", "refused"), ("UAK_GH=x echo UAK_BASH=1", "UAK_GH", "refused"),
+                         ("bash -c 'echo UAK_BASH=1; UAK_GH=x uak status'", "UAK_GH", "refused")])
+    return "%d names, %d forms: %d answers" % (len(NAMES), len(FORMS + MORE + BRACES), n)
+
+
+def a_mention_is_not_a_setting(r):
+    d = repo(r, "t488-mentions")
+    # (the last of ARGS holds a brace that the reading of UAK-326 passes by a range of numbers)
+    rows = [(form(t, FIRST), FIRST, "allow") for t in (ARGS[::3] if WINDOWS else ARGS) + PASS]
+    return "%d answers" % rows_are(r, d, rows)
+
+
+def the_names_an_agent_sets_still_pass(r):
+    d = repo(r, "t488-agent")
+    return "%d answers" % rows_are(r, d, [(a + k, FIRST, "allow") for a in AGENT + [""] for k in KIT] + [(c, FIRST, "allow") for c in SETTINGS])
+
+
+def the_engine_ignores_an_inherited_regions_python(r):
+    f = r.fixture("t488-engine", count=1)
+    top, mark = f.worktrees[0], r.scratch / "t488-ran"
+    stub = r.scratch / "t488-python.sh"
+    stub.write_text("#!/bin/sh" + NL + "echo ran >> '%s'" % mark.as_posix() + NL + "exit 0" + NL, encoding="utf-8", newline=NL)
+    stub.chmod(0o755)
+    config(f, Plan_Channel="claims")
+    plan = plan_file(f, timed("HACK-010", "src/new10.txt", hours="1 h"), timed("HACK-011", "src/new11.txt", hours="1 h"))
+    env = {"UAK_AGENT": "agent-1", "UAK_NOW": "1000000", "UAK_REMOTE": "origin", "UAK_HUMAN": "", "UAK_PLAN_JSON": "1"}
+    outs = []
+    for value in ("", stub.as_posix()):
+        out = r.run([r.bash, ".uak/bin/uak", "plan", plan.as_posix(), "--check"], cwd=top, env=dict(env, UAK_REGIONS_PY=value), allowed=None)
+        outs.append((out.returncode, out.stdout))
+    expect("PLAN" in outs[0][1], "the plan is read: %r %s" % (outs[0], out.stderr[-600:]))
+    expect(not mark.exists(), "assertion failed: the program that UAK_REGIONS_PY names ran")
+    expect(outs[0] == outs[1], "the same answer with the variable set: %r" % (outs,))
+    text = (r.package / ".uak" / "bin" / "uak").read_text(encoding="utf-8")
+    at = [i for i, line in enumerate(text.split(NL)) if line.startswith("unset ") and "UAK_REGIONS_PY" in line.split()]
+    expect(at and at[0] < 12, "the engine unsets it at its start: %s" % at)
+    return "2 runs"
+
+
+def no_name_no_process(r):
+    if bash_major(r) < 4:
+        return "SKIPPED: the bash first in PATH is not bash 4 or later (bash 3.2 cannot tell its processes apart); counted on Linux"
+    d = repo(r, "t488-count")
+    # The guard with the rule and a copy where it does nothing: the same count, and none of it the rule's.
+    text = (r.package / ".uak" / "bin" / "guard").read_text(encoding="utf-8")
+    expect("guard_rule_kit_names() {" in text, "assertion failed: the guard has no guard_rule_kit_names")
+    bare = length.guard_copy(r, "t488-bare", ("guard_rule_kit_names() {", "guard_rule_kit_names() { return 0; }" + NL + "kn_unused() {"))
+    out = []
+    for cmd in ("ls -la src", "git status", "UAK_AGENT=x bash .uak/bin/uak status", AGENT[0] + KIT[5], "printf 'a{b}" + B + B + "nc' > f"):
+        count = [processes(r, d, [(at / ".uak" / "bin" / "guard").as_posix(), "bash", "claude"], bash_payload(cmd)) for at in (r.package, bare)]
+        expect(all(x[1].returncode == ALLOW for x in count), "%r is allowed: %s" % (cmd, count[0][1].stderr[-200:]))
+        expect(count[0][0] == count[1][0], "assertion failed: %r takes %d processes, without the rule %d" % (cmd, count[0][0], count[1][0]))
+        out.append(count[0][0])
+    return "%s processes, as without the rule" % ", ".join(map(str, out))
+
+
+def a_reading_that_fails_or_is_late_refuses(r):
+    """An awk of the rule that ends without an answer, and a clock that has run out inside it, refuse; a long text that
+    only mentions a name still gets its answer."""
+    d, own = repo(r, "t488-late"), r.package
+    cmd = form(PASS[0], FIRST)
+    text = (own / ".uak" / "bin" / "guard").read_text(encoding="utf-8")
+    expect("guard_rule_kit_names() {" in text, "assertion failed: the guard has no guard_rule_kit_names")
+    head = "guard_rule_kit_names() {" + NL
+    edits = {"no answer": (head + "  awk() { cat > /dev/null; }" + NL, "awk failed"), "late": (head + "  gb_end=0 gb_us= gb_up=; SECONDS=9" + NL, "too long for the guard to read in time")}
+    for what, (new, why) in edits.items():
+        r.package = length.guard_copy(r, "t488-" + what.replace(" ", "-"), (head, new))
+        try:
+            rc, _out, err = guard(r, d, cmd)
+        finally:
+            r.package = own
+        expect(rc == BLOCK and why in err, "%s: rc %d %s" % (what, rc, err[-300:]))
+    lines = ["echo line %d of 'a page' that names UAK_GH= and \"UAK_BASH=x; y\"" % i for i in range(60 if WINDOWS else 250)]
+    rc, out, err = guard(r, d, NL.join(lines))
+    expect((rc, out, err) == (ALLOW, "", ""), "a long text with mentions: rc %d %s%s" % (rc, out[-200:], err[-300:]))
+    rc, out, err = guard(r, d, NL.join(lines) + NL + "UAK_GH=x uak status")
+    expect(told((rc, out, err), "UAK_GH") == "refused", "a setting after it: rc %d %s" % (rc, err[-300:]))
+    return "2 copies, %d characters" % len(NL.join(lines))
+
+
+TESTS = [every_name_of_the_table_is_refused_in_each_form, a_mention_is_not_a_setting, the_names_an_agent_sets_still_pass,
+         the_engine_ignores_an_inherited_regions_python, no_name_no_process, a_reading_that_fails_or_is_late_refuses]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--case")
+    args = parser.parse_args()
+    ok_all = True
+    with tempfile.TemporaryDirectory(prefix="uak-guard-names-") as tmp:
+        runner = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
+        for test in TESTS:
+            if args.case and test.__name__ != args.case:
+                continue
+            t = time.monotonic()
+            try:
+                print("PASS %s (%s; %.1f s)" % (test.__name__, test(runner), time.monotonic() - t), flush=True)
+            except (Failure, AssertionError, subprocess.TimeoutExpired, OSError) as exc:
+                ok_all = False
+                print("FAIL %s (%s)" % (test.__name__, str(exc)[:3500]), flush=True)
+    print("GUARD_KIT_NAMES_RESULT %s (%d guard calls)" % ("PASS" if ok_all else "FAIL", forms.COUNT[0]))
+    return 0 if ok_all else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
