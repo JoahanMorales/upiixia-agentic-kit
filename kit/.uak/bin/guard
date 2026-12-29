@@ -3926,6 +3926,7 @@ UAK_SEGMENTS
   # cp only when .env is the source: `cp .env.example .env` is the standard setup step (audit: it was blocked).
   # One grep reads all the segments, a line each (UAK-475: one for each segment took 3 s for 500 lines that name .env).
   case "$SEGS" in *.env*)
+    gb_look
     ! grep -Eq '(cat|less|more|head|tail|bat|grep|rg|sed|awk|scp|base64|xxd|strings|source|nl|tac|cut|od|hexdump|diff|paste|sort|\.)[[:space:]]([^#]*[[:space:]/"'"'"'])?["'"'"']?\.env(\.(local|production|prod|dev|development|staging|test))?\*?["'"'"']?([[:space:]]|$)|(^|[[:space:]])cp[[:space:]]+(-[A-Za-z]+[[:space:]]+)*["'"'"']?\.env(\.(local|production|prod|dev|development|staging|test))?["'"'"']?([[:space:]]|$)' <<< "$SEGS" ||
       block ".env holds secrets and never enters context. Read .env.example or ask which variable exists.";;
   esac
@@ -4964,7 +4965,7 @@ guard_rule_environment_dump() {
       ((SECONDS<gb_end)) || too_late
       read -r -a gw <<< "$seg"   # the words, as they are: no glob is expanded
       set -- ${gw[@]+"${gw[@]}"}
-      # (a segment with a kept text: its words without them, as every test but the look for /proc reads them)
+      # (a segment with a kept text: the look for /proc reads its words with it and without it, every other test without)
       gw=()
       case "${gk:+$seg}" in *␂*)
         for w do
@@ -4974,9 +4975,10 @@ guard_rule_environment_dump() {
             w=${w%%␂*}$o; [ -n "$w" ] || continue 2
           done
           gw[${#gw[@]}]=$w
-        done;;
+        done
+        set -- "$@" ${gw[@]+"${gw[@]}"};;
       esac
-      for w in ${1+"$@"} ${gw[@]+"${gw[@]}"}; do
+      for w do
         ((SECONDS<gb_end)) || too_late
         case "${gk:+$w}" in *␂*|*␃*) w=${w//␂/}; w=${w//␃/};; esac   # kit-lint: ok (one word that holds a kept text)
         case "$w" in
