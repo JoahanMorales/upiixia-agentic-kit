@@ -1,4 +1,5 @@
-# UAK-345: estimates until CI measures them. Linux: 64 s on a 6-core ARM machine (two whole adoptions and nine pages in Chromium),
-# x1.25 rounded up; Windows: one adoption under Git Bash, about 12 times that (the browser case is skipped there).
-ci 80
-windows 110
+# UAK-345: two whole adoptions and its pages in Chromium on Linux; one adoption, and no browser, on Windows and macOS.
+# measured 2026-12-29 52611392709
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 50.7 s (52611392709), macos 19.2 s (52611392709), windows 34.2 s (52611392709)
+ci 64
+windows 43
