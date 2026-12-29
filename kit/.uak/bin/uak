@@ -4,8 +4,7 @@
 set -u
 # Inherited from git (an alias, a hook): uak's temp clones would act on the caller's repository instead. Why: the MCP
 # server, started through a git alias in a task worktree, made the main repository bare (core.bare=true).
-# UAK_REGIONS_PY too: the engine finds its own Python and ran whatever program an inherited value named (UAK-488).
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES UAK_REGIONS_PY
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES UAK_REGIONS_PY   # the last: the engine finds its own Python, never one a caller names (UAK-488)
 set -o pipefail
 LC_ALL=C
 export LC_ALL
