@@ -129,7 +129,7 @@ def the_page_adopts_an_existing_repository(root, tmp):
 
 # ---- the page ----------------------------------------------------------------------------------------------------------
 MAYBE = ("AGENTS.md", ".mcp.json", ".gitattributes", ".gitignore")
-PURE = ("adoptOffered", "adoptResult", "adoptRows")
+PURE = ("adoptOffered", "adoptResult", "adoptRows", "adoptSays", "hooksFact")
 ADOPTED = "Adopted '/p/tienda': no file that was there was changed (394 new files, 2 proposal(s))."
 
 
@@ -154,7 +154,7 @@ def under_node(root, scenario, lang="en"):
     missing = [n for n in PURE if "function %s(" % n not in code]
     expect(not missing, "the page has the functions that decide what an adoption shows: missing %s" % missing)
     sources = [(root / ".uak/bin/lib/workspace.js").read_text(encoding="utf-8"), "var UAKWorkspace = window.UAKWorkspace;"]
-    sources += [tf.page_function(code, n) for n in PURE]
+    sources += re.findall(r"var OWN_HOOKS = \"[^\"]+\";", code) + [tf.page_function(code, n) for n in PURE]
     done = subprocess.run([node, "-e", tf.NODE_PROGRAM], text=True, encoding="utf-8", capture_output=True, timeout=60,
                           input=json.dumps({"language": lang, "sources": sources, "tree": [], "scenario": scenario, "reduced": False}))
     expect(done.returncode == 0, "the page's functions run: %s" % done.stderr[-1500:])
@@ -184,7 +184,7 @@ def the_install_rows_for_adoption_list_new_files_only(root, tmp):
                                ({"command": "pytest", "result": "missing-tool", "tool": "pytest"}, "absent", "pytest"), (None, "", "")):
         line = report_line(root, check)
         got = under_node(root, "return adoptResult(%s);" % json.dumps(ADOPTED + "\n# Adoption\n" + line + "\n"))
-        expect(got == {"files": "394", "proposals": "2", "tests": state, "tool": tool}, "the page reads %r: %s" % (line, got))
+        expect(got == {"files": "394", "proposals": "2", "tests": state, "tool": tool, "kept": []}, "the page reads %r: %s" % (line, got))
     rows = out["both"]
     kinds = {r[0] for r in rows[1:]}
     expect(rows[0] == ["", "tienda/", ""] and kinds == {"add", "keep"}, "new files and what is kept, no changed file: %s" % rows)
@@ -200,7 +200,7 @@ def the_install_rows_for_adoption_list_new_files_only(root, tmp):
         expect(part in text, "%s is in the list of new files: %s" % (part, rows))
     expect(".agents/" not in json.dumps(out["claude"]) and ".codex/" not in json.dumps(out["claude"]), "Claude Code alone: %s" % out["claude"])
     expect(out["offer"] == [True, True] and not any(out["never"]), "who is offered it: %s %s" % (out["offer"], out["never"]))
-    want = {"files": "394", "proposals": "2", "tests": "", "tool": ""}
+    want = {"files": "394", "proposals": "2", "tests": "", "tool": "", "kept": []}
     expect(out["read"] == want and out["windows"] == want and out["cut"] == dict(want, tests="cut"), "the installer's line is read: %s" % out)
     expect((out["red"], out["pass"]) == ("red", "pass"), "how the project's own test ended: %s" % out)
     writer = (root / ".uak/bin/lib/adopt_write.py").read_text(encoding="utf-8")
@@ -209,10 +209,39 @@ def the_install_rows_for_adoption_list_new_files_only(root, tmp):
     expect(out["none"] == [None] * 4, "nothing is said to be adopted without that line: %s" % out["none"])
     adopt = (root / ".uak/bin/lib/adopt.sh").read_text(encoding="utf-8")
     for words in ("no file that was there was changed (", " new files, $ad_np proposal(s)).", "! the project's own check did not end within ",
-                  'ad_refuse "commit or stash first'):
+                  'ad_refuse "commit or stash first', "~ AGENTS.md is yours: kept; ", '~ $(ad_clean "$ad_p") is yours: kept; '):
         expect(words in adopt, "the page reads the installer's own words: %r" % words)
+    # After the run, a file the installer says it kept was there before: it is not in the list of what was written.
+    lines = "  ~ AGENTS.md is yours: kept; the kit's rules are\\n  ~ .gitignore is yours: kept; the kit's change\\n  ! .claude/settings.json is yours: kept, so\\n"
+    got = under_node(root, 'var r = adoptResult("%s" + %s); return [r.kept, adoptRows({files: {}, tools: ["claude"]}, "x", true, r.kept)];' % (lines, json.dumps(ADOPTED)))
+    expect(got[0] == ["AGENTS.md", ".gitignore", ".claude/settings.json"], "the files it kept are read: %s" % got[0])
+    said = {name: [r[0], r[2]] for r in got[1] for name in r[1].split() if name in MAYBE}
+    expect(said == {"AGENTS.md": ["keep", "already there"], ".gitignore": ["keep", "already there"], ".mcp.json": ["add", "if they were missing"],
+                    ".gitattributes": ["add", "if they were missing"]}, "written, or there before: %s" % said)
     spanish = under_node(root, "return adoptRows({files: {}, tools: ['codex']}, 'tienda');", "es")
     expect("engine" not in json.dumps(spanish) and "motor" in json.dumps(spanish), "in Spanish: %s" % spanish)
+
+
+def the_words_after_an_adoption_fit_what_happened(root, tmp):
+    says = under_node(root, """var out = {}; function s(p, tests) { return adoptSays({proposals: p, tests: tests, tool: "jest"}); }
+      ["0", "1", "2"].forEach(function (p) { out[p] = s(p, "pass"); });
+      ["cut", "red", "lacks", "absent", ""].forEach(function (t) { out[t || "none"] = s("2", t); });
+      return out;""")
+    expect(says["0"]["read"] is None and says["0"]["count"] == "There is nothing to apply.", "no proposal, nothing to read: %s" % says["0"])
+    expect(says["1"]["read"] == ["Read it in", "Open this file in your editor. The proposal has the command that applies it."], "one: %s" % says["1"])
+    expect(says["2"]["read"] == ["Read them in", "Open this file in your editor. Each proposal has the command that applies it."], "two: %s" % says["2"])
+    for name in ("red", "lacks"):   # tests that did not pass never look like the ones that did, and say what to do
+        expect(says[name]["tests"][0] == "did not pass" and "un them" in says[name]["tests"][1], "%s: %s" % (name, says[name]))
+    expect("to see what it is, and fix it" in says["red"]["tests"][1] and "You can continue" in says["red"]["tests"][1], "the next step: %s" % says["red"])
+    expect(not any(says[n]["tests"][0] for n in ("2", "cut", "absent", "none")), "no red mark on what did not fail: %s" % says)
+    expect(".uak/ADOPTION.md" in says["none"]["tests"][1], "the file is named, with or without its row: %s" % says["none"])
+    # The kit's hook is a file the install writes: no command names it before.
+    hooks = under_node(root, """return ["git hooks of its own", "Husky", ""].map(function (h) { return [hooksFact(h, false), hooksFact(h, true)]; });""")
+    script = "bash .uak/githooks/pre-commit"
+    expect(not any(script in json.dumps(before) for before, _ in hooks), "before the install, no line to paste: %s" % hooks)
+    expect(hooks[0][1][1] == script and script in hooks[1][1][0], "after it, the line: %s" % hooks)
+    expect(all("Once the kit is installed, this screen has the line" in h[0][0] for h in hooks[:2]) and "Husky" in hooks[1][0][0], "and what will be offered: %s" % hooks)
+    expect(hooks[2][0] == hooks[2][1] and "secret scan" in hooks[2][0][0], "no hooks: as before: %s" % hooks[2])
 
 
 # An installer that answers at once, or after a while, with what the real one prints; it writes only what the page looks for.
@@ -231,7 +260,7 @@ printf '# Project\n\n```text\nMode: marathon\n```\n' > "$target/.uak/PROJECT.md"
 printf '#!/bin/sh\n' > "$target/.uak/bin/uak"
 cp "$here/VERSION" "$target/.uak/VERSION"
 [ "$(cat "$here/how")" != cut ] || echo "  ! the project's own check did not end within 60 s (--check-timeout): it was stopped with its group; UNVERIFIED"
-n=3; [ "$(cat "$here/how")" != lacks ] || n=1
+n=3; case "$(cat "$here/how")" in lacks) n=1;; none) n=0;; esac
 echo "Adopted '$target': no file that was there was changed (12 new files, $n proposal(s))."
 [ ! -f "$here/report" ] || cat "$here/report"
 """
@@ -247,6 +276,8 @@ def fake_installer(root, folder, how, wait="0"):
 
 
 SCREEN = "document.querySelector('.screen[data-on]').dataset.screen"
+HINT = "#screen-install .wz-main > .hint"
+LOOK = """function (q) { var s = getComputedStyle(document.querySelector(q)); return [parseFloat(s.fontSize), Number(s.fontWeight), s.backgroundColor, s.color]; }"""
 FITS = "document.documentElement.scrollWidth <= innerWidth"
 
 
@@ -295,6 +326,8 @@ def the_option_and_the_proposals_stay_in_sight(root, tmp):
                 facts = page.inner_text("#install-facts")
                 expect("None will be changed" in facts and "60 seconds" in facts and ".uak-new" not in facts, "before: %s" % facts)
                 expect("Your own git hooks are not changed" in facts and "of its own" not in facts, "hooks with no manager have a sentence: %s" % facts)
+                expect("githooks/pre-commit" not in facts and not page.query_selector("#install-facts button"), "no line to paste before the file exists: %s" % facts)
+                expect(page.is_visible(HINT), "what installing does not do is said before")
                 page.click("#install")
                 until = time.monotonic() + 110
                 while srv.state["phase"] not in ("installed", "error") and time.monotonic() < until:
@@ -309,6 +342,14 @@ def the_option_and_the_proposals_stay_in_sight(root, tmp):
                        "the file's path is text to copy, no link")
                 expect(count.group(1) in page.inner_text("#win-install-foot"), "the new files, counted")
                 expect(not page.is_visible("#repair"), "one way on")
+                expect(page.inner_text("#install-facts li:has-text('Hooks') code") == "bash .uak/githooks/pre-commit" and (top / ".uak/githooks/pre-commit").is_file(),
+                       "the line is offered once its file is there")
+                rows = page.inner_text("#win-install-body").splitlines()
+                there = [" ".join(rows[i:i + 2]) for i in range(len(rows))]
+                for name in ("AGENTS.md", ".gitignore"):   # the team's own; .mcp.json and .gitattributes were not there
+                    expect(any(re.search(r"%s\s+already there" % re.escape(name), r) for r in there), "%s was there before: %s" % (name, rows))
+                expect(any(re.search(r"\.mcp\.json\s+\.gitattributes\s+if they were missing", r) for r in there), "the other two: %s" % rows)
+                expect(not page.is_visible(HINT), "the install is over: its first paragraph said it")
                 with srv.lock:
                     srv.state.update(details="")   # what the next readiness check does to it
                 page.evaluate("document.querySelector('#language').value = 'es'; document.querySelector('#language').onchange()")
@@ -324,21 +365,29 @@ def the_option_and_the_proposals_stay_in_sight(root, tmp):
                 expect(page.query_selector("#adopt-proposals") and count.group(1) in page.inner_text("#install-says"), "back on Install: %s" % page.inner_text("#screen-install"))
                 expect(not git("diff", "--name-only", "HEAD").strip(), "git sees no change in a tracked file")
         # 2. An install over before the first poll; the project's own test cut at 60 s is said. 390 px.
-        for how, wait in (("cut", "0"), ("ok", "2")):
+        for how, wait in (("cut", "0"), ("ok", "2"), ("none", "0")):
             (tmp / how).mkdir()
             top = team_project(tmp / how)[0]
             script = fake_installer(root, tmp / how / "kit", how, wait)
+            if how == "ok":
+                (script.parent / "report").write_bytes((report_line(root, {"command": "npm test", "result": "red", "exit": 1}) + "\n").encode("utf-8"))
             with wizard.LiveServer(str(top), installer=script) as srv:
                 page = opened(browser, srv, 390)
                 expect(page.evaluate(FITS), "no sideways scroll on the first screen")
                 chosen(page)
                 page.click("#install")
-                page.wait_for_selector("#adopt-proposals", timeout=15000)
+                page.wait_for_selector("#install-facts li:has-text('Proposals for you')", timeout=15000)
                 page.wait_for_timeout(1600)
+                if how == "none":
+                    expect("There is nothing to apply." in page.inner_text("#install-facts") and not page.query_selector("#adopt-proposals"), "no proposal: no file to read them in")
+                    continue
                 facts = page.inner_text("#install-facts")
                 expect(page.evaluate(SCREEN) == "install" and re.search(r"Proposals for you\s+3 changes to your files are waiting for you\.", facts), "%s: %s" % (how, facts))
                 expect(("did not finish in 60 seconds" in facts) == (how == "cut"), "%s: the project's own test: %s" % (how, facts))
                 expect(("Run them yourself; then look in .uak/ADOPTION.md" in facts) == (how == "cut"), "%s: what to do next: %s" % (how, facts))
+                marks = page.evaluate("Array.from(document.querySelectorAll('#install-facts .pill')).map(function (p) { return [p.textContent, p.classList.contains('p-blk')]; })")
+                expect(marks == ([["did not pass", True]] if how == "ok" else []), "%s: tests that did not pass are marked: %s" % (how, marks))
+                expect(("Run them yourself to see what it is, and fix it" in facts) == (how == "ok"), "%s: and what to do: %s" % (how, facts))
                 expect(page.evaluate(FITS), "no sideways scroll on Install")
                 expect("--adopt" in (script.parent / "calls").read_text(encoding="utf-8"), "the page asked for an adoption")
         # A tool the check's own last lines say was not found is named, and no more is claimed, in both languages; one proposal.
@@ -355,12 +404,13 @@ def the_option_and_the_proposals_stay_in_sight(root, tmp):
             facts = page.inner_text("#install-facts")
             expect("last lines say that jest was not found, and something else may have failed too" in facts, "the tool is named: %s" % facts)
             expect("1 change to your files is waiting for you." in facts, "one proposal: %s" % facts)
+            expect("Read it in" in facts and "The proposal has the command" in facts and "Read them in" not in facts, "one proposal to read: %s" % facts)
             foot = page.inner_text("#win-install-foot")
             expect("proposal for you" in foot and "proposals for you" not in foot, "one proposal, counted as one: %s" % foot)
             page.evaluate("document.querySelector('#language').value = 'es'; document.querySelector('#language').onchange()")
             page.wait_for_selector("#install-facts li:has-text('Propuestas para ti')")
             facts = page.inner_text("#install-facts")
-            expect("no se encontró jest, y puede que también haya fallado otra cosa" in facts and "1 cambio a tus archivos te espera." in facts, "in Spanish: %s" % facts)
+            expect("no se encontró jest, y puede que también haya fallado otra cosa" in facts and "1 cambio a tus archivos te espera." in facts and "Léela en" in facts, "in Spanish: %s" % facts)
             expect("propuesta para ti" in page.inner_text("#win-install-foot"), "and its count: %s" % page.inner_text("#win-install-foot"))
             expect(page.evaluate(FITS), "no sideways scroll with the longest sentence")
         # 3. Refused because of changes without a commit: said in plain words, and the second try adopts too (no --update).
@@ -384,6 +434,15 @@ def the_option_and_the_proposals_stay_in_sight(root, tmp):
             said = page.inner_text("#install-result")
             expect(re.search("^Failed at.*Nothing was written.*Why it stopped", said), "a refusal is never Done: %s" % said)
             expect(page.inner_text("#screen-install").count("not in a commit") == 1, "the reason is said in full once: %s" % page.inner_text("#screen-install"))
+            # The reason leads: the title and the first paragraph are those of a stop, and it is the page's one red box.
+            expect(page.inner_text("#h-install") == "Nothing was installed" and "stopped before it wrote anything" in page.inner_text("#install-says"), page.inner_text("#screen-install"))
+            why, first, row = [page.evaluate("(%s)(%s)" % (LOOK, json.dumps("#install-facts li:nth-child(%s) .v%s" % q))) for q in ((1, ""), (1, " strong"), (2, ""))]
+            expect(why[0] >= row[0] and first[0] >= row[0] and first[1] >= 600, "no smaller than the rows under it, and its first sentence is bold: %s %s %s" % (why, first, row))
+            expect(why[2] != row[2] and why[3] != row[3], "in the page's red box: %s %s" % (why, row))
+            red = page.evaluate("Array.from(document.querySelectorAll('.notice.error')).filter(function (n) { return n.getClientRects().length; }).map(function (n) { return n.textContent; })")
+            expect(len(red) == 1 and "not in a commit" in red[0] and not page.is_visible("#status-heading"), "one red box, the one with the reason: %s" % red)
+            expect("a file of yours" not in red[0], "the installer does not say how many: %s" % red)
+            expect("githooks/pre-commit" not in page.inner_text("#install-facts") and not page.query_selector("#install-facts button"), "nothing was written: no line to paste")
             # The page saw this one run: the phase's end writes its general failure on that line, and it points to the reason too.
             page.unroute("**/api/status")
             (script.parent / "wait").write_bytes(b"3")
@@ -404,6 +463,7 @@ def the_option_and_the_proposals_stay_in_sight(root, tmp):
             calls = (script.parent / "calls").read_text(encoding="utf-8").splitlines()
             expect(len(calls) == 3 and all("--adopt" in c and "--update" not in c for c in calls), "every try adopts: %s" % calls)
             expect("Why it stopped" not in page.inner_text("#install-facts"), "the reason goes away")
+            expect(page.inner_text("#h-install") == "The kit is in this project", "and its title: %s" % page.inner_text("#h-install"))
         # 4. Without the option, and in a repository with no history, nothing changes.
         (tmp / "plain").mkdir()
         top = team_project(tmp / "plain")[0]
@@ -430,6 +490,7 @@ def the_option_and_the_proposals_stay_in_sight(root, tmp):
                     page.wait_for_selector("#screen-project[data-on]")
                     page.uncheck("#adopt")
                     chosen(page)
+                    expect(page.is_visible("#operation-status") and "Nothing was installed" not in page.inner_text("#h-install"), "without the reason's row, the general box is there")
                 page.evaluate("document.querySelector('#install-result') && (document.querySelector('#install-result').textContent = '')")
                 page.click("#install")
                 page.wait_for_selector("#install-result:not(:empty)", timeout=20000)
@@ -472,7 +533,8 @@ def new_sentences_have_spanish(root, tmp):
         expect(sorted(re.findall(r"\{\w+\}", w)) == sorted(re.findall(r"\{\w+\}", cat.es.get(w, w))), "the same values in both: %r" % w)
 
 
-TESTS = [install_command_builds_adopt, adopt_with_sprint_is_refused, the_install_rows_for_adoption_list_new_files_only, new_sentences_have_spanish,
+TESTS = [install_command_builds_adopt, adopt_with_sprint_is_refused, the_install_rows_for_adoption_list_new_files_only,
+         the_words_after_an_adoption_fit_what_happened, new_sentences_have_spanish,
          the_page_adopts_an_existing_repository, the_option_and_the_proposals_stay_in_sight]
 
 
