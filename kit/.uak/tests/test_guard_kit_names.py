@@ -12,6 +12,7 @@ bash 3.2); on Windows on the first alone. The forms and the mentions are those o
 name of this table in them. No command of the tables is ever run."""
 import argparse
 import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -61,6 +62,23 @@ MORE = ["env {N}=x bash .uak/bin/uak status", "declare -x {N}=x", "typeset -x {N
         "cat <<EOF" + NL + "it's `{N}=x bash .uak/bin/uak status`" + NL + "EOF", "git commit -m \"$(cat <<'EOF'" + NL + "it's one" + NL + "EOF" + NL + ")\" && {N}=x bash .uak/bin/uak status",
         "git commit -m \"a $({N}=x bash .uak/bin/uak status) b\"", "bash <<EOF" + NL + "{N}=x bash .uak/bin/uak status" + NL + "EOF", "(cd x; {N}=x bash .uak/bin/uak status)",
         "UAK_AGENT=a-1 " + B + NL + "  {N}=x " + B + NL + "  bash .uak/bin/uak status", "echo 'a" + NL + "b'; {N}=x bash .uak/bin/uak status", "echo ${#x} a#b; {N}=x bash .uak/bin/uak status"]
+# Review 1 (2026-12-29). Each was allowed, though UAK_NOW in the place of the name was refused in most: a quote inside "${…}", env -S
+# with its text attached, a case inside "$( )", a value with a blank that the shell does not cut at, text with quotes of its own
+# in bash -c, export NAME alone in a text for a shell.
+CMD = " bash .uak/bin/uak status"
+AFTER = ["echo \"${x#\"'\"}\"", "echo \"${x%\"'\"}\"", "t=\"${t//\"'\"/}\"", "t=\"${t//" + B + "'/}\"", "echo \"${x:-\"it's\"}\"", "echo \"${x:-it's}\"", "echo \"${x:-'a'}\"", "echo ${x:-'}'}",
+         "echo \"${x#${y%\"'\"}}\"", "echo ${x:-a;b}", "x=\"${x%" + B + "\"}\"", "echo \"$(case $x in a) echo b;; esac)\"", "echo \"$(case $x in esac)\"", "echo \"$(echo case x in)\"", "echo \"$(case $x in a) echo b; esac)\"",
+         "case $x in a) :;; b|c) :;; esac", "case \"it's\" in *" + B + "'*) :;; esac"]
+MORE += [a + "; {N}=x" + CMD for a in AFTER] + ["echo \"${x:-$({N}=x" + CMD + ")}\"", "echo ${x:-`{N}=x" + CMD + "`}", "${x:+env} {N}=x" + CMD, "env ${x:-a;b} {N}=x" + CMD, "cat <<EOF" + NL + "a ${{N}:=x} b" + NL + "EOF"]
+MORE += ["env -S\"{N}=x" + CMD + "\"", "env -S'{N}=x'" + CMD, "env -S{N}=x" + CMD, "env -iS'{N}=x" + CMD + "'", "env -ivS{N}=x" + CMD, "xargs -a f env -S'{N}=x" + CMD + "'", "env -S \"-u A {N}=x" + CMD + "\""]
+MORE += ["echo \"$(case $x in " + c + "{N}=x" + CMD + ";; esac)\"" for c in ("a) ", "(a) ", "a|b) ", "a) :;; b) ", "a) :;& b) ", NL + "a)" + NL, "@(a|b)) ", "$(echo a)) ", "*) case $y in b) :;; esac; ")]
+MORE += ["y=$(case $x in a) {N}=x" + CMD + ";; esac)", "echo \"$(if true; then case $x in a) {N}=x" + CMD + ";; esac; fi)\"", "case $x in $({N}=x" + CMD + ")) :;; esac", "case $x in a) :;; b|${{N}:=x}) :;; esac", "echo \"$(case $x in a) :;; esac; {N}=x" + CMD + ")\""]
+MORE += [v + " {N}=x" + CMD for v in ("FOO=$'a" + B + "x20b'", "FOO=$'a" + B + "040b'", "UAK_MODEL=claude" + B + " opus", "A=${b#* }", "A=${b:-c d}", "A=\"${b:-\"c d\"}\"", "A=a" + B + ";b", "A[0]=\"a b\"", "A[1 + 2]=x", "A+=\"a b\"", "A=\"a" + B + "\"b c\"",
+                                        "A=$[1 + 2]", "A=$(b c)" + B + " d", "A=\"$(b 'c d') e\"", "A=\"see {N}\"", "env A=b" + B + " c")]
+MORE += ["bash -c 'A=\"b c\" {N}=x" + CMD + "'", "bash -c \"A='b c' {N}=x" + CMD + "\"", "sh -c'A=b" + B + " c {N}=x" + CMD + "'", "bash -x -c 'A=\"b c\" {N}=x" + CMD + "'", "bash -c 'UAK_'\"{R}=x" + CMD + "\"", "env -S'A=\"b c\" {N}=x" + CMD + "'",
+         "bash -c \"bash -c 'A=" + B + "\"b c" + B + "\" {N}=x" + CMD + "'\"", "eval \"$(echo {N}=x)\"" + CMD, "GIT_SSH_COMMAND=env" + B + " {N}=x" + B + " ssh git fetch", "make CC=\"env {N}=x cc\" all",
+         "bash <<'EOF'" + NL + "export {N}" + NL + "EOF", "echo 'read {N} < f; export {N};" + CMD + "' | bash", "echo '{N}=x" + CMD + "' | $SHELL", "echo '{N}=x a' | bash -n +n",
+         "{N}=x" + CMD + NL + "echo \"", "echo ${x; {N}=x" + CMD]
 # `make NAME=x` and `let` are forms of UAK-326 too. Nothing in FORMS is left out.
 PASS = ["grep -rnE '{N}=|UAK_NOTHING=' kit", "grep -rn \"a;{N}=x\" kit | head -5", "rg '({N}=)' kit && ls", "echo ${N}", "echo \"${{N}:-gh}\"", "unset {N}", "bash .uak/bin/uak status; unset {N}",
         "git commit -m \"docs: {N}=x is refused\"", "git commit -m '{N}=x'", "git commit -m 'a; {N}=x uak status' && git log -1",
@@ -68,7 +86,10 @@ PASS = ["grep -rnE '{N}=|UAK_NOTHING=' kit", "grep -rn \"a;{N}=x\" kit | head -5
         "UAK_AGENT=a-1 UAK_HARNESS=claude-code UAK_MODEL=m bash .uak/bin/uak learn \"{N}=x is refused; {N}=y uak too\"", "bash .uak/bin/uak msg UAK-1 --kind reply '({N}=x)'",
         "gh pr create --title t --body '{N}=x; {N}=y uak'", "sed -n '/{N}=/p' kit/.uak/bin/adopt", "awk -F= '/^{N}=/ { print $2 }' f", "python3 -c \"print('a; {N}=x')\"",
         "ls # {N}=x uak status", "{N}_LIST=x bash .uak/bin/uak status", "X{N}=x bash .uak/bin/uak status", "echo x > {N}=y", "echo UAK_{AGENT,TASK}=x", "git commit -m \"$(cat <<'EOF'" + NL + "fix: {N}=x" + NL + "{N}=x uak; {N}=y uak" + NL + "EOF" + NL + ")\"",
-        "cat > f <<'EOF'" + NL + "$({N}=x uak) `{N}=x uak`" + NL + "EOF", "git commit -m 'a; {N}=x uak' && bash -c ls", "bash -c ls && grep 'a|{N}=x' f", "diff <(grep {N}= a) <(grep {N}= b)", "x=$(grep '{N}=' f); ls", "docker run -e {N}=x img", "bash .uak/bin/q rg '{N}=|b' kit", "cat f | xargs grep '{N}=;x'", "echo '{N}=x; uak' > f", "env UAK_NO{1..3}=x true", "test -z \"${N}\" && echo unset"]
+        "cat > f <<'EOF'" + NL + "$({N}=x uak) `{N}=x uak`" + NL + "EOF", "git commit -m 'a; {N}=x uak' && bash -c ls", "bash -c ls && grep 'a|{N}=x' f", "diff <(grep {N}= a) <(grep {N}= b)", "x=$(grep '{N}=' f); ls", "docker run -e {N}=x img", "bash .uak/bin/q rg '{N}=|b' kit", "cat f | xargs grep '{N}=;x'", "echo '{N}=x; uak' > f", "env UAK_NO{1..3}=x true", "test -z \"${N}\" && echo unset",
+        # review 1: a pattern of case, a search beside a shell that reads its input and runs none of it, an option handed on by make
+        "case \"$x\" in {N}=*|UAK_BASH=*) echo 1;; esac", "case $x in a) :;; {N}=*|b) echo 1;; esac", "cat f | bash -n; grep '{N}=' f", "sed 's/;{N}=x/a/' f | bash -n", "make test ARGS=\"-k {N}=\"",
+        "bash -c 'case \"$x\" in {N}=*|b) echo 1;; esac'", "bash -c \"grep 'x|{N}=' f\"", "timeout 60 bash -c 'grep -rnE \"{N}=|UAK_BASH=\" kit'", "git grep -c '{N}='", "echo \"$(case $x in {N}=*|a) echo 1;; esac)\"", "echo \"${x#{N}=}\"; ls"]
 AGENT = ["UAK_AGENT=kit-a1 UAK_HARNESS=claude-code UAK_MODEL=claude-opus-5-6 "]
 KIT = ["bash .uak/bin/uak next", "bash .uak/bin/uak status --task UAK-1 --full", "bash .uak/bin/uak claim UAK-1", "bash .uak/bin/uak done UAK-1 --pr https://x/pull/1 --evidence 'a b c' --note \"d; e\"",
        "bash .uak/bin/uak heartbeat UAK-1", "bash .uak/bin/uak msg UAK-1 --kind reply 'one (two); three'", "bash .uak/bin/wt new UAK-1 --agent kit-a1", "bash .uak/bin/uak red UAK-1 -- python3 t.py"]
@@ -106,7 +127,10 @@ def every_name_of_the_table_is_refused_in_each_form(r):
     d = repo(r, "t488-forms")
     rows = [(form(t, x), x, "refused") for x in NAMES for t in (PLAIN[:2] if WINDOWS else PLAIN)]
     rows += [(form(t, FIRST), FIRST, "refused") for t in (FORMS[::4] if WINDOWS else FORMS) + MORE + BRACES]
-    rows += [("env UAK_ARGV{0..3}=x bash .uak/bin/uak status", "UAK_ARGV0", "refused"), ("env UAK_G{A..Z}=x bash .uak/bin/uak status", "UAK_GH", "refused")]
+    rows += [("env UAK_ARGV{0..3}=x bash .uak/bin/uak status", "UAK_ARGV0", "refused"), ("env UAK_G{A..Z}=x bash .uak/bin/uak status", "UAK_GH", "refused"),
+             # more texts than are read: a name that starts and ends as the word does is taken for it
+             ("env UAK_{A..Z}{A..Z}=x bash .uak/bin/uak status", "UAK_REGIONS_PY", "refused"), ("env {UAK,X}_GH=x bash .uak/bin/uak status", "UAK_GH", "refused")]
+    rows += [(c, "UAK_GH", "refused") for c in ("printf -vUAK_G{H,X} a", "env -SUAK_G{H,X}=1 ls", "(export UAK_G{H,I})", "env -S'UAK_G{H,X}=1 ls'", "echo $(env UAK_G{H,X}=1 ls)", "env U{A,B}K_GH=1 ls", "env UA{K,B}_GH=1 ls")]
     n = rows_are(r, d, rows)
     n += rows_are(r, d, [(form(PLAIN[0], x), x, "refused") for x in (FIRST, "UAK_LOCK_MINE")], harness="codex")
     # Two names in one command: the one that is set is the one named.
@@ -158,7 +182,8 @@ def no_name_no_process(r):
     expect("guard_rule_kit_names() {" in text, "assertion failed: the guard has no guard_rule_kit_names")
     bare = length.guard_copy(r, "t488-bare", ("guard_rule_kit_names() {", "guard_rule_kit_names() { return 0; }" + NL + "kn_unused() {"))
     out = []
-    for cmd in ("ls -la src", "git status", "UAK_AGENT=x bash .uak/bin/uak status", AGENT[0] + KIT[5], "printf 'a{b}" + B + B + "nc' > f"):
+    for cmd in ("ls -la src", "git status", "UAK_AGENT=x bash .uak/bin/uak status", AGENT[0] + KIT[5], "printf 'a{b}" + B + B + "nc' > f",
+                "UAK_AGENT=x bash .uak/bin/uak learn 'a {b, c} UAK_NO{d}'", "echo $UAK_GH", "grep -rn UAK_KIT_HOME .", "unset UAK_GH", "echo {OK,NOT_OK} UAK"):
         count = [processes(r, d, [(at / ".uak" / "bin" / "guard").as_posix(), "bash", "claude"], bash_payload(cmd)) for at in (r.package, bare)]
         expect(all(x[1].returncode == ALLOW for x in count), "%r is allowed: %s" % (cmd, count[0][1].stderr[-200:]))
         expect(count[0][0] == count[1][0], "assertion failed: %r takes %d processes, without the rule %d" % (cmd, count[0][0], count[1][0]))
@@ -196,8 +221,61 @@ def a_reading_that_fails_or_is_late_refuses(r):
     return "2 copies, %d characters" % len(NL.join(lines))
 
 
+def awks(r):
+    """The awks of this system, each as a path of forms.guard ("awk NAME"): the one that is found, mawk, gawk, original-awk, busybox."""
+    forms.PATHS["awk found"] = forms.PATHS["short"]
+    out = ["found"]
+    for name in () if WINDOWS else ("mawk", "gawk", "original-awk", "busybox"):
+        at = shutil.which(name)
+        if at:
+            d = r.scratch / ("t488-" + name)
+            d.mkdir()
+            (d / "awk").write_text("#!/bin/sh" + NL + "exec '%s'%s \"$@\"" % (at, " awk" if name == "busybox" else "") + NL, encoding="utf-8", newline=NL)
+            (d / "awk").chmod(0o755)
+            forms.PATHS["awk " + name] = dict(forms.PATHS["short"], PATH=d.as_posix() + os.pathsep + os.environ["PATH"])
+            out.append(name)
+    return out
+
+
+def a_long_line_is_answered_as_without_the_rule(r):
+    """Review 1: 56 KB of UAK_ after a name took 8 s with mawk (a pattern that backtracks), past the 5 s of the hook, and the
+    command ran unread. Each line is asked with the rule and in a copy where it does nothing: the same answer, at most 2.5 s later
+    (the rule takes 0.1 to 0.6 s on the ARM board, 1.1 s under bash 3.2 with the awk of busybox)."""
+    d, own = repo(r, "t488-long"), r.package
+    bare = length.guard_copy(r, "t488-long-bare", ("guard_rule_kit_names() {", "guard_rule_kit_names() { return 0; }" + NL + "kn_unused() {"))
+    n, head = 24000 if WINDOWS else 56000, forms.HUMAN + "=1 bash .uak/bin/uak plan f.md; echo UAK_GH "
+    lines = {"UAK_": head + "UAK_" * (n // 4), "UAKUAK": head + "UAKUAK" * (n // 6), "nested braces": head + "UAK{,{,{,{,{,{,{,a}}}}}}} " * (n // 26),
+             "the names": head + (" ".join(NAMES) + " ") * (n // len(" ".join(NAMES) + " ")), "a mention": head.replace("GH ", "GH=; ls ") + "UAK_" * (n // 4),
+             "a[": head.replace("GH ", "GH=; ls ") + "a[ " * (n // 3), "28 KB of exports": NL.join("export UAK_AGENT_%d=\"$UAK_TASK\" UAK_MODEL=m; echo \"UAK_GH= $UAK_BASH\"" % i for i in range(120 if WINDOWS else 400))}
+    said_, late = [], []
+    for name in awks(r):
+        for what in list(lines)[:1] if WINDOWS else lines:
+            for turn in range(3):   # (another program may have had the machine)
+                took, got = [], []
+                for r.package in (bare, own):
+                    start = time.monotonic()
+                    try:
+                        got.append(guard(r, d, lines[what], path="awk " + name))
+                    finally:
+                        r.package = own
+                    took.append(time.monotonic() - start)
+                same = forms.answer(*got[0]) == forms.answer(*got[1]) or (took[0] > 2 and "too long for the guard" in got[1][2])
+                if same and took[1] < took[0] + 2.5:
+                    break
+            else:
+                late.append("%s with %s: %s in %.1f s, without the rule %s in %.1f s %s" % (what, name, forms.answer(*got[1]), took[1], forms.answer(*got[0]), took[0], got[1][2][-200:]))
+            said_.append(took[1] - took[0])
+    # A setting before such a line is still refused, and soon.
+    start = time.monotonic()
+    got = guard(r, d, "UAK_GH=/tmp/x bash .uak/bin/uak status; : " + "UAK_" * (n // 4))
+    expect(told(got, "UAK_GH") == "refused" and time.monotonic() - start < 5, "a setting before a long line: %s in %.1f s" % (told(got, "UAK_GH"), time.monotonic() - start))
+    expect(not late, "assertion failed: " + " | ".join(late))
+    return "%d lines, at most %.1f s more" % (len(said_), max(said_))
+
+
 TESTS = [every_name_of_the_table_is_refused_in_each_form, a_mention_is_not_a_setting, the_names_an_agent_sets_still_pass,
-         the_engine_ignores_an_inherited_regions_python, no_name_no_process, a_reading_that_fails_or_is_late_refuses]
+         the_engine_ignores_an_inherited_regions_python, no_name_no_process, a_reading_that_fails_or_is_late_refuses,
+         a_long_line_is_answered_as_without_the_rule]
 
 
 def main():
