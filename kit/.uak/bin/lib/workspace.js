@@ -1428,6 +1428,8 @@
     ["Unknown installation option.", "Opción de instalación desconocida."],
     ["Choose Hackathon or Product before installing.", "Elige Hackathon o Producto antes de instalar."],
     ["Choose at least one supported coding tool.", "Elige al menos una herramienta de código compatible."],
+    ["adoption installs marathon; a hackathon starts a new repository with --mode sprint", "la adopción instala el modo producto (marathon); un hackathon empieza un repositorio nuevo con --mode sprint"],
+    ["The pilot takes paths of letters, digits, . _ - and /, separated by commas (server/,web/).", "El piloto acepta rutas con letras, dígitos, . _ - y /, separadas por comas (server/,web/)."],
     ["Invalid stack or installation preference.", "La tecnología o la preferencia de instalación no es válida."],
     ["Only the diagnostics, usage pacing, the test rule and the deploy link can be changed here.", "Aquí solo se pueden cambiar los diagnósticos, el ritmo de uso, la regla de pruebas y el enlace de despliegue."],
     ["Invalid project preference.", "La preferencia del proyecto no es válida."],
