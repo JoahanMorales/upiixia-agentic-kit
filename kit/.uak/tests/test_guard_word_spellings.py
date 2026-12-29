@@ -45,6 +45,7 @@ def git_exe_is_git(r):
         (EXE + " " + WT + " " + REMOVE + " " + FORCE + " ../wt", "block:worktree"),
         (EXE + " " + PUSH + " origin main", "block:base"),
         (EXE + " " + PUSH + " origin $B", "ask"),
+        ("/x/" + EXE.upper() + " " + PUSH + " origin '$B'", "ask"),
         # As the shell reads the word, and where git for Windows is.
         (GIT + '"".exe' + RH, "block:reset"),
         (GIT + B + ".exe" + RH, "block:reset"),
