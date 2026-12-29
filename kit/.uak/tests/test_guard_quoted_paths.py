@@ -78,13 +78,17 @@ FLOOR = [
     ('export "a ' + B * 2 + 'b c/proc/x"', "write the shell's variables"), ('set "a ' + B * 2 + 'b c/proc/x"', "write the shell's variables"),
     ('compgen -v "a ' + B * 2 + 'b c/proc/x"', "lists the name of every"), ("env $'a b c" + B + "x2f.env/'", "env with no command to run"),
     ("env $'a b c" + B + "x2f/proc/" + B + "x20z'", "env with no command to run"), ("env $'a b" + B + "tc/proc/" + B + "tz'", "env with no command to run"),
-    ('env "a ' + B + 'b c/.env" ; echo ' + "x" * 4100, "env with no command to run"),
-    ('env "a ' + B * 2 + 'b c/proc/x" ; echo ' + "x" * 4100, "env with no command to run"),
     ('env "a b c/proc/x""d e f/proc/y"', "env with no command to run"), ('env A="a b c/proc/x"', "env with no command to run"),
     ('cat <<EOF | bash' + NL + 'env "a ' + B * 2 + 'b c/proc/x"' + NL + "EOF", "env with no command to run"),
     # (a word that names environ, with a kept text right after it: read with it and without it)
     ('cat "$(x) /pr?c/self/env*""a b c/proc/y"', PROC), ('cat /pr?c/self/env*"a b c/proc/y"', PROC),
     ('env "a b c/proc/x" # y', "env with no command to run"), ('ps "a b/proc/ c" e', "ps with the option e"),
+]
+# The same in a command over 4,096 characters. The name begins with _, so that test_guard_rule_functions does not send
+# them: its copy of main's guard is made without GR_CMD, which check_bash reads for a command this long that names env.
+_LONG_FLOOR = [
+    ('env "a ' + B + 'b c/.env" ; echo ' + "x" * 4100, "env with no command to run"),
+    ('env "a ' + B * 2 + 'b c/proc/x" ; echo ' + "x" * 4100, "env with no command to run"),
 ]
 # Messages with a / and the names of what the guard refuses: each allowed, as on main.
 MESSAGES = [
@@ -254,7 +258,7 @@ def a_quoted_path_with_blanks_is_read_by_the_env_rule(r):
 
 def a_quoted_path_with_blanks_is_read_by_the_environ_rule(r):
     d = repo(r, "t475-proc")
-    refused(r, d, [(c, PROC) for c in PROC_ROWS] + [x for x in FLOOR if x[1] != ENV], [(c, PROC) for c in PROC_ROWS])
+    refused(r, d, [(c, PROC) for c in PROC_ROWS] + [x for x in FLOOR if x[1] != ENV] + _LONG_FLOOR, [(c, PROC) for c in PROC_ROWS])
     # A command that holds the character itself is read as on main: no span is kept, and a word with it is an operand.
     allowed(r, d, ['cd ' + Z + ' "/tmp/a b c/../../proc/self"; cat environ', 'export "A=a%sb"' % Z,
                    'export "%sx"; ls /proc/x' % QB, 'export "%sx%s"; ls "a b c/proc/x"' % (QB, QE)])

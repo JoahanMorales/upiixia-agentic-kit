@@ -1,4 +1,4 @@
-# estimated 2026-12-29, no CI run yet
+# estimated 2026-12-29 from a run on Linux of 117 s, no CI run yet
 # rule: max x 1.25 rounded up, never less than max + 2 s
-ci 125
+ci 147
 windows 150
