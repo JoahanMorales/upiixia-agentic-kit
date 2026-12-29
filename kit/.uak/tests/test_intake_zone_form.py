@@ -6,6 +6,7 @@ dropped from the proposal. And the clock's refusal reached the Spanish page in E
 The refusals are the clock's own, asked here on a computer with no zone data (test_clock_zone.hidden_env), and the Spanish is
 what workspace.js's own t() gives them under node; without node the same patterns are read as test_setup_language does."""
 import argparse
+import contextlib
 import importlib.util
 import json
 import os
@@ -18,6 +19,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_clock_zero_offset import zone as write_zone  # noqa: E402
 from test_clock_zone import project, python_lacks_data  # noqa: E402
 from test_setup_zone_posix import load_setup, no_zone_data  # noqa: E402
 
@@ -36,6 +38,32 @@ vm.createContext(ctx);
 vm.runInContext(input.source, ctx);
 process.stdout.write(JSON.stringify(input.texts.map(function (t) { return ctx.UAKWorkspace.t(t); })));
 """
+
+
+# A `date` that knows the two zones of own_zone_data. Some dates ignore TZDIR (macOS, Git Bash), so the clock's bash reads this first
+# (BASH_ENV), the same on every computer; the real date does the arithmetic.
+DATE = """date() {
+  local actual=${TZ:-}
+  case "$actual" in Iceland) actual=GMT0;; Japan) actual=JST-9;; esac
+  TZ=$actual command date "$@"
+}
+"""
+
+
+@contextlib.contextmanager
+def own_zone_data(tmp):
+    """This process and what it starts see a computer whose zone data is one folder with Japan and Iceland. Ubuntu 24.04 and later keep
+    the two in tzdata-legacy, which CI's Linux does not have, so the computer's own data would prove nothing there."""
+    write_zone(tmp, "Iceland", 0, "GMT")
+    write_zone(tmp, "Japan", 32400, "JST")
+    (tmp / "date.sh").write_bytes(DATE.encode())
+    saved = dict(os.environ)
+    os.environ.update(TZDIR=(tmp / "zones").as_posix(), BASH_ENV=(tmp / "date.sh").as_posix())
+    try:
+        yield
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
 
 
 def expect(ok, what):
@@ -105,15 +133,26 @@ def the_intake_takes_a_posix_zone(root, tmp):
 
 
 def the_intake_takes_a_single_word_zone(root, tmp):
-    """Japan, Iceland and GMT: names with no slash. The clock decides when it has the data; the shape lets them through."""
+    """Japan, Iceland and GMT: names with no slash. The shape lets them through and the clock decides: with zone data that has them they
+    are kept, a word that is no zone is not, and on this computer, whatever its data, the intake answers as the form."""
     planning, setup = load_planning(root), load_setup(root)
-    for zone in ("Japan", "Iceland", "GMT", "UTC", "America/Mexico_City"):
+    names = ("Japan", "Iceland", "GMT", "UTC", "America/Mexico_City")
+    here = 0
+    for zone in names:
         expect(kept(planning, zone) == zone, "%s: the shape is a zone's: %r" % (zone, kept(planning, zone)))
         want = zone if setup.real_zone(zone) else None
+        here += bool(want)
         expect(kept(planning, zone, setup.real_zone) == want, "%s: as the form on this computer: %r, form %r" % (
             zone, kept(planning, zone, setup.real_zone), want))
-    if setup.real_zone("America/New_York"):   # with zone data the one-word names are real
-        expect(setup.real_zone("Japan") and setup.real_zone("Iceland"), "the clock knows Japan and Iceland here")
+    real = ("Japan", "Iceland")
+    with own_zone_data(tmp):
+        for zone in real:
+            why = []
+            expect(setup.real_zone(zone, why), "%s: the clock resolves it from the folder's data: %r" % (zone, why))
+            expect(kept(planning, zone, setup.real_zone) == zone, "%s: the intake keeps it: %r" % (zone, kept(planning, zone, setup.real_zone)))
+        expect(kept(planning, "Turtle", setup.real_zone) is None, "Turtle: a word the folder does not have is dropped")
+    return "%d single-word names resolved by the clock from a folder with their data and kept, 1 dropped; %d names as the form on this " \
+           "computer, %d of them real here" % (len(real), len(names), here)
 
 
 def the_clock_refusal_reads_in_spanish(root, tmp):
@@ -161,8 +200,8 @@ def main():
         started = time.monotonic()
         with tempfile.TemporaryDirectory(prefix="uak-intakezone-") as tmp:
             try:
-                test(args.package.resolve(), Path(tmp))
-                print("PASS %s (%.2fs)" % (test.__name__, time.monotonic() - started), flush=True)
+                said = test(args.package.resolve(), Path(tmp))
+                print("PASS %s (%s%.2fs)" % (test.__name__, said + ", " if said else "", time.monotonic() - started), flush=True)
             except Exception as exc:  # noqa: BLE001
                 failed += 1
                 print("FAIL %s (%s: %s)" % (test.__name__, type(exc).__name__, str(exc)[:1500]), flush=True)
