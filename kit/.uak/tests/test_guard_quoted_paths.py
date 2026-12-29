@@ -256,7 +256,8 @@ def a_quoted_path_with_blanks_is_read_by_the_environ_rule(r):
     d = repo(r, "t475-proc")
     refused(r, d, [(c, PROC) for c in PROC_ROWS] + [x for x in FLOOR if x[1] != ENV], [(c, PROC) for c in PROC_ROWS])
     # A command that holds the character itself is read as on main: no span is kept, and a word with it is an operand.
-    allowed(r, d, ['cd ' + Z + ' "/tmp/a b c/../../proc/self"; cat environ', 'export "A=a%sb"' % Z])
+    allowed(r, d, ['cd ' + Z + ' "/tmp/a b c/../../proc/self"; cat environ', 'export "A=a%sb"' % Z,
+                   'export "%sx"; ls /proc/x' % QB, 'export "%sx%s"; ls "a b c/proc/x"' % (QB, QE)])
     return "%d refused" % len(PROC_ROWS)
 
 
@@ -396,7 +397,8 @@ def a_kept_text_changes_no_other_rule(r):
             expect(a == b, "%r: rc %d %s%s where a dropped text gives rc %d %s%s" % (row, a[0], a[1][-200:], a[2][-200:], b[0], b[1][-200:], b[2][-200:]))
     # The rows of the review, each with the answer of main.
     refused(r, d, [('pkill "node server.js --env-file=config/.env" -f', "pkill -f/killall"), ('gh "a b c/.env" pr merge 3 && gh pr merge 3', "gh pr merge skips"),
-                   ('"/opt/my tools x/.env/nice" env UAK_NOW=3 uak status', "UAK_NOW/UAK_TEST_CLOCK")])
+                   ('"/opt/my tools x/.env/nice" env UAK_NOW=3 uak status', "UAK_NOW/UAK_TEST_CLOCK"),
+                   (GITPUSH + ' origin ":x%s"' % Z, "deleting remote branches")])   # (a word with the character itself is no kept text)
     for cmd in ('"/opt/my tools x/.env/nice" env UAK_HUMAN=1 bash .uak/bin/uak plan', '"/opt/my tools x/.env/nice" $G %s origin main' % GITPUSH[4:],
                 '"/opt/my tools x/.env/nice" $(which git) %s origin main' % GITPUSH[4:], 'time -o "a b c/.env" env UAK_HUMAN=1 uak plan',
                 'time -o "my docs x/.env.log" $G %s %s' % (GITPUSH[4:], FORCE)):
