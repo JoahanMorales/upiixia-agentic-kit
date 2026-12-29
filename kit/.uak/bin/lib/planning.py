@@ -497,7 +497,7 @@ INTAKE_FIELDS = {
     "schedule": {
         "start": ("date", 16, "when the event starts, as YYYY-MM-DD HH:MM; null when the year or the hour is missing"),
         "end": ("date", 16, "when the event ends, as YYYY-MM-DD HH:MM; null when the year or the hour is missing"),
-        "zone": ("zone", 60, "the time zone as an IANA name such as America/Mexico_City or UTC; null when the document names none"),
+        "zone": ("zone", 80, "the time zone: an IANA name such as America/Mexico_City or UTC, or a POSIX zone such as CST6 when the document writes one; null when it names none"),
     },
 }
 # One line, no % ^ & | < > " or backticks (it survives a Windows .cmd shim). The document is not in it.
