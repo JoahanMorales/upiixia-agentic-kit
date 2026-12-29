@@ -5590,7 +5590,7 @@ guard_rule_kit_names() {
             if (c == "`") { if (st == 2) put("$"); open("`", 0); i++; continue }
             if (st == 4) { i++; continue }
           }
-          if (c ~ /[;|&()<>\n]/) { if (MK[d] || VK[d]) put("_"); else put(" ; ") }
+          if (c ~ /[;&|()<>\n]/) { if (MK[d] || VK[d]) put("_"); else put(" ; ") }
           else put((c == " " && (MK[d] || VK[d])) ? "_" : c)
           i++; continue
         }
@@ -5617,7 +5617,7 @@ guard_rule_kit_names() {
             x = ""
             while (i <= n) {
               c = C[i]
-              if (x == "" && (c ~ /[ \t\n;|&()<>]/ || (c == b && C[i + 1] == "n"))) break
+              if (x == "" && (c ~ /[ \t\n;&|()<>]/ || (c == b && C[i + 1] == "n"))) break
               i++
               if (x != "" && c == x) { x = ""; continue }
               if (x == "" && (c == q || c == D)) { x = c; HQ[hn] = 1; continue }
@@ -5627,7 +5627,7 @@ guard_rule_kit_names() {
             if (HD[hn] == "" && !HQ[hn]) hn--
             continue
           }
-          i++; while (C[i] ~ /^[<>|&]$/) i++
+          i++; while (C[i] ~ /^[<>&|]$/) i++
           while (C[i] == " " || C[i] == T) i++
           MU[d] = 1; continue
         }
