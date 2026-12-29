@@ -315,3 +315,5 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-amend-474-without-330.md`](v71-amend-474-without-330.md) | v7.1 amend: UAK-474 no longer waits for UAK-330 | written 2026-12-27 |
 | [`v71-amend-330-kit-codex-only.md`](v71-amend-330-kit-codex-only.md) | v7.1 amend: UAK-330, doctor's Codex check runs where the kit's Codex files are | written 2026-12-27 |
 | [`v71-amend-475-closed-terminal.md`](v71-amend-475-closed-terminal.md) | v7.1 amend: UAK-475 also ends the setup server whose terminal was closed | written 2026-12-28 |
+| [`v71-amend-475-cp-not-reached.md`](v71-amend-475-cp-not-reached.md) | v7.1 amend: UAK-475, cp with a folder is not reached, and what a kept path newly refuses | written 2026-12-29 |
+| [`v71-amend-475-kept-spans.md`](v71-amend-475-kept-spans.md) | v7.1 amend: UAK-475 keeps only the spans its two rules read, with a character no reader turns into a blank | written 2026-12-29 |
