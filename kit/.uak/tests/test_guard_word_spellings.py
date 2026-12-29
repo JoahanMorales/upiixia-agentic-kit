@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""UAK-410: three spellings of a git word that the shell reads and the guard did not. Why (follow-ups 107 and 111, played
+"""UAK-410: three spellings of a git command that the shell reads and the guard did not. Why (follow-ups 107 and 111, played
 again on 2026-12-29 on main 78c3b8daf): `git.exe reset --hard` (Git for Windows' own name for git; also with a path, in
 capitals), `git -C 'a b' branch -D x` (a blank inside a quoted value of git's own options, so the rule took its second
 half for the subcommand) and `git re\\<newline>set --hard` (the shell joins the two lines into reset; norm_cmd made the
@@ -125,6 +125,7 @@ def a_backslash_newline_joins_a_word(r):
         (G + cut(PUSH, 2) + " " + FORCE, "block:force"),
         (G + PUSH + " " + cut(FORCE, 4), "block:force"),
         (G + PUSH + " " + cut(FORCE + "-with-lease", 12), "block:force"),
+        (G + PUSH + " " + cut(FORCE + "-with-lease", 4) + "=x", "block:force"),
         (G + PUSH + " " + cut("--del" + "ete", 4) + " origin x", "block:delete"),
         (G + PUSH + " origin " + cut("main", 2), "block:base"),
         (G + PUSH + " origin HEAD:" + cut("claims", 3), "block:claims"),
@@ -140,6 +141,8 @@ def a_backslash_newline_joins_a_word(r):
         (G + PUSH + J + FORCE, "block:force"),
         (G + RESET + " " + HARD + J + "x", "block:reset"),
         (GIT + J + RESET + " " + HARD, "block:reset"),
+        (G + CLEAN + " " + cut(FORCE + "-with-lease", 5), "block:clean"),
+        (G + CLEAN + " " + cut(FORCE, 4) + "=x", "block:clean"),
         ("pu" + J + "sh -c '" + G + RESET + " " + HARD + "'", "block:reset"),
         (G + "status " + J + "--short", "allow"),
         (G + "add a.txt " + J + "  b.txt", "allow"),
@@ -165,8 +168,18 @@ def a_long_command_is_read_the_same_way(r):
     return "%d answers" % len(rows)
 
 
+def the_pieces_read_for_the_branch_rule_are_counted(r):
+    """In a line of git -c and a quoted value, over and over, each git reads on over the values after it: 4 KB took 3.7 s
+    with the awk of busybox, of the guard's 4. So at most 1,500 pieces are read, and past them the answer is main's."""
+    d = W.repo(r, "t410-many")
+    c = GIT + ' -c "' + B + '"a' + B + '"'
+    rows = [(c * 10 + " " + GIT + " -C 'a b'" + BD, "block:branch"), (c * 70 + " " + GIT + " -C 'a b'" + BD, "allow"),
+            (c * 70 + " " + GIT + " -C 'a b c'" + BD, "block:branch")]
+    return "%d answers" % W.each_path(r, d, rows)
+
+
 TESTS = [git_exe_is_git, a_quoted_folder_after_C_keeps_the_rule, a_backslash_newline_joins_a_word,
-         a_long_command_is_read_the_same_way]
+         a_long_command_is_read_the_same_way, the_pieces_read_for_the_branch_rule_are_counted]
 
 
 def main():
