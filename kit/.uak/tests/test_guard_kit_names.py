@@ -68,7 +68,7 @@ PASS = ["grep -rnE '{N}=|UAK_NOTHING=' kit", "grep -rn \"a;{N}=x\" kit | head -5
         "UAK_AGENT=a-1 UAK_HARNESS=claude-code UAK_MODEL=m bash .uak/bin/uak learn \"{N}=x is refused; {N}=y uak too\"", "bash .uak/bin/uak msg UAK-1 --kind reply '({N}=x)'",
         "gh pr create --title t --body '{N}=x; {N}=y uak'", "sed -n '/{N}=/p' kit/.uak/bin/adopt", "awk -F= '/^{N}=/ { print $2 }' f", "python3 -c \"print('a; {N}=x')\"",
         "ls # {N}=x uak status", "{N}_LIST=x bash .uak/bin/uak status", "X{N}=x bash .uak/bin/uak status", "echo x > {N}=y", "echo UAK_{AGENT,TASK}=x", "git commit -m \"$(cat <<'EOF'" + NL + "fix: {N}=x" + NL + "{N}=x uak; {N}=y uak" + NL + "EOF" + NL + ")\"",
-        "diff <(grep {N}= a) <(grep {N}= b)", "x=$(grep '{N}=' f); ls", "docker run -e {N}=x img", "bash .uak/bin/q rg '{N}=|b' kit", "cat f | xargs grep '{N}=;x'", "echo '{N}=x; uak' > f", "env UAK_NO{1..3}=x true", "test -z \"${N}\" && echo unset"]
+        "cat > f <<'EOF'" + NL + "$({N}=x uak) `{N}=x uak`" + NL + "EOF", "git commit -m 'a; {N}=x uak' && bash -c ls", "bash -c ls && grep 'a|{N}=x' f", "diff <(grep {N}= a) <(grep {N}= b)", "x=$(grep '{N}=' f); ls", "docker run -e {N}=x img", "bash .uak/bin/q rg '{N}=|b' kit", "cat f | xargs grep '{N}=;x'", "echo '{N}=x; uak' > f", "env UAK_NO{1..3}=x true", "test -z \"${N}\" && echo unset"]
 AGENT = ["UAK_AGENT=kit-a1 UAK_HARNESS=claude-code UAK_MODEL=claude-opus-5-6 "]
 KIT = ["bash .uak/bin/uak next", "bash .uak/bin/uak status --task UAK-1 --full", "bash .uak/bin/uak claim UAK-1", "bash .uak/bin/uak done UAK-1 --pr https://x/pull/1 --evidence 'a b c' --note \"d; e\"",
        "bash .uak/bin/uak heartbeat UAK-1", "bash .uak/bin/uak msg UAK-1 --kind reply 'one (two); three'", "bash .uak/bin/wt new UAK-1 --agent kit-a1", "bash .uak/bin/uak red UAK-1 -- python3 t.py"]
@@ -187,6 +187,12 @@ def a_reading_that_fails_or_is_late_refuses(r):
     expect((rc, out, err) == (ALLOW, "", ""), "a long text with mentions: rc %d %s%s" % (rc, out[-200:], err[-300:]))
     rc, out, err = guard(r, d, NL.join(lines) + NL + "UAK_GH=x uak status")
     expect(told((rc, out, err), "UAK_GH") == "refused", "a setting after it: rc %d %s" % (rc, err[-300:]))
+    if not WINDOWS:   # many here-documents that no line ends: each looked for in the whole text was 8 s here, past the hook's 5
+        many = "echo UAK_GH=" + NL + "".join("cat <<A%d; " % i for i in range(1200)) + NL + ("x yy" + NL) * 3200
+        start = time.monotonic()
+        rc, _out, err = guard(r, d, many)
+        took = time.monotonic() - start
+        expect(took < 5 and (rc == ALLOW or "too long for the guard" in err), "here-documents without an end: rc %d in %.1f s %s" % (rc, took, err[-300:]))
     return "2 copies, %d characters" % len(NL.join(lines))
 
 
