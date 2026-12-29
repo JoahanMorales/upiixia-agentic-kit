@@ -884,3 +884,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798515198 | deadline abandoned/UAK-473.rejected/1798502296 | ABANDONED | UAK-473 abandoned: owner kit-a201 not seen for 125 min; Claim kept, nothing released.
 - 1798519666 | UAK-333 | Use a new Codex home and local bare origin. Check guide commands in order and verify the first claim in both remote records. Keep hook approval manual. | Why: The user assigned 333 first. It starts on UAK-330 d8dadbbdd before integration.
 - 1798545238 | deadline lease/UAK-333/1798539837 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798545584 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-475 | Why: scope or criteria fixed before review
