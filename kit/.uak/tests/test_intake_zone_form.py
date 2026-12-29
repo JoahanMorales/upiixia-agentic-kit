@@ -96,6 +96,11 @@ def the_intake_takes_a_posix_zone(root, tmp):
                    "%r: the intake answers as the form: %r" % (zone, kept(planning, zone, setup.real_zone)))
         expect(kept(planning, "UTC-6", setup.real_zone) is None and kept(planning, "Narnia/Lamp", setup.real_zone) is None,
                "a zone the clock refuses is dropped")
+    # The form takes up to 80 characters; the longest names with their own change hours pass 60. And the tool is asked for them.
+    long_zone = "<+1030>-10:30:00<+11>-11:00:00,M10.1.0/02:00:00,M4.1.0/02:00:00"
+    expect(len(long_zone) > 60 and setup.TIME_ZONE.fullmatch(long_zone) and kept(planning, long_zone) == long_zone,
+           "a zone of %d characters: %r" % (len(long_zone), kept(planning, long_zone)))
+    expect("POSIX zone such as CST6" in planning.intake_prompt("schedule"), "the tool is asked for a POSIX zone too")
     expect(kept(planning, "x; rm -rf ~") is None and kept(planning, "-x") is None, "the shape alone refuses what is no zone")
 
 
