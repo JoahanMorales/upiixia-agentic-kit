@@ -91,7 +91,8 @@ ORDINARY = [
     'git commit -m "docs/.env: %s %s" -m x%s y' % (GITPUSH, FORCE, B),
     'git commit -m "docs/.env: %s %s"%s-m $%sa%s' % (GITPUSH, FORCE, T, Q, Q),
     'git commit -m "docs/.env: read /proc by name" -m environ', 'git stash push -m "docs/.env %s origin HEAD:main"' % GITPUSH,
-    'export A="a b/.env c"', 'env A=1 cmd "a b c/.env"', 'ls "a b c/.env"', 'git commit -m "docs: never cat .env files"',
+    'gh pr create -d --title t --body "docs/.env: after %s it"' % GITPUSH, 'git tag -f v1 -m "docs/.env: then %s"' % GITPUSH,
+    'git tag -f v1 -m "docs/.env: UAK_HUMAN=1 %s x"' % GITPUSH, 'export A="a b/.env c"', 'env A=1 cmd "a b c/.env"', 'ls "a b c/.env"', 'git commit -m "docs: never cat .env files"',
     'codex exec "never read or cat .env here"', 'gh pr create --title "read config/.env.example first"',
 ]
 
@@ -111,6 +112,7 @@ SPANS = [
     ('"a $(b c) d/.env"', '"a $(b c) d/.env"'), ('"a `b c` d/.env"', '"a `b c` d/.env"'), ('"$HOME/a b c/.env"', '"$HOME/a~b~c/.env"'),
     ('"a b/.env"', '"a b/.env"'), ('"a b"', '"a b"'), ('"\u00f1 \u00e1 b/.env"', '"\u00f1~\u00e1~b/.env"'), ('"a\tb c/.env"', '"a~b~c/.env"'),
     ('"' + "x" * 4088 + ' b c/.env"', None), ('"' + "x" * 4087 + ' b c/.env"', '"' + "x" * 4087 + '~b~c/.env"'), ("'a b' 'c d'", "'a b' 'c d'"),
+    ('"docs/.env: ' + GITPUSH + ' UAK_X=1"', '"docs/.env~~git~~~~X=1"'), ('"my x.push y/.env"', '"my~x.~~y/.env"'),
 ]
 SPANS = [(a, D + D if b is None else b) for a, b in SPANS]
 
