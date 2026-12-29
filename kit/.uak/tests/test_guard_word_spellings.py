@@ -10,6 +10,8 @@ short command (builtins on bash 4 and later) and with UAK_TEST_SHORT=0 (one awk,
 command; on Windows only the short one, see ROW_PATHS there). What mentions the words passes as before, and what main
 refuses with a continuation next to a word stays refused."""
 import argparse
+import json
+import re
 import subprocess
 import tempfile
 import time
@@ -64,6 +66,16 @@ def git_exe_is_git(r):
         ("ssh -p 22 host " + EXE + RH, "block:reset"),
         (W.ansi(GIT, "hex")[:-1] + ".exe'" + RH, "block:reset"),
         ("cmd.exe /c " + EXE + RH, "block:reset"),
+        # Asked on main for the second git: the rule reads from the first one and gives up when its subcommand is not
+        # push, so git.exe is git to it only before push.
+        (EXE + " submodule foreach " + GIT + " " + PUSH + " origin $B", "ask"),
+        (EXE + " bisect run " + GIT + " " + PUSH + " origin $B", "ask"),
+        ("/c/Git/" + EXE.upper() + " submodule foreach " + GIT + " " + PUSH + " origin $B", "ask"),
+        (EXE + " commit -m x " + GIT + " " + PUSH + " origin $B", "ask"),
+        ("env " + EXE + " " + GIT + " " + PUSH + " origin $B", "ask"),
+        (EXE + " -C " + PUSH + " submodule foreach " + GIT + " " + PUSH + " origin $B", "ask"),
+        ("env " + EXE + " -C x --no-pager " + PUSH + " origin $B", "ask"),
+        (EXE + " submodule foreach " + GIT + RH, "block:reset"),
         # What passes: git.exe as a word of another command, in a message, and the commands of every day.
         ("echo " + EXE, "allow"),
         ("echo " + EXE + RH, "allow"),
@@ -157,10 +169,72 @@ def a_backslash_newline_joins_a_word(r):
         (G + "add a.txt " + J + "  b.txt", "allow"),
         (G + PUSH + " " + J + "origin feat/x", "allow"),
         (G + PUSH + " origin feature/" + cut("main", 2), "allow"),
+        # A second line of a script, and what ends the flag: a quote, a tab, a separator.
+        ("ls" + NL + cut(GIT, 2) + RH, "block:reset"),
+        ("(cd x && " + G + PUSH + " " + cut("-f", 1) + ")", "block:force"),
+        ("bash -c '" + G + PUSH + " " + cut("-f", 1) + "'", "block:force"),
+        (G + PUSH + " " + cut("-f", 1) + "\torigin x", "block:force"),
+        (G + BRANCH + " " + cut("-fd", 2) + " feat/x", "block:branch"),
+        ("gh pr --repo o/r " + cut("merge", 3) + " 3", "block:base"),
         ("echo ma" + J + "ke re" + J + "sults", "allow"),
         ("printf 'a" + B + B + "nb" + B + B + "n'", "allow"),
     ]
     return "%d answers" % W.each_path(r, d, rows)
+
+
+def norm(r, cmds, short):
+    """What norm_cmd of the package makes of each command (its text as check_bash has it), all in one bash."""
+    src = (r.package / ".uak" / "bin" / "guard").read_text(encoding="utf-8")
+    code = re.search(r"(?ms)^norm_cmd\(\) \{[^\n]*\n.*?^\}\n", src).group(0)
+    script, data, out = (r.scratch / ("t410-norm." + x) for x in ("sh", "in", "out"))
+    script.write_bytes(("NL=$'\\n'; gb_look() { :; }; SHORT=%d\n%s"
+                        "while IFS= read -r -d '' x; do norm_cmd \"$x\"; printf '%%s\\0' \"$cmd\"; done < \"$1\" > \"$2\"\n"
+                        % (short, code)).encode("utf-8"))
+    data.write_bytes("".join(c + "\0" for c in cmds).encode("utf-8"))
+    r.run([r.bash, script.as_posix(), data.as_posix(), out.as_posix()], cwd=r.scratch, timeout=120)
+    got = out.read_bytes().decode("utf-8").split("\0")[:-1]
+    expect(len(got) == len(cmds), "norm_cmd ended after %d of %d commands" % (len(got), len(cmds)))
+    return got
+
+
+def a_join_never_hides_what_the_blank_showed(r):
+    """Main reads every continuation as a blank. So a command cut anywhere, with anything after the cut, is never answered
+    weaker than the same command with a blank there (review 1: pkill -f\\<newline>x node and git push -f\\<newline>x:y were
+    refused on main and passed). Every cut of these commands; the guard is asked about those that norm_cmd joins."""
+    d = W.repo(r, "t410-floor")
+    G = GIT + " "
+    commands = [
+        "pkill -f node", "cd web && pkill\t-9 -xf 'node server'", "pkill" + " -9" * 14 + " -f x",
+        G + BRANCH + " -D x", G + BRANCH + " -d " + FORCE + " x", G + PUSH + " -f x", G + PUSH + " -d x",
+        G + PUSH + " " + FORCE + "-with-lease", G + PUSH + " --delete x", G + PUSH + " --mirror", G + PUSH + " --prune x",
+        G + PUSH + " origin a/" + NOVERIFY + " x", G + PUSH + "; " + G + CLEAN + " " + FORCE + "-with-lease",
+        G + CLEAN + " -fd", G + "commit -n -m x", G + "commit " + NOVERIFY + " -m x",
+        G + WT + " " + REMOVE + " -f ../w", G + RESET + " " + HARD, "rm -rf ../x", "ssh h merge .env", "gh pr merge 3",
+        PUSH + " -x -c '" + G + PUSH + " -f'", "A=" + RESET, "> \"" + RESET + '"']
+    rows = {}
+    for c in commands:
+        for i in range(1, len(c) + 1):
+            for more in ("", "/", "=", ":", "x", "n/y", "x=1", '"/y"', "$B"):
+                rows[c[:i] + J + more + c[i:]] = c[:i] + " " + more + c[i:]
+    cuts = list(rows)
+    text = [json.dumps(c, ensure_ascii=False)[1:-1] for c in cuts]
+    text = [t.replace(B + '"', '"').replace(B + B, B).replace(B + "t", "\002") for t in text]
+    read = norm(r, text, 1024)
+    if len(W.ROW_PATHS) > 1:   # one awk for each command: every third one
+        for c, x, y in zip(cuts[::3], read[::3], norm(r, text[::3], 0)):
+            expect(x == y, "%r: the builtins read %r, the awk %r" % (c, x, y))
+    rank = {"allow": 0, "ask": 1, "block": 2}
+    joined = [c for c, t, x in zip(cuts, text, read) if x != t.replace(B + B + "n", " ")]
+    expect(len(joined) > 100, "norm_cmd joins only %d of these commands" % len(joined))
+    asked = 0
+    for c in joined[::4 if W.WINDOWS else 1]:   # (a guard call takes four times longer there; the builtins are the same)
+        got = W.answer(*W.guard(r, d, c))
+        if got.startswith("block"):
+            continue
+        blank = W.answer(*W.guard(r, d, rows[c]))
+        asked += 1
+        expect(rank[got.split(":")[0]] >= rank[blank.split(":")[0]], "%r: %s, and %s with a blank" % (c, got, blank))
+    return "%d commands, %d joined, %d asked with a blank too" % (len(cuts), len(joined), asked)
 
 
 def a_long_command_is_read_the_same_way(r):
@@ -208,8 +282,8 @@ def long_lines_of_these_shapes_end_in_time(r):
 
 
 TESTS = [git_exe_is_git, a_quoted_folder_after_C_keeps_the_rule, a_backslash_newline_joins_a_word,
-         a_long_command_is_read_the_same_way, the_pieces_read_for_the_branch_rule_are_counted,
-         long_lines_of_these_shapes_end_in_time]
+         a_join_never_hides_what_the_blank_showed, a_long_command_is_read_the_same_way,
+         the_pieces_read_for_the_branch_rule_are_counted, long_lines_of_these_shapes_end_in_time]
 
 
 def main():
