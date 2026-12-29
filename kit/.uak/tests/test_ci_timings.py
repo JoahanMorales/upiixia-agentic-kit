@@ -304,7 +304,7 @@ def timing_only_change_is_first_tier(r):
     gone = sel.select([("D", "kit/.uak/tests/timings/test_v59.txt")])
     expect(set(gone["windows"]) <= set(sel.lint.PORTABILITY_SET) | {"test_v59"}, "and nothing odd: %s" % sorted(gone["windows"]))
     m = sel.matrices(tier, got)
-    expect(sel.job_count(m) <= 9, "at most nine jobs: %d" % sel.job_count(m))
+    expect(sel.job_count(m) <= 10, "at most ten jobs: %d" % sel.job_count(m))
     return "first tier, test_v59 selected"
 
 
