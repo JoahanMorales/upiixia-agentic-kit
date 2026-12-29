@@ -11,3 +11,4 @@
 ## History
 - 1798519053 | CLAIMED | codex-mac | claim; next: the paragraph of docs/GUIDE.md that starts "Then, in your coding tool"; the block goes after it; lessons shown #319,#15,#13,#12; ahead on UAK-330's handed-in commit d8dadbb | Harness: codex | Model: gpt-6.3-astra
 - 1798519666 | CLAIMED | codex-mac | checkpoint; next: After UAK-330 integrates, merge origin/main here, verify, push, post live proof on new SHA, notify Fable and run done. Then 390 and 395. | Harness: codex | Model: gpt-6.3-astra
+- 1798525437 | CLAIMED | codex-mac | heartbeat; lease until 1798539837 | Harness: codex | Model: gpt-6.3-astra
