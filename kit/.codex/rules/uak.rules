@@ -1,0 +1,298 @@
+# UPIIXIA Agentic Kit: Codex rules (UAK-330), the second refusal layer under Codex beside the guard's hook
+# (.codex/hooks.json). Codex compares the argument list of a command with each pattern as an exact prefix; an element in
+# brackets is a list of alternatives (never in the first place here: one rule per program). A chain of plain words joined
+# by &&, ||, ; or | is checked part by part; a script with a variable, a redirection or a substitution is one call
+# (bash -lc SCRIPT) and no rule here matches it: the guard reads it.
+# Codex reads this file only in a project the person trusts. Rules page: learn.chatgpt.com/docs/agent-configuration/rules
+# (read 2026-12-07). Every rule is the guard's own refusal (kit/.uak/bin/guard, check_bash): edit both together.
+
+# Force push and mirror rewrite shared history.
+prefix_rule(
+    pattern = ["git", "push", ["-f", "--force", "--force-with-lease", "--force-if-includes", "--mirror", "-fu", "-uf"]],
+    decision = "forbidden",
+    justification = "uak.rules: a forced or mirror push rewrites shared history. Merge origin/main and push normally.",
+    match = ["git push --force origin feat/x", "git push -f", "git push --mirror origin"],
+    not_match = ["git push origin feat/x", "git push -u origin feat/x"],
+)
+prefix_rule(
+    pattern = ["git", "push", ["origin", "upstream"], ["-f", "--force", "--force-with-lease", "--force-if-includes", "--mirror"]],
+    decision = "forbidden",
+    justification = "uak.rules: a forced or mirror push rewrites shared history. Merge origin/main and push normally.",
+    match = ["git push origin --force feat/x", "git push origin -f"],
+    not_match = ["git push origin feat/x"],
+)
+
+# Deleting a remote branch is for the branch's human owner.
+prefix_rule(
+    pattern = ["git", "push", ["-d", "--delete"]],
+    decision = "forbidden",
+    justification = "uak.rules: deleting remote branches is for the branch's human owner.",
+    match = ["git push --delete origin feat/x", "git push -d origin feat/x"],
+)
+prefix_rule(
+    pattern = ["git", "push", ["origin", "upstream"], ["-d", "--delete"]],
+    decision = "forbidden",
+    justification = "uak.rules: deleting remote branches is for the branch's human owner.",
+    match = ["git push origin --delete feat/x"],
+    not_match = ["git push origin feat/x"],
+)
+
+# The base and the claims branch: merges land through uak merge ID (the gate); claims are written by uak commands only.
+prefix_rule(
+    pattern = ["git", "push", ["origin", "upstream"], ["main", "master", "HEAD:main", "HEAD:master", "HEAD:refs/heads/main", "HEAD:refs/heads/master"]],
+    decision = "forbidden",
+    justification = "uak.rules: a push to the base skips the merge gate. Push your feat/ branch; bash .uak/bin/uak merge ID lands it.",
+    match = ["git push origin main", "git push origin HEAD:main"],
+    not_match = ["git push origin feat/main-menu", "git push origin feat/x"],
+)
+prefix_rule(
+    pattern = ["git", "push", ["-u", "--set-upstream"], ["origin", "upstream"], ["main", "master", "HEAD:main", "HEAD:master"]],
+    decision = "forbidden",
+    justification = "uak.rules: a push to the base skips the merge gate. Push your feat/ branch; bash .uak/bin/uak merge ID lands it.",
+    match = ["git push -u origin main"],
+    not_match = ["git push -u origin feat/x"],
+)
+prefix_rule(
+    pattern = ["git", "push", ["origin", "upstream"], ["claims", "HEAD:claims", "HEAD:refs/heads/claims"]],
+    decision = "forbidden",
+    justification = "uak.rules: the claims branch is written only by uak commands (claim, done, release), never by a push of yours.",
+    match = ["git push origin claims", "git push origin HEAD:claims"],
+    not_match = ["git push origin feat/claims-page"],
+)
+
+# Local commands that lose work.
+prefix_rule(
+    pattern = ["git", "reset", ["--hard", "--har", "--ha"]],
+    decision = "forbidden",
+    justification = "uak.rules: git reset --hard destroys uncommitted work. Use git stash or a wip: commit.",
+    match = ["git reset --hard", "git reset --hard HEAD~1"],
+    not_match = ["git reset --soft HEAD~1", "git reset HEAD file.txt"],
+)
+prefix_rule(
+    pattern = ["git", "clean", ["-f", "-ff", "-fd", "-df", "-fx", "-xf", "-fdx", "-fxd", "-dfx", "-dxf", "-xdf", "-xfd", "-ffd", "-ffdx", "--force"]],
+    decision = "forbidden",
+    justification = "uak.rules: git clean -f deletes untracked files (including .env). Delete your files one by one.",
+    match = ["git clean -f", "git clean -fdx", "git clean --force build"],
+    not_match = ["git clean -n", "git clean --dry-run"],
+)
+prefix_rule(
+    pattern = ["git", "clean", ["-d", "-x", "-dx", "-xd"], ["-f", "-ff", "--force"]],
+    decision = "forbidden",
+    justification = "uak.rules: git clean -f deletes untracked files (including .env). Delete your files one by one.",
+    match = ["git clean -d -f"],
+    not_match = ["git clean -d -n"],
+)
+prefix_rule(
+    pattern = ["git", "branch", ["-D", "-Df", "-fD", "-df", "-fd"]],
+    decision = "forbidden",
+    justification = "uak.rules: git branch -D: delete only your merged branches, with -d.",
+    match = ["git branch -D feat/x"],
+    not_match = ["git branch -d feat/x", "git branch -f feat/x HEAD"],
+)
+prefix_rule(
+    pattern = ["git", "branch", ["-d", "--delete"], ["-f", "--force"]],
+    decision = "forbidden",
+    justification = "uak.rules: git branch -D: delete only your merged branches, with -d.",
+    match = ["git branch -d -f feat/x", "git branch --delete --force feat/x"],
+    not_match = ["git branch -d feat/x"],
+)
+prefix_rule(
+    pattern = ["git", "branch", ["-f", "--force"], ["-d", "--delete"]],
+    decision = "forbidden",
+    justification = "uak.rules: git branch -D: delete only your merged branches, with -d.",
+    match = ["git branch --force --delete feat/x"],
+    not_match = ["git branch -f feat/x HEAD"],
+)
+prefix_rule(
+    pattern = ["git", "worktree", "remove", ["-f", "--force", "-ff"]],
+    decision = "forbidden",
+    justification = "uak.rules: worktree remove --force loses uncommitted changes. Use bash .uak/bin/wt rm ID.",
+    match = ["git worktree remove --force ../wt", "git worktree remove -f ../wt"],
+    not_match = ["git worktree remove ../wt"],
+)
+
+# Skipping or turning off the kit's git hooks (the secret scan, the AI-line check, the base and claims refusal).
+prefix_rule(
+    pattern = ["git", "commit", ["--no-verify", "-n"]],
+    decision = "forbidden",
+    justification = "uak.rules: --no-verify skips the pre-commit secret scanner.",
+    match = ["git commit --no-verify -m wip", "git commit -n -m wip"],
+    not_match = ["git commit -m wip"],
+)
+prefix_rule(
+    pattern = ["git", ["push", "merge", "am", "rebase"], "--no-verify"],
+    decision = "forbidden",
+    justification = "uak.rules: --no-verify skips the kit's git hooks.",
+    match = ["git push --no-verify origin feat/x"],
+    not_match = ["git push -n origin feat/x"],
+)
+prefix_rule(
+    pattern = ["git", "push", ["origin", "upstream"], "--no-verify"],
+    decision = "forbidden",
+    justification = "uak.rules: --no-verify skips the kit's git hooks.",
+    match = ["git push origin --no-verify feat/x"],
+)
+prefix_rule(
+    pattern = ["git", "-c", ["core.hooksPath=/dev/null", "core.hookspath=/dev/null", "core.hooksPath=", "core.hookspath=", "core.hooksPath=NUL", "core.hooksPath=.git/hooks"]],
+    decision = "forbidden",
+    justification = "uak.rules: core.hooksPath set by a command turns the kit's git hooks off. bash .uak/bin/doctor --fix puts them back.",
+    match = ["git -c core.hooksPath=/dev/null commit -m wip", "git -c core.hooksPath= push origin feat/x"],
+    not_match = ["git -c core.hooksPath=.uak/githooks status", "git -c user.name=x commit -m wip"],
+)
+prefix_rule(
+    pattern = ["git", "config", ["core.hooksPath", "core.hookspath"], ["/dev/null", "NUL", ".git/hooks"]],
+    decision = "forbidden",
+    justification = "uak.rules: core.hooksPath set by a command turns the kit's git hooks off. bash .uak/bin/doctor --fix puts them back.",
+    match = ["git config core.hooksPath /dev/null"],
+    not_match = ["git config core.hooksPath", "git config core.hooksPath .uak/githooks", "git config --get core.hooksPath"],
+)
+prefix_rule(
+    pattern = ["git", "config", ["--local", "--global", "--worktree", "--system"], ["core.hooksPath", "core.hookspath"], ["/dev/null", "NUL", ".git/hooks"]],
+    decision = "forbidden",
+    justification = "uak.rules: core.hooksPath set by a command turns the kit's git hooks off. bash .uak/bin/doctor --fix puts them back.",
+    match = ["git config --local core.hooksPath /dev/null"],
+    not_match = ["git config --local core.hooksPath .uak/githooks"],
+)
+prefix_rule(
+    pattern = ["git", "config", ["--unset", "--unset-all", "unset"], ["core.hooksPath", "core.hookspath"]],
+    decision = "forbidden",
+    justification = "uak.rules: core.hooksPath unset by a command turns the kit's git hooks off. bash .uak/bin/doctor --fix puts them back.",
+    match = ["git config --unset core.hooksPath"],
+    not_match = ["git config --get core.hooksPath"],
+)
+
+# Not git: secrets, the person's machine, publishing and merges outside the gate.
+prefix_rule(
+    pattern = ["cat", [".env", "./.env"]],
+    decision = "forbidden",
+    justification = "uak.rules: .env holds secrets and never enters context. Read .env.example or ask which variable exists.",
+    match = ["cat .env"],
+    not_match = ["cat .env.example"],
+)
+prefix_rule(
+    pattern = ["head", [".env", "./.env"]],
+    decision = "forbidden",
+    justification = "uak.rules: .env holds secrets and never enters context. Read .env.example or ask which variable exists.",
+    match = ["head .env"],
+)
+prefix_rule(
+    pattern = ["tail", [".env", "./.env"]],
+    decision = "forbidden",
+    justification = "uak.rules: .env holds secrets and never enters context. Read .env.example or ask which variable exists.",
+    match = ["tail .env"],
+)
+prefix_rule(
+    pattern = ["less", [".env", "./.env"]],
+    decision = "forbidden",
+    justification = "uak.rules: .env holds secrets and never enters context. Read .env.example or ask which variable exists.",
+    match = ["less .env"],
+)
+prefix_rule(
+    pattern = ["more", [".env", "./.env"]],
+    decision = "forbidden",
+    justification = "uak.rules: .env holds secrets and never enters context. Read .env.example or ask which variable exists.",
+    match = ["more .env"],
+)
+prefix_rule(
+    pattern = ["bat", [".env", "./.env"]],
+    decision = "forbidden",
+    justification = "uak.rules: .env holds secrets and never enters context. Read .env.example or ask which variable exists.",
+    match = ["bat .env"],
+)
+prefix_rule(
+    pattern = ["nl", [".env", "./.env"]],
+    decision = "forbidden",
+    justification = "uak.rules: .env holds secrets and never enters context. Read .env.example or ask which variable exists.",
+    match = ["nl .env"],
+)
+prefix_rule(
+    pattern = ["source", [".env", "./.env"]],
+    decision = "forbidden",
+    justification = "uak.rules: .env holds secrets and never enters context. Read .env.example or ask which variable exists.",
+    match = ["source .env"],
+)
+prefix_rule(
+    pattern = ["sudo"],
+    decision = "forbidden",
+    justification = "uak.rules: sudo needs the human: ask them to run it themselves.",
+    match = ["sudo apt install x", "sudo -n true"],
+    not_match = ["sudoku"],
+)
+prefix_rule(
+    pattern = ["pkill", ["-f", "--full"]],
+    decision = "forbidden",
+    justification = "uak.rules: pkill -f matches by pattern and can kill other agents' servers. Kill exact PIDs: bash .uak/bin/wt stop.",
+    match = ["pkill -f node"],
+    not_match = ["pkill node"],
+)
+prefix_rule(
+    pattern = ["killall"],
+    decision = "forbidden",
+    justification = "uak.rules: killall matches by name and can kill other agents' servers. Kill exact PIDs: bash .uak/bin/wt stop.",
+    match = ["killall node"],
+)
+prefix_rule(
+    pattern = ["npm", "publish"],
+    decision = "forbidden",
+    justification = "uak.rules: publishing outside the repo is a human action.",
+    match = ["npm publish"],
+    not_match = ["npm pack", "npm test"],
+)
+prefix_rule(
+    pattern = ["pnpm", "publish"],
+    decision = "forbidden",
+    justification = "uak.rules: publishing outside the repo is a human action.",
+    match = ["pnpm publish"],
+)
+prefix_rule(
+    pattern = ["yarn", "publish"],
+    decision = "forbidden",
+    justification = "uak.rules: publishing outside the repo is a human action.",
+    match = ["yarn publish"],
+)
+prefix_rule(
+    pattern = ["uv", "publish"],
+    decision = "forbidden",
+    justification = "uak.rules: publishing outside the repo is a human action.",
+    match = ["uv publish"],
+)
+prefix_rule(
+    pattern = ["poetry", "publish"],
+    decision = "forbidden",
+    justification = "uak.rules: publishing outside the repo is a human action.",
+    match = ["poetry publish"],
+)
+prefix_rule(
+    pattern = ["twine", "upload"],
+    decision = "forbidden",
+    justification = "uak.rules: publishing outside the repo is a human action.",
+    match = ["twine upload dist/*"],
+)
+prefix_rule(
+    pattern = ["docker", "push"],
+    decision = "forbidden",
+    justification = "uak.rules: publishing outside the repo is a human action.",
+    match = ["docker push org/app:1"],
+    not_match = ["docker pull org/app:1"],
+)
+prefix_rule(
+    pattern = ["gh", "release", "create"],
+    decision = "forbidden",
+    justification = "uak.rules: publishing outside the repo is a human action.",
+    match = ["gh release create v1"],
+    not_match = ["gh release view v1"],
+)
+prefix_rule(
+    pattern = ["gh", "repo", ["create", "delete", "edit"]],
+    decision = "forbidden",
+    justification = "uak.rules: creating, deleting or editing a repository is a human action.",
+    match = ["gh repo create org/app --public"],
+    not_match = ["gh repo view", "gh repo clone org/app"],
+)
+prefix_rule(
+    pattern = ["gh", "pr", "merge"],
+    decision = "forbidden",
+    justification = "uak.rules: gh pr merge skips the merge gate. Run bash .uak/bin/uak merge ID; a human merges on GitHub themselves.",
+    match = ["gh pr merge 3 --squash"],
+    not_match = ["gh pr view 3", "gh pr create --fill"],
+)
