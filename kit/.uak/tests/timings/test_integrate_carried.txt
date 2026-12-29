@@ -1,0 +1,4 @@
+# provisional: linux 83 s and windows 122 s in CI run 51936222639 with nine cases (122 s here); now eleven cases and a table of 57
+# histories, 178 s here, so 122 s expected on linux; windows runs the same two cases. rule: x 1.25 rounded up, until CI measures
+ci 152
+windows 153

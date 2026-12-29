@@ -231,6 +231,195 @@ Restore them and fix the code. If a test is wrong, do not change it: uak msg hum
   case "$ttype" in bug*|Bug*|fix*) f="$f A bug starts with the test that reproduces it.";; esac
   case "$policy" in yes|required) UAK_CODE=red-missing conflict "$f";; *) say "WARN: $f" >&2;; esac
 }
+# What landed on the base with the approved commit SHA and nobody read, for integrate_name_landed; run in a subshell ($(…)), as it
+# reads the history as it is (no graft, no replace ref, no list of cut commits of the caller: UAK-358). The rule, in sets:
+# - READ: SHA and every commit under it (its tree against the base it was made on is what the reviewer saw), and everything the base
+#   had before the first commit of its own line that contains the work: M^1. A clean merge of the base brings only that.
+# - THE TASK'S SIDE: the branch's own line over SHA (the line of first parents that goes through SHA, off the base's own line), all of
+#   its tip when that landed, and whatever those commits merged. What is there and is not READ is unread. A commit of that line is
+#   another task's (a task built on this one, a train started on this commit) only when words say so: the merge that brought the
+#   line, then the commit's own subject; only an id of the backlog or of claims counts. When nothing says so, it is this task's.
+#   Where SHA is on the base's own line (a fast-forward) every branch cut there looks the same, so there only this task's id tells.
+# - THE ROAD: the merges by which the work reached the base (into a train, that train into another, into the base; of any number of
+#   parents) and the merges on the task's side. Each must be what Git makes of its parents by itself; else a person changed it.
+# - SHA is not on the base (squash, cherry-pick, rebase, amended): the commits that first gave a file of SHA the content it has
+#   there are the landing. A file in one of them that SHA never touched is unread, and so is another commit there whose subject begins
+#   with this task's id. Their road is asked too.
+# Not told: a commit somebody makes by itself on a train or on the base that is not on the task's line (it is the train's), and a
+# late commit whose own subject names another task, brought by a merge that names none.
+# Prints a line each: "squash" (SHA is not on the base), "parts" (the tip landed apart from SHA, or was pushed as the base), "U COMMIT"
+# (unread), "L COMMIT" and "H COMMIT" (a merge a person changed: on the task's side, on the road), "X COMMIT" (a squash with more), and
+# "end", without which nothing is proven.
+# Why (review of UAK-501, 2026-12-26): the first form asked about ONE merge commit. A task landed by a train was unreviewed for main's
+# own commits, and a late commit in a train, in a merge of three parents or in a second merge was credited.
+integrate_landing() { # APPROVED_SHA TIP
+  local sha=$1 tip=$2 base=refs/uak/base f="$TXROOT/landing" pr= only= skip= rc=0 kind= c= what= who= one=
+  export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE="$TXROOT/no-grafts"; unset GIT_SHALLOW_FILE
+  # Does Git make the tree $1 of the parents $2…, by itself? Asked as rm_clean_merge_tree does, and when that says no (a Git before
+  # 2.38 reads whole files only there, and it takes two parents) the merge is made again, in an empty repository of its own over the
+  # same objects: no config of the person (a hook, a filter, a signature asked for); the project's .gitattributes are read, for merge=union.
+  remade() {
+    local want=$1 w= got=; shift
+    # Its status counts too: a newer Git prints the tree of a conflict, with the marks in the files, and fails.
+    if [ "$#" -eq 2 ] && got=$(rm_clean_merge_tree "$1" "$2") && [ "$got" = "$want" ]; then return 0; fi
+    w=$(mktemp -d "$TXROOT/again.XXXXXX") || return 1
+    ( unset GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
+      export HOME="$w" XDG_CONFIG_HOME="$w" GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=uak GIT_AUTHOR_EMAIL=uak@invalid GIT_COMMITTER_NAME=uak GIT_COMMITTER_EMAIL=uak@invalid
+      git init -q --template= "$w" && mkdir -p "$w/.git/info" && export GIT_OBJECT_DIRECTORY="$TX/.git/objects" || exit 1
+      git -C "$w" cat-file blob "$1:.gitattributes" > "$w/.git/info/attributes"
+      [ ! -s "$TX/.git/shallow" ] || cp "$TX/.git/shallow" "$w/.git/shallow" || exit 1
+      git -C "$w" update-ref HEAD "$1" && git -C "$w" read-tree HEAD && shift &&
+        git -C "$w" merge -q --no-commit --no-ff --allow-unrelated-histories "$@" < /dev/null && [ "$(git -C "$w" write-tree)" = "$want" ]
+    ) > /dev/null 2>&1
+  }
+  pr=$(printf '%s' "$PR_URL" | sed -n 's#.*/pull/\([0-9][0-9]*\).*#\1#p')
+  { for one in "$TX"/tasks/*.md; do one=${one##*/}; printf '%s\n' "${one%.md}"; done; [ ! -f "${BACKLOG:-}" ] || awk '/^## / { print $2 }' "$BACKLOG"; } > "$f-ids"
+  # first(): whose a subject is, by the first id in it (a PR number when it has none); others(): does it name another task?
+  who="$MERGE_NAMES_AWK"'
+    function first(l,   i, k, w) { k = split(tolower(l), w, /[^0-9a-z-]+/)
+      for (i = 1; i <= k; i++) { if (w[i] == tolower(id)) return "this"; if (w[i] in known) return "other" }
+      return names(l, id, pr) ? "this" : "" }
+    function others(l,   i, k, w) { k = split(tolower(l), w, /[^0-9a-z-]+/)
+      for (i = 1; i <= k; i++) if (w[i] != tolower(id) && (w[i] in known)) return 1
+      return 0 }'
+  git -C "$TX" log --topo-order --no-show-signature --format='%H%x09%h%x09%P%x09%s' "$base" --not "$sha" > "$f-log" || return 1
+  # A commit whose parents this clone does not have hides what it descends from.
+  [ ! -s "$TX/.git/shallow" ] || { cut -f 1 "$f-log" | grep -qxFf "$TX/.git/shallow"; [ "$?" -eq 1 ]; } || return 1
+  git -C "$TX" merge-base --is-ancestor "$sha" "$base" || rc=$?
+  case "$rc" in
+    0) # The branch was moved to the base after its merge ("merge on GitHub, then pull main"): its tip says nothing more.
+      [ "$sha" = "$tip" ] || ! rm_main_merges_only "$sha" "$tip" || skip=1;;
+    1) printf 'squash\n'
+      c=$(git -C "$TX" merge-base "$base" "$sha") || { printf 'end\n'; return 0; }
+      { sed 's/^/i/' "$f-ids" &&
+        git -C "$TX" -c core.quotePath=true diff --raw --no-abbrev --no-renames --no-ext-diff --ignore-submodules=none "$c" "$sha" | sed 's/^/w/' &&
+        git -C "$TX" -c core.quotePath=true log --no-merges --no-renames --no-show-signature --ignore-submodules=none --root --name-only --format= "$sha" --not "$base" | sed 's/^/p/' &&
+        git -C "$TX" -c core.quotePath=true log --topo-order --reverse --no-merges --raw --no-abbrev --no-renames --no-show-signature --ignore-submodules=none --root \
+          --format='c%H%x09%h %s' "$base" --not "$sha" && printf 'c\n'; } > "$f-files" || return 1
+      awk -F '\t' -v id="$ID" -v pr="$pr" "$who"'
+        function told(   brings, more, late, i, p, mine) {
+          for (i = 1; i <= np; i++) { p = path[i]
+            if (!(p in own)) more = 1
+            else if ((p in want) && ver[i] == want[p] && !(p in got)) { got[p]; brings++ }
+            else if ((p in got) && ver[i] != want[p]) late = 1 }
+          mine = names(sub1, id, pr)
+          if (brings && (mine || brings == nw || !others(sub1))) { print "R " sha; if (more) print "X " sub1 }
+          else if ((more || late) && first(sub1) == "this" && sub1 !~ /^[0-9a-f]+ Revert "/) print "U " sub1 }
+        { k = substr($0, 1, 1) }
+        k == "i" { known[tolower(substr($0, 2))]; next }
+        k == "p" { if (length($0) > 1) own[substr($0, 2)]; next }
+        k == "w" { split($1, r, " "); own[$2]; want[$2] = r[2] " " r[4]; nw++; next }
+        k == "c" { if (sha != "") told(); sha = substr($1, 2); sub1 = substr($0, length($1) + 2); np = 0; next }
+        k == ":" { split($1, r, " "); path[++np] = $2; ver[np] = r[2] " " r[4] }' "$f-files" > "$f-found" || return 1
+      while read -r kind what; do
+        if [ "$kind" = R ]; then only="$only $what"; else printf '%s %s\n' "$kind" "$what"; fi
+      done < "$f-found";;
+    *) return 1;;
+  esac
+  awk -F '\t' -v s="$sha" -v t="$tip" -v skip="$skip" -v only="$only" -v squash="$rc" -v id="$ID" -v pr="$pr" "$who"'
+    # below: X and what descends from it. above(): X and what it descends from, as far as SHA. road[1..nr]: the merges by which X
+    # reached the base, the one on its own line first; at each, the line of the parent that holds X is followed down.
+    function down(x,   i, j, m, p) { split("", below); below[x]
+      for (i = n; i > 0; i--) { m = split(pa[ord[i]], p, " "); for (j = 1; j <= m; j++) if (p[j] in below) below[ord[i]] } }
+    function above(x, set,   i, j, m, p) { split("", set); set[x]
+      for (i = 1; i <= n; i++) if (ord[i] in set) { m = split(pa[ord[i]], p, " "); for (j = 1; j <= m; j++) set[p[j]] } }
+    function route(x,   c, h, j, m, p) { down(x); nr = 0; h = ord[1]
+      while (h != "") { c = h; while (c != x && (p1[c] in below)) c = p1[c]
+        if (c == x) return
+        road[++nr] = c; m = split(pa[c], p, " "); h = ""
+        for (j = 2; j <= m; j++) if (p[j] == x || (h == "" && (p[j] in below))) h = p[j] } }
+    function asked(   j) { for (j = 1; j <= nr; j++) if (!(road[j] in ask)) ask[road[j]] = "H" }
+    function before() { split("", had); if (nr) above(p1[road[1]], had) }
+    function take(set,   i, c) { for (i = 1; i <= n; i++) { c = ord[i]
+      if ((c in set) && !(c in had)) { if (np[c] < 2) unread[c]; else ask[c] = "L" } } }
+    FILENAME == ARGV[1] { known[tolower($1)]; next }
+    { ord[++n] = $1; pa[$1] = $3; np[$1] = split($3, q, " "); p1[$1] = q[1]
+      text[$1] = $2 " " substr($0, length($1) + length($2) + length($3) + 4); seen[$1] }
+    END {
+      for (c = ord[1]; c in seen; c = p1[c]) line[c]
+      if (c == s) line[s]
+      if (squash) { m = split(only, x, " "); for (i = 1; i <= m; i++) { route(x[i]); asked() } }
+      else if (n) {
+        route(s); asked(); first1 = nr ? road[1] : ""
+        if (t != s && (t in seen) && !(skip && (t in line) && !(s in line))) {
+          route(t); asked(); before(); above(t, set); take(set)
+          if ((s in line) || (t in line) || road[1] != first1) print "parts" }
+        for (i = n; i > 0; i--) { c = ord[i]; if (!(c in line) && (p1[c] == s || (p1[c] in mine))) { mine[c]; inner[p1[c]] } }
+        for (i = 1; i <= n; i++) { h = ord[i]; if (!(h in mine) || (h in inner)) continue
+          route(h); before(); any = 0; m = text[road[nr]]; a = names(m, id, pr); b = others(m)
+          for (c = h; c != s; c = p1[c]) {
+            k = (a && !b) ? "this" : first(text[c]); if (k == "") k = (b && !a) || (s in line) ? "other" : "this"
+            if (k != "this") continue
+            any = 1; split("", set); set[c]; if (np[c] > 1) { m = split(pa[c], x, " "); for (j = 2; j <= m; j++) { above(x[j], more); for (k in more) set[k] } }
+            take(set) }
+          if (any) asked() }
+        if (s in line) for (i = 1; i <= n; i++) { c = ord[i]; if ((c in line) && np[c] < 2 && first(text[c]) == "this") unread[c] } }
+      for (i = 1; i <= n; i++) { c = ord[i]
+        if (c in unread) print "U " text[c]
+        else if (c in ask) print ask[c] " " c " " pa[c] }
+      print "end" }' "$f-ids" "$f-log" > "$f-sets" || return 1
+  while read -r kind c what; do
+    case "$kind" in
+      U) printf 'U %s %s\n' "$c" "$what";;
+      L|H) remade "$(git -C "$TX" rev-parse "$c^{tree}")" $what || printf '%s %s\n' "$kind" "$(git -C "$TX" log -1 --no-show-signature --format='%h %s' "$c")";;
+      *) printf '%s\n' "$kind";;
+    esac
+  done < "$f-sets"
+}
+# What landed with the approved commit and nobody read (integrate_landing), told (say) and kept for the event (INT_UNREVIEWED).
+# INT_CARRIED=yes: the base got the approved commit and clean merges of the base, nothing else, squashed or not. A tip that landed
+# apart from the approved commit, or that was pushed as the base, or a squash of a tip with more merges, gets the answer of
+# integrate_name_unreviewed (UAK-358), which names all of it.
+# Why (review of UAK-358, 2026-12-24): a change by hand inside the merge commit, and commits pushed after `done` whose branch
+# was deleted, reached main under the approval of an older commit and nobody was told.
+integrate_name_landed() { # APPROVED_SHA TIP
+  local kind= what= named= n=0 hand= more= side= apart= squash= whole=
+  INT_UNREVIEWED= INT_CARRIED=
+  while read -r kind what; do
+    case "$kind" in
+      squash) squash=yes;; parts) apart=yes;; end) whole=yes;;
+      U) n=$((n + 1)); named="$named${named:+; }$what";;
+      X) more="$more${more:+; }$what";;
+      L|H) hand="$hand${hand:+; }$what"; [ "$kind" = H ] || side=yes;;
+    esac
+  done <<< "$(integrate_landing "$1" "$2")"
+  if [ "$n" -gt 0 ]; then
+    INT_UNREVIEWED="$n commit$([ "$n" -eq 1 ] || printf 's') after the approved SHA $([ "$n" -eq 1 ] && printf 'is' || printf 'are') on $BASE without a review: $named"
+    say "NOTE integrate $ID: $INT_UNREVIEWED"
+  elif [ -z "$whole" ]; then
+    integrate_name_unreviewed "$1" "$2"; INT_CARRIED=
+    say "NOTE integrate $ID: Git could not tell everything that reached $BASE with the approved commit, so nothing is credited"; return 0
+  elif [ -n "$apart" ] || { [ -n "$squash" ] && [ "$1" != "$2" ]; }; then integrate_name_unreviewed "$1" "$2"; INT_CARRIED=
+  elif [ -n "$side" ]; then say "NOTE integrate $ID: every commit after the approved SHA came from $BASE, but nothing proves that the merges hold nothing else."
+  elif [ -z "$hand$more" ]; then INT_CARRIED=yes; fi
+  if [ -n "$hand" ]; then
+    hand="in the history of $BASE and not what Git makes of its parents by itself (a change by hand or a conflict somebody resolved), so nobody reviewed that part: $hand"
+    INT_UNREVIEWED="$INT_UNREVIEWED${INT_UNREVIEWED:+. }$hand"; say "NOTE integrate $ID: $hand"
+  fi
+  if [ -n "$more" ]; then
+    more="on $BASE in one commit with files that the approved commit does not have, so nobody reviewed them: $more"
+    INT_UNREVIEWED="$INT_UNREVIEWED${INT_UNREVIEWED:+. }$more"; say "NOTE integrate $ID: $more"
+  fi
+}
+# approval_check for work the base has already. Read against that base, any branch merged into the task's after the approval
+# looks like a merge of the base, so what landed is asked too (integrate_landing), squashed or not: more than the approved commit
+# and merges of the base is the row "an approval of an older SHA" of PROTOCOL.md. In gh mode GitHub's approval names the tip.
+# Why (review of UAK-358, 2026-12-24): a task approved, then another branch merged into it, then landed with a merge commit,
+# was recorded with its reviewer and no Unreviewed.
+integrate_approval() { # TIP
+  local sha= got=
+  approval_check "$1" "$PR_URL" || return 1
+  [ "$RM_REVIEW_MODE" = claims ] || return 0
+  sha=$(field "$TX/reviews/$ID.md" SHA)
+  if git -C "$TX" merge-base --is-ancestor "$1" refs/uak/base; then
+    integrate_name_landed "$sha" "$1" > /dev/null
+    [ "$INT_CARRIED" != yes ] || return 0
+  else # integrated_check compares the tree; here only what came besides it is asked
+    got=$(integrate_landing "$sha" "$1")
+    printf '%s\n' "$got" | grep -q '^[ULHX] ' || [ "${got##*$'\n'}" != end ] || return 0
+  fi
+  RM_REASON="The history of $BASE does not show that only the approved commit of $ID and merges of $BASE landed, and nobody reviewed the rest (uak integrate $ID names it and records the task)"; return 1
+}
 # integrate: an agent records a merged PR of a task in REVIEW whose merged tip has a valid approval (the proof is
 # verifiable), and the record credits that reviewer (Reviewer). With no valid approval of the merged tip nobody is
 # recorded as its reviewer (UAK-287): the record says Approval: none (or REVIEWER@SHA of an older approval),
@@ -245,7 +434,7 @@ Restore them and fix the code. If a test is wrong, do not change it: uak msg hum
 integrate_normal() { # TIP: the approval and the proof of the reviewed content; INT_WHY says what failed
   INT_WHY= INT_ASKS_HUMAN= INT_APPROVED= INT_PROVED=
   # INT_APPROVED: the tip has a valid approval, so a line naming the commit credits its reviewer (UAK-260).
-  if approval_check "$1" "$PR_URL"; then INT_APPROVED=yes; else
+  if integrate_approval "$1"; then INT_APPROVED=yes; else
     # INT_ASKS_HUMAN: INT_WHY ends with the human's line, which integrate_mutate completes when it refuses (UAK-260).
     INT_WHY="$RM_REASON. Approve the merged SHA first: uak review $ID --sha ${1:-SHA} --verdict approve. A human merged it? That human records it: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID --reason \"…\""; INT_ASKS_HUMAN=yes
     # A human's word is no review (UAK-287): the proof below is still read for the human, and a proved merge is recorded
@@ -426,7 +615,7 @@ integrate_approved_ancestor() { # TIP; sets INT_SHA, RM_PROOF, APPROVED_BY; fail
   INT_SHA=$sha; RM_PROOF="approved-ancestor:$sha"
   while IFS= read -r line; do n=$((n + 1)); [ "$n" -gt 1 ] || INT_FIRST=$line; done < <(git -C "$TX" log --format='%h %s' "$tip" --not "$sha" refs/uak/base)
   [ "$n" -eq 0 ] || say "NOTE integrate $ID: $n commit$([ "$n" -eq 1 ] || printf 's') after the approved SHA $([ "$n" -eq 1 ] && printf 'is' || printf 'are') not on $BASE: $INT_FIRST$([ "$n" -eq 1 ] || printf ' (+%s more)' $((n - 1)))"
-  integrate_name_unreviewed "$sha" "$tip"
+  integrate_name_landed "$sha" "$tip"
   return 0
 }
 # A human, not an agent that set UAK_HUMAN to its own name: the human acts under their own identity (UAK_AGENT empty,
@@ -532,7 +721,7 @@ integrate_mutate() {
     merged=$INT_PROVED outside=yes unreviewed=yes
     if [ -f "$TX/reviews/$ID.md" ] && [ "$(field "$TX/reviews/$ID.md" Verdict)" = approve ]; then
       approval="$(field "$TX/reviews/$ID.md" Reviewer)@$(field "$TX/reviews/$ID.md" SHA | cut -c 1-7)"
-      integrate_name_unreviewed "$(field "$TX/reviews/$ID.md" SHA)" "$tip"
+      integrate_name_landed "$(field "$TX/reviews/$ID.md" SHA)" "$tip"
     else word=yes; fi
     APPROVED_BY=
   elif [ "$st" = REVIEW ] && ! integrated_outside_check "$tip" && integrate_approved_ancestor "$tip"; then
@@ -557,16 +746,16 @@ integrate_mutate() {
     outside=yes
     if [ -f "$TX/reviews/$ID.md" ] && [ "$(field "$TX/reviews/$ID.md" Verdict)" = approve ]; then
       approval="$(field "$TX/reviews/$ID.md" Reviewer)@$(field "$TX/reviews/$ID.md" SHA | cut -c 1-7)"
-      integrate_name_unreviewed "$(field "$TX/reviews/$ID.md" SHA)" "$tip"
+      integrate_name_landed "$(field "$TX/reviews/$ID.md" SHA)" "$tip"
     fi
     # Valid = the full approval check of the approved SHA (another seen identity, claims mode). Without one the code is on
     # the base unreviewed: sprint records it and says so; marathon needs a human and a reason (UAK-114, audit #7).
-    # What landed is what was approved only when the approved SHA is the branch tip, or only merges of the base follow it
-    # (INT_CARRIED, proved by integrate_name_unreviewed: UAK-358), and the content checked on the base is the tip's: a review
-    # of an older SHA covers none of the later commits.
+    # What landed is what was approved only when nothing but merges of the base follows the approved SHA (INT_CARRIED, proved by
+    # integrate_name_landed: UAK-358), and the content checked on the base is the tip's: a review of an older SHA covers none
+    # of the later commits.
     unreviewed=yes
     rsha=$(field "$TX/reviews/$ID.md" SHA 2>/dev/null)
-    if [ "$approval" != none ] && [ -n "$rsha" ] && { [ "$rsha" = "$tip" ] || [ "${INT_CARRIED:-}" = yes ]; } && approval_check "$rsha" "$PR_URL" && [ "$RM_REVIEW_MODE" = claims ]; then unreviewed=no; fi
+    if [ "$approval" != none ] && [ -n "$rsha" ] && [ "${INT_CARRIED:-}" = yes ] && approval_check "$rsha" "$PR_URL" && [ "$RM_REVIEW_MODE" = claims ]; then unreviewed=no; fi
     # Unreviewed work under review is a human's to record (integrate_human_only, in every mode: UAK-287), with a reason
     # (integrate_unreviewed_record); an approval of any earlier SHA, or a task whose owner records its own claim, or one
     # nobody claimed, needs no human here (marathon asks for one there). The refusal prints the human's whole line with
@@ -1226,7 +1415,7 @@ done_mutate() {
       conflict "TIP equals the claim base; nothing implemented."
     merged=$(git -C "$TX" rev-parse --verify "$MERGE_COMMIT^{commit}" 2>/dev/null) ||
       conflict "COMMIT not in the remote history of $BASE."
-    approval_check "$tip" "$PR_URL" || conflict "$RM_REASON"
+    integrate_approval "$tip" || conflict "$RM_REASON"
     [ -z "$REVIEWER" ] || [ "$REVIEWER" = "$APPROVED_BY" ] || conflict "--reviewer does not match the verified approval."
     integrated_check "$tip" "$merged" || conflict "$RM_REASON"
     REVIEWER=$APPROVED_BY
