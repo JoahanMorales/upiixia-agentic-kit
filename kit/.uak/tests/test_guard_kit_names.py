@@ -55,14 +55,20 @@ MORE = ["env {N}=x bash .uak/bin/uak status", "declare -x {N}=x", "typeset -x {N
         "cat <<'A' <<B" + NL + "it's" + NL + "A" + NL + "x" + NL + "B" + NL + "{N}=x bash .uak/bin/uak status", "echo $((1<<2))" + NL + "{N}=x bash .uak/bin/uak status",
         "cat <<'EOF'" + NL + "it's" + NL + "EOF" + NL + "{N}=x bash .uak/bin/uak status", "echo x 2>&1 | {N}=x bash .uak/bin/uak inbox", "&>/dev/null {N}=x bash .uak/bin/uak status",
         "{N}=x" + T + "bash .uak/bin/uak status", "git status" + NL + "# it's a note" + NL + "{N}=x bash .uak/bin/uak status", "{N}='a b c d' bash .uak/bin/uak status",
-        "echo don" + B + "'t; {N}=x bash .uak/bin/uak status", "bash -c \"$(cat f); {N}=x bash .uak/bin/uak status\"", "env UAK_\"\"{R}=x bash .uak/bin/uak status"]
+        "echo don" + B + "'t; {N}=x bash .uak/bin/uak status", "bash -c \"$(cat f); {N}=x bash .uak/bin/uak status\"", "env UAK_\"\"{R}=x bash .uak/bin/uak status",
+        "A='b c' {N}=x bash .uak/bin/uak status", "A=\"it's\" {N}=x bash .uak/bin/uak status", "printf -v{N} x", "[[ a < b ]] && {N}=x bash .uak/bin/uak status", "((a<<2)); {N}=x bash .uak/bin/uak status",
+        "cat <<-EOF" + NL + T + "a" + NL + T + "EOF" + NL + "{N}=x bash .uak/bin/uak status", "cat <<" + B + "EOF" + NL + "$(" + NL + "EOF" + NL + "{N}=x bash .uak/bin/uak status",
+        "cat <<EOF" + NL + "it's `{N}=x bash .uak/bin/uak status`" + NL + "EOF", "git commit -m \"$(cat <<'EOF'" + NL + "it's one" + NL + "EOF" + NL + ")\" && {N}=x bash .uak/bin/uak status",
+        "git commit -m \"a $({N}=x bash .uak/bin/uak status) b\"", "bash <<EOF" + NL + "{N}=x bash .uak/bin/uak status" + NL + "EOF", "(cd x; {N}=x bash .uak/bin/uak status)",
+        "UAK_AGENT=a-1 " + B + NL + "  {N}=x " + B + NL + "  bash .uak/bin/uak status", "echo 'a" + NL + "b'; {N}=x bash .uak/bin/uak status", "echo ${#x} a#b; {N}=x bash .uak/bin/uak status"]
 # `make NAME=x` and `let` are forms of UAK-326 too. Nothing in FORMS is left out.
 PASS = ["grep -rnE '{N}=|UAK_NOTHING=' kit", "grep -rn \"a;{N}=x\" kit | head -5", "rg '({N}=)' kit && ls", "echo ${N}", "echo \"${{N}:-gh}\"", "unset {N}", "bash .uak/bin/uak status; unset {N}",
         "git commit -m \"docs: {N}=x is refused\"", "git commit -m '{N}=x'", "git commit -m 'a; {N}=x uak status' && git log -1",
         "cat > n.md <<'EOF'" + NL + "{N}=x bash .uak/bin/uak status" + NL + "EOF", "cat > n.md <<EOF" + NL + "it's {N}=x; {N}=y uak" + NL + "EOF" + NL + "ls",
         "UAK_AGENT=a-1 UAK_HARNESS=claude-code UAK_MODEL=m bash .uak/bin/uak learn \"{N}=x is refused; {N}=y uak too\"", "bash .uak/bin/uak msg UAK-1 --kind reply '({N}=x)'",
         "gh pr create --title t --body '{N}=x; {N}=y uak'", "sed -n '/{N}=/p' kit/.uak/bin/adopt", "awk -F= '/^{N}=/ { print $2 }' f", "python3 -c \"print('a; {N}=x')\"",
-        "ls # {N}=x uak status", "{N}_LIST=x bash .uak/bin/uak status", "X{N}=x bash .uak/bin/uak status", "echo x > {N}=y", "test -z \"${N}\" && echo unset"]
+        "ls # {N}=x uak status", "{N}_LIST=x bash .uak/bin/uak status", "X{N}=x bash .uak/bin/uak status", "echo x > {N}=y", "echo UAK_{AGENT,TASK}=x", "git commit -m \"$(cat <<'EOF'" + NL + "fix: {N}=x" + NL + "{N}=x uak; {N}=y uak" + NL + "EOF" + NL + ")\"",
+        "diff <(grep {N}= a) <(grep {N}= b)", "x=$(grep '{N}=' f); ls", "docker run -e {N}=x img", "bash .uak/bin/q rg '{N}=|b' kit", "cat f | xargs grep '{N}=;x'", "echo '{N}=x; uak' > f", "env UAK_NO{1..3}=x true", "test -z \"${N}\" && echo unset"]
 AGENT = ["UAK_AGENT=kit-a1 UAK_HARNESS=claude-code UAK_MODEL=claude-opus-5-6 "]
 KIT = ["bash .uak/bin/uak next", "bash .uak/bin/uak status --task UAK-1 --full", "bash .uak/bin/uak claim UAK-1", "bash .uak/bin/uak done UAK-1 --pr https://x/pull/1 --evidence 'a b c' --note \"d; e\"",
        "bash .uak/bin/uak heartbeat UAK-1", "bash .uak/bin/uak msg UAK-1 --kind reply 'one (two); three'", "bash .uak/bin/wt new UAK-1 --agent kit-a1", "bash .uak/bin/uak red UAK-1 -- python3 t.py"]
@@ -92,7 +98,7 @@ def rows_are(r, d, rows, harness="claude"):
         n += 1
         if told(got, name) != want:
             wrong.append("%r (%s): %s, not %s" % (cmd, path, told(got, name), want))
-    expect(not wrong, "assertion failed: %d of %d answers wrong: %s" % (len(wrong), n, " | ".join(wrong[:8])))
+    expect(not wrong, "assertion failed: %d of %d answers wrong: %s" % (len(wrong), n, " | ".join(wrong[:20])))
     return n
 
 
@@ -100,6 +106,7 @@ def every_name_of_the_table_is_refused_in_each_form(r):
     d = repo(r, "t488-forms")
     rows = [(form(t, x), x, "refused") for x in NAMES for t in (PLAIN[:2] if WINDOWS else PLAIN)]
     rows += [(form(t, FIRST), FIRST, "refused") for t in (FORMS[::4] if WINDOWS else FORMS) + MORE + BRACES]
+    rows += [("env UAK_ARGV{0..3}=x bash .uak/bin/uak status", "UAK_ARGV0", "refused"), ("env UAK_G{A..Z}=x bash .uak/bin/uak status", "UAK_GH", "refused")]
     n = rows_are(r, d, rows)
     n += rows_are(r, d, [(form(PLAIN[0], x), x, "refused") for x in (FIRST, "UAK_LOCK_MINE")], harness="codex")
     # Two names in one command: the one that is set is the one named.
