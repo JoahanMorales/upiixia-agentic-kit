@@ -97,7 +97,8 @@ ORDINARY = [
 ]
 
 # (a quoted text, what both strippers leave of it). None: dropped, "" as on main.
-SPANS = [
+# Its name begins with _, so that test_guard_rule_functions does not send these texts, some over 4 KB, as commands.
+_SPANS = [
     ('"my dir x/.env"', '"my~dir~x/.env"'), ("'my dir x/.env'", "'my~dir~x/.env'"), ('"~/a b/.env"', '"~/a b/.env"'),
     ('"~/a b c/.env.local"', '"~/a~b~c/.env.local"'), ('"./a b c/.env"', '"./a~b~c/.env"'), ('".env a b"', '".env~a~b"'),
     ('"a b c.env"', None), ('"a b .env"', None), ('"never cat .env here"', None), ('"fix src/app.py path handling"', None),
@@ -114,7 +115,7 @@ SPANS = [
     ('"' + "x" * 4088 + ' b c/.env"', None), ('"' + "x" * 4087 + ' b c/.env"', '"' + "x" * 4087 + '~b~c/.env"'), ("'a b' 'c d'", "'a b' 'c d'"),
     ('"docs/.env: ' + GITPUSH + ' UAK_X=1"', '"docs/.env~~git~~~~X=1"'), ('"my x.push y/.env"', '"my~x.~~y/.env"'),
 ]
-SPANS = [(a, D + D if b is None else b) for a, b in SPANS]
+_SPANS = [(a, D + D if b is None else b) for a, b in _SPANS]
 
 
 def want_text(a, b):
@@ -249,7 +250,7 @@ def plain_prose_is_dropped_as_before(r):
                      'while IFS= read -r x; do a=$(strip_prose "$x"); b=$(before "$x"); [ "$a" = "$b" ] || printf "%s\\n" "$x"; done < "$1"\n',
                      encoding="utf-8", newline="\n")
     lines = r.scratch / "t475-lines.txt"
-    plain = [a for a, b in SPANS if b == D + D or b == a] + [
+    plain = [a for a, b in _SPANS if b == D + D or b == a] + [
         "git commit -m " + quoted(m) for m in ("fix src/app.py path handling", "docs/x: %s %s" % (GITPUSH, FORCE), "one two three")] + [
         "ls", "echo 'a b c' \"d e f\" 'x", "x " + Z + ' "a b c/.env"', '"a b' + Z + ' c/.env"']
     lines.write_text(NL.join(x for x in plain if NL not in x) + NL, encoding="utf-8", newline="\n")
@@ -280,7 +281,7 @@ def plain_prose_is_dropped_as_before(r):
 def both_strippers_decide_alike(r):
     """strip_prose and prose() on the same spans, with every awk and bash; and the character through every reader."""
     d = repo(r, "t475-alike")
-    expect(len(SPANS) >= 40, "40 spans")
+    expect(len(_SPANS) >= 40, "40 spans")
     text = (r.package / ".uak/bin/guard").read_text(encoding="utf-8")
     rule = function(text, "guard_rule_environment_dump")
     begin = re.search(r"awk '(BEGIN \{ RS = \"\\001\"; ORS = \"\".*?\"env\|set\|ps[^\n]*\})\n", rule, re.S)
@@ -299,8 +300,8 @@ def both_strippers_decide_alike(r):
         "printf '%s\\n' READ; segments \"$x\"; printf '%s\\n' \"$SEGS\"; bt_marks \"$x \\`y\\`\"; rule_segments \"$rs\"; printf '%s\\n' \"$SEGS\"",
         "shell_words \"$x\" 1; printf '%s\\n' \"$SW\"; shell_words \"$x\" 3; printf '%s\\n' \"$SW\"", "done", ""]), encoding="utf-8", newline="\n")
     lines = r.scratch / "t475-spans.txt"
-    lines.write_text("".join("x %s y%s" % (a, NL) for a, _ in SPANS), encoding="utf-8", newline="\n")
-    want = ["x %s y" % want_text(a, b) for a, b in SPANS]
+    lines.write_text("".join("x %s y%s" % (a, NL) for a, _ in _SPANS), encoding="utf-8", newline="\n")
+    want = ["x %s y" % want_text(a, b) for a, b in _SPANS]
     ran = []
     for sh, bash in shells(r):
         for name, awk in awks(r):
@@ -313,7 +314,7 @@ def both_strippers_decide_alike(r):
                 for label, out in (("strip_prose", strip), ("prose()", prose_out)):
                     out = out.rstrip(NL).split(NL)
                     expect(len(out) == len(want), "%s, %s: %d lines for %d spans" % (who, label, len(out), len(want)))
-                    for (a, _), x, y in zip(SPANS, out, want):
+                    for (a, _), x, y in zip(_SPANS, out, want):
                         expect(x == y, "%s, %s: %r gave %r, expected %r" % (who, label, a[-80:], x[-80:], y[-80:]))
                 expect(len(reads) == 4, "%s: %d readings" % (who, len(reads)))
                 for x in reads:
@@ -323,7 +324,7 @@ def both_strippers_decide_alike(r):
                     expect(len(kept) >= 4 and all(y.strip() in ("", "$", "y") for y in x if y not in kept),
                            "%s: a reader changed the character: %r" % (who, x))
             ran.append("%s/%s" % (sh, name))
-    return "%d spans; %s" % (len(SPANS), ", ".join(ran))
+    return "%d spans; %s" % (len(_SPANS), ", ".join(ran))
 
 
 TESTS = [a_quoted_path_with_blanks_is_read_by_the_env_rule, a_quoted_path_with_blanks_is_read_by_the_environ_rule,
