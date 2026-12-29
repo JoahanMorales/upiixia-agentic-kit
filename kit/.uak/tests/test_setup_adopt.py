@@ -117,9 +117,18 @@ def the_page_adopts_an_existing_repository(root, tmp):
     expect("no file that was there was changed" in state["details"] and "proposal(s)" in state["details"],
            "the page gets the count of proposals: %s" % state["details"][-600:])
     expect(not git("diff", "--name-only", "HEAD").strip(), "git sees no change in a tracked file")
+    if not shutil.which("node"):
+        print("  note: no node: the page's list was not compared with the files written")
+        return
+    # What was written against what the page lists: no new name at the top of the project that the list leaves out.
+    rows = under_node(root, "return adoptRows({files: {}, tools: ['claude', 'codex']}, 'x');")
+    listed = {word.rstrip("/") for row in rows if row[0] == "add" for word in row[1].split()}
+    tops = {n.split("/")[0] for n in git("ls-files", "--others", "--exclude-standard").splitlines()}
+    expect(tops and tops <= listed, "written and not in the page's list: %s" % sorted(tops - listed))
 
 
 # ---- the page ----------------------------------------------------------------------------------------------------------
+MAYBE = ("AGENTS.md", ".mcp.json", ".gitattributes", ".gitignore")
 PURE = ("adoptOffered", "adoptResult", "adoptRows")
 ADOPTED = "Adopted '/p/tienda': no file that was there was changed (394 new files, 2 proposal(s))."
 
@@ -156,7 +165,7 @@ def the_install_rows_for_adoption_list_new_files_only(root, tmp):
     out = under_node(root, """
       var k = {files: {base: 200, ".claude": 100, ".codex": 9}, tools: ["claude", "codex"]}, old = {detected: {repo: "existing"}};
       function offer(d, extra, mode, tried) { return adoptOffered(Object.assign({detected: d}, extra), mode, tried); }
-      return {both: adoptRows(k, "tienda"), claude: adoptRows({files: {}, tools: ["claude"]}, "tienda"),
+      return {both: adoptRows(k, "tienda"), after: adoptRows(k, "tienda", true), claude: adoptRows({files: {}, tools: ["claude"]}, "tienda"),
         offer: [offer({repo: "existing"}, {}, "marathon"), offer({repo: "existing"}, {can_repair: true}, "marathon", true)],
         never: [offer({repo: "existing"}, {}, "sprint"), offer({repo: "existing"}, {}, ""), offer({repo: "new"}, {}, "marathon"),
           offer({repo: ""}, {}, "marathon"), adoptOffered({}, "marathon"), offer({repo: "existing"}, {installed: true}, "marathon", true),
@@ -182,9 +191,11 @@ def the_install_rows_for_adoption_list_new_files_only(root, tmp):
     kept = [r for r in rows if r[0] == "keep"]
     expect(kept == [["keep", "  your files", "none changed"]], "one line says that none of theirs changes: %s" % kept)
     text = json.dumps(rows)
-    expect(".gitignore" not in text and ".uak-new" not in text, "no line on a file adoption does not write: %s" % rows)
-    shown = [r for r in rows if "AGENTS.md" in r[1]]
-    expect(len(shown) == 1 and shown[0][2] == "only if missing", "AGENTS.md is placed only where there is none: %s" % shown)
+    expect("lines added" not in text and ".uak-new" not in text, "nothing is added to a file of theirs: %s" % rows)
+    for name in MAYBE:   # files a team may have: a new one is placed only where there is none, and after the run it is said in the past
+        for when, words in (("both", "only if missing"), ("after", "if they were missing")):
+            shown = [r for r in out[when] if name in r[1].split()]
+            expect(len(shown) == 1 and shown[0][0] == "add" and shown[0][2] == words, "%s is placed only where there is none: %s" % (name, shown))
     for part in (".uak/", ".claude/", ".codex/", ".agents/", ".github/"):
         expect(part in text, "%s is in the list of new files: %s" % (part, rows))
     expect(".agents/" not in json.dumps(out["claude"]) and ".codex/" not in json.dumps(out["claude"]), "Claude Code alone: %s" % out["claude"])
@@ -269,11 +280,11 @@ def the_option_and_the_proposals_stay_in_sight(root, tmp):
                 expect(page.is_checked("input[name=mode][value=marathon]"), "with marathon")
                 page.check("input[name=mode][value=sprint]")
                 expect(not page.is_visible("#adopt-choice"), "a hackathon is not adopted")
-                expect(".gitignore" in page.inner_text("#win-project-body"), "the hackathon's own list")
+                expect("lines added" in page.inner_text("#win-project-body"), "the hackathon's own list")
                 page.check("input[name=mode][value=marathon]")
-                expect(".gitignore" not in page.inner_text("#win-project-body"), "the window lists new files only")
+                expect("lines added" not in page.inner_text("#win-project-body"), "the window lists new files only")
                 page.uncheck("#adopt")
-                expect(".gitignore" in page.inner_text("#win-project-body"), "without it, the window says which file gets lines")
+                expect("lines added" in page.inner_text("#win-project-body"), "without it, the window says which file gets lines")
                 expect("changes none of yours" not in page.inner_text("#project-says"), "and the first sentence does not promise more")
                 page.check("#adopt")
                 expect("changes none of yours" in page.inner_text("#project-says"), "with it, it does")
@@ -393,6 +404,27 @@ def the_option_and_the_proposals_stay_in_sight(root, tmp):
             page.click("#install")
             page.wait_for_selector("#screen-rules[data-on]", timeout=20000)
             expect("--adopt" not in (script.parent / "calls").read_text(encoding="utf-8"), "a plain install was asked")
+        # After a refused adoption the person takes the option away: that is a plain install, and when it stops, the next try
+        # repairs it as always (it may have left files behind); it is not a first install again.
+        (tmp / "away").mkdir()
+        top = team_project(tmp / "away")[0]
+        script = fake_installer(root, tmp / "away/kit", "dirty")
+        with wizard.LiveServer(str(top), installer=script) as srv:
+            page = opened(browser, srv)
+            chosen(page)
+            for turn in range(3):
+                if turn == 1:
+                    page.click("#back-from-install")
+                    page.wait_for_selector("#screen-project[data-on]")
+                    page.uncheck("#adopt")
+                    chosen(page)
+                page.evaluate("document.querySelector('#install-result') && (document.querySelector('#install-result').textContent = '')")
+                page.click("#install")
+                page.wait_for_selector("#install-result:not(:empty)", timeout=20000)
+                page.wait_for_selector("#install:not([aria-busy])", timeout=20000)
+            calls = (script.parent / "calls").read_text(encoding="utf-8").splitlines()
+            expect([("--adopt" in c, "--update" in c) for c in calls] == [(True, False), (False, False), (False, True)],
+                   "adopt, then a plain install, then its repair: %s" % calls)
         fresh = wizard.repository(tmp / "fresh")
         with wizard.LiveServer(str(fresh), installer=script) as srv:
             page = opened(browser, srv)
