@@ -18,6 +18,8 @@
 <label class="choice"><input type="radio" name="mode" value="marathon" required /><span><strong>Product with real users <em class="tag" id="tag-marathon" hidden>Proposed</em></strong><small>No deadline. A human makes the final merge decision.</small></span></label>
 <label class="choice"><input type="radio" name="mode" value="sprint" required /><span><strong>Hackathon or prototype <em class="tag" id="tag-sprint" hidden>Proposed</em></strong><small>A deadline and a freeze before the demo. Reviewed changes merge by themselves after the checks pass.</small></span></label>
 </div><p class="hint" id="mode-reason"></p></fieldset>
+<fieldset class="q" id="adopt-choice" hidden><legend>Your files</legend>
+<label class="choice"><input id="adopt" type="checkbox" checked /><span><strong>Adopt (keep every file of yours)</strong><small>Setup only adds new files. A change the kit would make to one of your files is written down as a proposal, and you decide. Without this, setup adds lines to files such as .gitignore.</small></span></label></fieldset>
 <fieldset class="q"><legend>Which coding tools do you use?</legend>
 <div class="tools">
 <label><input type="checkbox" name="harness" value="claude" checked />Claude Code</label>

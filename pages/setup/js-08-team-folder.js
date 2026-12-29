@@ -317,6 +317,7 @@
             return;
           }
           choices = { mode: modes.value, harness: tools, stack: el("stack").value, solo: el("solo").checked, blackbox: el("blackbox").checked };
+          if (adopting(state)) choices.adopt = true;
           var names = { claude: "Claude Code", codex: "Codex", cursor: "Cursor", gemini: "Gemini CLI" },
             rows = [
               ["Workflow", choices.mode === "sprint" ? "Hackathon or prototype" : "Product with real users"],
@@ -335,13 +336,20 @@
           });
           show("install", true);
         };
+        el("adopt").addEventListener("change", function () { drawScreens(state); });
         el("install").onclick = function () {
           action(this, async function () {
+            if (adoptDone(state)) { show(screenFor(state), true); return false; } // adopted: the person goes on
             if (!choices.mode) { show("project", true); return false; }
-            await api(state.can_repair ? "repair" : "install", choices);
+            // A refused adoption wrote nothing: the next try is an install again, never an update of files that are the team's.
+            var again = adoptTried === state.target;
+            adoptWaits = !!choices.adopt;
+            if (choices.adopt) adoptTried = state.target;
+            await api(state.can_repair && !again ? "repair" : "install", choices);
             await refresh();
+            if (state.error && !isBusy(state.phase)) throw new Error(choices.adopt && adoptRefusal(state) ? REFUSED_ABOVE : state.error); // refused before the first poll: never "Done"; the reason is in its row, once
             // A quick install is over before the first poll sees it running: move on from here.
-            if (state.installed && !isBusy(state.phase) && !state.error && currentScreen === "install") show(screenFor(state), true);
+            if (state.installed && !isBusy(state.phase) && !state.error && currentScreen === "install" && !choices.adopt) show(screenFor(state), true);
           });
         };
         el("repair").onclick = function () { el("update-run").click(); };
