@@ -114,6 +114,7 @@ _SPANS = [
     ('"a b/.env"', '"a b/.env"'), ('"a b"', '"a b"'), ('"\u00f1 \u00e1 b/.env"', '"\u00f1~\u00e1~b/.env"'), ('"a\tb c/.env"', '"a~b~c/.env"'),
     ('"' + "x" * 4088 + ' b c/.env"', None), ('"' + "x" * 4087 + ' b c/.env"', '"' + "x" * 4087 + '~b~c/.env"'), ("'a b' 'c d'", "'a b' 'c d'"),
     ('"docs/.env: ' + GITPUSH + ' UAK_X=1"', '"docs/.env~~git~~~~X=1"'), ('"my x.push y/.env"', '"my~x.~~y/.env"'),
+    ('"a b' + Z + ' c/.env"', None),   # (a line that holds the character itself is read as on main)
 ]
 _SPANS = [(a, D + D if b is None else b) for a, b in _SPANS]
 
@@ -222,7 +223,8 @@ def a_quoted_path_with_blanks_is_read_by_the_env_rule(r):
 def a_quoted_path_with_blanks_is_read_by_the_environ_rule(r):
     d = repo(r, "t475-proc")
     refused(r, d, [(c, PROC) for c in PROC_ROWS] + [x for x in FLOOR if x[1] != ENV], [(c, PROC) for c in PROC_ROWS])
-    allowed(r, d, ['cd ' + Z + ' "/tmp/a b c/../../proc/self"; cat environ'])
+    # A command that holds the character itself is read as on main: no span is kept, and a word with it is an operand.
+    allowed(r, d, ['cd ' + Z + ' "/tmp/a b c/../../proc/self"; cat environ', 'export "A=a%sb"' % Z])
     return "%d refused" % len(PROC_ROWS)
 
 
