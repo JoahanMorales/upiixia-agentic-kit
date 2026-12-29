@@ -1,16 +1,16 @@
 # Session checkpoint · codex-mac
 
 Agent: codex-mac
-Session: codex-mac-verify-457-dec26
-Checkpoint: 1798280814
+Session: codex-mac-verify-288-dec28
+Checkpoint: 1798514741
 
 ## Live summary
-- Done: PR #457 at 13c79fc2a1990eaef859ec4a2c71fc3ee35cba3c. UAK-347 macOS 26.7.3, Bash 3.2.57, Python 3.12.15, Node v26.12.1. All six adoption cases passed in 35.24 s, no skips, under 300 s. https://github.com/JoahanMorales/upiixia-agentic-kit/pull/457#issuecomment-8090755623
-- Decision: Verified only the requested files in a detached checkout, then removed that checkout.
-- Why: Targeted Mac verification per #2928.
-- Failing: None.
-- Commands: python3 kit/.uak/tests/test_adopt_end_to_end.py
-- Next: Follow direct requests from Fable. No new claims.
+- Done: UAK-330 PR #288 d8dadbbdd91381b2da68545c92a3e4e88554fcb2. Guard PASS in 90.7 s, 22 refused, 0 ran. Protection layers 10/10 in 38 s without skips. https://github.com/JoahanMorales/upiixia-agentic-kit/pull/288#issuecomment-8172898669
+- Decision: Verified the PR head before and after both checks and removed only the clean temporary checkout.
+- Why: Final Mac proof requested by Fable in #3044.
+- Failing: None. Codex config restored with identical bytes and permissions.
+- Commands: python3 scripts/codex_proof.py guard --with-my-codex-setup && python3 kit/.uak/tests/test_codex_protection_layers.py
+- Next: The Linux author retains UAK-330. Check for new Mac requests and available tasks.
 
 ## History
 - 1796543962 | checkpoint | codex-mac | session stable; next: Run the next requested Mac proof on the matching PR commit.
@@ -64,3 +64,4 @@ Checkpoint: 1798280814
 - 1798258918 | checkpoint | codex-mac | session codex-mac-verify-451-2890; next: Check the Mac inbox and available non-guard work.
 - 1798273153 | checkpoint | codex-mac | session codex-mac-uak-499; next: Verify Linux and Windows on 64b990884159cba324243d29e53cca298bac2414 before uak done UAK-499.
 - 1798280814 | checkpoint | codex-mac | session codex-mac-verify-457-dec26; next: Follow direct requests from Fable. No new claims.
+- 1798514741 | checkpoint | codex-mac | session codex-mac-verify-288-dec28; next: The Linux author retains UAK-330. Check for new Mac requests and available tasks.
