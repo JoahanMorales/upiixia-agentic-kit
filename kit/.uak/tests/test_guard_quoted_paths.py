@@ -69,7 +69,7 @@ FLOOR = [
     ('export "A=a b/.env c"', "write the shell's variables"), ('env "a b c/.env"', "env with no command to run"),
     ("env 'a " + B + "b c/.env'", "env with no command to run"), ('env "a ' + B + 'b c/.env"', "env with no command to run"),
     ('compgen -v "a b c/.env"', "lists the name of every"), ('A=1 env "a b c/.env" | sort', "env with no command to run"),
-    ("grep environ /proc/x", PROC),
+    ("grep environ /proc/x", PROC), ("cp .env", ENV), ("ls; cp -r .env.local", ENV),   # (nothing after the name: the end of a line)
 ] + [
     # A kept text is no operand (review of round 1): with a backslash that the shell keeps, in $'...', in a long command,
     # beside a word of the command, and in a body that a shell runs. The first names .env alone, the others /proc too.
