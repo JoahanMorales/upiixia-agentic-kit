@@ -318,8 +318,8 @@ def etc_gmt_resolves_by_arithmetic(root, tmp):
 
 def the_intake_answers_as_before(root, tmp):
     """real_zone is also the filter of the intake (planning.intake_proposal). Rows: the zones of the existing tests and the new ones through
-    the clock, the form and the intake. Only the POSIX rows (the form takes them; the intake's own pattern in planning.py still reads IANA
-    names only) and the three names differ from main; a name the intake had refused or accepted before is answered the same."""
+    the clock, the form and the intake. Since UAK-390 the intake's pattern is the form's, so it keeps what the form takes (the POSIX rows and
+    GMT too); a name that is no zone is refused by the three, as before."""
     module = load_setup(root)
     spec = importlib.util.spec_from_file_location("zoneposix_planning", root / ".uak/bin/lib/planning.py")
     planning = importlib.util.module_from_spec(spec)
@@ -327,12 +327,12 @@ def the_intake_answers_as_before(root, tmp):
     spec.loader.exec_module(planning)
     repo, empty = project(tmp)
     # zone: (clock takes it, form takes it, intake keeps it), the same on every computer (with data, through Python or through the list)
-    table = {"UTC": (True, True, True), "GMT": (True, True, False), "America/Mexico_City": (True, True, True),
+    table = {"UTC": (True, True, True), "GMT": (True, True, True), "America/Mexico_City": (True, True, True),
              "America/Argentina/Buenos_Aires": (True, True, True), "Etc/GMT+6": (True, True, True),
              "America/Bahia_Banderas": (True, True, True), "Mexico/General": (True, True, True), "America/Buenos_Aires": (True, True, True),
              "Narnia/Lamp": (False, False, False), "Mars/Base": (False, False, False), "Moon/Tranquility": (False, False, False),
              "x; rm -rf ~": (False, False, False),
-             "CST6": (True, True, False), "CST6CDT,M3.2.0,M11.1.0": (True, True, False), "IST-5:30": (True, True, False)}
+             "CST6": (True, True, True), "CST6CDT,M3.2.0,M11.1.0": (True, True, True), "IST-5:30": (True, True, True)}
     document = "Schedule: the event runs in the zone ZONE, from 5 December 09:00 to 6 December 17:00 and nothing else."
     with no_zone_data(empty):
         for zone, (clock_says, form_says, intake_says) in table.items():

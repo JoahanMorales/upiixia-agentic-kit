@@ -480,7 +480,11 @@ INTAKE_EXTENSIONS = (".md", ".txt")
 INTAKE_SOURCE_MAX = 300
 INTAKE_SOURCE_MIN = 12     # a shorter sentence is not a source: "9" would be found in any document
 INTAKE_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}\Z")
-INTAKE_ZONE = re.compile(r"(UTC|[A-Za-z]+(/[A-Za-z0-9_+-]+){1,2})\Z")
+INTAKE_ZONE = re.compile(  # the text of setup.py's TIME_ZONE, the form's (UAK-390; test_intake_zone_form.py holds them equal)
+    r"(?=.{1,80}\Z)([A-Za-z]{2,20}(?:-[A-Za-z]{1,20})?|[A-Za-z]+(/[A-Za-z0-9_+-]+){1,2}"
+    r"|(?:[A-Za-z]{3,}|<[A-Za-z0-9+-]{3,}>)[+-]?(?:2[0-4]|1[0-9]|[0-9])(?::[0-5][0-9]){0,2}"
+    r"(?:(?:[A-Za-z]{3,}|<[A-Za-z0-9+-]{3,}>)(?:[+-]?(?:2[0-4]|1[0-9]|[0-9])(?::[0-5][0-9]){0,2})?"
+    r"(?:(?:,M(?:1[0-2]|[1-9])\.[1-5]\.[0-6](?:/[+-]?[0-9]{1,3}(?::[0-5][0-9]){0,2})?){2})?)?)\Z")
 # kind -> {field: (type, limit, what the tool is asked for)}; "int" limit is the largest number allowed, from 1.
 INTAKE_FIELDS = {
     "idea": {
@@ -493,7 +497,7 @@ INTAKE_FIELDS = {
     "schedule": {
         "start": ("date", 16, "when the event starts, as YYYY-MM-DD HH:MM; null when the year or the hour is missing"),
         "end": ("date", 16, "when the event ends, as YYYY-MM-DD HH:MM; null when the year or the hour is missing"),
-        "zone": ("zone", 60, "the time zone as an IANA name such as America/Mexico_City or UTC; null when the document names none"),
+        "zone": ("zone", 80, "the time zone: an IANA name such as America/Mexico_City or UTC, or a POSIX zone such as CST6 when the document writes one; null when it names none"),
     },
 }
 # One line, no % ^ & | < > " or backticks (it survives a Windows .cmd shim). The document is not in it.
