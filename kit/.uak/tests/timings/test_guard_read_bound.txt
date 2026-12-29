@@ -2,5 +2,7 @@
 # rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 55.6 s (52237362434), macos 130.0 s (52237362434), windows 20.7 s (52237362434)
 # estimate: 91 s on the ARM board with bash 5, 225 s with bash 3.2 as well, as macOS has it (2026-12-27), until CI
 # measures; windows: about 40 guard calls and no waits but 4 s five times
-ci 163
-windows 26
+# round 3 (2026-12-28) adds two cases and four rows with a slow awk: an estimate, until CI measures them, of 35 s more on macOS
+# (130.0 + 35, x 1.25) and of 12 s more on Windows (about 20 guard calls, no slow awk there)
+ci 207
+windows 41
