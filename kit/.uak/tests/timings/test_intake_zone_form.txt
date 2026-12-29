@@ -1,4 +1,6 @@
+# measured 2026-12-29 52497014001
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 5.3 s (52497014001), macos 9.5 s (52497014001), windows 8.9 s (52497014001)
 # UAK-390: estimates until CI measures them. Linux: 4 s on a 6-core ARM machine (about 25 runs of bin/clock), never less than
 # max + 2 s; Windows: no zone data there, about 25 runs of Git Bash at 0.6 s each and Python's start.
-ci 7
-windows 24
+ci 12
+windows 12
