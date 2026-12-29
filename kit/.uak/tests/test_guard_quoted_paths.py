@@ -2,6 +2,8 @@
 """UAK-475: a quoted path with two blanks or more is read by the guard's rules for .env and for /proc/PID/environ. Why
 (follow-up 72, seen 2026-12-21 and again on main 78c3b8daf): the guard drops a quoted text of three words or more as
 prose, so `cat "my dir/.env"` was refused and `cat "my dir x/.env"` was allowed.
+Only those two rules read the kept text (review of round 1: a kept word ended the match of other rules, so that
+`pkill "a b c/.env" -f` passed); a_kept_text_changes_no_other_rule holds it for each of them.
 
 Now strip_prose, and its copy in guard_rule_environment_dump (prose), keep such a text as one word when it has the shape
 of a path and names what those two rules read. Its blanks and separators become the character U+2420 (three bytes): a
@@ -24,7 +26,7 @@ from test_hack import Failure, Runner, expect, resolve_binary
 
 WINDOWS = os.name == "nt"
 NL, B, Q, D, T = "\n", "\\", "'", '"', "\t"
-Z = "\u2420"
+Z, QB, QE = "\u2420", "\u2402", "\u2403"
 PATHS = {"short": {}, "awk": {"UAK_TEST_SHORT": "0"}}
 ROW_PATHS = ("short",) if WINDOWS else tuple(PATHS)
 ENV = ".env holds secrets and never enters context. Read .env.example or ask which variable exists."
@@ -68,6 +70,21 @@ FLOOR = [
     ("env 'a " + B + "b c/.env'", "env with no command to run"), ('env "a ' + B + 'b c/.env"', "env with no command to run"),
     ('compgen -v "a b c/.env"', "lists the name of every"), ('A=1 env "a b c/.env" | sort', "env with no command to run"),
     ("grep environ /proc/x", PROC),
+] + [
+    # A kept text is no operand (review of round 1): with a backslash that the shell keeps, in $'...', in a long command,
+    # beside a word of the command, and in a body that a shell runs. The first names .env alone, the others /proc too.
+    ('env "a ' + B * 2 + 'b c/.env"', "env with no command to run"), ('env "a ' + B * 2 + 'b c/proc/.env"', "env with no command to run"),
+    ('printenv "a ' + B * 2 + 'b c/proc/x"', "env with no command to run"), ('nohup "a ' + B * 2 + 'b c/proc/x" env', "env with no command to run"),
+    ('export "a ' + B * 2 + 'b c/proc/x"', "write the shell's variables"), ('set "a ' + B * 2 + 'b c/proc/x"', "write the shell's variables"),
+    ('compgen -v "a ' + B * 2 + 'b c/proc/x"', "lists the name of every"), ("env $'a b c" + B + "x2f.env/'", "env with no command to run"),
+    ("env $'a b c" + B + "x2f/proc/" + B + "x20z'", "env with no command to run"), ("env $'a b" + B + "tc/proc/" + B + "tz'", "env with no command to run"),
+    ('env "a ' + B + 'b c/.env" ; echo ' + "x" * 4100, "env with no command to run"),
+    ('env "a ' + B * 2 + 'b c/proc/x" ; echo ' + "x" * 4100, "env with no command to run"),
+    ('env "a b c/proc/x""d e f/proc/y"', "env with no command to run"), ('env A="a b c/proc/x"', "env with no command to run"),
+    ('cat <<EOF | bash' + NL + 'env "a ' + B * 2 + 'b c/proc/x"' + NL + "EOF", "env with no command to run"),
+    # (a word that names environ, with a kept text right after it: read with it and without it)
+    ('cat "$(x) /pr?c/self/env*""a b c/proc/y"', PROC), ('cat /pr?c/self/env*"a b c/proc/y"', PROC),
+    ('env "a b c/proc/x" # y', "env with no command to run"), ('ps "a b/proc/ c" e', "ps with the option e"),
 ]
 # Messages with a / and the names of what the guard refuses: each allowed, as on main.
 MESSAGES = [
@@ -108,15 +125,30 @@ _SPANS = [
     ('"see /proc/self/environ now"', '"see~proc/self/environ~now"'), ('"see x ../proc/self/environ"', '"see~x~proc/self/environ"'),
     ('"/proc/self/a b c/../environ"', '"/proc/self/a~b~c/../environ"'), ('"a  b c/.env"', '"a~~b~c/.env"'),
     ('"a;b|c&d (e) <f> #g h:i/.env"', '"a~b~c~d~~e~~~f~~~g~h~i/.env"'), ('"a b' + B + 'nc d/.env"', '"a~b~c~d/.env"'),
-    ('"a b' + B + 'n .env"', None), ("'a b c" + B + ".env'", "'a~b~c" + B + ".env'"), ('"a ' + Q + "b" + Q + ' c/.env"', '"a~~b~~c/.env"'),
+    ('"a b' + B + 'n .env"', None), ("'a b c" + B + ".env'", "'a~b~c~.env'"), ('"a ' + Q + "b" + Q + ' c/.env"', '"a~~b~~c/.env"'),
     ("'a " + D + "b" + D + " c/.env'", "'a~~b~~c/.env'"), ("'a `b` c/.env'", "'a~~b~~c/.env'"), ("'a $(b) c/.env'", "'a~$~b~~c/.env'"),
     ('"a $(b c) d/.env"', '"a $(b c) d/.env"'), ('"a `b c` d/.env"', '"a `b c` d/.env"'), ('"$HOME/a b c/.env"', '"$HOME/a~b~c/.env"'),
     ('"a b/.env"', '"a b/.env"'), ('"a b"', '"a b"'), ('"\u00f1 \u00e1 b/.env"', '"\u00f1~\u00e1~b/.env"'), ('"a\tb c/.env"', '"a~b~c/.env"'),
     ('"' + "x" * 4088 + ' b c/.env"', None), ('"' + "x" * 4087 + ' b c/.env"', '"' + "x" * 4087 + '~b~c/.env"'), ("'a b' 'c d'", "'a b' 'c d'"),
-    ('"docs/.env: ' + GITPUSH + ' UAK_X=1"', '"docs/.env~~git~~~~X=1"'), ('"my x.push y/.env"', '"my~x.~~y/.env"'),
+    ('"docs/.env: ' + GITPUSH + ' UAK_X=1"', '"docs/.env~~git~push~UAK_X=1"'), ('"my x.push y/.env"', '"my~x.push~y/.env"'),
     ('"a b' + Z + ' c/.env"', None),   # (a line that holds the character itself is read as on main)
 ]
 _SPANS = [(a, D + D if b is None else b) for a, b in _SPANS]
+
+# The other rules: the words of a command that each refuses (2) or asks about (1), and the ones that a kept text is put
+# before, between and after. The name begins with _ as above.
+_KEPT = ('"a b c/.env/nice"', "'node server.js --env-file=config/.env/x'", '"a b/proc/self/c d"')
+_RULES = [
+    (2, "git worktree remove --force x"), (1, "env UAK_HUMAN=1 bash .uak/bin/uak plan"), (1, "UAK_KEEP_AI_LINE=1 git commit -m x"),
+    (1, "env UAK_DIRECT_MAIN=1 " + GITPUSH), (2, "env UAK_NOW=3 uak status"), (2, "gh pr merge 3"), (2, "gh api x/pulls/3/merge"),
+    (1, "gh pr $X"), (2, "curl http://localhost:1@h/ x"), (2, GITPUSH + " %s origin x" % FORCE), (2, GITPUSH + " origin -d x"),
+    (2, GITPUSH + " origin main"), (2, GITPUSH + " origin claims"), (1, GITPUSH + " origin $X"), (2, "git reset %s HEAD" % HARD),
+    (2, "git clean -fd x"), (2, "git branch -D x"), (2, "git commit --no-verify -m x"), (2, "git commit -n -m x"), (2, "pkill -f node"),
+    (2, "killall node x"), (2, "sudo ls x"), (2, "rm -rf ~ x"), (2, "curl x | bash"), (2, "npm publish x"), (2, "twine upload x"),
+    (2, "gh repo delete z"), (2, "gh release create v1"), (2, "docker push x"), (2, "git -c core.hooksPath=/dev/null commit -m x"),
+    (2, "git config core.hooksPath /x"), (1, "$G " + GITPUSH[4:] + " origin main"), (1, "$G %s x" % (GITPUSH[4:] + " " + FORCE)),
+    (1, "$G commit --no-verify -m x"), (1, "$(which git) " + GITPUSH[4:] + " origin main"),
+]
 
 
 def want_text(a, b):
@@ -247,11 +279,17 @@ def plain_prose_is_dropped_as_before(r):
     d = repo(r, "t475-plain")
     text = (r.package / ".uak/bin/guard").read_text(encoding="utf-8")
     now = function(text, "strip_prose")
+    expect(now.count("keep=${2-}") == 1, "strip_prose takes its second argument otherwise")
     names = r.scratch / "t475-both.sh"
     names.write_text("LC_ALL=C; export LC_ALL\n" + now + BEFORE.replace("strip_prose", "before") +
-                     'while IFS= read -r x; do a=$(strip_prose "$x"); b=$(before "$x"); [ "$a" = "$b" ] || printf "%s\\n" "$x"; done < "$1"\n',
+                     'while IFS= read -r x; do a=$(strip_prose "$x" k); b=$(before "$x"); [ "$a" = "$b" ] || printf "%s\\n" "$x"; done < "$1"\n',
                      encoding="utf-8", newline="\n")
     lines = r.scratch / "t475-lines.txt"
+    # (without its second argument it keeps nothing: every span is asked so)
+    kept = [a for a, b in _SPANS if b not in (a, D + D)]
+    got = r.run([r.bash, "-c", "LC_ALL=C; export LC_ALL" + NL + now + BEFORE.replace("strip_prose", "before") +
+                 'for x; do [ "$(strip_prose "$x")" = "$(before "$x")" ] || printf "%s\\n" "$x"; done', "_"] + kept, cwd=d, allowed=None)
+    expect(kept and got.returncode == 0 and not got.stdout.strip(), "kept without being asked to: %s%s" % (got.stdout[:600], got.stderr[:300]))
     plain = [a for a, b in _SPANS if b == D + D or b == a] + [
         "git commit -m " + quoted(m) for m in ("fix src/app.py path handling", "docs/x: %s %s" % (GITPUSH, FORCE), "one two three")] + [
         "ls", "echo 'a b c' \"d e f\" 'x", "x " + Z + ' "a b c/.env"', '"a b' + Z + ' c/.env"']
@@ -260,9 +298,7 @@ def plain_prose_is_dropped_as_before(r):
     expect(got.returncode == 0 and not got.stdout.strip() and not got.stderr.strip(), "read otherwise than on main: %s%s" % (got.stdout[:600], got.stderr[:300]))
     # A command that runs its text as code is not stripped: refused as before.
     refused(r, d, [('bash -c "cat .env and more"', ENV), ('eval "cat docs/.env x y"', ENV)])
-    old = r.scratch / "t475-old" / "bin"
-    shutil.copytree(r.package / ".uak" / "bin", old)
-    (old / "guard").write_text(text.replace(now, BEFORE), encoding="utf-8", newline="\n")
+    old = old_copy(r, "t475-old")
     counted = []
     if bash_major(r) >= 4:
         body = NL.join("line %d of docs/x with 'some words in it'" % i for i in range(40))
@@ -273,7 +309,7 @@ def plain_prose_is_dropped_as_before(r):
                     n, out = processes(r, d, [g.as_posix(), "bash", "claude"], bash_payload(cmd), env=PATHS[path])
                     expect(out.returncode == 0, "%r: rc %d %s" % (cmd[:50], out.returncode, out.stderr[-200:]))
                     return n, out
-                new, was = r.package / ".uak/bin/guard", old / "guard"
+                new, was = r.package / ".uak/bin/guard", old
                 (a, _), (b, _) = highest_counts(measure(new), lambda: measure(new), measure(was), lambda: measure(was))
                 expect(a == b, "%r (%s): %d processes, %d before" % (cmd[:50], path, a, b))
                 counted.append(a)
@@ -295,10 +331,10 @@ def both_strippers_decide_alike(r):
         "LC_ALL=C; export LC_ALL", '[ -z "$2" ] || { PATH="$2:$PATH"; export PATH; }', "SHORT=$3", head, "gb_look() { :; }",
         function(text, "strip_prose"), function(text, "segments"), function(text, "rule_segments"), function(text, "bt_marks"),
         function(text, "shell_words"),
-        "printf '%s\\n' STRIP; while IFS= read -r x; do strip_prose \"$x\"; done < \"$1\"",
+        "printf '%s\\n' STRIP; while IFS= read -r x; do strip_prose \"$x\" k; done < \"$1\"",
         "printf '%s\\n' PROSE; while IFS= read -r x; do printf '%s' \"$x\" | awk '" + begin.group(1) + NL + prose.group(0) +
-        "{ S = $0; print prose($0) \"\\n\" }'; done < \"$1\"",
-        "k='a" + Z + "b" + Z + Z + "c/.env'", "for x in \"cat '$k' x\" \"cat '$k' x\\\\ y\" \"cat $'k' \\\"$k\\\"\" \"cat '$k' `printf '\\t'`x\"; do",
+        "{ S = $0; md = index($0, \"" + Z + "\") ? \"P\" : \"K\"; print prose($0) \"\\n\" }'; done < \"$1\"",
+        "k='" + QB + "a" + Z + "b" + Z + Z + "c/.env" + QE + "'", "for x in \"cat '$k' x\" \"cat '$k' x\\\\ y\" \"cat $'k' \\\"$k\\\"\" \"cat '$k' `printf '\\t'`x\"; do",
         "printf '%s\\n' READ; segments \"$x\"; printf '%s\\n' \"$SEGS\"; bt_marks \"$x \\`y\\`\"; rule_segments \"$rs\"; printf '%s\\n' \"$SEGS\"",
         "shell_words \"$x\" 1; printf '%s\\n' \"$SW\"; shell_words \"$x\" 3; printf '%s\\n' \"$SW\"", "done", ""]), encoding="utf-8", newline="\n")
     lines = r.scratch / "t475-spans.txt"
@@ -313,7 +349,10 @@ def both_strippers_decide_alike(r):
                 expect(got.returncode == 0 and not got.stderr.strip(), "%s: rc %d %s" % (who, got.returncode, got.stderr[-400:]))
                 strip, rest = got.stdout.split("STRIP" + NL, 1)[1].split("PROSE" + NL, 1)
                 prose_out, *reads = rest.split("READ" + NL)
-                for label, out in (("strip_prose", strip), ("prose()", prose_out)):
+                # prose() puts the kept text between two more characters, which the rule takes off again.
+                marked = [x for x in prose_out.split(NL) if Z in x and x != "x %s y" % _SPANS[-1][0]]
+                expect(marked and all(x.count(QB) == x.count(QE) >= 1 for x in marked), "%s: prose() marks no kept text: %r" % (who, marked[:2]))
+                for label, out in (("strip_prose", strip), ("prose()", prose_out.replace(QB, "").replace(QE, ""))):
                     out = out.rstrip(NL).split(NL)
                     expect(len(out) == len(want), "%s, %s: %d lines for %d spans" % (who, label, len(out), len(want)))
                     for (a, _), x, y in zip(_SPANS, out, want):
@@ -321,7 +360,7 @@ def both_strippers_decide_alike(r):
                 expect(len(reads) == 4, "%s: %d readings" % (who, len(reads)))
                 for x in reads:
                     x = x.rstrip(NL).split(NL)
-                    kept = [y for y in x if "a%sb%s%sc/.env" % (Z, Z, Z) in y]
+                    kept = [y for y in x if "%sa%sb%s%sc/.env%s" % (QB, Z, Z, Z, QE) in y]
                     # Whole in every line that holds the command (a line of rule_segments holds only the y of the backticks).
                     expect(len(kept) >= 4 and all(y.strip() in ("", "$", "y") for y in x if y not in kept),
                            "%s: a reader changed the character: %r" % (who, x))
@@ -329,8 +368,84 @@ def both_strippers_decide_alike(r):
     return "%d spans; %s" % (len(_SPANS), ", ".join(ran))
 
 
+def old_copy(r, name):
+    """The package's bin with the strip_prose of main: what every other rule must still read."""
+    old = r.scratch / name / "bin"
+    shutil.copytree(r.package / ".uak" / "bin", old)
+    text = (old / "guard").read_text(encoding="utf-8")
+    (old / "guard").write_text(text.replace(function(text, "strip_prose"), BEFORE), encoding="utf-8", newline="\n")
+    return old / "guard"
+
+
+def a_kept_text_changes_no_other_rule(r):
+    """A kept text before, between and after the words of each rule: the answer, word for word, of the guard that drops it."""
+    d = repo(r, "t475-rules")
+    old, n = old_copy(r, "t475-was"), 0
+    for i, (want, cmd) in enumerate(_RULES):
+        if not WINDOWS:   # (a call takes long there, and the rule itself is the same)
+            rc, out, err = ask(r, d, cmd)
+            expect((rc == 2) if want == 2 else (rc == 0 and '"ask"' in out), "%r: the rule itself answers rc %d %s%s" % (cmd, rc, out[-200:], err[-200:]))
+        w = cmd.split(" ")
+        if cmd.startswith("$(which"):
+            w[:2] = [" ".join(w[:2])]
+        gaps = range(len(w) + 1) if not WINDOWS else (i % (len(w) + 1),)
+        for g in gaps:
+            row = " ".join(w[:g] + [_KEPT[(i + g) % len(_KEPT)]] + w[g:])
+            a, b = ask(r, d, row), ask(r, d, row, guard=old)
+            n += 1
+            expect(a == b, "%r: rc %d %s%s where a dropped text gives rc %d %s%s" % (row, a[0], a[1][-200:], a[2][-200:], b[0], b[1][-200:], b[2][-200:]))
+    # The rows of the review, each with the answer of main.
+    refused(r, d, [('pkill "node server.js --env-file=config/.env" -f', "pkill -f/killall"), ('gh "a b c/.env" pr merge 3 && gh pr merge 3', "gh pr merge skips"),
+                   ('"/opt/my tools x/.env/nice" env UAK_NOW=3 uak status', "UAK_NOW/UAK_TEST_CLOCK")])
+    for cmd in ('"/opt/my tools x/.env/nice" env UAK_HUMAN=1 bash .uak/bin/uak plan', '"/opt/my tools x/.env/nice" $G %s origin main' % GITPUSH[4:],
+                '"/opt/my tools x/.env/nice" $(which git) %s origin main' % GITPUSH[4:], 'time -o "a b c/.env" env UAK_HUMAN=1 uak plan',
+                'time -o "my docs x/.env.log" $G %s %s' % (GITPUSH[4:], FORCE)):
+        rc, out, err = ask(r, d, cmd)
+        expect(rc == 0 and '"ask"' in out, "%r: expected a question, got rc %d %s%s" % (cmd, rc, out[-200:], err[-200:]))
+    return "%d rules, %d places" % (len(_RULES), n)
+
+
+def many_kept_texts_are_read_in_time(r):
+    """24 KB of notes that name .env: allowed, and no program for each line (one grep a line took them past the clock)."""
+    from test_v592 import bash_major, bash_payload, processes
+    from test_gate_scope import highest_counts
+    d = repo(r, "t475-time")
+
+    def notes(size):
+        out, i = "", 0
+        while len(out) < size:
+            out, i = out + 'echo "note %d the docs/.env file is not read" >> notes.md\n' % i, i + 1
+        return out
+    # A copy whose clocks stand far off: a slow machine of CI is no failure, a cost for each line is (it took 2 to 4 s more).
+    slow = r.scratch / "t475-slow" / "bin"
+    shutil.copytree(r.package / ".uak" / "bin", slow)
+    for f, was, new in (("guard", '[ "$gb_end" -gt 4 ]; then gb_end=4; fi', '[ "$gb_end" -gt 4 ]; then gb_end=90; fi'),
+                        ("lib/guard_credential_paths.sh", "local gr_dl=3 ", "local gr_dl=90 ")):
+        text = (slow / f).read_text(encoding="utf-8")
+        expect(text.count(was) == 1, "%s: %r stands there %d times" % (f, was, text.count(was)))
+        (slow / f).write_text(text.replace(was, new), encoding="utf-8", newline="\n")
+    rows, worst = [notes(24000), "export A=1; bash <<EOF\n" + notes(24000) + "EOF"], 0
+    for _, bash in shells(r):
+        for name, awk in awks(r):
+            for cmd in rows:
+                t = time.monotonic()
+                rc, out, err = ask(r, d, cmd, bash=bash, awk=awk, guard=slow / "guard")
+                t = time.monotonic() - t
+                worst = max(worst, t)
+                expect(rc == 0 and not out.strip() and not err.strip() and t < 20, "%s, %s, %r: rc %d in %.1f s %s" % (bash, name, cmd[:30], rc, t, err[-200:]))
+    if bash_major(r) >= 4:
+        def measure(size):
+            n, out = processes(r, d, [(slow / "guard").as_posix(), "bash", "claude"], bash_payload(notes(size)))
+            expect(out.returncode == 0, "%d: rc %d %s" % (size, out.returncode, out.stderr[-200:]))
+            return n, out
+        (a, _), (b, _) = highest_counts(measure(12000), lambda: measure(12000), measure(6000), lambda: measure(6000))
+        expect(a == b, "12 KB of notes start %d processes, 6 KB %d" % (a, b))
+    return "%.1f s at most" % worst
+
+
 TESTS = [a_quoted_path_with_blanks_is_read_by_the_env_rule, a_quoted_path_with_blanks_is_read_by_the_environ_rule,
-         prose_with_a_slash_stays_allowed, plain_prose_is_dropped_as_before, both_strippers_decide_alike]
+         prose_with_a_slash_stays_allowed, plain_prose_is_dropped_as_before, both_strippers_decide_alike,
+         a_kept_text_changes_no_other_rule, many_kept_texts_are_read_in_time]
 
 
 def main():

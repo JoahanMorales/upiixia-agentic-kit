@@ -3273,7 +3273,7 @@ check_bash() {
       swk=
       # Not in a command with a here-document: its body is not shell-quoted text (\" stays two letters there).
       case "$rcmd" in *'<<'*) ;; *"$swb"[\"\'\$\`]*) swk=1; case "$rcmd" in *[$'\001'$'\034'$'\035'$'\036'$'\037']*) swk=;; esac;; esac
-      if [ -z "$swk" ]; then rcmd=$(strip_prose "$rcmd")
+      if [ -z "$swk" ]; then rcmd=$(strip_prose "$rcmd" k)
       elif [ "${#rcmd}" -le "$SHORT" ]; then
         swx=$rcmd swo= sws=0 swP0='[\\'"'"'"$]' swP2='[\\"]' swP3='[\\'"'"']' swq1="'"
         while [ -n "$swx" ]; do
@@ -3296,7 +3296,7 @@ check_bash() {
           esac
           swo=$swo$swc
         done
-        rcmd=$(strip_prose "$swo")
+        rcmd=$(strip_prose "$swo" k)
         rcmd=${rcmd//$'\034'/\"}; rcmd=${rcmd//$'\035'/"$swq1"}; rcmd=${rcmd//$'\036'/\$}; rcmd=${rcmd//$'\037'/\`}   # kit-lint: ok (at most SHORT chars)
       else
         fits escape "$rcmd"
@@ -3318,11 +3318,17 @@ check_bash() {
               printf "%s", c
             } }')
         gb_look
-        rcmd=$(strip_prose "$swo" | tr '\034\035\036\037' '"'"'"'$`')
+        rcmd=$(strip_prose "$swo" k | tr '\034\035\036\037' '"'"'"'$`')
       fi
       gb_look;;
     esac
   fi
+  # UAK-475: only the .env checks and guard_rule_environment_dump read the text with the spans strip_prose kept (GR_KEPT);
+  # every other rule reads "" there, as before (a kept word ended the match of a rule: pkill "a b c/.env" -f). One sed,
+  # only for a command with such a span.
+  GR_KEPT=
+  case "$rcmd" in *␠*) case "$hpq" in *␠*) ;; *)
+    GR_KEPT=$rcmd; rcmd=$(printf '%s\n' "$rcmd" | sed "s/[\"'][^\"']*␠[^\"']*[\"']/\"\"/g"); gb_look;; esac;; esac
   # envcmd: the .env checks read the command with its prose removed but its quotes kept.
   envcmd=$rcmd
   # UAK-325: a reader that gave nothing for a command (its awk missing or failing) refuses instead of letting it run.
@@ -3330,6 +3336,7 @@ check_bash() {
   if [ -n "$swt" ]; then   # the other checks read the payload's \t as a space, as before
     if [ "${#cmd}" -le "$SHORT" ] && [ "${#envcmd}" -le "$SHORT" ]; then cmd=${cmd//"$swT"/ }; envcmd=${envcmd//"$swT"/ }   # kit-lint: ok (at most SHORT chars)
     else cmd=$(printf '%s' "$cmd" | tr '\011' ' '); gb_look; envcmd=$(printf '%s' "$envcmd" | tr '\011' ' '); gb_look; fi
+    [ -z "$GR_KEPT" ] || { GR_KEPT=$(printf '%s' "$GR_KEPT" | tr '\011' ' '); gb_look; }
   fi
   # The wizard: only commands that could mention it pay for the one awk (case-folded by the patterns).
   wizard_port_file
@@ -3908,21 +3915,20 @@ UAK_SEGMENTS
   # Why (Reap buildathon): `codex exec "... never cat .env ..."` was blocked as a .env read.
   # Both checks need the text ".env".
   GR_RAW=$1 GR_CMD=$envcmd   # UAK-375: what the rule functions read (guard_rules, below)
+  # UAK-475: the .env checks read the kept texts; the rule for the environment only where they may name /proc/PID/environ.
+  [ -z "$GR_KEPT" ] || { envcmd=$GR_KEPT; case "$GR_KEPT" in *proc[!a-z]*|*environ*|*env[*?[]*) ;; *) GR_KEPT=;; esac; }
   case "$envcmd" in *.env*) ;; *) envcmd=;; esac
   # Input redirection from .env, and git show REV:.env.
   [ -z "$envcmd" ] || ! grep -Eq '<[[:space:]]*["'"'"']?\.env(\.[a-z]+)?["'"'"']?([[:space:]]|$)|:\.env(\.[a-z]+)?([[:space:]]|$)' <<< "$envcmd" ||
     block ".env holds secrets and never enters context. Read .env.example or ask which variable exists."
   gb_look
   SEGS=; [ -z "$envcmd" ] || segments "$envcmd"
-  [ -z "$SEGS" ] || while IFS= read -r seg; do
-    ((SECONDS<gb_end)) || too_late
-    # cp only when .env is the source: `cp .env.example .env` is the standard setup step (audit: it was blocked).
-    case "$seg" in *.env*) ;; *) continue;; esac
-    grep -Eq '(cat|less|more|head|tail|bat|grep|rg|sed|awk|scp|base64|xxd|strings|source|nl|tac|cut|od|hexdump|diff|paste|sort|\.)[[:space:]]([^#]*[[:space:]/"'"'"'])?["'"'"']?\.env(\.(local|production|prod|dev|development|staging|test))?\*?["'"'"']?([[:space:]]|$)|(^|[[:space:]])cp[[:space:]]+(-[A-Za-z]+[[:space:]]+)*["'"'"']?\.env(\.(local|production|prod|dev|development|staging|test))?["'"'"']?[[:space:]]' <<< " $seg " &&
-      block ".env holds secrets and never enters context. Read .env.example or ask which variable exists."
-  done <<UAK_SEGMENTS
-$SEGS
-UAK_SEGMENTS
+  # cp only when .env is the source: `cp .env.example .env` is the standard setup step (audit: it was blocked).
+  # One grep reads all the segments, a line each (UAK-475: one for each segment took 3 s for 500 lines that name .env).
+  case "$SEGS" in *.env*)
+    ! grep -Eq '(cat|less|more|head|tail|bat|grep|rg|sed|awk|scp|base64|xxd|strings|source|nl|tac|cut|od|hexdump|diff|paste|sort|\.)[[:space:]]([^#]*[[:space:]/"'"'"'])?["'"'"']?\.env(\.(local|production|prod|dev|development|staging|test))?\*?["'"'"']?([[:space:]]|$)|(^|[[:space:]])cp[[:space:]]+(-[A-Za-z]+[[:space:]]+)*["'"'"']?\.env(\.(local|production|prod|dev|development|staging|test))?["'"'"']?([[:space:]]|$)' <<< "$SEGS" ||
+      block ".env holds secrets and never enters context. Read .env.example or ask which variable exists.";;
+  esac
   ((SECONDS<gb_end)) || too_late
   # UAK-485: the loop of guard_rule_environment_dump over the words of a segment takes the square of a long word where a
   # command may stand (${1##*/}: 60,000 letters after export A=1; took 7 s, and the question below came too late), more
@@ -3939,7 +3945,7 @@ UAK_SEGMENTS
       [ "$swd" = 1 ]
     }
     case "$ctw" in *env*|*export*|*declare*|*typeset*|*readonly*|*compgen*|*set*|*ps*)
-      swc=$GR_CMD swk=
+      swc=${GR_KEPT:-$GR_CMD} swk=
       [ "$code" = no ] || swk=1
       case "$1" in *'<<'*) [ "${#GR_CMD}" -gt 1800 ] && unread "$1" || swc=$1;; esac
       # Its cost (gb_d, asked for by guard_rule_dump_time below): the characters it reads, all of them at the dearer rate
@@ -4576,32 +4582,30 @@ guard_rule_asked_options() {
   case "$ao_o" in .) return 0;; *.) ;; over) block "this command is too long for the guard to read in time (too many words, or words that braces make, to look through for an option the kit's settings ask about), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Split it into smaller commands, or put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE.";; *) return 1;; esac
   gr_ask "this command uses ${ao_o%.}: an option that reads any file, writes one, runs a program or filters with the environment at hand, which the kit's settings ask about, or would if it were typed plainly. Run it only if the human asked for exactly this."
 }
-strip_prose() {
-  # UAK-475: a span of three words or more that may be a path to .env or /proc is kept, as one word, so that the rules for
-  # them read it (cat "my dir x/.env" passed). Kept: a span that names .env, proc, environ or env and a glob, and has the
-  # shape of a path: a /, a \ (not one of the escapes named next), or . or ~ at its start. Over 4,096 characters no system
-  # takes it as a path. In it every blank becomes the character ␠, and so does what could end the word or its reading:
-  # ; | & ( ) < > # : a backtick, a quote of the other kind, the payload's line end, and an escaped quote, $ or backtick as
-  # check_bash hides it; and push and UAK_, so that no other rule reads the span with a word beside it (gh pr create -d
-  # --body "docs/.env: git push it" is no deleted branch). Not a control character: shell_words makes those blanks. A /proc
+strip_prose() { # $1 the text; $2 (UAK-475) k: a span that may be a path to .env or /proc is kept, for the rules on them
+  # UAK-475: kept as one word (cat "my dir x/.env" passed): a span of three words or more that names .env, proc, environ
+  # or env and a glob, and has the shape of a path: a /, a \ (not one of the escapes named next), or . or ~ at its start.
+  # Over 4,096 characters no system takes it as a path. In it every blank becomes the character ␠, and so does what could
+  # end the word or its reading: ; | & ( ) < > # : \ a backtick, a quote of the other kind, the payload's line end, and an
+  # escaped quote, $ or backtick as check_bash hides it. Not a control character: shell_words makes those blanks. A /proc
   # right after a ␠ loses its /: it begins a path of its own in a sentence (never read /proc/self/environ). A command that
-  # already holds ␠ is read as before. prose() of guard_rule_environment_dump decides alike: change both
-  # (test_guard_quoted_paths compares them).
-  local keep=1
+  # already holds ␠ is read as before. So a kept span is what stands between two quotes with a ␠ and no quote in it:
+  # check_bash takes it out again by that for every other rule. prose() of guard_rule_environment_dump decides alike:
+  # change both (test_guard_quoted_paths compares them).
+  local keep=${2-}
   case "$1" in *␠*) keep=;; esac
-  awk -v keep="$keep" 'BEGIN { q = sprintf("%c", 39); re = "\"[^\"]*\"|" q "[^" q "]*" q; b = sprintf("%c%c", 92, 92)
-      H = sprintf("%c%c%c%c", 28, 29, 30, 31); PS = "/|^.[.~]|" b "[^n" H "]"; PN = "[.]env|proc[^a-z]|environ[^m]|env[*?[]"
-      PZ = b "[n" H "]|[[:space:];&|()<>#:`\"" q "]|push|UAK_" }
+  # (its patterns are literals: the awk of busybox reads one held in a variable again at each use)
+  awk -v keep="$keep" '
   {
     s = $0; out = ""
-    while (match(s, re)) {
+    while (match(s, /"[^"]*"|\047[^\047]*\047/)) {
       t = substr(s, RSTART, RLENGTH); n = split(t, w, /[[:space:]]+/)
       # A double-quoted span with $( or a backtick runs a command: the rules read it (audit of v6.5.0, #3).
       sub_ = (substr(t, 1, 1) == "\"" && (index(t, "$(") || index(t, "`")))
       if (n >= 3 && !sub_) {
         c = substr(t, 1, 1)
-        if (keep && length(t) <= 4098 && t ~ PN && t ~ PS) {
-          t = substr(t, 2, length(t) - 2); gsub(PZ, "␠", t); gsub(/␠[.]*\/proc/, "␠proc", t); t = c t c
+        if (keep && length(t) <= 4098 && t ~ /[.]env|proc[^a-z]|environ[^m]|env[*?[]/ && t ~ /\/|^.[.~]|\\[^n\034\035\036\037]/) {
+          t = substr(t, 2, length(t) - 2); gsub(/\\[n\034\035\036\037]?|[[:space:];&|()<>#:`"\047]/, "␠", t); gsub(/␠[.]*\/proc/, "␠proc", t); t = c t c
         } else t = "\"\""
       }
       out = out substr(s, 1, RSTART - 1) t; s = substr(s, RSTART + RLENGTH)
@@ -4700,7 +4704,7 @@ strip_prose() {
 # secret's word (KEY, TOKEN, SECRET, PASSW) with echo, print or declare, or env (not in venv or .venv) or ENV with a
 # language's name.
 guard_rule_environment_dump() {
-  local t=${ctw-$GR_RAW} f= x= seg w c o ign ao rest way em ct af IFS=$' \t\n' gw hk= hw= hl= zz=␠ zt=
+  local t=${ctw-$GR_RAW} f= x= seg w c o ign ao rest way em ct af IFS=$' \t\n' gw hk= hw= hl= gk=
   local wb='[!A-Za-z0-9_.-]' we='[!A-Za-z0-9_-]'
   case "$t" in
     *printenv*|*environ*|*export*|*declare*|*typeset*|*readonly*|*compgen*) f=1;;
@@ -4723,9 +4727,18 @@ guard_rule_environment_dump() {
   af="the guard could not read this command (its awk failed or stopped short), so the command is refused instead of let through. Check that awk works (awk 'BEGIN { print 1 }') and run the command again."
   way='Secrets are never printed (AGENTS.md §1.5). To know whether a variable is set without printing its value: [ -n "${NAME:-}" ] && echo set; a variable whose name holds none of KEY, TOKEN, SECRET, PASSWORD and PASSWD can be read by its name: printenv HOME.'
   em="env with no command to run, or printenv with no variable named, writes every exported variable with its value to its output: the screen, a file, the next program of a pipe or, inside \$( ) or backticks, the command around it (a variable that holds it, an argument), none of which the guard reads, so a key or token exported in this shell can be shown. $way"
-  # UAK-475: a quoted text of three words or more that strip_prose kept is one word here, its blanks ␠: it may name /proc,
-  # but it is no operand, as when it was dropped. A command that holds ␠ itself has no such word.
-  case "$GR_RAW" in *"$zz"*) zz=;; esac
+  # UAK-475: a quoted text of three words or more that strip_prose keeps is read here too, between ␂ and ␃ (gk): the look
+  # for /proc reads it as one word, its blanks ␠, and every other test reads the word without it, as when it was dropped.
+  # Only in a command that names proc, environ or env and a glob; not in one that holds one of the three characters.
+  if [ -n "$f" ]; then
+    case "$GR_RAW$NL${aspt-}" in *␠*|*␂*|*␃*) ;; *proc[!a-z]*|*environ*|*env[*?[]*) gk=1;; esac
+  fi
+  if [ -n "$gk" ] && [ -n "${GR_KEPT-}" ]; then
+    local GR_CMD=$GR_KEPT GR_WREAD= GR_WORDS=
+    GR_CMD=$(printf '%s\n' "$GR_KEPT" | sed "s/\([\"']\)\([^\"']*␠[^\"']*\)\([\"']\)/\1␂\2␃\3/g")
+    ((SECONDS<gb_end)) || too_late
+    [ -n "$GR_CMD" ] || block "$af"
+  fi
   # UAK-473: the clock of check_bash is asked at every turn of the loops here, and after each awk.
   if [ -n "$f" ]; then
     # A redirection is cut out of the words before they are read (review of round 1: 2>&1, 2>/dev/null and 1>x were
@@ -4743,14 +4756,12 @@ guard_rule_environment_dump() {
           # dropped bodies and prose): that text is read, so that every form of the delimiter is read alike (review of
           # round 3), and its prose dropped below (P).
           case " $rr" in *[!\<]'<<'[!\<]*)
-            if [ -n "${aspt-}" ]; then rr=$aspt; md=P; fi;;
+            if [ -n "${aspt-}" ]; then rr=$aspt; md=P; [ -z "$gk" ] || md=K; fi;;
           esac
           rd=$(printf '%s%s' "$md" "$rr" | awk 'BEGIN { RS = "\001"; ORS = ""; q = sprintf("%c", 39); D = sprintf("%c", 34)
               stop = " \t;&|()<>\n" q D "`"; SHL = "^(sh|bash|zsh|dash|ksh|mksh|ash|fish|csh|tcsh|[$][{]?(SHELL|BASH)[}]?)$"
               KW = "^(then|do|else|elif|if|while|until|time|command|builtin|[{]|!)$"
               RE = D "[^" D "]*" D "|" q "[^" q "]*" q; QB = "[" sprintf("%c%c", 92, 92) q D "]"
-              H = sprintf("%c%c%c%c", 28, 29, 30, 31); PS = "/|^.[.~]|" sprintf("%c%c", 92, 92) "[^n" H "]"
-              PN = "[.]env|proc[^a-z]|environ[^m]|env[*?[]"; PZ = sprintf("%c%c", 92, 92) "[n" H "]|[[:space:];&|()<>#:`" D q "]|push|UAK_"
               TRG = "env|set|ps|export|declare|readonly|compgen|proc" }
             # A line ends at a newline, or at \n as the payload wrote it.
             function br(j) { return C[j] == "\n" ? 1 : (C[j] == "\\" && C[j + 1] == "n") ? 2 : 0 }
@@ -4802,15 +4813,16 @@ guard_rule_environment_dump() {
               hd0 = hn; return j
             }
             # Quoted prose of 3 words or more dropped, as strip_prose does (a double-quoted span with $( or a backtick stays;
-            # one that may be a path to .env or /proc is kept as one word: UAK-475, strip_prose says how).
+            # with md K one that may be a path to .env or /proc is kept as one word, between ␂ and ␃: UAK-475, strip_prose
+            # says how).
             function prose(s,   o, t, nw, c) {
               o = ""
               while (match(s, RE)) {
                 t = substr(s, RSTART, RLENGTH); nw = split(t, WW, /[[:space:]]+/)
                 c = substr(t, 1, 1)
                 if (nw >= 3 && !(c == D && (index(t, "$(") || index(t, "`")))) {
-                  if (!index(S, "␠") && length(t) <= 4098 && t ~ PN && t ~ PS) {
-                    t = substr(t, 2, length(t) - 2); gsub(PZ, "␠", t); gsub(/␠[.]*\/proc/, "␠proc", t); t = c t c
+                  if (md == "K" && length(t) <= 4098 && t ~ /[.]env|proc[^a-z]|environ[^m]|env[*?[]/ && t ~ /\/|^.[.~]|\\[^n\034\035\036\037]/) {
+                    t = substr(t, 2, length(t) - 2); gsub(/\\[n\034\035\036\037]?|[[:space:];&|()<>#:`"\047]/, "␠", t); gsub(/␠[.]*\/proc/, "␠proc", t); t = c "␂" t "␃" c
                   } else t = D D
                 }
                 o = o substr(s, 1, RSTART - 1) t; s = substr(s, RSTART + RLENGTH)
@@ -4952,8 +4964,21 @@ guard_rule_environment_dump() {
       ((SECONDS<gb_end)) || too_late
       read -r -a gw <<< "$seg"   # the words, as they are: no glob is expanded
       set -- ${gw[@]+"${gw[@]}"}
-      for w do
+      # (a segment with a kept text: its words without them, as every test but the look for /proc reads them)
+      gw=()
+      case "${gk:+$seg}" in *␂*)
+        for w do
+          while case "$w" in *␂*) ;; *) false;; esac; do
+            ((SECONDS<gb_end)) || too_late
+            o=${w#*␂}; case "$o" in *␃*) o=${o#*␃};; *) o=;; esac
+            w=${w%%␂*}$o; [ -n "$w" ] || continue 2
+          done
+          gw[${#gw[@]}]=$w
+        done;;
+      esac
+      for w in ${1+"$@"} ${gw[@]+"${gw[@]}"}; do
         ((SECONDS<gb_end)) || too_late
+        case "${gk:+$w}" in *␂*|*␃*) w=${w//␂/}; w=${w//␃/};; esac   # kit-lint: ok (one word that holds a kept text)
         case "$w" in
           */proc/*|/*[*?[]*/*)
             case environ in ${w##*/}) block "this command reads /proc/PID/environ, the environment a process was started with: every variable with its value. $way";; esac;;
@@ -4961,16 +4986,10 @@ guard_rule_environment_dump() {
             case "$GR_CMD$hk$hl" in */proc*) block "this command reads /proc/PID/environ, the environment a process was started with: every variable with its value. $way";; esac;;
         esac
       done
+      case "${gk:+$seg}" in *␂*) set -- ${gw[@]+"${gw[@]}"};; esac
       # A word that begins with # is a comment: it and the words after it are no operand (env # all prints all).
       gw=()
-      for w do ((SECONDS<gb_end)) || too_late; case "$w" in '#'*) break;; esac
-        case "${zz:+$w}" in *␠*)
-          # (shell_words took the backslashes of a span in double quotes: so the text without them is asked too)
-          [ -n "$zt" ] || { zt=$GR_CMD; [ "${#zt}" -gt 4096 ] || zt=$zt$NL${zt//\\/}; }   # kit-lint: ok (at most 4,096 chars)
-          case "$zt" in *[\"\']"$w"[\"\']*) continue;; esac;;
-        esac
-        gw[${#gw[@]}]=$w
-      done
+      for w do ((SECONDS<gb_end)) || too_late; case "$w" in '#'*) break;; esac; gw[${#gw[@]}]=$w; done
       set -- ${gw[@]+"${gw[@]}"}
       # The prefix: NAME=VALUE, and the programs and words that run the command after them.
       while [ $# -gt 0 ]; do
@@ -5062,7 +5081,7 @@ guard_rule_environment_dump() {
       esac
     done <<< "$GR_WORDS"
     [ -n "$hk" ] || break
-    hl=$GR_CMD GR_CMD=$hk GR_WREAD= GR_WORDS= hk= zt=
+    hl=$GR_CMD GR_CMD=$hk GR_WREAD= GR_WORDS= hk=
     hk="This was read in a here-document's body, which was read as shell lines: the command names a shell or a command that runs shell lines ($hw) as a word of its own outside every body (unquoted, or quoted alone or with options only as in 'bash -s'; inside \$( ), backticks and <( ) too), so that body may be run as shell. If a body is only text, give the here-document a command of its own without that word, or write the word inside a quoted text that is no command (-m \"bash fix\")."
     em="${em%"$way"}$hk $way" way="$hk $way" hk=
     done
