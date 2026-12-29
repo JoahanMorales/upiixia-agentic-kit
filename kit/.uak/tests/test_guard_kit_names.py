@@ -42,7 +42,7 @@ NAMES = {
     "UAK_LG_OWED": "lib/ledger.sh", "UAK_FG_LOG": "hook",
     # found when the rest was read again
     "UAK_ARGV0": "lib/argv.sh: exec bash of it", "UAK_LOOP_AGENT": "loop: bash -c of it", "UAK_S_VARS": "lib/core.sh state_load: unset of its words, and a subscript runs",
-    "UAK_MERGE_ENGINE": "uak: the branch's own engine merges", "UAK_KIT_HOME": "skill, doctor --fix (git hooks), start: files and install.sh from it",
+    "UAK_KIT_HOME": "skill, doctor --fix (git hooks), start: files and install.sh from it",
     "UAK_KIT_REPO": "skill: git fetch of it", "UAK_KIT_URL": "start, lib/status.sh: git ls-remote of it", "UAK_LOCK_MINE": "lib/lock.sh uak_lock_exit: rm of each line",
 }
 # Of each name on every system; the first alone gets every form.
