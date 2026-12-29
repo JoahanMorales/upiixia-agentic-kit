@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798578530
+Updated: 1798578563
 AVAILABLE: -
 CLAIMED: UAK-345 UAK-475 UAK-488 
 BLOCKED: -
@@ -19,11 +19,11 @@ UAK-488 | CLAIMED | kit-a208 | until 1798663626
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798565125 | UAK-395 | Keep the wrapper check in the new block inside the hook mode loop. Check settings metadata before reading and avoid waiting on replacement FIFOs. | Why: Th
 - 1798565959 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-488 Paths: kit/.uak/bin/guard#check_bash,#new:guard_rule_kit_names, kit/.uak/bin/uak, kit/.uak/docs/WHY.md#
 - 1798572120 | deadline lease/UAK-488/1798570339 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798572120 | deadline abandoned/UAK-488.lease/1798570339 | ABANDONED | UAK-488 abandoned: lease expired 29 min ago; Claim kept, nothing released.
 - 1798578530 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-488 Paths: kit/.uak/bin/guard#check_bash,#new:guard_rule_kit_names, kit/.uak/bin/uak, kit/.uak/docs/WHY.md#
+- 1798578563 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-475 Paths: kit/.uak/bin/guard#strip_prose,#guard_rule_environment_dump, kit/.uak/docs/WHY.md#new:row:UAK-47
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
