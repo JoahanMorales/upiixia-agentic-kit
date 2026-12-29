@@ -61,6 +61,8 @@ def git_exe_is_git(r):
         ("find . -name x -exec " + EXE + RH + " " + B + ";", "block:reset"),
         ('bash -c "' + EXE + RH + '"', "block:reset"),
         ("bash -c 'cd x && " + EXE + BD + "'", "block:branch"),
+        ("ssh -p 22 host " + EXE + RH, "block:reset"),
+        (W.ansi(GIT, "hex")[:-1] + ".exe'" + RH, "block:reset"),
         ("cmd.exe /c " + EXE + RH, "block:reset"),
         # What passes: git.exe as a word of another command, in a message, and the commands of every day.
         ("echo " + EXE, "allow"),
@@ -144,7 +146,13 @@ def a_backslash_newline_joins_a_word(r):
         (GIT + J + RESET + " " + HARD, "block:reset"),
         (G + CLEAN + " " + cut(FORCE + "-with-lease", 5), "block:clean"),
         (G + CLEAN + " " + cut(FORCE, 4) + "=x", "block:clean"),
+        (G + "commit " + cut(FORCE + "-if-includes", 10) + " -m x", "block:verify"),
+        (G + PUSH + " " + cut(HARD, 1), "block:delete"),
         ("pu" + J + "sh -c '" + G + RESET + " " + HARD + "'", "block:reset"),
+        # After = < > the second half may be a command of its own (set, which writes every variable): still refused.
+        ("A=" + cut(RESET, 2), "block:?"),
+        ("> " + cut(RESET, 2), "block:?"),
+        (G + "$" + cut(RESET, 2) + " " + HARD, "allow"),
         (G + "status " + J + "--short", "allow"),
         (G + "add a.txt " + J + "  b.txt", "allow"),
         (G + PUSH + " " + J + "origin feat/x", "allow"),
