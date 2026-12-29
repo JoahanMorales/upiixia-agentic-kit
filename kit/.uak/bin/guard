@@ -5498,7 +5498,8 @@ guard_rule_dynamic_word() {
 # of a message or a search is the reading's to pass. A value the shell already holds is not touched.
 # HONEST LIMIT: a name put together by the shell (n=UAK_GH; export $n=x, which check_bash asks about), a script file that sets it, code
 # of another language (python3 -c), a here-document for ssh, a quoted search in a command that also runs text as code (bash -c "grep
-# 'x|UAK_GH=' f" is refused), and names left out as people and agents are told to set them, though git or the shell reads the value:
+# 'x|UAK_GH=' f" is refused; so is a here-document whose text holds a backslash and an n before its own end word and then a setting: the
+# payload does not tell that n from a new line, so its end is seen early), and names left out as people and agents are told to set them, though git or the shell reads the value:
 # UAK_REMOTE, UAK_BASE, UAK_PORT_BASE. It is about a command that looks like a plain call of the kit and is not.
 # Cost: a case for a command without UAK, a few builtins for one with it and none of the names; else two awks and shell_words, linear.
 guard_rule_kit_names() {
