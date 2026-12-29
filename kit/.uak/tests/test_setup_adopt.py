@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """UAK-345: the setup page adopts an existing repository. install_command builds `install.sh --adopt [--pilot P]`, refuses a
 hackathon with it (UAK-335's sentence) and a pilot that is no plain path; and the page's own install request, on a throwaway
-project with history, own tests, CI, hook, README and AGENTS.md, changes no file of the team's."""
+project with history, own tests, CI, hook, README and AGENTS.md, changes no file of the team's. The page: which rows and which
+option it shows are pure functions run under node; the option, the Install screen and the count of proposals that stays until
+the person goes on are driven in Chromium (SKIP without one, rule 9 of the repository's AGENTS.md)."""
 import argparse
 import hashlib
 import importlib.util
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,6 +18,9 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_setup_feedback as tf  # noqa: E402
+import test_setup_guide as guide  # noqa: E402
+import test_setup_language as language  # noqa: E402
 import test_setup_wizard as wizard  # noqa: E402
 
 SPRINT = "adoption installs marathon; a hackathon starts a new repository with --mode sprint"
@@ -112,7 +119,317 @@ def the_page_adopts_an_existing_repository(root, tmp):
     expect(not git("diff", "--name-only", "HEAD").strip(), "git sees no change in a tracked file")
 
 
-TESTS = [install_command_builds_adopt, adopt_with_sprint_is_refused, the_page_adopts_an_existing_repository]
+# ---- the page ----------------------------------------------------------------------------------------------------------
+PURE = ("adoptOffered", "adoptResult", "adoptRows")
+ADOPTED = "Adopted '/p/tienda': no file that was there was changed (394 new files, 2 proposal(s))."
+
+
+def report_line(root, check):
+    """What .uak/ADOPTION.md says of the project's own check, in the writer's own words (adopt_write.py)."""
+    spec = importlib.util.spec_from_file_location("setupadopt_write", str(root / ".uak/bin/lib/adopt_write.py"))
+    writer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(writer)
+    return writer.check_line({"check": check}, {})
+
+
+class NoBrowser(Exception):
+    """A case that needs Chromium and finds none: main prints `SKIP name (no browser)`."""
+
+
+def under_node(root, scenario, lang="en"):
+    """SCENARIO run under node with workspace.js and the page's pure functions alone (no DOM)."""
+    node = shutil.which("node")
+    if not node:
+        raise NoBrowser("no node")
+    code = tf.script((root / ".uak/bin/lib/setup.html").read_text(encoding="utf-8"))
+    missing = [n for n in PURE if "function %s(" % n not in code]
+    expect(not missing, "the page has the functions that decide what an adoption shows: missing %s" % missing)
+    sources = [(root / ".uak/bin/lib/workspace.js").read_text(encoding="utf-8"), "var UAKWorkspace = window.UAKWorkspace;"]
+    sources += [tf.page_function(code, n) for n in PURE]
+    done = subprocess.run([node, "-e", tf.NODE_PROGRAM], text=True, encoding="utf-8", capture_output=True, timeout=60,
+                          input=json.dumps({"language": lang, "sources": sources, "tree": [], "scenario": scenario, "reduced": False}))
+    expect(done.returncode == 0, "the page's functions run: %s" % done.stderr[-1500:])
+    return json.loads(done.stdout)
+
+
+def the_install_rows_for_adoption_list_new_files_only(root, tmp):
+    out = under_node(root, """
+      var k = {files: {base: 200, ".claude": 100, ".codex": 9}, tools: ["claude", "codex"]}, old = {detected: {repo: "existing"}};
+      function offer(d, extra, mode, tried) { return adoptOffered(Object.assign({detected: d}, extra), mode, tried); }
+      return {both: adoptRows(k, "tienda"), claude: adoptRows({files: {}, tools: ["claude"]}, "tienda"),
+        offer: [offer({repo: "existing"}, {}, "marathon"), offer({repo: "existing"}, {can_repair: true}, "marathon", true)],
+        never: [offer({repo: "existing"}, {}, "sprint"), offer({repo: "existing"}, {}, ""), offer({repo: "new"}, {}, "marathon"),
+          offer({repo: ""}, {}, "marathon"), adoptOffered({}, "marathon"), offer({repo: "existing"}, {installed: true}, "marathon", true),
+          offer({repo: "existing"}, {can_repair: true}, "marathon", false)],
+        read: adoptResult("npm said (9 new files, 9 proposal(s)).\\n" + %s + "\\nNext: cd x"), windows: adoptResult(%s + "\\r\\n"),
+        red: adoptResult(%s + "\\n- The project's own check `npm test`: it is red on HEAD (exit 1): the adapter is written").tests,
+        pass: adoptResult(%s + "\\n- The project's own check `npm test`: it passes on HEAD, and").tests,
+        cut: adoptResult("  ! the project's own check did not end within 60 s (--check-timeout): it was stopped\\n" + %s),
+        none: [adoptResult(""), adoptResult(undefined), adoptResult("adopt: commit or stash first"), adoptResult("x " + %s)]};
+    """ % ((json.dumps(ADOPTED),) * 6))
+    # The report's own words, every way the check can end: a missing tool is named only where the report names it (UAK-496).
+    odd = "npm test: it passes on HEAD"
+    for check, state, tool in (({"command": "npm test", "result": "pass"}, "pass", ""), ({"command": odd, "result": "red", "exit": 1}, "red", ""),
+                               ({"command": "npm test", "result": "red", "exit": 127, "tool": "jest"}, "lacks", "jest"),
+                               ({"command": odd, "result": "missing-tool", "exit": 1, "tool": "pytest"}, "lacks", "pytest"),
+                               ({"command": "pytest", "result": "missing-tool", "tool": "pytest"}, "absent", "pytest"), (None, "", "")):
+        line = report_line(root, check)
+        got = under_node(root, "return adoptResult(%s);" % json.dumps(ADOPTED + "\n# Adoption\n" + line + "\n"))
+        expect(got == {"files": "394", "proposals": "2", "tests": state, "tool": tool}, "the page reads %r: %s" % (line, got))
+    rows = out["both"]
+    kinds = {r[0] for r in rows[1:]}
+    expect(rows[0] == ["", "tienda/", ""] and kinds == {"add", "keep"}, "new files and what is kept, no changed file: %s" % rows)
+    kept = [r for r in rows if r[0] == "keep"]
+    expect(kept == [["keep", "  your files", "none changed"]], "one line says that none of theirs changes: %s" % kept)
+    text = json.dumps(rows)
+    expect(".gitignore" not in text and ".uak-new" not in text, "no line on a file adoption does not write: %s" % rows)
+    shown = [r for r in rows if "AGENTS.md" in r[1]]
+    expect(len(shown) == 1 and shown[0][2] == "only if missing", "AGENTS.md is placed only where there is none: %s" % shown)
+    for part in (".uak/", ".claude/", ".codex/", ".agents/", ".github/"):
+        expect(part in text, "%s is in the list of new files: %s" % (part, rows))
+    expect(".agents/" not in json.dumps(out["claude"]) and ".codex/" not in json.dumps(out["claude"]), "Claude Code alone: %s" % out["claude"])
+    expect(out["offer"] == [True, True] and not any(out["never"]), "who is offered it: %s %s" % (out["offer"], out["never"]))
+    want = {"files": "394", "proposals": "2", "tests": "", "tool": ""}
+    expect(out["read"] == want and out["windows"] == want and out["cut"] == dict(want, tests="cut"), "the installer's line is read: %s" % out)
+    expect((out["red"], out["pass"]) == ("red", "pass"), "how the project's own test ended: %s" % out)
+    writer = (root / ".uak/bin/lib/adopt_write.py").read_text(encoding="utf-8")
+    for words in ("- The project's own check", '"it passes on HEAD', '"it is red on HEAD'):
+        expect(words in writer, "the page reads the report's own words: %r" % words)
+    expect(out["none"] == [None] * 4, "nothing is said to be adopted without that line: %s" % out["none"])
+    adopt = (root / ".uak/bin/lib/adopt.sh").read_text(encoding="utf-8")
+    for words in ("no file that was there was changed (", " new files, $ad_np proposal(s)).", "! the project's own check did not end within ",
+                  'ad_refuse "commit or stash first'):
+        expect(words in adopt, "the page reads the installer's own words: %r" % words)
+    spanish = under_node(root, "return adoptRows({files: {}, tools: ['codex']}, 'tienda');", "es")
+    expect("engine" not in json.dumps(spanish) and "motor" in json.dumps(spanish), "in Spanish: %s" % spanish)
+
+
+# An installer that answers at once, or after a while, with what the real one prints; it writes only what the page looks for.
+FAKE = r"""#!/usr/bin/env bash
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+for target in "$@"; do :; done
+printf '%s\n' "$*" >> "$here/calls"
+sleep "$(cat "$here/wait")"
+if [ "$(cat "$here/how")" = dirty ]; then
+  echo "adopt: commit or stash first: adoption compares with HEAD (a tracked file of $target has uncommitted changes)" >&2
+  exit 2
+fi
+mkdir -p "$target/.uak/bin"
+printf '# Project\n\n```text\nMode: marathon\n```\n' > "$target/.uak/PROJECT.md"
+printf '#!/bin/sh\n' > "$target/.uak/bin/uak"
+cp "$here/VERSION" "$target/.uak/VERSION"
+[ "$(cat "$here/how")" != cut ] || echo "  ! the project's own check did not end within 60 s (--check-timeout): it was stopped with its group; UNVERIFIED"
+n=3; [ "$(cat "$here/how")" != lacks ] || n=1
+echo "Adopted '$target': no file that was there was changed (12 new files, $n proposal(s))."
+[ ! -f "$here/report" ] || cat "$here/report"
+"""
+
+
+def fake_installer(root, folder, how, wait="0"):
+    folder.mkdir()
+    (folder / "install.sh").write_bytes(FAKE.encode("utf-8"))
+    for name, text in (("how", how), ("wait", wait)):
+        (folder / name).write_bytes(text.encode("utf-8"))
+    shutil.copyfile(str(root / ".uak/VERSION"), str(folder / "VERSION"))
+    return folder / "install.sh"
+
+
+SCREEN = "document.querySelector('.screen[data-on]').dataset.screen"
+FITS = "document.documentElement.scrollWidth <= innerWidth"
+
+
+def opened(browser, srv, width=1280, locale="en-US"):
+    page = browser.new_context(viewport={"width": width, "height": 844 if width < 600 else 800}, reduced_motion="reduce", locale=locale).new_page()
+    page.goto("http://127.0.0.1:%d/#code=%s" % (srv.server_port, srv.new_code()))
+    page.wait_for_selector("#content:not([data-loading])")
+    page.wait_for_selector("#found li")
+    return page
+
+
+def chosen(page):
+    page.click("#project-continue")
+    page.wait_for_selector("#screen-install[data-on]")
+
+
+def the_option_and_the_proposals_stay_in_sight(root, tmp):
+    found = guide.chromium()
+    if not found:
+        raise NoBrowser()
+    sync_playwright, kwargs = found
+    with sync_playwright() as p:
+        browser = p.chromium.launch(args=["--no-sandbox"], **kwargs)
+        # 1. The real installer, slow enough for the page to see it run: the option, the screen before and after.
+        if (root.parent / "install.sh").is_file():
+            (tmp / "a").mkdir()
+            top, git, files = team_project(tmp / "a")
+            with wizard.LiveServer(str(top), installer=root.parent / "install.sh") as srv:
+                page = opened(browser, srv)
+                expect(page.is_visible("#adopt-choice") and page.is_checked("#adopt"), "a repository with commits: offered, and chosen with Product")
+                expect(page.is_checked("input[name=mode][value=marathon]"), "with marathon")
+                page.check("input[name=mode][value=sprint]")
+                expect(not page.is_visible("#adopt-choice"), "a hackathon is not adopted")
+                expect(".gitignore" in page.inner_text("#win-project-body"), "the hackathon's own list")
+                page.check("input[name=mode][value=marathon]")
+                expect(".gitignore" not in page.inner_text("#win-project-body"), "the window lists new files only")
+                page.uncheck("#adopt")
+                expect(".gitignore" in page.inner_text("#win-project-body"), "without it, the window says which file gets lines")
+                expect("changes none of yours" not in page.inner_text("#project-says"), "and the first sentence does not promise more")
+                page.check("#adopt")
+                expect("changes none of yours" in page.inner_text("#project-says"), "with it, it does")
+                chosen(page)
+                facts = page.inner_text("#install-facts")
+                expect("None will be changed" in facts and "60 seconds" in facts and ".uak-new" not in facts, "before: %s" % facts)
+                expect("Your own git hooks are not changed" in facts and "of its own" not in facts, "hooks with no manager have a sentence: %s" % facts)
+                page.click("#install")
+                until = time.monotonic() + 110
+                while srv.state["phase"] not in ("installed", "error") and time.monotonic() < until:
+                    page.wait_for_timeout(200)
+                page.wait_for_selector("#adopt-proposals", timeout=10000)
+                page.wait_for_timeout(1600)
+                expect(page.evaluate(SCREEN) == "install", "the page waits for the person: %s" % page.evaluate(SCREEN))
+                facts = page.inner_text("#install-facts")
+                count = re.search(r"\((\d+) new files, (\d+) proposal", srv.state["details"])
+                expect(re.search(r"Proposals for you\s+%s changes? to your files" % count.group(2), facts) and "None changed." in facts and "they pass" in facts, "after: %s" % facts)
+                expect(page.inner_text("#adopt-proposals code") == ".uak/ADOPTION.md" and not page.query_selector("#install-facts a"),
+                       "the file's path is text to copy, no link")
+                expect(count.group(1) in page.inner_text("#win-install-foot"), "the new files, counted")
+                expect(not page.is_visible("#repair"), "one way on")
+                with srv.lock:
+                    srv.state.update(details="")   # what the next readiness check does to it
+                page.evaluate("document.querySelector('#language').value = 'es'; document.querySelector('#language').onchange()")
+                page.wait_for_selector("#install-facts li:has-text('Propuestas para ti')")
+                expect(page.inner_text("#install") == "Continuar", "the button goes on: %s" % page.inner_text("#install"))
+                page.click("#install")
+                page.wait_for_selector("#screen-rules[data-on]")
+                expect(not git("diff", "--name-only", "HEAD").strip(), "git sees no change in a tracked file")
+        # 2. An install over before the first poll; the project's own test cut at 60 s is said. 390 px.
+        for how, wait in (("cut", "0"), ("ok", "2")):
+            (tmp / how).mkdir()
+            top = team_project(tmp / how)[0]
+            script = fake_installer(root, tmp / how / "kit", how, wait)
+            with wizard.LiveServer(str(top), installer=script) as srv:
+                page = opened(browser, srv, 390)
+                expect(page.evaluate(FITS), "no sideways scroll on the first screen")
+                chosen(page)
+                page.click("#install")
+                page.wait_for_selector("#adopt-proposals", timeout=15000)
+                page.wait_for_timeout(1600)
+                facts = page.inner_text("#install-facts")
+                expect(page.evaluate(SCREEN) == "install" and re.search(r"Proposals for you\s+3 changes to your files are waiting for you\.", facts), "%s: %s" % (how, facts))
+                expect(("did not finish in 60 seconds" in facts) == (how == "cut"), "%s: the project's own test: %s" % (how, facts))
+                expect(("Run them yourself; then look in .uak/ADOPTION.md" in facts) == (how == "cut"), "%s: what to do next: %s" % (how, facts))
+                expect(page.evaluate(FITS), "no sideways scroll on Install")
+                expect("--adopt" in (script.parent / "calls").read_text(encoding="utf-8"), "the page asked for an adoption")
+        # A tool the check's own last lines say was not found is named, and no more is claimed, in both languages; one proposal.
+        (tmp / "lacks").mkdir()
+        top = team_project(tmp / "lacks")[0]
+        script = fake_installer(root, tmp / "lacks/kit", "lacks")
+        line = report_line(root, {"command": "npm test", "result": "missing-tool", "exit": 127, "tool": "jest"})
+        (script.parent / "report").write_bytes((line + "\n").encode("utf-8"))
+        with wizard.LiveServer(str(top), installer=script) as srv:
+            page = opened(browser, srv, 390)
+            chosen(page)
+            page.click("#install")
+            page.wait_for_selector("#adopt-proposals", timeout=15000)
+            facts = page.inner_text("#install-facts")
+            expect("last lines say that jest was not found, and something else may have failed too" in facts, "the tool is named: %s" % facts)
+            expect("1 change to your files is waiting for you." in facts, "one proposal: %s" % facts)
+            page.evaluate("document.querySelector('#language').value = 'es'; document.querySelector('#language').onchange()")
+            page.wait_for_selector("#install-facts li:has-text('Propuestas para ti')")
+            facts = page.inner_text("#install-facts")
+            expect("no se encontró jest, y puede que también haya fallado otra cosa" in facts and "1 cambio a tus archivos te espera." in facts, "in Spanish: %s" % facts)
+            expect(page.evaluate(FITS), "no sideways scroll with the longest sentence")
+        # 3. Refused because of changes without a commit: said in plain words, and the second try adopts too (no --update).
+        (tmp / "dirty").mkdir()
+        top = team_project(tmp / "dirty")[0]
+        script = fake_installer(root, tmp / "dirty/kit", "dirty")
+        with wizard.LiveServer(str(top), installer=script) as srv:
+            page = opened(browser, srv)
+            chosen(page)
+
+            def over_first(route):   # the refusal is there before the page's first look at the state
+                until = time.monotonic() + 20
+                while srv.state["phase"] == "installing" and time.monotonic() < until:
+                    time.sleep(0.05)
+                route.continue_()
+            page.route("**/api/status", over_first)
+            page.click("#install")
+            page.wait_for_selector("#install-facts li:has-text('Why it stopped')", timeout=20000)
+            expect("not in a commit" in page.inner_text("#install-facts") and not page.is_visible("#repair"), page.inner_text("#install-facts"))
+            page.wait_for_selector("#install-result:not(:empty)")
+            said = page.inner_text("#install-result")
+            expect(re.search("^Failed at.*Nothing was written.*Why it stopped", said), "a refusal is never Done: %s" % said)
+            expect(page.inner_text("#screen-install").count("not in a commit") == 1, "the reason is said in full once: %s" % page.inner_text("#screen-install"))
+            # The page saw this one run: the phase's end writes its general failure on that line, and it points to the reason too.
+            page.unroute("**/api/status")
+            (script.parent / "wait").write_bytes(b"3")
+            page.evaluate("document.querySelector('#install-result').textContent = ''")   # the first try's words are not this one's
+            page.click("#install")
+            page.wait_for_timeout(1000)
+            expect(srv.state["phase"] == "installing", "the page's own look finds it running: %s" % srv.state["phase"])
+            until = time.monotonic() + 20
+            while srv.state["phase"] == "installing" and time.monotonic() < until:
+                page.wait_for_timeout(200)
+            page.wait_for_timeout(1600)
+            said = page.inner_text("#install-result")
+            expect(re.search("^Failed at.*Nothing was written.*Why it stopped", said), "after a refusal the page saw run: %s" % said)
+            expect(page.inner_text("#screen-install").count("not in a commit") == 1, "the reason is said in full once, again")
+            (script.parent / "how").write_bytes(b"ok")
+            page.click("#install")
+            page.wait_for_selector("#adopt-proposals", timeout=15000)
+            calls = (script.parent / "calls").read_text(encoding="utf-8").splitlines()
+            expect(len(calls) == 3 and all("--adopt" in c and "--update" not in c for c in calls), "every try adopts: %s" % calls)
+            expect("Why it stopped" not in page.inner_text("#install-facts"), "the reason goes away")
+        # 4. Without the option, and in a repository with no history, nothing changes.
+        (tmp / "plain").mkdir()
+        top = team_project(tmp / "plain")[0]
+        script = fake_installer(root, tmp / "plain/kit", "ok")
+        with wizard.LiveServer(str(top), installer=script) as srv:
+            page = opened(browser, srv)
+            page.uncheck("#adopt")
+            chosen(page)
+            expect(".uak-new" in page.inner_text("#install-facts"), "a plain install says what it does")
+            page.click("#install")
+            page.wait_for_selector("#screen-rules[data-on]", timeout=20000)
+            expect("--adopt" not in (script.parent / "calls").read_text(encoding="utf-8"), "a plain install was asked")
+        fresh = wizard.repository(tmp / "fresh")
+        with wizard.LiveServer(str(fresh), installer=script) as srv:
+            page = opened(browser, srv)
+            page.check("input[name=mode][value=marathon]")
+            expect(not page.is_visible("#adopt-choice"), "no history, nothing to adopt")
+        browser.close()
+    return "browser"
+
+
+# Names, a class, a command and what the page reads in the installer's output: never shown as sentences.
+NOT_WORDS = ("Claude Code", "Gemini CLI", "v run-status error", "bash .uak/githooks/pre-commit", "it passes on HEAD")
+
+
+def new_sentences_have_spanish(root, tmp):
+    html = (root / ".uak/bin/lib/setup.html").read_text(encoding="utf-8")
+    language.guide.ROOT = root
+    code, cat = tf.script(html), language.Catalog()
+    option = re.search(r'<fieldset class="q" id="adopt-choice"[\s\S]*?</fieldset>', html)
+    expect(option, "the option is in the page")
+    words = [" ".join(t.split()) for t in re.findall(r">([^<>]+)<", option.group(0)) if t.strip()]
+    expect(any(w.startswith("Adopt (keep every file of yours)") for w in words), "its name: %s" % words)
+    body = "\n".join(tf.page_function(code, n) for n in PURE + ("drawInstall", "drawProject", "installFigs", "adoptFacts", "adoptRefusal"))
+    body += "\n" + "\n".join(re.findall(r"var REFUSED_ABOVE = (\"[^\"]+\")", code))
+    # Every literal of those functions that reads as words (a space in it; not a selector, a path or a product's name), and each row's label.
+    words += [w.strip() for w in re.findall(r'"([^"\n]+)"', body) if re.match(r" *[A-Za-z{][^/=]* [^=]*$", w) and "  ." not in w and w.strip() not in NOT_WORDS]
+    words += re.findall(r'foundRow\("([^"]+)"', body)
+    expect(len(set(words)) >= 30, "the sentences were found: %d" % len(set(words)))
+    without = sorted({w for w in words if w not in cat.es and w not in ("Hooks", "CI")})
+    expect(not without, "no Spanish for: %s" % without)
+    left = {w: language.english_left(cat.es[w]) for w in words if w in cat.es and language.english_left(cat.es[w])}
+    expect(not left, "English left in the Spanish: %s" % left)
+    for w in words:
+        expect(sorted(re.findall(r"\{\w+\}", w)) == sorted(re.findall(r"\{\w+\}", cat.es.get(w, w))), "the same values in both: %r" % w)
+
+
+TESTS = [install_command_builds_adopt, adopt_with_sprint_is_refused, the_install_rows_for_adoption_list_new_files_only, new_sentences_have_spanish,
+         the_page_adopts_an_existing_repository, the_option_and_the_proposals_stay_in_sight]
 
 
 def main():
@@ -127,21 +444,24 @@ def main():
     wizard.MODULE = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = wizard.MODULE
     spec.loader.exec_module(wizard.MODULE)
-    failed = ran = 0
+    failed = ran = skipped = 0
     for test in [t for t in TESTS if not args.case or t.__name__ in args.case]:
         ran += 1
         started = time.monotonic()
         with tempfile.TemporaryDirectory(prefix="uak-setup-adopt-") as tmp:
             try:
-                test(root, Path(tmp).resolve())
-                print("PASS %s (%.2fs)" % (test.__name__, time.monotonic() - started), flush=True)
+                how = test(root, Path(tmp).resolve())
+                print("PASS %s (%s%.2fs)" % (test.__name__, "browser, " if how == "browser" else "", time.monotonic() - started), flush=True)
+            except NoBrowser as exc:
+                skipped += 1
+                print("SKIP %s (%s)" % (test.__name__, str(exc) or "no browser"), flush=True)
             except Exception as exc:  # noqa: BLE001
                 failed += 1
                 print("FAIL %s (%s: %s)" % (test.__name__, type(exc).__name__, str(exc)[:1500]), flush=True)
     if not ran:
         failed += 1
         print("FAIL no test ran")
-    print("SETUP_ADOPT_RESULT %s failed=%d" % ("PASS" if not failed else "FAIL", failed))
+    print("SETUP_ADOPT_RESULT %s failed=%d%s" % ("PASS" if not failed else "FAIL", failed, " skipped=%d" % skipped if skipped else ""))
     return 1 if failed else 0
 
 
