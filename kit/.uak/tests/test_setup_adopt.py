@@ -278,6 +278,9 @@ def the_option_and_the_proposals_stay_in_sight(root, tmp):
                 page = opened(browser, srv)
                 expect(page.is_visible("#adopt-choice") and page.is_checked("#adopt"), "a repository with commits: offered, and chosen with Product")
                 expect(page.is_checked("input[name=mode][value=marathon]"), "with marathon")
+                gaps = page.evaluate("""["#adopt-choice", "fieldset:has(#mode-options)"].map(function (q) { var f = document.querySelector(q);
+                  return Math.round(f.querySelector(".choice").getBoundingClientRect().top - f.querySelector("legend").getBoundingClientRect().bottom); })""")
+                expect(gaps[0] == gaps[1], "the same space under both titles: %s px" % gaps)
                 page.check("input[name=mode][value=sprint]")
                 expect(not page.is_visible("#adopt-choice"), "a hackathon is not adopted")
                 expect("lines added" in page.inner_text("#win-project-body"), "the hackathon's own list")
@@ -346,10 +349,13 @@ def the_option_and_the_proposals_stay_in_sight(root, tmp):
             facts = page.inner_text("#install-facts")
             expect("last lines say that jest was not found, and something else may have failed too" in facts, "the tool is named: %s" % facts)
             expect("1 change to your files is waiting for you." in facts, "one proposal: %s" % facts)
+            foot = page.inner_text("#win-install-foot")
+            expect("proposal for you" in foot and "proposals for you" not in foot, "one proposal, counted as one: %s" % foot)
             page.evaluate("document.querySelector('#language').value = 'es'; document.querySelector('#language').onchange()")
             page.wait_for_selector("#install-facts li:has-text('Propuestas para ti')")
             facts = page.inner_text("#install-facts")
             expect("no se encontró jest, y puede que también haya fallado otra cosa" in facts and "1 cambio a tus archivos te espera." in facts, "in Spanish: %s" % facts)
+            expect("propuesta para ti" in page.inner_text("#win-install-foot"), "and its count: %s" % page.inner_text("#win-install-foot"))
             expect(page.evaluate(FITS), "no sideways scroll with the longest sentence")
         # 3. Refused because of changes without a commit: said in plain words, and the second try adopts too (no --update).
         (tmp / "dirty").mkdir()
