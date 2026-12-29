@@ -1310,6 +1310,7 @@
     ["what was written", "lo que se escribió"],
     ["checks for pull requests", "comprobaciones de pull requests"],
     ["only if missing", "solo si faltan"],
+    ["if they were missing", "si faltaban"],
     ["your files", "tus archivos"],
     ["none changed", "sin cambios"],
     ["new files", "archivos nuevos"],

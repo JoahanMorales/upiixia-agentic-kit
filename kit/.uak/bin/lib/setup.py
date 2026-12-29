@@ -934,7 +934,7 @@ def install_command(installer, target, options):
     if not isinstance(pilot, str) or any(not re.fullmatch(r"[A-Za-z0-9._/-]+", p) or p.startswith("/") or ".." in p or "//" in p
                                          for p in pilot.split(",")):
         raise ValueError("The pilot takes paths of letters, digits, . _ - and /, separated by commas (server/,web/).")
-    # launch() stops an install at 120 s, and the project's own check may take 300 s: 60 s here, so the adoption always ends by itself.
+    # launch() stops an install at 120 s, and the project's own check may take 300 s: 60 s here, so a slow test does not cut the adoption half way.
     start = ["--adopt"] + (["--pilot", pilot] if "pilot" in options else []) + ["--check-timeout", "60"] if adopt else []
     cmd = [bash_binary(), str(Path(installer).resolve())] + start + ["--mode", mode, "--harness", ",".join(harness), "--stack", stack]
     if options.get("blackbox", True) is False:

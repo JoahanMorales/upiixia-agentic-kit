@@ -1,4 +1,4 @@
-# UAK-345: estimates until CI measures them. Linux: 57 s on a 6-core ARM machine (two whole adoptions and seven pages in Chromium),
+# UAK-345: estimates until CI measures them. Linux: 64 s on a 6-core ARM machine (two whole adoptions and seven pages in Chromium),
 # x1.25 rounded up; Windows: one adoption under Git Bash, about 12 times that (the browser case is skipped there).
-ci 71
+ci 80
 windows 110

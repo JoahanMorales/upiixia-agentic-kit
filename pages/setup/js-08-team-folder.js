@@ -346,6 +346,7 @@
             adoptWaits = !!choices.adopt;
             if (choices.adopt) adoptTried = state.target;
             await api(state.can_repair && !again ? "repair" : "install", choices);
+            if (!choices.adopt) adoptTried = ""; // a plain install may leave files behind when it stops: the next try repairs it
             await refresh();
             if (state.error && !isBusy(state.phase)) throw new Error(choices.adopt && adoptRefusal(state) ? REFUSED_ABOVE : state.error); // refused before the first poll: never "Done"; the reason is in its row, once
             // A quick install is over before the first poll sees it running: move on from here.

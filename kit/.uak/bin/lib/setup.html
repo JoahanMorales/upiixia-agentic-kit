@@ -2587,13 +2587,14 @@ Not deployed yet. When your app is online, add its link under More.
           if (now) adopted = { target: data.target, result: now };
           return data.installed && adopted.target === data.target ? adopted.result : null;
         }
-        function adoptRows(k, name) {
-          var t = UAKWorkspace.t, rows = [["", name + "/", ""], ["add", "  .uak/ " + t("engine, docs, templates"), ""]];
+        function adoptRows(k, name, done) {
+          var t = UAKWorkspace.t, missing = done ? "if they were missing" : "only if missing", rows = [["", name + "/", ""], ["add", "  .uak/ " + t("engine, docs, templates"), ""]];
           var names = { claude: "Claude Code", codex: "Codex", cursor: "Cursor", gemini: "Gemini CLI" };
           k.tools.forEach(function (tool) { rows.push(["add", "  ." + tool + "/ " + names[tool], ""]); });
           if (k.tools.some(function (tool) { return tool !== "claude"; })) rows.push(["add", "  .agents/", "skills"]);
           rows.push(["add", "  .github/", "checks for pull requests"]);
-          rows.push(["add", "  AGENTS.md  .mcp.json", "only if missing"]);
+          rows.push(["add", "  AGENTS.md  .mcp.json", missing]);
+          rows.push(["add", "  .gitattributes  .gitignore", missing]);
           rows.push(["keep", "  your files", "none changed"]);
           return rows;
         }
@@ -2699,7 +2700,7 @@ Not deployed yet. When your app is online, add its link under More.
           el("operation-status").hidden = !el("operation-status").textContent || !!done;
           setLabel(el("install"), UAKWorkspace.t(done ? "Continue" : "Install the kit"));
           if (adopt) el("repair").hidden = true;
-          drawWindow("install", folderName(data.target) + " · " + UAKWorkspace.t(done ? "what was written" : "what will be written"), done ? adoptRows(k, folderName(data.target)) : installRows(data),
+          drawWindow("install", folderName(data.target) + " · " + UAKWorkspace.t(done ? "what was written" : "what will be written"), done ? adoptRows(k, folderName(data.target), true) : installRows(data),
             done ? [[done.files, "new files"], [done.proposals, "proposals for you"], ["0", "files of yours changed"]] : installFigs(data));
           // The end of an install moves the page on (render): after an adoption it comes back at once, before anything is painted,
           // and waits here, so that the person sees how many proposals there are.
@@ -4620,6 +4621,7 @@ function landing(data, saved, wanted) {
             adoptWaits = !!choices.adopt;
             if (choices.adopt) adoptTried = state.target;
             await api(state.can_repair && !again ? "repair" : "install", choices);
+            if (!choices.adopt) adoptTried = ""; // a plain install may leave files behind when it stops: the next try repairs it
             await refresh();
             if (state.error && !isBusy(state.phase)) throw new Error(choices.adopt && adoptRefusal(state) ? REFUSED_ABOVE : state.error); // refused before the first poll: never "Done"; the reason is in its row, once
             // A quick install is over before the first poll sees it running: move on from here.

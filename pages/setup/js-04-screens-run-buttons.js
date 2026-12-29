@@ -31,13 +31,14 @@
           if (now) adopted = { target: data.target, result: now };
           return data.installed && adopted.target === data.target ? adopted.result : null;
         }
-        function adoptRows(k, name) {
-          var t = UAKWorkspace.t, rows = [["", name + "/", ""], ["add", "  .uak/ " + t("engine, docs, templates"), ""]];
+        function adoptRows(k, name, done) {
+          var t = UAKWorkspace.t, missing = done ? "if they were missing" : "only if missing", rows = [["", name + "/", ""], ["add", "  .uak/ " + t("engine, docs, templates"), ""]];
           var names = { claude: "Claude Code", codex: "Codex", cursor: "Cursor", gemini: "Gemini CLI" };
           k.tools.forEach(function (tool) { rows.push(["add", "  ." + tool + "/ " + names[tool], ""]); });
           if (k.tools.some(function (tool) { return tool !== "claude"; })) rows.push(["add", "  .agents/", "skills"]);
           rows.push(["add", "  .github/", "checks for pull requests"]);
-          rows.push(["add", "  AGENTS.md  .mcp.json", "only if missing"]);
+          rows.push(["add", "  AGENTS.md  .mcp.json", missing]);
+          rows.push(["add", "  .gitattributes  .gitignore", missing]);
           rows.push(["keep", "  your files", "none changed"]);
           return rows;
         }
@@ -143,7 +144,7 @@
           el("operation-status").hidden = !el("operation-status").textContent || !!done;
           setLabel(el("install"), UAKWorkspace.t(done ? "Continue" : "Install the kit"));
           if (adopt) el("repair").hidden = true;
-          drawWindow("install", folderName(data.target) + " · " + UAKWorkspace.t(done ? "what was written" : "what will be written"), done ? adoptRows(k, folderName(data.target)) : installRows(data),
+          drawWindow("install", folderName(data.target) + " · " + UAKWorkspace.t(done ? "what was written" : "what will be written"), done ? adoptRows(k, folderName(data.target), true) : installRows(data),
             done ? [[done.files, "new files"], [done.proposals, "proposals for you"], ["0", "files of yours changed"]] : installFigs(data));
           // The end of an install moves the page on (render): after an adoption it comes back at once, before anything is painted,
           // and waits here, so that the person sees how many proposals there are.
