@@ -158,6 +158,8 @@ def a_backslash_newline_joins_a_word(r):
         (GIT + J + RESET + " " + HARD, "block:reset"),
         (G + CLEAN + " " + cut(FORCE + "-with-lease", 5), "block:clean"),
         (G + CLEAN + " " + cut(FORCE, 4) + "=x", "block:clean"),
+        (G + CLEAN + " a/long/path/of/forty/characters/or/some/more " + cut(FORCE + "-with-lease", 4), "block:clean"),
+        (PUSH + " " + G + CLEAN + " " + cut(FORCE + "-with-lease", 4), "block:clean"),
         (G + "commit " + cut(FORCE + "-if-includes", 10) + " -m x", "block:verify"),
         (G + PUSH + " " + cut(HARD, 1), "block:delete"),
         ("pu" + J + "sh -c '" + G + RESET + " " + HARD + "'", "block:reset"),
@@ -210,21 +212,25 @@ def a_join_never_hides_what_the_blank_showed(r):
         G + PUSH + " origin a/" + NOVERIFY + " x", G + PUSH + "; " + G + CLEAN + " " + FORCE + "-with-lease",
         G + CLEAN + " -fd", G + "commit -n -m x", G + "commit " + NOVERIFY + " -m x",
         G + WT + " " + REMOVE + " -f ../w", G + RESET + " " + HARD, "rm -rf ../x", "ssh h merge .env", "gh pr merge 3",
-        PUSH + " -x -c '" + G + PUSH + " -f'", "A=" + RESET, "> \"" + RESET + '"']
-    rows = {}
+        PUSH + " -x -c '" + G + PUSH + " -f'", "A=" + RESET, "> \"" + RESET + '"',
+        cut(GIT, 2) + " " + PUSH + " '-q' x"]
+    rows, near = {}, set()
     for c in commands:
         for i in range(1, len(c) + 1):
             for more in ("", "/", "=", ":", "x", "n/y", "x=1", '"/y"', "$B"):
                 rows[c[:i] + J + more + c[i:]] = c[:i] + " " + more + c[i:]
+                if more in ("", "x"):
+                    near.add(c[:i] + J + more + c[i:])
     cuts = list(rows)
-    text = [json.dumps(c, ensure_ascii=False)[1:-1] for c in cuts]
-    text = [t.replace(B + '"', '"').replace(B + B, B).replace(B + "t", "\002") for t in text]
+    text = [json.dumps(c, ensure_ascii=False)[1:-1].replace(B + '"', '"').replace(B + B, B).replace(B + "t", "\002")
+            for c in cuts + list(rows.values())]
     read = norm(r, text, 1024)
-    if len(W.ROW_PATHS) > 1:   # one awk for each command: every third one
-        for c, x, y in zip(cuts[::3], read[::3], norm(r, text[::3], 0)):
-            expect(x == y, "%r: the builtins read %r, the awk %r" % (c, x, y))
+    joined = [c for i, c in enumerate(cuts) if read[i] != read[len(cuts) + i]]
+    if len(W.ROW_PATHS) > 1:   # an awk each: the joined, those with nothing or a letter added, a fifth of the rest
+        some = [i for i, c in enumerate(cuts) if i % 5 == 0 or c in near or c in joined]
+        for i, y in zip(some, norm(r, [text[i] for i in some], 0)):
+            expect(read[i] == y, "%r: the builtins read %r, the awk %r" % (cuts[i], read[i], y))
     rank = {"allow": 0, "ask": 1, "block": 2}
-    joined = [c for c, t, x in zip(cuts, text, read) if x != t.replace(B + B + "n", " ")]
     expect(len(joined) > 100, "norm_cmd joins only %d of these commands" % len(joined))
     asked = 0
     for c in joined[::4 if W.WINDOWS else 1]:   # (a guard call takes four times longer there; the builtins are the same)
