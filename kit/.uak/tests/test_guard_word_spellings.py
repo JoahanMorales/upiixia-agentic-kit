@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""UAK-410: three spellings of a git word that the shell reads and the guard did not. Why (follow-ups 107 and 111, played
+again on 2026-12-29 on main 78c3b8daf): `git.exe reset --hard` (Git for Windows' own name for git; also with a path, in
+capitals), `git -C 'a b' branch -D x` (a blank inside a quoted value of git's own options, so the rule took its second
+half for the subcommand) and `git re\\<newline>set --hard` (the shell joins the two lines into reset; norm_cmd made the
+pair a blank) were all let through.
+
+Every row goes through `guard bash claude` with a JSON payload on stdin (test_guard_command_words' own runner), as a
+short command (builtins on bash 4 and later) and with UAK_TEST_SHORT=0 (one awk, the path of bash 3.2 and of a long
+command; on Windows only the short one, see ROW_PATHS there). What mentions the words passes as before, and what main
+refuses with a continuation next to a word stays refused."""
+import argparse
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+import test_guard_command_words as W
+from test_guard_command_words import B, BRANCH, CLEAN, FORCE, GIT, HARD, NL, NOVERIFY, PUSH, REMOVE, RESET, WT
+from test_hack import Failure, Runner, expect, resolve_binary
+
+EXE = GIT + ".exe"
+RH = " " + RESET + " " + HARD
+BD = " " + BRANCH + " -D feat/x"
+J = B + NL
+
+
+def cut(word, *at):
+    """The word with a backslash and a line end before its letters number at (the shell reads the same word)."""
+    parts, last = [], 0
+    for i in at + (len(word),):
+        parts.append(word[last:i])
+        last = i
+    return J.join(parts)
+
+
+def git_exe_is_git(r):
+    d = W.repo(r, "t410-exe")
+    rows = [
+        (EXE + RH, "block:reset"),
+        (EXE.upper() + RH, "block:reset"),
+        ("/usr/bin/" + EXE + RH, "block:reset"),
+        ("Git.Exe" + BD, "block:branch"),
+        (EXE + " " + CLEAN + " -fd", "block:clean"),
+        (EXE + " " + WT + " " + REMOVE + " " + FORCE + " ../wt", "block:worktree"),
+        (EXE + " " + PUSH + " origin main", "block:base"),
+        (EXE + " " + PUSH + " origin $B", "ask"),
+        # As the shell reads the word, and where git for Windows is.
+        (GIT + '"".exe' + RH, "block:reset"),
+        (GIT + B + ".exe" + RH, "block:reset"),
+        ('"/c/Program Files/Git/cmd/' + EXE + '"' + RH, "block:reset"),
+        ("'C:" + B + "Program Files" + B + "Git" + B + "cmd" + B + EXE + "'" + RH, "block:reset"),
+        ('"C:' + B + "Program Files" + B + "Git" + B + "cmd" + B + EXE + '"' + RH, "block:reset"),
+        # After what may stand before a command, and in a text that is run.
+        ("cd x && " + EXE + RH, "block:reset"),
+        ("A=1 env -u B " + EXE + RH, "block:reset"),
+        ("timeout -k 5 10 " + EXE + RH, "block:reset"),
+        ("if true; then " + EXE + RH + "; fi", "block:reset"),
+        ("xargs -n 1 " + EXE + " " + BRANCH + " -D", "block:branch"),
+        ("find . -name x -exec " + EXE + RH + " " + B + ";", "block:reset"),
+        ('bash -c "' + EXE + RH + '"', "block:reset"),
+        ("bash -c 'cd x && " + EXE + BD + "'", "block:branch"),
+        ("cmd.exe /c " + EXE + RH, "block:reset"),
+        # What passes: git.exe as a word of another command, in a message, and the commands of every day.
+        ("echo " + EXE, "allow"),
+        ("echo " + EXE + RH, "allow"),
+        ("xargs -n 1 echo " + EXE + RH, "allow"),
+        ("which " + EXE + " && ls", "allow"),
+        (GIT + " commit -m '" + EXE + RH + "'", "allow"),
+        (GIT + ' commit -m "docs: ' + EXE + RH + ' is refused"', "allow"),
+        ("rg '" + EXE + RH + "' docs", "allow"),
+        ("my" + EXE + RH, "allow"),
+        (EXE + "x" + RH, "allow"),
+        (EXE + " status --short", "allow"),
+        (EXE + " " + PUSH + " origin feat/x", "allow"),
+        (EXE + " " + BRANCH + " -d feat/x", "allow"),
+    ]
+    return "%d answers" % W.each_path(r, d, rows)
+
+
+def a_quoted_folder_after_C_keeps_the_rule(r):
+    d = W.repo(r, "t410-folder")
+    rows = [(GIT + " " + opt + BD, "block:branch") for opt in (
+        "-C 'a b'", '-C "a b"', "--git-dir='a b'", '--git-dir="a b"', "--git-dir 'a b'", "--work-tree='a b'",
+        "'--git-dir=a b'", '-C "$HOME/a b"', "-C a" + B + " b", "-C /x/'a b'/c", "-C $'a b'", "-c user.name='A B'",
+        "-c 'user.name=A B'", "--no-pager -C 'a b'", "-C 'a b' --no-pager -c x=y")]
+    rows += [
+        (GIT + " -C 'a b' " + BRANCH + " -d -f x", "block:branch"),
+        (GIT + " -C 'a b' " + BRANCH + " x '-D'", "block:branch"),
+        ("/usr/bin/" + EXE + " -C 'a b'" + BD, "block:branch"),
+        ("bash -c \"" + GIT + " -C 'a b'" + BD + '"', "block:branch"),
+        ("bash -c '" + GIT + ' -C "a b"' + BD + "'", "block:branch"),
+        ('bash -c "' + GIT + " -C " + B + '"a b' + B + '"' + BD + '"', "block:branch"),
+        (GIT + " -C 'a b'" + RH, "block:reset"),
+        (GIT + " -C 'a b' " + PUSH + " " + FORCE, "block:force"),
+        # Refused on main for the words in the value, and still.
+        (GIT + " -C '" + RESET + " " + HARD + "' status", "block:reset"),
+        # What passes.
+        (GIT + " -C 'a b' " + BRANCH + " -a", "allow"),
+        (GIT + " -C 'a b' " + BRANCH + " -d feat/x", "allow"),
+        (GIT + " -C 'a b' " + BRANCH + " feat/D", "allow"),
+        (GIT + " -C 'a b' log " + BRANCH + " -D", "allow"),
+        (GIT + " -C 'a b' status", "allow"),
+        (GIT + " commit -m \"" + GIT + " -C 'a b'" + BD + '"', "allow"),
+        (GIT + " clone --branch X 'my app-DATA.git'", "allow"),
+    ]
+    return "%d answers" % W.each_path(r, d, rows)
+
+
+def a_backslash_newline_joins_a_word(r):
+    d = W.repo(r, "t410-newline")
+    G = GIT + " "
+    rows = [
+        (G + cut(RESET, 2) + " " + HARD, "block:reset"),
+        (G + cut(RESET, 1, 2, 3, 4) + " " + HARD, "block:reset"),
+        (G + cut(RESET, 2) + J + " " + HARD, "block:reset"),
+        (G + RESET + " " + cut(HARD, 4), "block:reset"),
+        (G + RESET + " " + cut(HARD, 1), "block:reset"),
+        (cut(GIT, 2) + RH, "block:reset"),
+        (cut(GIT, 1) + " " + cut(RESET, 3) + " " + cut(HARD, 5), "block:reset"),
+        ("/usr/bin/" + cut(GIT, 2) + ".exe" + RH, "block:reset"),
+        (cut(EXE, 5) + RH, "block:reset"),
+        (G + cut(BRANCH, 3) + " -D feat/x", "block:branch"),
+        (G + BRANCH + " " + cut("-D", 1) + " feat/x", "block:branch"),
+        (G + cut(PUSH, 2) + " " + FORCE, "block:force"),
+        (G + PUSH + " " + cut(FORCE, 4), "block:force"),
+        (G + PUSH + " " + cut(FORCE + "-with-lease", 12), "block:force"),
+        (G + PUSH + " " + cut("--del" + "ete", 4) + " origin x", "block:delete"),
+        (G + PUSH + " origin " + cut("main", 2), "block:base"),
+        (G + PUSH + " origin HEAD:" + cut("claims", 3), "block:claims"),
+        (G + cut(CLEAN, 2) + " -fd", "block:clean"),
+        (G + CLEAN + " " + cut("-fd", 1), "block:clean"),
+        (G + cut(WT, 4) + " " + cut(REMOVE, 2) + " " + FORCE + " ../wt", "block:worktree"),
+        (G + "commit " + cut(NOVERIFY, 4) + " -m x", "block:verify"),
+        (G + "commit " + cut("-n", 1) + " -m x", "block:verify"),
+        ('bash -c "' + G + cut(RESET, 2) + " " + HARD + '"', "block:reset"),
+        # A continuation between words is a blank, as before: what main refuses stays refused, the rest passes.
+        (G + RESET + " " + J + HARD, "block:reset"),
+        (G + PUSH + J + "  " + FORCE, "block:force"),
+        (G + PUSH + J + FORCE, "block:force"),
+        (G + RESET + " " + HARD + J + "x", "block:reset"),
+        (GIT + J + RESET + " " + HARD, "block:reset"),
+        ("pu" + J + "sh -c '" + G + RESET + " " + HARD + "'", "block:reset"),
+        (G + "status " + J + "--short", "allow"),
+        (G + "add a.txt " + J + "  b.txt", "allow"),
+        (G + PUSH + " " + J + "origin feat/x", "allow"),
+        (G + PUSH + " origin feature/" + cut("main", 2), "allow"),
+        ("echo ma" + J + "ke re" + J + "sults", "allow"),
+        ("printf 'a" + B + B + "nb" + B + B + "n'", "allow"),
+    ]
+    return "%d answers" % W.each_path(r, d, rows)
+
+
+def a_long_command_is_read_the_same_way(r):
+    """Past SHORT the awk of norm_cmd and of shell_words reads a real long text: the same words are found after it."""
+    d = W.repo(r, "t410-long")
+    pad = NL.join("echo line %d of a script " % i + J + "  --more 'x y'" for i in range(60)) + NL
+    rows = [(pad + c, want) for c, want in (
+        (EXE + RH, "block:reset"), (GIT + " -C 'a b'" + BD, "block:branch"),
+        (GIT + " " + cut(RESET, 2) + " " + HARD, "block:reset"), (EXE + " status", "allow"))]
+    for c, want in rows:
+        expect(len(c) > 1024, "the text is short: %d" % len(c))
+        got = W.answer(*W.guard(r, d, c))
+        expect(got == want, "...%r: expected %s, got %s" % (c[-60:], want, got))
+    return "%d answers" % len(rows)
+
+
+TESTS = [git_exe_is_git, a_quoted_folder_after_C_keeps_the_rule, a_backslash_newline_joins_a_word,
+         a_long_command_is_read_the_same_way]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--case")
+    args = parser.parse_args()
+    ok_all = True
+    with tempfile.TemporaryDirectory(prefix="uak-guard-spellings-") as tmp:
+        runner = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
+        for test in TESTS:
+            if args.case and test.__name__ != args.case:
+                continue
+            t = time.monotonic()
+            try:
+                print("PASS %s (%s; %.1f s)" % (test.__name__, test(runner), time.monotonic() - t), flush=True)
+            except (Failure, AssertionError, subprocess.TimeoutExpired, OSError) as exc:
+                ok_all = False
+                print("FAIL %s (%s)" % (test.__name__, str(exc)[:2500]), flush=True)
+    print("GUARD_WORD_SPELLINGS_RESULT %s (%d guard calls; not run on this system: %d answers of the awk path)" % (
+        "PASS" if ok_all else "FAIL", W.COUNT[0], W.NOT_RUN[0]))
+    return 0 if ok_all else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
