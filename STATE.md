@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798578625
+Updated: 1798586781
 AVAILABLE: -
 CLAIMED: UAK-345 UAK-475 UAK-488 
 BLOCKED: -
@@ -11,7 +11,7 @@ CANCELLED: UAK-002 UAK-005 UAK-149 UAK-494 UAK-501
 
 Claims (first 24; status --task ID shows detail):
 UAK-333 | REVIEW | codex-mac | until 1798650924
-UAK-345 | CLAIMED | kit-a209 | until 1798586584
+UAK-345 | CLAIMED | kit-a209 | until 1798586584 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-395 | REVIEW | codex-mac | until 1798651541
 UAK-410 | REVIEW | kit-a207 | until 1798658730
 UAK-475 | CLAIMED | kit-a206 | until 1798649460
@@ -19,11 +19,11 @@ UAK-488 | CLAIMED | kit-a208 | until 1798663626
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798572120 | deadline lease/UAK-488/1798570339 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798572120 | deadline abandoned/UAK-488.lease/1798570339 | ABANDONED | UAK-488 abandoned: lease expired 29 min ago; Claim kept, nothing released.
 - 1798578530 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-488 Paths: kit/.uak/bin/guard#check_bash,#new:guard_rule_kit_names, kit/.uak/bin/uak, kit/.uak/docs/WHY.md#
 - 1798578563 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-475 Paths: kit/.uak/bin/guard#strip_prose,#guard_rule_environment_dump, kit/.uak/docs/WHY.md#new:row:UAK-47
 - 1798578625 | deadline abandoned/UAK-410.rejected/1798573974 | ABANDONED | UAK-410 abandoned: owner kit-a207 not seen for 104 min; Claim kept, nothing released.
+- 1798586781 | deadline lease/UAK-345/1798586584 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
