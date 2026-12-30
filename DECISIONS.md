@@ -906,3 +906,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798630922 | deadline abandoned/UAK-475.rejected/1798615803 | ABANDONED | UAK-475 abandoned: owner kit-a206 not seen for 138 min; Claim kept, nothing released.
 - 1798630922 | deadline abandoned/UAK-488.rejected/1798624947 | ABANDONED | UAK-488 abandoned: owner kit-a208 not seen for 92 min; Claim kept, nothing released.
 - 1798641933 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-395 | Why: scope or criteria fixed before review
+- 1798642795 | UAK-333 | Use the real writer and verifier with stand-in command results for failure cases. Keep the end-to-end install and disabled MCP cases. | Why: The review found that ignoring exits and accepting a claim unconditionally survived. Both mutations now fail in memory.
