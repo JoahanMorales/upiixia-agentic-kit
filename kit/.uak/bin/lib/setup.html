@@ -4621,14 +4621,14 @@ function landing(data, saved, wanted) {
           if (adopting(state)) read.adopt = true;
           return read;
         }
-        function drawSummary(read) {
+        function drawSummary(choices) {
           var names = { claude: "Claude Code", codex: "Codex", cursor: "Cursor", gemini: "Gemini CLI" },
             rows = [
-              ["Workflow", read.mode === "sprint" ? "Hackathon or prototype" : "Product with real users"],
-              ["Coding tools", read.harness.map(function (t) { return names[t] || t; }).join(", ")],
-              ["Team", read.solo ? "One human, independent agent reviewers" : "Multiple collaborators"],
+              ["Workflow", choices.mode === "sprint" ? "Hackathon or prototype" : "Product with real users"],
+              ["Coding tools", choices.harness.map(function (t) { return names[t] || t; }).join(", ")],
+              ["Team", choices.solo ? "One human, independent agent reviewers" : "Multiple collaborators"],
               ["Technology preset", el("stack").selectedOptions[0].textContent],
-              ["Kit diagnostics", read.blackbox ? "On · stored on the branch claims-box" : "Off"],
+              ["Kit diagnostics", choices.blackbox ? "On · stored on the branch claims-box" : "Off"],
             ];
           el("summary").replaceChildren();
           rows.forEach(function (row) {
