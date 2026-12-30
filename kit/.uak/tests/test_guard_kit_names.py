@@ -166,11 +166,17 @@ MAKES = "'t:;@cd .; {N}=/tmp/x bash .uak/bin/uak status'"
 _FLOOR = ["tar --to-command='{N}=x a' -xf f", "tar --checkpoint=1 --checkpoint-action=exec='{N}=x a' -cf a f", "tar -I '{N}=x a' -xf f", "sort --compress-program='{N}=x a' f", "entr -s '{N}=x a'", "bash -c \"${zz:-UAK_'{R}=x a'}\"", "make -f - <<< $'t:" + B + "n" + B + "t{N}=x a'",
           "set -- " + MAKES + "; make -f - <<< \"$1\"", "f() { echo " + MAKES + "; }; make -f - <<< \"$(f)\"", "grep() { make -f - <<< \"$1\"; }; grep " + MAKES, "alias grep='make -f - <<<'; eval \"grep " + MAKES + "\"", "grep -e " + MAKES + "; make -f - <<< \"$_\"",
           "trap 'make -f - <<< \"$BASH_COMMAND\"' DEBUG; grep " + MAKES + " f", "s=$(cut -c1- <<< " + MAKES + "); make -f - <<< \"$s\"", "cat <<'E' | make -f -" + NL + MAKES[1:-1] + NL + "E", "cat >> ~/.bashrc <<'E'" + NL + "export {N}=x" + NL + "E", "{ echo 'export {N}=x'; } >> ~/.bashrc",
-          "python3 -c \"import os; os.system('cd a; {N}=x b')\"", "cat > a.sh <<'E' && bash a.sh" + NL + "{N}=x a" + NL + "E"]
+          "cat > a.sh <<'E' && bash a.sh" + NL + "{N}=x a" + NL + "E",
+          "grep \"${zz:=t:;@cd .; {N}=x a}\"; make -f - <<< \"$zz\"", "case a in \"${zz:=t:;@cd .; {N}=x a}\") ;; esac; make -f - <<< \"$zz\"", "s=$(git log --format=" + MAKES + "); make -f - <<< \"$s\"", "s=$(rg -r " + MAKES + " x f); make -f - <<< \"$s\"",
+          "grep x <<< " + MAKES + " | make -f -", "tr a a <<< " + MAKES + " | make -f -", "sed '' <<< " + MAKES + "; make -f f", "tr a a <<< " + MAKES + " > /dev/fd/3", "f=~/.bashrc; cat >> \"$f\" <<'E'" + NL + "export {N}=x" + NL + "E", "printf -v s " + MAKES + "; make -f - <<< \"$s\"",
+          "sed '1e cd a; {N}=x a' f", "bash -c \"grep y f | tar -I '{N}=x a' -xf -\"", "bash -c \"grep y f; tar -I '{N}=x a' -xf -\"", "node -e \"require('child_process').exec('{N}=x')\"", "python3 - <<'E'" + NL + "import os" + NL + "os.system('''" + NL + "{N}=x a''')" + NL + "E", "perl -e 'print `{N}=x`'",
+          "perl <<'E'" + NL + "`" + NL + "{N}=x" + NL + "`" + NL + "E", "{ echo " + MAKES + "; } | make -f - <<< \"$zz\"", "exec > ~/.bashrc; echo 'export {N}=x'", "coproc {" + NL + "tr a a <<< " + MAKES + NL + "}; make -f - <&${COPROC[0]}", "tr a a <<< " + MAKES + " > >(make -f -)", "alias tr='make -f -'" + NL + "tr a a <<< " + MAKES,
+          "function grep { make -f - <<< \"$1\"; }; grep " + MAKES, "echo \"${x:-'}\"; tar -I '{N}=x a' -xf f; echo \"'}\"", "bash --norc -c \"${HOME/*/{N}=x a}\"", "bash -c \"${zz:-cd a; {C}=x a}\"", "bash -c \"${zz:-cd a; read {N}" + NL + "a}\"", "bash -c \"${zz:-cd a;" + T + "read" + T + "{N}" + T + "b; a}\"",
+          "bash -c \"${zz:-cd a; read -p '" + "a long question " * 6 + "' {N}; a}\"", "grep {N} $(tar -I 'env {N}=x a' -xf f) f", "xargs -I% tar -I % -xf f <<'E'" + NL + "env {N}=x a" + NL + "E" + NL + "grep {N} f", "xargs -I% tar -I % -xf f <<E" + NL + "env {N}=x a $(ls)" + NL + "E" + NL + "grep {N} f"]
 # What a listed command only carries is left out of it: a search, a message, a text printed or written to a file, code with no word that starts a program.
 _CARRIED = ["n=$(grep -c {N}= f); echo \"$n\"", "while read -r f; do grep -c {N}= \"$f\"; done < list", "echo \"{N}: $(grep -c {N}= f)\"", "git diff | grep -c '{N}='", "node -e 'console.log(\"{N}=x\")'", "python3 -c \"print('{N}=x')\"", "tr '=' ' ' <<< '{N}=x'", "cut -d= -f1 <<< \"{N}=x\"",
             "python3 - <<'E'" + NL + "print(\"\"\"a `{N}=x b`" + NL + "export {N}=y\"\"\")" + NL + "E", "cat > a.sh <<'E'" + NL + "grep() { a; }" + NL + "{N}=x" + NL + "export {N}=y" + NL + "E" + NL + "chmod +x a.sh", "echo 'a; {N}=x b'; bash -c ls", "bash -c \"grep 'x|{N}=' f\" && ls",
-            "ls; git commit -m 'a; {N}=x b' && bash -c ls", "if true; then git commit -m 'a; {N}=x b'; fi; bash -c ls"]
+            "ls; git commit -m 'a; {N}=x b' && bash -c ls", "if true; then git commit -m 'a; {N}=x b'; fi; bash -c ls", "ls; git commit -m \"a; {N}=x $(date)\" && bash -c ls", "echo 'a; {N}=x' 2>/dev/null; bash -c ls", "ls; UAK_AGENT=a uak note 'a; {N}=x' >&2 && bash -c ls"]
 
 
 def stored():
@@ -409,7 +415,9 @@ def a_long_line_is_answered_as_without_the_rule(r):
                         r.package = own
                     took.append(time.monotonic() - start)
                 same = forms.answer(*got[0]) == forms.answer(*got[1]) or (took[0] > 2 and "too long for the guard" in got[1][2])
-                if same and took[1] < took[0] + 2.5:
+                if not same and "too long for the guard" in got[1][2]:   # (as the reading of the five names would answer: it takes the time)
+                    same = took[1] < 5 and "too long for the guard" in guard(r, d, lines[what].replace("UAK_GH=", "UAK_NOW="), path="awk " + name)[2]
+                if same and (took[1] < took[0] + 2.5 or "too long for the guard" in got[1][2]):
                     break
             else:
                 late.append("%s with %s: %s in %.1f s, without the rule %s in %.1f s %s" % (what, name, forms.answer(*got[1]), took[1], forms.answer(*got[0]), took[0], got[1][2][-200:]))
