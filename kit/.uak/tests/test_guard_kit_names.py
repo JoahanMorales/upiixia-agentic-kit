@@ -109,6 +109,7 @@ HANDED = ["MSG='fix: export {N}=x is refused'; git commit -m \"$MSG\"", "export 
           "TITLE=\"guard: {N}=x\"; gh pr create --title \"$TITLE\" --body x", "export A=\"see {N}=x\"", "MSG='fix: export {N}=x'" + NL + "git add -A && git commit -m \"$MSG\" && git push 2>&1 | tail -3",
           "cd k && MSG=\"a " + B + "\"b" + B + "\"; export {N}=x\"; git commit -m \"${MSG}\"", "P='export {N}='; for f in a b; do grep -n \"$P\" $f; done 2>/dev/null", "P='export {N}='; if grep -q \"$P\" f; then echo yes; fi",
           "T='a; {N}=x b'; echo \"$T\" | wc -c", "BODY='- `{N}=x cmd` is refused" + NL + "- export {N}'" + NL + "gh pr edit 3 --body \"$BODY\"", "MSG='say $({N}=x a)'; printf '%s' \"$MSG\" | git commit -F - >/dev/null",
+          "grep -rn env $D; grep {N}= f", "env A=$B ls; grep {N}= f", "env -u A ls $B; grep {N}= f",
           "A=\"$(cat <<'EOF'" + NL + "export {N}=x" + NL + "EOF" + NL + ")\"; gh pr create --title a --body \"$A\""]
 KEEP = "MSG='export {N}=x a'; "
 RUNS = [KEEP + x for x in ("git commit -m \"$MSG\"; eval \"$MSG\"", "W=$MSG; git commit -m \"$W\"; eval \"$W\"", "git push --exec=\"$MSG\"", "W=\"$MSG\"; git push --exec=$W", "git commit -m \"$MSG\"; git push --exec=\"$_\"", "grep() ( git push --exec=\"$1\" ); grep \"$MSG\"",
@@ -116,6 +117,9 @@ RUNS = [KEEP + x for x in ("git commit -m \"$MSG\"; eval \"$MSG\"", "W=$MSG; git
         "rg --pre \"$MSG\" x", "rg --hostname-bin \"$MSG\" x", "git grep -O\"$MSG\" x", "printf '%d' \"$MSG\"", "printf -v W %s \"$MSG\"; git push --exec \"$W\"", "for c in \"$MSG\"; do git push --exec=\"$c\"; done", "git commit -m a; {N}=y git push", "echo \"$MSG", "python3 x.py")]
 RUNS += ["GIT_SSH_COMMAND='env {N}=x ssh'; git fetch", "export GIT_EDITOR='env {N}=x vi'; git commit -m a", "export PAGER=\"env {N}=x less\"; git log", "export GH_BROWSER='env {N}=x b'; gh pr create", "BASH_ENV='$({N}=x a)'; git commit -m a", "export VISUAL='env {N}=x vi'; git commit -m a",
          "MSG=\"${{N}:=x}\"; git commit -m \"$MSG\"", "MSG=\"a $({N}=x b)\"; git commit -m \"$MSG\"", "MSG=\"a `{N}=x b`\"; git commit -m \"$MSG\"", "MSG='a' {N}=x; git commit -m \"$MSG\"", "export {N}='x'; git commit -m a", "X='env \"{N}=x\" a'; $X"]
+# A setting that env takes from a variable or a substitution: refused in quotes, allowed from a here-string (main refused UAK_NOW there).
+RUNS += ["s='{N}=x'; env $s" + CMD] + [k + e + CMD for k in ("s=$(cat <<<'{N}=x'); ", "read -r s <<< {N}=x; ", "s=$(cat <<'EOF'" + NL + "{N}=x" + NL + "EOF" + NL + ")" + NL, "for s in {N}=x; do ") for e in ("env $s", "env \"$s\"", "nice env -i A=b $s", "timeout 9 /usr/bin/env -u B \"${s}\"")]
+RUNS += ["env $(cat <<<'{N}=x')" + CMD, "env `echo {N}=x`" + CMD, "A=1 xargs env A=\"b c\" $(echo {N}=x)" + CMD]
 AGENT = ["UAK_AGENT=kit-a1 UAK_HARNESS=claude-code UAK_MODEL=claude-opus-5-6 "]
 KIT = ["bash .uak/bin/uak next", "bash .uak/bin/uak status --task UAK-1 --full", "bash .uak/bin/uak claim UAK-1", "bash .uak/bin/uak done UAK-1 --pr https://x/pull/1 --evidence 'a b c' --note \"d; e\"",
        "bash .uak/bin/uak heartbeat UAK-1", "bash .uak/bin/uak msg UAK-1 --kind reply 'one (two); three'", "bash .uak/bin/wt new UAK-1 --agent kit-a1", "bash .uak/bin/uak red UAK-1 -- python3 t.py"]
