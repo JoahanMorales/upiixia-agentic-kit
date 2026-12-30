@@ -140,7 +140,8 @@ MAKE = {"quotes": ("", "'{T}'"), "echo": ("", "\"$(echo '{T}')\""), "printf": ("
         "copy by here-document": ("s='{T}'; ", "\"$(cat <<EOF" + NL + "$s" + NL + "EOF" + NL + ")\""), "joined": ("", "\"a; $(echo '{T}')\""), "joined variable": ("s='{T}'; ", "\"a; $s\"")}
 # Every program for which the reading of UAK-326 (assigns) takes a word as code: a shell and its prefixes, eval, trap, ssh, watch, env -S,
 # git, any -c or --command that is no reader's, the kit's own runners.
-RUNNERS = ["bash -c {}", "/bin/zsh -c {}", "/usr/bin/env dash -c {}", "ksh -lc {}", "eval {}", "trap {} EXIT", "ssh h {}", "watch -n 1 {}", "env -S {}", "env --split-string={}", "echo {} | sh", "bash <<< {}", ". <(echo {})", "find . -exec sh -c {} " + B + ";",
+# With _: test_guard_rule_functions takes the other lists as commands for a guard without rules, where filter-branch differs on main too.
+_RUNNERS = ["bash -c {}", "/bin/zsh -c {}", "/usr/bin/env dash -c {}", "ksh -lc {}", "eval {}", "trap {} EXIT", "ssh h {}", "watch -n 1 {}", "env -S {}", "env --split-string={}", "echo {} | sh", "bash <<< {}", ". <(echo {})", "find . -exec sh -c {} " + B + ";",
            "xargs bash -c {}", "doas bash -c {}", "git rebase --exec {} HEAD~1", "git rebase --exec={} HEAD~1", "git rebase -x {} HEAD~1", "git push --exe={} b", "git rebase --exe {} HEAD~1", "git submodule foreach {}", "git submodule foreach --recursive {}", "git bisect run {}", "git filter-branch --env-filter {} HEAD",
            "git filter-branch --msg-filter {} HEAD", "git fetch --upload-pack={} b", "git fetch --upload-pack {} b", "git push --receive-pack={} b x", "script -c {} f", "script -qc {} f", "script --command={} f", "npx -c {}", "npm exec -c {}", "pnpm exec -c {}",
            "sg a -c {}", "runuser -c {}", "su a --command {}", "flock f -c {}", "fish -c {}", "psql -c {}", "vim -c {}", "busybox sh -c {}", "tool -c{}", "uak red UAK-1 -- {}", "bash .uak/bin/uak q {}", ".uak/bin/q {}", "GIT_EDITOR=env" + B + " {}; git commit"]
@@ -152,7 +153,7 @@ SETTING = ["{N}=/tmp/x bash .uak/bin/uak status", "export {N}=/tmp/x; bash .uak/
 def grid():
     """(command template, how, who): each runner with a text that awk prints, a copy and one more way in turn; each way with four runners and a later one."""
     hows, out = list(MAKE), []
-    pairs = [(r, h) for i, r in enumerate(RUNNERS) for h in ("another program", "copy with a name", hows[i % len(hows)])]
+    pairs = [(r, h) for i, r in enumerate(_RUNNERS) for h in ("another program", "copy with a name", hows[i % len(hows)])]
     pairs += [(r, h) for h in hows for r in ("git rebase --exec {} HEAD~1", "script -c {} f", "git fetch --upload-pack={} b", "eval {}")]
     pairs += [(r, h) for r in LATER for h in ("echo", "variable", "copy with a name", "copy by echo", "here-string", "here-document", "read")]
     for i, (r, h) in enumerate(dict.fromkeys(pairs)):
