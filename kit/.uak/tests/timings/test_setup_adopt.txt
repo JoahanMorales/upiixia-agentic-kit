@@ -1,0 +1,5 @@
+# measured 2026-12-30 52674174563: linux 72.8 s, macos 12.9 s, windows 25.4 s, before the last two cases
+# estimate until CI measures them: those two cases add about 8 s on Linux and 12 s on Windows; ci and windows are (measured + added) x 1.25
+# UAK-345: two whole adoptions and its pages in Chromium on Linux; one adoption, and no browser, on Windows and macOS.
+ci 101
+windows 47
