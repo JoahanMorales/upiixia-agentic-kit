@@ -425,10 +425,11 @@ def clock_awk(r, name, awk, unit, slow=""):
     real = awk + "/awk" if awk else Path(shutil.which("awk")).as_posix()
     d = r.scratch / ("t475-clock-" + name)
     d.mkdir()
-    # (srand() gives the seed before this one, as in every awk: the clock calls it twice for one reading.)
+    # (srand() gives the seed before this one, as in every awk: the clock calls it twice for one reading. Its first ten
+    # digits are the seconds, also where the machine's own awk counts in a finer unit.)
     wait = 'if (T475_TURN = !T475_TURN) { system("sleep 1"); print "x" >> "%s"; close("%s") } ' % (slow, slow) if slow else ""
     more = ("function t475_srand(  was) { was = T475_SEED; %ssrand(); if (T475_N < 900) T475_N++; "
-            "T475_SEED = srand() * %d + int(T475_N * %d / 1000); return was }" % (wait, unit, unit))
+            "T475_SEED = substr(sprintf(\"%%.0f\", srand()), 1, 10) * %d + int(T475_N * %d / 1000); return was }" % (wait, unit, unit))
     (d / "awk").write_text(NL.join(["#!" + Path(r.bash).as_posix(), "more='" + more + "'", "a=() NL=$'\\n'", "for x; do", "  case $x in",
                                     "    *'srand()'*) x=${x//'srand()'/'t475_srand()'}$NL$more;;", "  esac", "  a+=(\"$x\")", "done",
                                     "exec '%s' \"${a[@]}\"" % real, ""]), encoding="utf-8", newline="\n")
