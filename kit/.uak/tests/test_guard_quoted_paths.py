@@ -82,6 +82,16 @@ FLOOR = [
     ('cat <<EOF | bash' + NL + 'env "a ' + B * 2 + 'b c/proc/x"' + NL + "EOF", "env with no command to run"),
     # (a word that names environ, with a kept text right after it: read with it and without it)
     ('cat "$(x) /pr?c/self/env*""a b c/proc/y"', PROC), ('cat /pr?c/self/env*"a b c/proc/y"', PROC),
+    # The two characters that stand around a kept text, spelled in the command itself: nothing between them is hidden.
+    ("exec -a $'%su2402' env -u $'%su2403'; ls /proc/1" % (B, B), "env with no command to run"),
+    ("ls " + D + "a b c/proc/x" + D + "; exec -a $'%sxE2%sx90%sx82' env -u $'%sxe2%sx90%sx83'" % ((B,) * 6), "env with no command to run"),
+    ("ls " + D + "a b c/proc/x" + D + "; exec -a $'%s342%s220%s202' env -u $'%sU00002403'" % ((B,) * 4), "env with no command to run"),
+    ("exec -a $'%s742%s220%s202' env -u $'%su2403'; ls /proc/1" % ((B,) * 4), "env with no command to run"),
+    ("exec -a %s env -u %s; ls /proc/1" % (QB, QE), "env with no command to run"),
+    ('cat "%s a b/.env%s"' % (QB, QE), ENV), ("ps $'%su2402'aux e; ls %sa b c/proc/x%s" % (B, D, D), "ps with the option e"),
+    # (two kept texts in a word, one that begins it, a long name after the last /, and one with a glob: a word each)
+    ('cat "/a b c/pr*c/x""d e f/proc/1"/env*', PROC), ('ls a "/a b c/../proc"/1/en[v]iron "d e f/proc/x"', PROC),
+    ('cat "/tmp/a b c/../../proc/self"/e*n', PROC),
     ('env "a b c/proc/x" # y', "env with no command to run"), ('ps "a b/proc/ c" e', "ps with the option e"),
 ]
 # The same in a command over 4,096 characters. The name begins with _, so that test_guard_rule_functions does not send
@@ -437,19 +447,24 @@ def clock_awk(r, name, awk, unit, slow=""):
     return d.as_posix()
 
 
-def many_kept_texts_are_read_in_time(r):
-    """24 KB of notes that name .env: allowed, and no program for each line (one grep a line took them past the clock)."""
-    from test_v592 import bash_major, bash_payload, processes
-    from test_gate_scope import highest_counts
-    d = repo(r, "t475-time")
-    # A copy whose clocks stand far off: a slow machine of CI is no failure, a cost for each line is (it took 2 to 4 s more).
-    slow = r.scratch / "t475-slow" / "bin"
+def slow_copy(r, name):
+    """The guard with its clocks far off: a slow machine of CI is no failure there, a cost of its own is."""
+    slow = r.scratch / name / "bin"
     shutil.copytree(r.package / ".uak" / "bin", slow)
     for f, was, new in (("guard", '[ "$gb_end" -gt 4 ]; then gb_end=4; fi', '[ "$gb_end" -gt 4 ]; then gb_end=90; fi'),
                         ("lib/guard_credential_paths.sh", "local gr_dl=3 ", "local gr_dl=90 ")):
         text = (slow / f).read_text(encoding="utf-8")
         expect(text.count(was) == 1, "%s: %r stands there %d times" % (f, was, text.count(was)))
         (slow / f).write_text(text.replace(was, new), encoding="utf-8", newline="\n")
+    return slow / "guard"
+
+
+def many_kept_texts_are_read_in_time(r):
+    """24 KB of notes that name .env: allowed, and no program for each line (one grep a line took them past the clock)."""
+    from test_v592 import bash_major, bash_payload, processes
+    from test_gate_scope import highest_counts
+    d = repo(r, "t475-time")
+    slow = slow_copy(r, "t475-slow")   # (a line cost 2 to 4 s more in all)
     rows, worst = [notes(24000), "export A=1; bash <<EOF\n" + notes(24000) + "EOF"], 0
     runs = [(name, awk, rows) for name, awk in awks(r)]
     if not WINDOWS:   # (no script stands in for a program there)
@@ -459,18 +474,57 @@ def many_kept_texts_are_read_in_time(r):
         for name, awk, cmds in runs:
             for cmd in cmds:
                 t = time.monotonic()
-                rc, out, err = ask(r, d, cmd, bash=bash, awk=awk, guard=slow / "guard")
+                rc, out, err = ask(r, d, cmd, bash=bash, awk=awk, guard=slow)
                 t = time.monotonic() - t
                 worst = max(worst, t)
                 expect(rc == 0 and not out.strip() and not err.strip() and t < 20, "%s, %s, %r: rc %d in %.1f s %s" % (bash, name, cmd[:30], rc, t, err[-200:]))
     if bash_major(r) >= 4:
         def measure(size):
-            n, out = processes(r, d, [(slow / "guard").as_posix(), "bash", "claude"], bash_payload(notes(size)))
+            n, out = processes(r, d, [slow.as_posix(), "bash", "claude"], bash_payload(notes(size)))
             expect(out.returncode == 0, "%d: rc %d %s" % (size, out.returncode, out.stderr[-200:]))
             return n, out
         (a, _), (b, _) = highest_counts(measure(12000), lambda: measure(12000), measure(6000), lambda: measure(6000))
         expect(a == b, "12 KB of notes start %d processes, 6 KB %d" % (a, b))
     return "%d awks, %.1f s at most" % (len(runs), worst)
+
+
+def a_long_word_with_a_kept_text_is_read_in_time(r):
+    """A kept text right before or after thousands of letters, and long messages that name /proc: the time of the same
+    command without the kept text, or little more. Why (review of round 2): bash 3.2 took 6.7 s for the first row, where
+    main refused it in 0.2 s; the hook has 5 s, and a hook that is cut lets the command run."""
+    d = repo(r, "t475-long")
+    slow = slow_copy(r, "t475-long-bin")
+    prose = "The setup page reads /proc/cpuinfo and the memory of the board, then it writes the number of cores to the report. " * 40
+    many = 'a b/proc/ word' + " w" * 1900
+    def comments(name):
+        text = prose.replace("/proc/", name)[:3700]
+        return "set -e\n" + "".join('gh issue comment %d --body "%s"\n' % (i, text) for i in range(8))
+    # (the command, the same one without its kept text, what it is refused with: None, allowed)
+    env = "env with no command to run"
+    rows = [('export A=1; ls "%s"%s; env' % (many, "y" * 3000), 'export A=1; ls ""%s; env' % ("y" * 3000), env)]
+    if not WINDOWS:   # (a call takes long there, and the code is the same)
+        rows += [('export A=1; ls "%s"%s; env' % (prose[:3900], "y" * n), 'export A=1; ls ""%s; env' % ("y" * n), env) for n in (12000, 52000)]
+        rows += [('export A=1; ls %s"%s"; env' % ("y" * 52000, many), 'export A=1; ls %s""; env' % ("y" * 52000), env),
+                 ("export A=1; ls %s; env" % (('"%s"' % many) * 13), "export A=1; ls " + "y" * 52000 + "; env", env),
+                 (comments("/proc/"), comments("/prox/"), None)]
+    worst = (0, 0)
+    for sh, bash in shells(r):
+        for name, awk in awks(r):
+            for cmd, plain, why in rows:
+                def timed(c):
+                    t = time.monotonic()
+                    rc, out, err = ask(r, d, c, bash=bash, awk=awk, guard=slow)
+                    t = time.monotonic() - t
+                    who = "%s, %s, %r, %d characters" % (sh, name, c[:30], len(c))
+                    expect((rc == 2 and why in err) if why else (rc == 0 and not out.strip() and not err.strip()), "%s: rc %d %s" % (who, rc, err[-200:]))
+                    return t, who
+                for _ in range(3):   # (a loaded machine may stop one of the two: three tries)
+                    was, (now, who) = timed(plain)[0], timed(cmd)
+                    if now < 3 * was + 2:
+                        break
+                expect(now < 3 * was + 2, "%s: %.1f s, and %.1f s without the kept text" % (who, now, was))
+                worst = max(worst, (now, was))
+    return "%.1f s at most, %.1f s without the kept text" % worst
 
 
 def a_text_past_the_limit_is_still_refused(r):
@@ -505,7 +559,8 @@ def a_text_past_the_limit_is_still_refused(r):
 
 TESTS = [a_quoted_path_with_blanks_is_read_by_the_env_rule, a_quoted_path_with_blanks_is_read_by_the_environ_rule,
          prose_with_a_slash_stays_allowed, plain_prose_is_dropped_as_before, both_strippers_decide_alike,
-         a_kept_text_changes_no_other_rule, many_kept_texts_are_read_in_time, a_text_past_the_limit_is_still_refused]
+         a_kept_text_changes_no_other_rule, many_kept_texts_are_read_in_time, a_long_word_with_a_kept_text_is_read_in_time,
+         a_text_past_the_limit_is_still_refused]
 
 
 def main():
