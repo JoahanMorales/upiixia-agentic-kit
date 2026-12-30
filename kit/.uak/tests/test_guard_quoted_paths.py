@@ -411,32 +411,52 @@ def a_kept_text_changes_no_other_rule(r):
     return "%d rules, %d places" % (len(_RULES), n)
 
 
+def notes(size):
+    out, i = "", 0
+    while len(out) < size:
+        out, i = out + 'echo "note %d the docs/.env file is not read" >> notes.md\n' % i, i + 1
+    return out
+
+
+def clock_awk(r, name, awk, unit, slow=""):
+    """A folder whose `awk` is the one of the folder awk ("" the machine's own) with another srand(): it counts in 1/unit of
+    a second, as mawk 1.3.4-20260129 does with 1,000,000,000 (Ubuntu 26.04), and a millisecond passes at each reading. With
+    slow, a file, each reading takes a whole second and leaves a line there."""
+    real = awk + "/awk" if awk else Path(shutil.which("awk")).as_posix()
+    d = r.scratch / ("t475-clock-" + name)
+    d.mkdir()
+    # (srand() gives the seed before this one, as in every awk: the clock calls it twice for one reading.)
+    wait = 'if (T475_TURN = !T475_TURN) { system("sleep 1"); print "x" >> "%s"; close("%s") } ' % (slow, slow) if slow else ""
+    more = ("function t475_srand(  was) { was = T475_SEED; %ssrand(); if (T475_N < 900) T475_N++; "
+            "T475_SEED = srand() * %d + int(T475_N * %d / 1000); return was }" % (wait, unit, unit))
+    (d / "awk").write_text(NL.join(["#!" + Path(r.bash).as_posix(), "more='" + more + "'", "a=() NL=$'\\n'", "for x; do", "  case $x in",
+                                    "    *'srand()'*) x=${x//'srand()'/'t475_srand()'}$NL$more;;", "  esac", "  a+=(\"$x\")", "done",
+                                    "exec '%s' \"${a[@]}\"" % real, ""]), encoding="utf-8", newline="\n")
+    (d / "awk").chmod(0o755)
+    return d.as_posix()
+
+
 def many_kept_texts_are_read_in_time(r):
     """24 KB of notes that name .env: allowed, and no program for each line (one grep a line took them past the clock)."""
     from test_v592 import bash_major, bash_payload, processes
     from test_gate_scope import highest_counts
     d = repo(r, "t475-time")
-
-    def notes(size):
-        out, i = "", 0
-        while len(out) < size:
-            out, i = out + 'echo "note %d the docs/.env file is not read" >> notes.md\n' % i, i + 1
-        return out
     # A copy whose clocks stand far off: a slow machine of CI is no failure, a cost for each line is (it took 2 to 4 s more).
     slow = r.scratch / "t475-slow" / "bin"
     shutil.copytree(r.package / ".uak" / "bin", slow)
     for f, was, new in (("guard", '[ "$gb_end" -gt 4 ]; then gb_end=4; fi', '[ "$gb_end" -gt 4 ]; then gb_end=90; fi'),
-                        ("lib/guard_credential_paths.sh", "local gr_dl=3 ", "local gr_dl=90 "),
-                        # The clock inside that rule's awk is srand(), which counts nanoseconds in mawk 1.3.4-20260129 (Ubuntu
-                        # 26.04): there main too refuses 12 KB that name .env, at once. Not this task's: set aside here.
-                        ("lib/guard_credential_paths.sh", 'left="$((gr_dl - SECONDS))"', "left=999999999999999")):
+                        ("lib/guard_credential_paths.sh", "local gr_dl=3 ", "local gr_dl=90 ")):
         text = (slow / f).read_text(encoding="utf-8")
         expect(text.count(was) == 1, "%s: %r stands there %d times" % (f, was, text.count(was)))
         (slow / f).write_text(text.replace(was, new), encoding="utf-8", newline="\n")
     rows, worst = [notes(24000), "export A=1; bash <<EOF\n" + notes(24000) + "EOF"], 0
+    runs = [(name, awk, rows) for name, awk in awks(r)]
+    if not WINDOWS:   # (no script stands in for a program there)
+        # The credential rule takes its clock from srand(): in a finer unit, the 3 s of its limit were gone at once.
+        runs += [(name + " in nanoseconds", clock_awk(r, name, awk, 1000000000), rows[:1]) for name, awk in awks(r)]
     for _, bash in shells(r):
-        for name, awk in awks(r):
-            for cmd in rows:
+        for name, awk, cmds in runs:
+            for cmd in cmds:
                 t = time.monotonic()
                 rc, out, err = ask(r, d, cmd, bash=bash, awk=awk, guard=slow / "guard")
                 t = time.monotonic() - t
@@ -449,12 +469,37 @@ def many_kept_texts_are_read_in_time(r):
             return n, out
         (a, _), (b, _) = highest_counts(measure(12000), lambda: measure(12000), measure(6000), lambda: measure(6000))
         expect(a == b, "12 KB of notes start %d processes, 6 KB %d" % (a, b))
-    return "%.1f s at most" % worst
+    return "%d awks, %.1f s at most" % (len(runs), worst)
+
+
+def a_text_past_the_limit_is_still_refused(r):
+    """The clock of the credential rule stops its awk after 3 s, whatever unit srand() counts in."""
+    if WINDOWS:
+        return "not on Windows: no script stands in for a program there"
+    d = repo(r, "t475-late")
+    late = r.scratch / "t475-late-bin" / "bin"   # (only the clock of the whole guard stands far off: its sentence is another)
+    shutil.copytree(r.package / ".uak" / "bin", late)
+    text = (late / "guard").read_text(encoding="utf-8")
+    was = '[ "$gb_end" -gt 4 ]; then gb_end=4; fi'
+    expect(text.count(was) == 1, "%r stands there %d times" % (was, text.count(was)))
+    (late / "guard").write_text(text.replace(was, was.replace("gb_end=4", "gb_end=90")), encoding="utf-8", newline="\n")
+    out = []
+    for unit in (1, 1000, 1000000, 1000000000):
+        log = r.scratch / ("t475-late-%d" % unit)
+        log.write_text("", encoding="utf-8")
+        awk = clock_awk(r, "late-%d" % unit, "", unit, slow=log.as_posix())
+        rc, _, err = ask(r, d, notes(24000), awk=awk, guard=late / "guard")
+        n = len(log.read_text(encoding="utf-8").split())
+        expect(rc == 2 and "could not finish reading this command in time (3 s)" in err, "1/%d s: rc %d %s" % (unit, rc, err[-300:]))
+        # A reading a second: the awk stops at the limit, long before the end of the text.
+        expect(n <= 5, "1/%d s: the awk went on for %d readings of a second" % (unit, n))
+        out.append(n)
+    return "readings %r" % out
 
 
 TESTS = [a_quoted_path_with_blanks_is_read_by_the_env_rule, a_quoted_path_with_blanks_is_read_by_the_environ_rule,
          prose_with_a_slash_stays_allowed, plain_prose_is_dropped_as_before, both_strippers_decide_alike,
-         a_kept_text_changes_no_other_rule, many_kept_texts_are_read_in_time]
+         a_kept_text_changes_no_other_rule, many_kept_texts_are_read_in_time, a_text_past_the_limit_is_still_refused]
 
 
 def main():
