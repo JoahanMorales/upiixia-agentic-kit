@@ -5381,6 +5381,8 @@ def main():
                     if found:
                         why[0] = found
                         break
+            except (OSError, ValueError):
+                pass  # no traceback: under Python 3.15 its import and the exit of the main thread wait for each other for ever
             finally:
                 # shutdown waits for serve_forever to finish, so only the watcher can call it. Also when the watcher
                 # fails (its notice goes to a terminal that is gone): nothing else would act on a signal after it.
