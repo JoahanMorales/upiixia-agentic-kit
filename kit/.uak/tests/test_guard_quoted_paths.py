@@ -90,8 +90,8 @@ FLOOR = [
     ("exec -a %s env -u %s; ls /proc/1" % (QB, QE), "env with no command to run"),
     ('cat "%s a b/.env%s"' % (QB, QE), ENV), ("ps $'%su2402'aux e; ls %sa b c/proc/x%s" % (B, D, D), "ps with the option e"),
     # (two kept texts in a word, one that begins it, a long name after the last /, and one with a glob: a word each)
-    ('cat "/a b c/pr*c/x""d e f/proc/1"/env*', PROC), ('ls a "/a b c/../proc"/1/en[v]iron "d e f/proc/x"', PROC),
-    ('cat "/tmp/a b c/../../proc/self"/e*n', PROC),
+    ('cat "/a b c/pr*c/x""d e f/proc/1"/env*', PROC), ('set -e; ls a "/a b c/../proc"/1/en[v]iron "d e f/proc/x"', PROC),
+    ('set -e; cat "/tmp/a b c/../../proc/self"/e*n', PROC),
     ('env "a b c/proc/x" # y', "env with no command to run"), ('ps "a b/proc/ c" e', "ps with the option e"),
 ]
 # The same in a command over 4,096 characters. The name begins with _, so that test_guard_rule_functions does not send
