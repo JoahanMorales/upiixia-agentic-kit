@@ -5574,7 +5574,7 @@ guard_rule_kit_names() {
       # (for time: echo and a search set nothing and run nothing, whatever stands after them, but ${NAME:=x})
       if (t ~ /^ *(echo|grep|egrep|fgrep|rg) / && !index(t, "${") && !index(t, "--pre")) return 0
       if (index(t, "{") && index(t, "K")) return 1
-      if (g != "-" && (t ~ /(^|[ \/=!])(sh|bash|zsh|dash|ksh|mksh|ash|source|[.]|eval|ssh|trap|watch|su|q)( |$)|[$][{]?(SHELL|BASH)|@UAK-HS@/ || (index(t, "$") && (t ~ / -([A-Za-z]*c|-command|-split-string|[A-Za-z]*S)|=!?(env|nice|nohup|timeout|xargs|command|exec|export|declare)( |$)/ || (index(t, "git ") && t ~ / (-x|--exec|foreach|run|--(upl|rece)[a-z-]*|--[a-z]*-filter)([ =$]|$)/) || (index(t, "uak ") && t ~ / (red|q) /))))) return t !~ /^ *([^ =]*\/)?(ba|z|da|k|mk|a)?sh +-[vx]*n[vx]* *$/
+      if (g != "-" && (t ~ /(^|[ \/=!])(sh|bash|zsh|dash|ksh|mksh|ash|source|[.]|eval|ssh|trap|watch|su|q)( |$)|[$][{]?(SHELL|BASH)|@UAK-HS@/ || (index(t, "$") && (t ~ / -([A-Za-z]*c|-command|-split-string|[A-Za-z]*S)|=!?(env|nice|nohup|timeout|xargs|command|exec|export|declare)( |$)/ || (index(t, "git ") && t ~ / (-x|foreach|run|--exec?|--(upl|rece)[a-z-]*|--[a-z]*-filter)([ =$]|$)/) || (index(t, "uak ") && t ~ / (red|q) /))))) return t !~ /^ *([^ =]*\/)?(ba|z|da|k|mk|a)?sh +-[vx]*n[vx]* *$/
       if (!index(t, "UAK_")) return 0
       for (j = 1; j <= nw && !index(t, KW[j]); j++) ;
       if (j > nw) return 0
@@ -5594,7 +5594,7 @@ guard_rule_kit_names() {
     # so none runs what it is handed) and each $MSG in the whole text (RC) stands in double quotes, in no $( ), in a command of the first list (OK).
     # So a copy ends it wherever it is made (review 3): W="$MSG", $(echo "$MSG"), a here-document, git push --exec="$MSG". A command of the
     # second list may not name it with no $ either: [[ MSG -eq 1 ]]. "${MSG@P}", $1 and $_ hand a text on unseen, printf %d and $a[$MSG] count
-    # it in zsh, some variables run what they hold (GIT_EXTERNAL_DIFF, PAGER, BASH_ENV), and git fetch --upload-pack runs its value.
+    # it in zsh, and some variables run what they hold (GIT_EXTERNAL_DIFF, PAGER, BASH_ENV).
     function runvar(v) { return v ~ /^(GIT|LESS|UAK)|PAGER|EDITOR|VISUAL|BROWSER|ASKPASS|PROMPT|ENV|PS[0-9]/ }
     function kept(s,   v) {
       if (g == "-" || !index(s, "UAK_") || s !~ /^ *((export|local|readonly|declare|typeset)( +-[rx]+)? +)?[A-Za-z_][A-Za-z0-9_]*=(\047[^\047]*\047|"([^"\\]|\\.)*") *$/) return 0
@@ -5612,7 +5612,7 @@ guard_rule_kit_names() {
         if (!SB && !index(t, "@UAK-HS@")) for (j = 1; j <= gp; j++) OK[GP[j]]++
         return 0
       }
-      if (t ~ /^(cd|ls|cat|head|tail|wc|true|sleep|pwd|mkdir|test|[[]|[[][[]|for|done|fi|git +(add|status|log|diff|show|branch|push|pull|fetch|rev-parse))( |$)|^[A-Za-z_][A-Za-z0-9_]*=([^ "\047]*|"[^"]*"|\047[^\047]*\047) *$/ && t !~ /[$][{]?([0-9@*#!-]|_([^A-Za-z0-9_]|$))/ && v !~ /^git .* --(upl|rece|exe)/ && !(v ~ /^for / && runvar(substr(v, 5))) && !(index(v, "$") && v ~ /^[A-Za-z0-9_]+=/ && runvar(substr(v, 1, index(v, "=") - 1)))) {   # kit-lint: ok (words read, not run)
+      if (t ~ /^(cd|ls|cat|head|tail|wc|true|sleep|pwd|mkdir|test|[[]|[[][[]|for|done|fi|git +(add|status|log|diff|show|branch|push|pull|fetch|rev-parse))( |$)|^[A-Za-z_][A-Za-z0-9_]*=([^ "\047]*|"[^"]*"|\047[^\047]*\047) *$/ && t !~ /[$][{]?([0-9@*#!-]|_([^A-Za-z0-9_]|$))/ && !(v ~ /^for / && runvar(substr(v, 5))) && !(index(v, "$") && v ~ /^[A-Za-z0-9_]+=/ && runvar(substr(v, 1, index(v, "=") - 1)))) {   # kit-lint: ok (words read, not run)
         k = split(t, P, /[^A-Za-z0-9_]+/); for (j = 1; j <= k; j++) RC[P[j]]++
         return 0
       }
@@ -5640,6 +5640,7 @@ guard_rule_kit_names() {
         sub(/^ *((command|builtin) +)?[^ ]* +(-[neE]+ +)*/, "", t); cap(t)
         if (sub(/^(\047[^\047]*\047|"[^"]*"|[^ ]*) +/, "", t)) cap(t)   # (after the format of printf)
       }
+      else if (SB && (j = index(t, " ; ")) && t !~ /^ *([^ ]*\/)?((e|f)?grep|rg|git +(grep|log)) /) cap(substr(t, j))   # (awk \047BEGIN { print "a; NAME=x" }\047)
       U[d] = u = ""; m = 0; mu = 0; inw = rn = 0; cm = 1; if (!d) { PI = i; gp = 0 }
     }
     # SB: the depth of the outermost $( ), ` ` or <( ) that is open, 0 with none (a plain ( ) hands its text to nobody).
@@ -5818,7 +5819,7 @@ guard_rule_kit_names() {
         for (j = 2; j <= k; j++) if (match(P[j], /^[A-Za-z0-9_]*/) && substr(P[j], RLENGTH + 1, 2) ~ /^(=|:=|[+]=|\[)/ && (("UAK_" substr(P[j], 1, RLENGTH)) in IS)) break
         if (j > k) { e = t; gsub(/[$][{]/, "", e); if (!index(e, "{") || !index(e, "K")) { print "."; exit } }
       }
-      SF = (g != "-" && length(s) <= 32768 && s ~ /=["\047]|<<|[$][(]|`/); hv = gp = cn_ = 0
+      SF = (g != "-" && length(s) <= 32768 && s ~ /=["\047]|[$][(]|`/); hv = gp = cn_ = 0
       if (SF) {
         k = split(s, P, /[$]/)
         for (j = 2; j <= k; j++) { match(P[j], /^[^A-Za-z0-9_ ]*/); t = substr(P[j], RLENGTH + 1, 200); match(t, /^[A-Za-z0-9_]*/); RC[substr(t, 1, RLENGTH)]++ }
@@ -6032,8 +6033,8 @@ guard_rule_kit_names() {
       if (index($0, "${") && $0 !~ /[$][{]UAK_[A-Z0-9_]*:?=/) { gsub(/[$][{]SHELL[}]/, "$SHELL"); gsub(/[$][{]BASH[}]/, "$BASH"); gsub(/[$][{]/, "$") }
       s = $0
       # (what git runs a text with, written as assigns knows it: --upload-pack=X, submodule foreach --quiet X, bisect run X)
-      if (index(s, "git ") && s ~ / (foreach|run|--(upl|rece)[a-z-]*)[ =]/) {
-        gsub(/ --(upl|rece)[a-z-]*/, " --exec", s); gsub(/ bisect +run /, " foreach ", s); gsub(/ foreach( +--[a-z]+)+ /, " foreach ", s)
+      if (index(s, "git ") && s ~ / (foreach|run|--exe|--(upl|rece)[a-z-]*)[ =]/) {
+        gsub(/ --(upl|rece)[a-z-]*/, " --exec", s); gsub(/ --exe=/, " --exec=", s); gsub(/ --exe /, " --exec ", s); gsub(/ bisect +run /, " foreach ", s); gsub(/ foreach( +--[a-z]+)+ /, " foreach ", s)
       }
       if (index(s, "{") && index(s, "K")) {
         k = split(s, W, " "); s = t = ""; m = 0

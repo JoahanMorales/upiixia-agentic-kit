@@ -114,7 +114,7 @@ HANDED = ["MSG='fix: export {N}=x is refused'; git commit -m \"$MSG\"", "export 
           # review 3
           "MSG='export {N}=x'; (cd k && git commit -m \"a: $MSG\")", "MSG='{N}=x a'; git commit -m \"$MSG\" > /dev/null 2>& 1", "npm test; git commit -m \"$(cat <<EOF" + NL + "{N}=x is refused" + NL + "EOF" + NL + ")\"",
           "x=1; UAK_AGENT=a bash .uak/bin/uak msg UAK-1 \"$(cat <<EOF" + NL + "{N}=x is refused" + NL + "EOF" + NL + ")\"", "npm test; python3 a.py \"$(cat <<EOF" + NL + "the setting {N}=x is refused" + NL + "EOF" + NL + ")\"",
-          "(cd k; cat > f <<EOF" + NL + "{N}=x a" + NL + "EOF" + NL + ")", "git rebase -x 'make test' HEAD~2; grep {N}= f", "git log --format=\"$x\" -c; grep {N}= f", "python3 -c \"$x\"; tar -czf \"$a\" b; grep {N}= f"]
+          "(cd k; cat > f <<EOF" + NL + "{N}=x a" + NL + "EOF" + NL + ")", "git rebase -x 'make test' HEAD~2; grep {N}= f", "git log --format=\"$x\" -c; grep {N}= f", "python3 -c \"$x\"; tar -czf \"$a\" b; grep {N}= f", "x=$(grep 'a;{N}=x' f); npm test", "x=$(ls); P='export {N}='; grep \"$P\" f", "v=$(echo \"{N}=x\"); grep \"$v\" f", "n=$(git log --grep='a; {N}=x' | wc -l); npm test"]
 KEEP = "MSG='export {N}=x a'; "
 RUNS = [KEEP + x for x in ("git commit -m \"$MSG\"; eval \"$MSG\"", "W=$MSG; git commit -m \"$W\"; eval \"$W\"", "git push --exec=\"$MSG\"", "W=\"$MSG\"; git push --exec=$W", "git commit -m \"$MSG\"; git push --exec=\"$_\"", "grep() ( git push --exec=\"$1\" ); grep \"$MSG\"",
         "echo \"${MSG@P}\"", "echo \"$MSG\" > f; ls", "echo \"$MSG\" >> ~/.bashrc", "echo \"$MSG\" >& f", "$MSG", "git -c core.pager=\"$MSG\" log", "git() { eval \"$3\"; }; git commit -m \"$MSG\"", "[[ $MSG -eq 1 ]]", "[[ MSG -eq 1 ]]", "echo $((MSG))", "echo $[MSG]", "echo $a[$MSG]",
@@ -122,7 +122,7 @@ RUNS = [KEEP + x for x in ("git commit -m \"$MSG\"; eval \"$MSG\"", "W=$MSG; git
 # Review 3: a copy that nothing else shows, a redirection that writes, an option in pieces.
 RUNS += [KEEP.replace("export ", "") + x for x in ("echo \"$MSG\" 1<> f", "echo \"$MSG\" >&2f", "echo \"$MSG\" > /dev/nullx", "git commit -m \"$(date)MSG\"; cat <<EOF" + NL + "$MSG" + NL + "EOF", "cat <<< \"$MSG\"", "git commit -F - <<< \"$MSG\"", "echo \"$MSG\" $MSG", "echo \"$MSG\" \"$=MSG\"", "echo \"$MSG\" '$MSG'",
         "rg --p\"r\"e \"$MSG\" f", "echo \"$MSG\" | if true; then x=$(cat); git fetch --\"upl\"oad-pack=\"$x\" .; fi", "echo \"$MSG\" | if true; then GIT_EDITOR=$(cat); git commit; fi", "SSH_ASKPASS=$(cat f); git push", "test \"$MSG\"", "git commit -m \"$(echo \"$MSG\")\"", "git commit -m \"$MSG\" -F <(echo \"$MSG\")")]
-RUNS += ["git fetch \"--upload-pack={N}=x a\" .", "git clone --upload-pack '{N}=x a' . b", "git submodule --quiet foreach --recursive '{N}=x a'", "git bisect run \"$(echo '{N}=x a')\"", "foo \"$(echo 'cd a; {N}=x a')\"", "bash -c <(echo 'cd a; {N}=x a')", "x=$(printf '%s\\n' '{N}=x a'); PAGER=$x git log",
+RUNS += ["git fetch \"--upload-pack={N}=x a\" .", "git clone --upload-pack '{N}=x a' . b", "git submodule --quiet foreach --recursive '{N}=x a'", "git bisect run \"$(echo '{N}=x a')\"", "foo \"$(echo 'cd a; {N}=x a')\"", "foo \"$(printf '%s' '{N}=x a')\"", "bash -c <(echo 'cd a; {N}=x a')", "GIT_EDITOR=$(awk 'BEGIN { print \"cd a; {N}=x a\" }'); git commit", "x=$(printf '%s\\n' '{N}=x a'); PAGER=$x git log",
          "read -r s <<EOF; GIT_EDITOR=\"$s\"; git commit" + NL + "{N}=x a" + NL + "EOF", "while read -r s; do GIT_EDITOR=\"$s\"; git commit; done <<EOF" + NL + "{N}=x a" + NL + "EOF", "npm test; s='cd a; {N}=x a'; GIT_EDITOR=\"$s\"; git commit"]
 RUNS += ["GIT_EXTERNAL_DIFF='env {N}=x d'; git diff", "LESSOPEN='|env {N}=x a %s'; git log", "UAK_GH='see UAK_GH={N}=x'; git commit -m a", "PS4='$({N}=x a)'; git commit -m a", "BROWSER='env {N}=x b'; gh pr create --web", "export EDITOR='env {N}=x vi'; git commit",
          "GIT_SSH_COMMAND='env {N}=x ssh'; git fetch", "export GIT_EDITOR='env {N}=x vi'; git commit -m a", "export PAGER=\"env {N}=x less\"; git log", "export GH_BROWSER='env {N}=x b'; gh pr create", "BASH_ENV='$({N}=x a)'; git commit -m a", "export VISUAL='env {N}=x vi'; git commit -m a",
@@ -133,7 +133,7 @@ RUNS += ["env $(cat <<<'{N}=x')" + CMD, "env `echo {N}=x`" + CMD, "A=1 xargs env
 # Review 3 (2026-12-30), the family as a grid: how a text is made x which program runs it x where the setting sits in it. UAK_NOW was refused
 # in each cell; for a name of this rule $( ) reached the reading only where the piece named a shell, and a message kept in a variable
 # was no longer followed once it was copied. A way of making: what stands before the command, and the argument.
-MAKE = {"quotes": ("", "'{T}'"), "echo": ("", "\"$(echo '{T}')\""), "printf": ("", "\"$(printf '%s' '{T}')\""), "backticks": ("", "\"`echo '{T}'`\""), "bare": ("", "$(echo '{T}')"),
+MAKE = {"quotes": ("", "'{T}'"), "echo": ("", "\"$(echo '{T}')\""), "printf": ("", "\"$(printf '%s' '{T}')\""), "backticks": ("", "\"`echo '{T}'`\""), "bare": ("", "$(echo '{T}')"), "another program": ("", "\"$(awk 'BEGIN { print \"{T}\" }')\""),
         "here-string": ("", "\"$(cat <<< '{T}')\""), "here-document": ("", "\"$(cat <<EOF" + NL + "{T}" + NL + "EOF" + NL + ")\""), "read": ("read -r s <<< '{T}'; ", "\"$s\""),
         "variable": ("s='{T}'; ", "\"$s\""), "copy": ("s='{T}'; w=\"$s\"; ", "\"$w\""), "copy with a name": ("s='{T}'; w=\"$s; : UAK_\"; ", "\"$w\""), "copy of a copy": ("s='{T}'; w=\"$s; : UAK_\"; v=\"$w; UAK_\"; ", "\"$v\""),
         "copy by echo": ("s='{T}'; ", "\"$(echo \"$s\")\""), "kept copy": ("s='{T}'; w=$(printf %s \"$s\"); ", "\"$w\""), "copy by here-string": ("s='{T}'; ", "\"$(cat <<< \"$s\")\""),
@@ -141,8 +141,8 @@ MAKE = {"quotes": ("", "'{T}'"), "echo": ("", "\"$(echo '{T}')\""), "printf": ("
 # Every program for which the reading of UAK-326 (assigns) takes a word as code: a shell and its prefixes, eval, trap, ssh, watch, env -S,
 # git, any -c or --command that is no reader's, the kit's own runners.
 RUNNERS = ["bash -c {}", "/bin/zsh -c {}", "/usr/bin/env dash -c {}", "ksh -lc {}", "eval {}", "trap {} EXIT", "ssh h {}", "watch -n 1 {}", "env -S {}", "env --split-string={}", "echo {} | sh", "bash <<< {}", ". <(echo {})", "find . -exec sh -c {} " + B + ";",
-           "xargs bash -c {}", "doas bash -c {}", "git rebase --exec {} HEAD~1", "git rebase --exec={} HEAD~1", "git rebase -x {} HEAD~1", "git submodule foreach {}", "git submodule foreach --recursive {}", "git bisect run {}", "git filter-branch --env-filter {} HEAD",
-           "git filter-branch --msg-filter {} HEAD", "git fetch --upload-pack={} .", "git fetch --upload-pack {} .", "git push --receive-pack={} . x", "script -c {} f", "script -qc {} f", "script --command={} f", "npx -c {}", "npm exec -c {}", "pnpm exec -c {}",
+           "xargs bash -c {}", "doas bash -c {}", "git rebase --exec {} HEAD~1", "git rebase --exec={} HEAD~1", "git rebase -x {} HEAD~1", "git push --exe={} b", "git rebase --exe {} HEAD~1", "git submodule foreach {}", "git submodule foreach --recursive {}", "git bisect run {}", "git filter-branch --env-filter {} HEAD",
+           "git filter-branch --msg-filter {} HEAD", "git fetch --upload-pack={} b", "git fetch --upload-pack {} b", "git push --receive-pack={} b x", "script -c {} f", "script -qc {} f", "script --command={} f", "npx -c {}", "npm exec -c {}", "pnpm exec -c {}",
            "sg a -c {}", "runuser -c {}", "su a --command {}", "flock f -c {}", "fish -c {}", "psql -c {}", "vim -c {}", "busybox sh -c {}", "tool -c{}", "uak red UAK-1 -- {}", "bash .uak/bin/uak q {}", ".uak/bin/q {}", "GIT_EDITOR=env" + B + " {}; git commit"]
 # Handed to a variable or an option that a program runs later: the text itself is read, wherever it is made or kept.
 LATER = ["GIT_EDITOR={}; git commit", "export PAGER={}; git log", "GIT_SSH_COMMAND={} git fetch", "for GIT_EDITOR in {}; do git commit; done", "alias q={}", "git -c alias.x=!{} x", "su --session-command={}", "make X={}"]
@@ -150,14 +150,14 @@ SETTING = ["{N}=/tmp/x bash .uak/bin/uak status", "export {N}=/tmp/x; bash .uak/
 
 
 def grid():
-    """(command template, how, who): each runner with $(echo), a copy and one more way in turn; each way with four runners and a later one."""
+    """(command template, how, who): each runner with a text that awk prints, a copy and one more way in turn; each way with four runners and a later one."""
     hows, out = list(MAKE), []
-    pairs = [(r, h) for i, r in enumerate(RUNNERS) for h in ("echo", "copy with a name", hows[i % len(hows)])]
-    pairs += [(r, h) for h in hows for r in ("git rebase --exec {} HEAD~1", "script -c {} f", "git fetch --upload-pack={} .", "eval {}")]
+    pairs = [(r, h) for i, r in enumerate(RUNNERS) for h in ("another program", "copy with a name", hows[i % len(hows)])]
+    pairs += [(r, h) for h in hows for r in ("git rebase --exec {} HEAD~1", "script -c {} f", "git fetch --upload-pack={} b", "eval {}")]
     pairs += [(r, h) for r in LATER for h in ("echo", "variable", "copy with a name", "copy by echo", "here-string", "here-document", "read")]
     for i, (r, h) in enumerate(dict.fromkeys(pairs)):
-        before, arg = MAKE[h]
-        out.append((before + r.replace("{}", arg)).replace("{T}", SETTING[i % 4]))
+        before, arg = MAKE[h]   # (of another program only what stands after a ; is looked at: its cells ask who is known to run it)
+        out.append((before + r.replace("{}", arg)).replace("{T}", SETTING[i % (3 if h == "another program" else 4)]))
     return out
 
 
