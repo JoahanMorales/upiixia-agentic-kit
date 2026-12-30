@@ -914,7 +914,7 @@ def project_root(target):
 
 
 def install_command(installer, target, options):
-    if not isinstance(options, dict) or set(options) - {"mode", "harness", "stack", "blackbox", "solo"}:
+    if not isinstance(options, dict) or set(options) - {"mode", "harness", "stack", "blackbox", "solo", "adopt", "pilot"}:
         raise ValueError("Unknown installation option.")
     mode = options.get("mode")
     harness = options.get("harness", ["claude", "codex"])
@@ -925,7 +925,18 @@ def install_command(installer, target, options):
         raise ValueError("Choose at least one supported coding tool.")
     if stack not in STACKS or any(not isinstance(options.get(k, False), bool) for k in ("blackbox", "solo")):
         raise ValueError("Invalid stack or installation preference.")
-    cmd = [bash_binary(), str(Path(installer).resolve()), "--mode", mode, "--harness", ",".join(harness), "--stack", stack]
+    # UAK-345: an existing repository is adopted (lib/adopt.sh: new files only). The two refusals are the ones it would give, before it starts.
+    adopt, pilot = options.get("adopt", False), options.get("pilot", "-")
+    if not isinstance(adopt, bool) or ("pilot" in options and not adopt):
+        raise ValueError("Invalid stack or installation preference.")
+    if adopt and mode == "sprint":
+        raise ValueError("adoption installs marathon; a hackathon starts a new repository with --mode sprint")
+    if not isinstance(pilot, str) or any(not re.fullmatch(r"[A-Za-z0-9._/-]+", p) or p.startswith("/") or ".." in p or "//" in p
+                                         for p in pilot.split(",")):
+        raise ValueError("The pilot takes paths of letters, digits, . _ - and /, separated by commas (server/,web/).")
+    # launch() stops an install at 120 s, and the project's own check may take 300 s: 60 s here, so a slow test does not cut the adoption half way.
+    start = ["--adopt"] + (["--pilot", pilot] if "pilot" in options else []) + ["--check-timeout", "60"] if adopt else []
+    cmd = [bash_binary(), str(Path(installer).resolve())] + start + ["--mode", mode, "--harness", ",".join(harness), "--stack", stack]
     if options.get("blackbox", True) is False:
         cmd.append("--no-blackbox")
     if options.get("solo", False):

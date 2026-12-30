@@ -315,3 +315,12 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-amend-474-without-330.md`](v71-amend-474-without-330.md) | v7.1 amend: UAK-474 no longer waits for UAK-330 | written 2026-12-27 |
 | [`v71-amend-330-kit-codex-only.md`](v71-amend-330-kit-codex-only.md) | v7.1 amend: UAK-330, doctor's Codex check runs where the kit's Codex files are | written 2026-12-27 |
 | [`v71-amend-475-closed-terminal.md`](v71-amend-475-closed-terminal.md) | v7.1 amend: UAK-475 also ends the setup server whose terminal was closed | written 2026-12-28 |
+| [`v71-amend-475-cp-not-reached.md`](v71-amend-475-cp-not-reached.md) | v7.1 amend: UAK-475, cp with a folder is not reached, and what a kept path newly refuses | written 2026-12-29 |
+| [`v71-amend-475-kept-spans.md`](v71-amend-475-kept-spans.md) | v7.1 amend: UAK-475 keeps only the spans its two rules read, with a character no reader turns into a blank | written 2026-12-29 |
+| [`v71-amend-475-own-rules-only.md`](v71-amend-475-own-rules-only.md) | v7.1 amend: UAK-475 gives the kept text only to its own two rules | written 2026-12-29 |
+| [`v71-amend-475-check-bash.md`](v71-amend-475-check-bash.md) | v7.1 amend: UAK-475 may touch three places of check_bash | written 2026-12-29 |
+| [`v71-amend-475-awk-clock.md`](v71-amend-475-awk-clock.md) | v7.1 amend: UAK-475 also makes the credential rule's clock count seconds on the new mawk | written 2026-12-29 |
+| [`v71-amend-488-smoke-unset.md`](v71-amend-488-smoke-unset.md) | v7.1 amend: UAK-488 also drops its new name in the adapter's subshell of smoke | written 2026-12-29 |
+| [`v71-amend-488-in-time.md`](v71-amend-488-in-time.md) | v7.1 amend: UAK-488 answers in time and reads a setting wherever main reads one | written 2026-12-29 |
+| [`v71-amend-488-stored-text.md`](v71-amend-488-stored-text.md) | v7.1 amend: UAK-488 reads a text kept through a here-document as it reads one kept in quotes | written 2026-12-29 |
+| [`v71-amend-345-refused-lands-on-install.md`](v71-amend-345-refused-lands-on-install.md) | v7.1 amend: UAK-345, a refused adoption never lands on Update | written 2026-12-30 |
