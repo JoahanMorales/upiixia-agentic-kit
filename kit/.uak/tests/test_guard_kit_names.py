@@ -152,6 +152,38 @@ _RUNNERS = ["bash -c {}", "/bin/zsh -c {}", "/usr/bin/env dash -c {}", "ksh -lc 
 LATER = ["GIT_EDITOR={}; git commit", "export PAGER={}; git log", "GIT_SSH_COMMAND={} git fetch", "for GIT_EDITOR in {}; do git commit; done", "alias q={}", "git -c alias.x=!{} x", "su --session-command={}", "make X={}"]
 SETTING = ["{N}=/tmp/x bash .uak/bin/uak status", "export {N}=/tmp/x; bash .uak/bin/uak status", "env {N}=/tmp/x bash .uak/bin/uak status", "cd a; {N}=/tmp/x bash .uak/bin/uak status"]
 
+# Review 4 (2026-12-30), every place where a text is stored or made and run later: the word of a ${…} operator, positional parameters, arrays, a
+# function's output, for, printf -v, read, mapfile, +=. The rule read some of them for some runners; now it asks the reading of the five names
+# about the whole command with UAK_NOW in the place of the name. {T1} and {T2}: the text in two halves. (With _: see _RUNNERS.)
+_STORES = [("", "\"${zz:-{T}}\""), ("", "\"${zz-{T}}\""), ("", "\"${HOME:+{T}}\""), ("", "\"${HOME+{T}}\""), ("", "\"${zz:={T}}\""), ("", "\"${HOME/*/{T}}\""), ("", "\"${HOME//*/{T}}\""), ("", "\"${zz:-${yy:-{T}}}\""), ("", "${zz:-'{T}'}"), ("", "${zz:-\"{T}\"}"), ("", "${HOME:+'{T}'}"),
+           ("", "\"a; ${zz:-{T}}\""), ("set -- '{T}'; ", "\"$1\""), ("set -- '{T}'; ", "\"$@\""), ("set -- a '{T}'; shift; ", "\"$*\""), ("s=('{T}'); ", "\"${s[0]}\""), ("s=(); s+=('{T}'); ", "\"${s[*]}\""), ("s[3]='{T}'; ", "\"${s[3]}\""), ("declare -A s=([a]='{T}'); ", "\"${s[a]}\""),
+           ("f() { echo '{T}'; }; ", "\"$(f)\""), ("function f { printf '%s' '{T}'; }; ", "\"$(f)\""), ("f() ( cat <<< '{T}' ); ", "\"`f`\""), ("for s in '{T}'; do :; done; ", "\"$s\""), ("printf -v s '{T}'; ", "\"$s\""), ("printf -v s %s '{T}'; ", "\"$s\""), ("read -r s <<< '{T}'; ", "\"$s\""), ("echo '{T}' | read -r s; ", "\"$s\""),
+           ("read -r s < <(echo '{T}'); ", "\"$s\""), ("mapfile -t s <<< '{T}'; ", "\"${s[0]}\""), ("s=; s+='{T}'; ", "\"$s\""), ("s='{T1}'; s+='{T2}'; ", "\"$s\""), ("case a in a) s='{T}';; esac; ", "\"$s\""), ("s='xx{T}'; ", "\"${s:2}\"")]
+_STORED_RUN = ["bash -c {}", "sh -c {}", "script -qc {} f", "git rebase -x {} HEAD~1", "flock f -c {}", "find . -exec sh -c {} " + B + ";", "UAK_AGENT= UAK_HARNESS= UAK_MODEL= bash -c {}", "eval {}", "bash --norc -c {}", "make -f - <<< {}", "npx -c {}", "su -c {}", "trap {} EXIT"]
+_STORED_TEXT = ["cd a; {N}=/tmp/x bash .uak/bin/uak status", "cd a && {N}=/tmp/x bash .uak/bin/uak status", "false || {N}=/tmp/x bash .uak/bin/uak status", "ls & {N}=/tmp/x bash .uak/bin/uak status", "true; export {N}=/tmp/x; bash .uak/bin/uak status", "ls | {N}=/tmp/x bash .uak/bin/uak status"]
+MAKES = "'t:;@cd .; {N}=/tmp/x bash .uak/bin/uak status'"
+# The programs of the reading of UAK-412, and what a listed command (_CARRIED) hands on: its output, its here-string, a function of its name.
+_FLOOR = ["tar --to-command='{N}=x a' -xf f", "tar --checkpoint=1 --checkpoint-action=exec='{N}=x a' -cf a f", "tar -I '{N}=x a' -xf f", "sort --compress-program='{N}=x a' f", "entr -s '{N}=x a'", "bash -c \"${zz:-UAK_'{R}=x a'}\"", "make -f - <<< $'t:" + B + "n" + B + "t{N}=x a'",
+          "set -- " + MAKES + "; make -f - <<< \"$1\"", "f() { echo " + MAKES + "; }; make -f - <<< \"$(f)\"", "grep() { make -f - <<< \"$1\"; }; grep " + MAKES, "alias grep='make -f - <<<'; eval \"grep " + MAKES + "\"", "grep -e " + MAKES + "; make -f - <<< \"$_\"",
+          "trap 'make -f - <<< \"$BASH_COMMAND\"' DEBUG; grep " + MAKES + " f", "s=$(cut -c1- <<< " + MAKES + "); make -f - <<< \"$s\"", "cat <<'E' | make -f -" + NL + MAKES[1:-1] + NL + "E", "cat >> ~/.bashrc <<'E'" + NL + "export {N}=x" + NL + "E", "{ echo 'export {N}=x'; } >> ~/.bashrc",
+          "python3 -c \"import os; os.system('cd a; {N}=x b')\"", "cat > a.sh <<'E' && bash a.sh" + NL + "{N}=x a" + NL + "E"]
+# What a listed command only carries is left out of it: a search, a message, a text printed or written to a file, code with no word that starts a program.
+_CARRIED = ["n=$(grep -c {N}= f); echo \"$n\"", "while read -r f; do grep -c {N}= \"$f\"; done < list", "echo \"{N}: $(grep -c {N}= f)\"", "git diff | grep -c '{N}='", "node -e 'console.log(\"{N}=x\")'", "python3 -c \"print('{N}=x')\"", "tr '=' ' ' <<< '{N}=x'", "cut -d= -f1 <<< \"{N}=x\"",
+            "python3 - <<'E'" + NL + "print(\"\"\"a `{N}=x b`" + NL + "export {N}=y\"\"\")" + NL + "E", "cat > a.sh <<'E'" + NL + "grep() { a; }" + NL + "{N}=x" + NL + "export {N}=y" + NL + "E" + NL + "chmod +x a.sh", "echo 'a; {N}=x b'; bash -c ls", "bash -c \"grep 'x|{N}=' f\" && ls",
+            "ls; git commit -m 'a; {N}=x b' && bash -c ls", "if true; then git commit -m 'a; {N}=x b'; fi; bash -c ls"]
+
+
+def stored():
+    """Each way of _STORES with three runners, the text's sign in turn, and the rows of _FLOOR."""
+    out = []
+    for i, (before, arg) in enumerate(_STORES):
+        for k in range(3):
+            t = _STORED_TEXT[(i + k) % len(_STORED_TEXT)]
+            at = t.index("{N}")
+            c = before + _STORED_RUN[(i * 3 + k) % len(_STORED_RUN)].replace("{}", arg)
+            out.append(c.replace("{T1}", t[:at]).replace("{T2}", t[at:]).replace("{T}", t))
+    return out + _FLOOR
+
 
 def grid():
     """(command template, how, who): each runner with a text that awk prints, a copy and one more way in turn; each way with four runners and a later one."""
@@ -241,6 +273,21 @@ def a_text_made_at_run_time_is_read_for_each_program_that_runs_it(r):
     now = [got.split(":")[0] for got, *_r in forms.answers(r, d, [(form(t, "UAK_NOW"), forms.ROW_PATHS[0], "claude") for t in cells[::1 if WINDOWS else 5]])]
     expect(now.count("block") > len(now) * 0.7, "assertion failed: UAK_NOW is refused in %d of %d cells" % (now.count("block"), len(now)))
     return "%d cells: %d answers, UAK_NOW refused in %d of %d" % (len(cells), n, now.count("block"), len(now))
+
+
+def a_text_stored_anywhere_is_read_as_main_reads_it(r):
+    """Where the reading of UAK-326 and UAK-412 refuses or asks about UAK_NOW, a name of this rule is refused in the same place. Each row goes on one path."""
+    d, cells = repo(r, "t488-stored"), stored()
+    cells, paths = (cells[::4] if WINDOWS else cells), forms.ROW_PATHS
+    calls = [(form(t, x), paths[i % len(paths)], "claude") for i, t in enumerate(cells) for x in ("UAK_NOW", FIRST)]
+    got = [told(x[1:], FIRST) for x in forms.answers(r, d, calls)]
+    now, tip = got[::2], got[1::2]
+    wrong = ["%r: %s, UAK_NOW: %s" % (t, b, a[:60]) for t, a, b in zip(cells, now, tip) if b != "refused" and a != "allow"]
+    expect(not wrong, "assertion failed: %d of %d cells wrong: %s" % (len(wrong), len(cells), " | ".join(wrong[:20])))
+    asked = len(now) - now.count("allow")
+    expect(asked > len(now) * 0.7, "assertion failed: UAK_NOW is refused in %d of %d cells" % (asked, len(now)))
+    n = rows_are(r, d, [(form(t, FIRST), FIRST, "allow") for t in (_CARRIED[::3] if WINDOWS else _CARRIED)])
+    return "%d cells, UAK_NOW refused in %d; %d answers that carry it" % (len(cells), asked, n)
 
 
 def the_names_an_agent_sets_still_pass(r):
@@ -377,7 +424,7 @@ def a_long_line_is_answered_as_without_the_rule(r):
 
 TESTS = [every_name_of_the_table_is_refused_in_each_form, a_mention_is_not_a_setting, the_names_an_agent_sets_still_pass,
          a_text_kept_in_a_variable_is_read_as_one_in_quotes, a_message_in_a_variable_is_told_from_a_text_that_runs,
-         a_text_made_at_run_time_is_read_for_each_program_that_runs_it,
+         a_text_made_at_run_time_is_read_for_each_program_that_runs_it, a_text_stored_anywhere_is_read_as_main_reads_it,
          the_engine_ignores_an_inherited_regions_python, no_name_no_process, a_reading_that_fails_or_is_late_refuses,
          a_long_line_is_answered_as_without_the_rule]
 
