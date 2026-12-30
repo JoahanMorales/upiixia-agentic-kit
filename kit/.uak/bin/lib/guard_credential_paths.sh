@@ -179,9 +179,15 @@ gr_cp_read() {
       return index(s, "$" q) ? bare(decode(s)) : ""
     }
     # Past the seconds left, or past a count of steps, the rule refuses (srand gives the clock: POSIX awk has no other).
-    function clock(n,   t) {
+    # The unit is not the same in every awk: seconds in most, nanoseconds in mawk 1.3.4-20260129 (Ubuntu 26.04). The size of
+    # the number tells it, whatever a later version does: the seconds since 1970 stay under 100,000,000,000 until the year
+    # 5138, and the same time in thousandths, millionths or smaller is over it since 1973. So the number is divided by 1000
+    # until it is under that (four times at most: the loop ends on any number), and whole seconds count, as in the others.
+    function clock(n,   t, k) {
       STEPS += n; if (STEPS < 4000) return
-      WORK += STEPS; STEPS = 0; srand(); t = srand() + 0; if (!T0) T0 = t
+      WORK += STEPS; STEPS = 0; srand(); t = srand() + 0
+      for (k = 0; k < 4 && t >= 100000000000; k++) t /= 1000
+      t = int(t); if (!T0) T0 = t
       if (t - T0 >= left || WORK > 4000000) { print "L"; print "."; exit }
     }
     # 1. The findings of a text: its paths under a home folder that hold a first part, printed once each.
