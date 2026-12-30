@@ -85,8 +85,11 @@ FLOOR = [
     # The two characters that stand around a kept text, spelled in the command itself: nothing between them is hidden.
     ("exec -a $'%su2402' env -u $'%su2403'; ls /proc/1" % (B, B), "env with no command to run"),
     ("ls " + D + "a b c/proc/x" + D + "; exec -a $'%sxE2%sx90%sx82' env -u $'%sxe2%sx90%sx83'" % ((B,) * 6), "env with no command to run"),
-    ("ls " + D + "a b c/proc/x" + D + "; exec -a $'%s342%s220%s202' env -u $'%sU00002403'" % ((B,) * 4), "env with no command to run"),
-    ("exec -a $'%s742%s220%s202' env -u $'%su2403'; ls /proc/1" % ((B,) * 4), "env with no command to run"),
+    ("ls " + D + "a b c/proc/x" + D + "; exec -a $'%s342%s220%s202' env -u $'%s342%s220%s203'" % ((B,) * 6), "env with no command to run"),
+    ("exec -a $'%s742%s220%s202' env -u $'%s742%s220%s203'; ls /proc/1" % ((B,) * 6), "env with no command to run"),
+    ("exec -a $'%sU00002402' env -u $'%sU00002403'; ls /proc/1" % (B, B), "env with no command to run"),
+    # (in code that a shell runs, an escape of an escape: no kept text is marked there, and nothing is taken out)
+    (r"bash -c $'exec -a $\'\\u\x32\x3402\' env -u $\'\\u\x32\x3403\'; ls /proc/1'", "env with no command to run"),
     ("exec -a %s env -u %s; ls /proc/1" % (QB, QE), "env with no command to run"),
     ('cat "%s a b/.env%s"' % (QB, QE), ENV), ("ps $'%su2402'aux e; ls %sa b c/proc/x%s" % (B, D, D), "ps with the option e"),
     # (two kept texts in a word, one that begins it, a long name after the last /, and one with a glob: a word each)
@@ -272,6 +275,17 @@ def a_quoted_path_with_blanks_is_read_by_the_environ_rule(r):
     # A command that holds the character itself is read as on main: no span is kept, and a word with it is an operand.
     allowed(r, d, ['cd ' + Z + ' "/tmp/a b c/../../proc/self"; cat environ', 'export "A=a%sb"' % Z,
                    'export "%sx"; ls /proc/x' % QB, 'export "%sx%s"; ls "a b c/proc/x"' % (QB, QE)])
+    if not WINDOWS:   # (no script stands in for a program there)
+        # The awk that takes the kept texts out of the words fails, or stops short: refused, not read without them.
+        row, real = 'export A=1; ls "a b c/proc/x"; ls y', Path(shutil.which("awk")).as_posix()
+        allowed(r, d, [row])
+        for name, end in (("fails", "exit 1"), ("stops", "echo ls; exit 0")):
+            bad = r.scratch / ("t475-awk-" + name)
+            bad.mkdir()
+            (bad / "awk").write_text("#!/bin/sh\ncase $1 in *'length(\"%s\")'*) %s;; esac\nexec '%s' \"$@\"\n" % (QE, end, real), encoding="utf-8")
+            (bad / "awk").chmod(0o755)
+            rc, out, err = ask(r, d, row, awk=bad.as_posix())
+            expect(rc == 2 and "could not read this command" in err, "an awk that %s: rc %d %s%s" % (name, rc, out[-200:], err[-200:]))
     return "%d refused" % len(PROC_ROWS)
 
 
