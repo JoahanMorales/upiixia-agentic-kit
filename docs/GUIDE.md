@@ -65,7 +65,7 @@ Use Codex CLI 0.173.0 or newer. In a new Git project on `main` with a writable `
 4. `codex mcp list --json` should show the uak server enabled.
 5. Run `$uak-setup` and `$uak-plan` in Codex. Review, approve and publish the kit and plan on the main branch.
 6. Ask Codex for `$uak-start` to make the first claim and open the worktree it prints.
-   To make that same claim by hand instead, use the ID returned by the first command in place of APP-001.
+   To claim by hand, run the two commands below. Replace APP-001 with the available task ID printed by uak next.
    - `bash .uak/bin/uak next`
    - `bash .uak/bin/wt new APP-001`
 <!-- uak-region:end codex-quickstart -->

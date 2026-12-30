@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """UAK-333. Run the Codex instructions in GUIDE.md against a local origin and a stand-in CLI."""
 import argparse
+import io
 import json
 import os
 import shlex
@@ -8,7 +9,9 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 BEGIN, END = ("<!-- uak-region:%s codex-quickstart -->" % part for part in ("begin", "end"))
@@ -60,6 +63,12 @@ def commands_track_the_guide(repo, guide):
             except ValueError:
                 continue
             raise AssertionError("accepted a missing or changed " + name)
+        visible = "`" + line + "`"
+        try:
+            quickstart.commands(guide.replace(visible, "<!-- " + visible + " -->"))
+        except ValueError:
+            continue
+        raise AssertionError("accepted a hidden " + name)
     for extra in ("`git status`", "```sh\necho unchecked\n```", "    git status", "<code>git status</code>"):
         try:
             quickstart.commands(guide.replace(END, extra + "\n" + END))
@@ -135,8 +144,71 @@ def a_disabled_server_stops_before_the_claim(repo, guide):
     expect(steps[2]["reason"] == "uak-not-enabled", "report why the server check failed")
 
 
+def failed_command(repo, guide, target, code, reason, missing=None):
+    """Exercise the real verifier, writer and printed block with one failed line. No extra installs."""
+    import codex_proof
+    from codex_proof_steps import quickstart
+
+    lines = quickstart.commands(guide)
+    task = lines[-1][1].split()[-1]
+    called = []
+    outputs = {"doctor": "Codex trusts this project\nDOCTOR PASS\n",
+               "mcp": '[{"name":"uak","enabled":true}]', "next": task + " | AVAILABLE | P0\n"}
+
+    def run(argv, cwd=None, timeout=None):
+        if cwd is None:  # Metadata, Git setup and the two remote records. Never invoke the real CLI.
+            text = "codex-cli 0.174.0" if argv[1:] == ["--version"] else ""
+            if "show" in argv:
+                record = argv[-1]
+                state = "AVAILABLE" if record == missing else "CLAIMED"
+                text = "State: %s\nID: %s\nOwner: %s\nBranch: feat/%s\n" % (
+                    state, task, quickstart.AGENT, task.lower())
+            return codex_proof.Ran(0, text, "", 0)
+        name, command = lines[len(called)]
+        expected = command.split()[1:]
+        if name == "install":
+            expected[0] = (repo / "install.sh").as_posix()
+        expect(argv[1:] == expected, "wrong command for " + name)
+        called.append(name)
+        # Even convincing stdout and intact claim records cannot turn a nonzero exit into success.
+        return codex_proof.Ran(code if name == target else 0, outputs.get(name, ""), "", 0)
+
+    with tempfile.TemporaryDirectory(prefix="quick-failure-") as tmp:
+        home = Path(tmp).resolve()
+        env = {"HOME": str(home), "USERPROFILE": str(home), "CODEX_HOME": str(home / ".codex")}
+        output = io.StringIO()
+        with patch.dict(os.environ, env), patch.object(quickstart, "publish_plan"), redirect_stdout(output):
+            proof = codex_proof.Proof("quickstart")
+            proof.codex = "codex"
+            proof.run = run
+            status = codex_proof.run_locked(proof, quickstart, "quickstart", [], home)
+        text = output.getvalue()
+        pos = NAMES.index(target)
+        expect(status == 1 and "step quickstart: FAIL" in text and
+               "\nFAIL %s %s " % (target, reason) in text, "wrong failure for %s: %s" % (target, text))
+        expect(called == NAMES[:pos + 1], "ran past %s: %s" % (target, called))
+        report = json.loads(next(home.glob("quickstart-*.json")).read_text(encoding="utf-8"))
+        steps = [(s["name"], s["result"]) for s in report["steps"] if s["name"] in NAMES]
+        expected = ["pass"] * pos + ["fail"] + ["skip"] * (len(NAMES) - pos - 1)
+        expect(steps == list(zip(NAMES, expected)), "wrong results after %s: %s" % (target, steps))
+
+
+def a_nonzero_exit_fails_its_own_line(repo, guide):
+    for name in NAMES:
+        failed_command(repo, guide, name, 47, "exit-47")
+
+
+def a_successful_command_must_claim_both_records(repo, guide):
+    from codex_proof_steps import quickstart
+
+    task = quickstart.commands(guide)[-1][1].split()[-1]
+    for folder in ("claims", "tasks"):
+        failed_command(repo, guide, "claim", 0, "missing-claim", "claims:%s/%s.md" % (folder, task))
+
+
 TESTS = (the_codex_block_is_at_most_fifteen_lines, the_block_names_trust_and_hooks,
-         commands_track_the_guide, every_command_of_the_block_runs, a_disabled_server_stops_before_the_claim)
+         commands_track_the_guide, every_command_of_the_block_runs, a_disabled_server_stops_before_the_claim,
+         a_nonzero_exit_fails_its_own_line, a_successful_command_must_claim_both_records)
 
 
 def main():

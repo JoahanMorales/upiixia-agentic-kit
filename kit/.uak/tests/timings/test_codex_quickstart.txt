@@ -1,3 +1,4 @@
-# Estimate for a Codex install, doctor and the first local claim.
-ci 55
-windows 110
+# measured 2026-12-29 52571928298
+# Linux 8.61 s and Windows 60.34 s before the failure cases. Allow for seven extra reports without extra installs.
+ci 12
+windows 80
