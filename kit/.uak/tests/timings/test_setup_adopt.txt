@@ -1,0 +1,6 @@
+# measured 2026-12-30 52710333108
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 89.0 s (52710333108), macos 19.4 s (52710333108), windows 29.4 s (52710333108)
+# estimate until CI measures them: those two cases add about 8 s on Linux and 12 s on Windows; ci and windows are (measured + added) x 1.25
+# UAK-345: two whole adoptions and its pages in Chromium on Linux; one adoption, and no browser, on Windows and macOS.
+ci 112
+windows 37

@@ -1,3 +1,125 @@
+        // UAK-345: a repository with commits is adopted (lib/adopt.sh: new files only). adoptOffered, adoptResult,
+        // adoptRows, adoptSays and hooksFact decide what the page shows and touch nothing. TRIED: an adoption was asked here and refused; the server then says
+        // can_repair, and an update would write into the team's files.
+        var OWN_HOOKS = "git hooks of its own"; // detect_project's words for hooks with no manager: no name to put in a sentence
+        var adopted = { target: "", result: null }, adoptTried = "", adoptWaits = false;
+        function adoptOffered(data, mode, tried) {
+          return mode === "marathon" && (data.detected || {}).repo === "existing" && !data.installed && (!data.can_repair || !!tried);
+        }
+        // After a reload the page's memory is gone; the refusal is still in the server's state.
+        function adoptRefused(data) { return (!!data.target && adoptTried === data.target) || !!adoptRefusal(data); }
+        function adopting(data) {
+          var mode = document.querySelector("input[name=mode]:checked");
+          return el("adopt").checked && adoptOffered(data, mode ? mode.value : "", adoptRefused(data));
+        }
+        // The installer's last line and, after it, what .uak/ADOPTION.md says of the project's own test (cut: at the page's 60 s;
+        // lacks: it did not pass and its last lines name what was not found, UAK-496; absent: not run, its tool was not found).
+        function adoptResult(details) {
+          var found = null, tests = "", tool = "", kept = [];
+          String(details || "").split("\n").forEach(function (line) {
+            var said = /^- The project's own check.*: (it passes on HEAD|it is red on HEAD|it did not pass on HEAD|its tool (`+)(.+?)\2 was not found on this machine)/.exec(line);
+            var yours = /^ *[~!] (.+?) is yours: kept[;,]/.exec(line); // a file that was there before
+            if (yours) kept.push(yours[1]);
+            var named = said && /; its last lines say that (`+)(.+?)\1 was not found, and something else may have failed too: install it /.exec(line);
+            if (said) {
+              tests = said[3] ? "absent" : said[1] === "it passes on HEAD" ? "pass" : named ? "lacks" : "red";
+              tool = (said[3] || (named ? named[2] : "")).trim();
+            }
+            found = /^Adopted .*: no file that was there was changed \((\d+) new files, (\d+) proposal\(s\)\)\.\r?$/.exec(line) || found;
+          });
+          return found ? { files: found[1], proposals: found[2], tests: /^ *! the project's own check did not end within /m.test(details) ? "cut" : tests, tool: tool, kept: kept } : null;
+        }
+        // The readiness check empties the details: what an adoption did is kept while the page is open.
+        function adoptDone(data) {
+          var now = data.installed ? adoptResult(data.details) : null;
+          if (now) adopted = { target: data.target, result: now };
+          return data.installed && adopted.target === data.target ? adopted.result : null;
+        }
+        function adoptRows(k, name, done, kept) {
+          var t = UAKWorkspace.t, missing = done ? "if they were missing" : "only if missing", rows = [["", name + "/", ""], ["add", "  .uak/ " + t("engine, docs, templates"), ""]];
+          var names = { claude: "Claude Code", codex: "Codex", cursor: "Cursor", gemini: "Gemini CLI" };
+          k.tools.forEach(function (tool) { rows.push(["add", "  ." + tool + "/ " + names[tool], ""]); });
+          if (k.tools.some(function (tool) { return tool !== "claude"; })) rows.push(["add", "  .agents/", "skills"]);
+          rows.push(["add", "  .github/", "checks for pull requests"]);
+          var maybe = ["AGENTS.md", ".mcp.json", ".gitattributes", ".gitignore"], there = maybe.filter(function (f) { return (kept || []).indexOf(f) >= 0; });
+          var rest = maybe.filter(function (f) { return there.indexOf(f) < 0; });
+          for (var i = 0; i < rest.length; i += 2) rows.push(["add", "  " + rest.slice(i, i + 2).join("  "), missing]);
+          there.forEach(function (f) { rows.push(["keep", "  " + f, "already there"]); });
+          rows.push(["keep", "  your files", "none changed"]);
+          return rows;
+        }
+        // The words of the rows that follow an adoption: how many proposals, where to read them (null: none to read) and how the
+        // project's own tests ended, as [mark, sentence]; the mark is for tests that did not pass.
+        function adoptSays(done) {
+          var t = UAKWorkspace.t, one = done.proposals === "1", bad = done.tests === "red" || done.tests === "lacks";
+          return {
+            count: done.proposals === "0" ? t("There is nothing to apply.")
+              : one ? t("1 change to your files is waiting for you. It is not made until you apply it.")
+              : UAKWorkspace.format("{n} changes to your files are waiting for you. None is made until you apply it.", { n: done.proposals }),
+            read: done.proposals === "0" ? null
+              : one ? ["Read it in", t("Open this file in your editor. The proposal has the command that applies it.")]
+              : ["Read them in", t("Open this file in your editor. Each proposal has the command that applies it.")],
+            tests: [bad ? "did not pass" : "", UAKWorkspace.format({
+              cut: "They did not finish in 60 seconds, so setup stopped them. Nobody knows yet whether they pass. Run them yourself; then look in .uak/ADOPTION.md for the command that adds them to the kit's checks.",
+              pass: "They ran and they pass.",
+              red: "A failing test gives this, and so does something they need that is missing. Run them yourself to see what it is, and fix it. You can continue meanwhile.",
+              lacks: "Their last lines say that {tool} was not found, and something else may have failed too. Install it or correct its name, then run them again. You can continue meanwhile.",
+              absent: "They were not run: {tool} was not found on this computer.",
+            }[done.tests] || "The file .uak/ADOPTION.md says what happened with them.", { tool: done.tool })],
+          };
+        }
+        // The hooks row, as [sentence, command]. THERE: the install wrote .uak/githooks/pre-commit; before, no command names it.
+        function hooksFact(hooks, there) {
+          var t = UAKWorkspace.t, own = hooks === OWN_HOOKS;
+          if (!hooks) return [t("The kit sets git's hooks path to .uak/githooks: the secret scan runs on every commit."), ""];
+          if (own) return there ? [t("Your own git hooks are not changed. To run the kit's checks too, add this line to your pre-commit:"), "bash .uak/githooks/pre-commit"]
+            : [t("Your own git hooks are not changed. Once the kit is installed, this screen has the line that also runs its checks from your pre-commit."), ""];
+          return [UAKWorkspace.format(there ? "Your {name} hooks stay as they are. Call the kit's checks from its pre-commit: bash .uak/githooks/pre-commit"
+            : "Your {name} hooks stay as they are. Once the kit is installed, this screen has the line that also runs its checks from your pre-commit.", { name: hooks }), ""];
+        }
+        // Why the adoption was refused, for the case a person meets most: changes that are not in a commit. [the reason, what to do]
+        function adoptRefusal(data) {
+          return data.error && /^adopt: commit or stash first/m.test(data.details || "")
+            ? ["There are changes of yours that are not in a commit.", "Save them in a commit (your coding tool can do it), then install again."] : null;
+        }
+        // The reason is said in full in its row, once: the line beside the button only points there. The phase's end (js-05) wrote the
+        // general failure on that line just before this is drawn.
+        var REFUSED_ABOVE = "Nothing was written. The reason is above, in “Why it stopped”.";
+        function pointToRefusal(data) {
+          var line = el("install-result");
+          if (line && adoptRefusal(data) && line.textContent.endsWith(UAKWorkspace.t(data.error))) failed(el("install"), REFUSED_ABOVE);
+        }
+        function adoptFacts(data, done) {
+          var t = UAKWorkspace.t, out = [], refusal = adoptRefusal(data);
+          if (refusal && !done) {
+            var why = foundRow("Why it stopped", ""), first = document.createElement("strong");
+            first.textContent = t(refusal[0]);
+            why.lastChild.classList.add("notice", "error"); // the page's red box: the general one lower down is not shown with it
+            why.lastChild.append(first, " " + t(refusal[1]));
+            out.push(why);
+          }
+          out.push(foundRow("Your files", t(done ? "None changed." : "None will be changed. Setup only adds new files.")));
+          if (done) {
+            var says = adoptSays(done);
+            out.push(foundRow("Proposals for you", says.count));
+            if (says.read) {
+              var file = foundRow(says.read[0], says.read[1]);
+              file.id = "adopt-proposals";
+              file.lastChild.append(plainRow(".uak/ADOPTION.md"));
+              out.push(file);
+            }
+            if (done.tests || (data.detected || {}).tests) {
+              var tests = foundRow("Your tests", says.tests[1]);
+              if (says.tests[0]) {
+                var mark = pill(says.tests[0], "blk");
+                mark.style.margin = "0 8px 0 0";
+                tests.lastChild.prepend(mark);
+              }
+              out.push(tests);
+            }
+          } else if ((data.detected || {}).tests) out.push(foundRow("Your tests", t("Setup runs them once, if it can, and stops them after 60 seconds.")));
+          return out;
+        }
         function drawProject(data) {
           var kk = kitFiles(data), proj = folderName(data.target);
           // What will happen here, in two sentences.
@@ -15,14 +137,15 @@
           if (d) {
             var t = UAKWorkspace;
             list.append(foundRow("Repository", d.repo === "new" ? t.t("New: no commits yet") : t.format("Existing: {n} commits", { n: d.commits })));
-            list.append(foundRow("Hooks", d.hooks ? t.format("{name}: it keeps its hooks; the kit's checks are called from it", { name: d.hooks }) : t.t("No hook manager: the kit sets its own")));
+            list.append(foundRow("Hooks", d.hooks === OWN_HOOKS ? t.t("Your own git hooks: they stay as they are") : d.hooks ? t.format("{name}: it keeps its hooks; the kit's checks are called from it", { name: d.hooks }) : t.t("No hook manager: the kit sets its own")));
             list.append(foundRow("CI", d.ci || t.t("None found")));
             list.append(foundRow("Tests", d.tests || t.t("None found"), !!d.tests));
             list.append(foundRow("Stack", d.stack ? (el("stack").querySelector('option[value="' + d.stack + '"]') || {}).textContent || d.stack : t.t("Not recognised")));
             var p = proposal(d);
             if (p) {
-              if (!modePicked && !document.querySelector("input[name=mode]:checked") && !data.can_repair) {
-                var radio = document.querySelector("input[name=mode][value=" + p.mode + "]");
+              var refused = !!adoptRefusal(data); // only Product is adopted: after a reload it is chosen again, whatever is proposed
+              if (!modePicked && !document.querySelector("input[name=mode]:checked") && (!data.can_repair || refused)) {
+                var radio = document.querySelector("input[name=mode][value=" + (refused ? "marathon" : p.mode) + "]");
                 if (radio) radio.checked = true;
               }
               el("tag-marathon").hidden = p.mode !== "marathon";
@@ -33,24 +156,52 @@
           }
           var repair = !!data.can_repair, mode = (data.settings || {}).Mode;
           document.querySelectorAll("input[name=mode]").forEach(function (input) { if (repair && mode) { input.disabled = input.value !== mode; if (input.value === mode) input.checked = true; } });
+          var picked = document.querySelector("input[name=mode]:checked");
+          el("adopt-choice").hidden = !adoptOffered(data, picked ? picked.value : "", adoptRefused(data));
+          if (adopting(data)) el("project-says").textContent = UAKWorkspace.format("Setup adds the kit's files to {folder} and changes none of yours.", { folder: proj }) + " " + UAKWorkspace.t("Nothing is committed or pushed until you publish.");
         }
         function drawInstall(data) {
-          var k = kitFiles(data), d = data.detected || {}, busy = isBusy(data.phase);
-          el("install-says").textContent = k.total
+          var k = kitFiles(data), d = data.detected || {}, busy = isBusy(data.phase), done = busy ? null : adoptDone(data), adopt = !!done || adopting(data);
+          var refused = !busy && !done && adopt && !!adoptRefusal(data);
+          el("h-install").textContent = UAKWorkspace.t(done ? "The kit is in this project" : refused ? "Nothing was installed" : "Install the kit into this project");
+          el("install-says").textContent = done
+            ? UAKWorkspace.format("{n} new files were added to {folder}. Nothing was committed or pushed.", { n: done.files, folder: folderName(data.target) })
+            : refused
+            ? UAKWorkspace.format("Setup stopped before it wrote anything to {folder}. Your files are as they were.", { folder: folderName(data.target) })
+            : k.total && !adopt
             ? UAKWorkspace.format("Installing adds about {n} files to {folder}. Nothing is committed or pushed.", { n: k.total, folder: folderName(data.target) })
             : UAKWorkspace.format("Installing adds the kit's files to {folder}. Nothing is committed or pushed.", { folder: folderName(data.target) });
+          var read = choices.mode && !busy && !done ? readChoices() : {}; // the browser's Back returns here without Continue
+          if (read.mode) drawSummary(read);
           var facts = el("install-facts");
           facts.replaceChildren();
-          facts.append(foundRow("Hooks", d.hooks
-            ? UAKWorkspace.format("Your {name} hooks stay as they are. Call the kit's checks from its pre-commit: bash .uak/githooks/pre-commit", { name: d.hooks })
-            : UAKWorkspace.t("The kit sets git's hooks path to .uak/githooks: the secret scan runs on every commit.")));
-          facts.append(foundRow("Your files", UAKWorkspace.t("Existing files are kept. A file that differs is saved beside it as .uak-new.")));
+          if (adopt) adoptFacts(data, done).forEach(function (row) { facts.append(row); });
+          if (adopt && !done) pointToRefusal(data);
+          var said = hooksFact(d.hooks, !!data.installed && !busy), hooks = foundRow("Hooks", said[0]);
+          if (said[1]) hooks.lastChild.append(plainRow(said[1]));
+          facts.append(hooks);
+          if (!adopt) facts.append(foundRow("Your files", UAKWorkspace.t("Existing files are kept. A file that differs is saved beside it as .uak-new.")));
           el("install").hidden = !!data.installed && !busy && !data.can_repair;
-          el("status-heading").hidden = !(busy || data.error);
-          el("operation-status").hidden = !el("operation-status").textContent;
-          drawWindow("install", folderName(data.target) + " · " + UAKWorkspace.t("what will be written"), installRows(data), [[k.total ? "~" + k.total : "–", "files added"], [String(k.tools.length), "tools"], ["0", "files replaced"]]);
+          document.querySelector("#screen-install .wz-main > .hint").hidden = !!done; // the first paragraph says it, in the past
+          el("status-heading").hidden = refused || !(busy || data.error);
+          el("operation-status").hidden = refused || !el("operation-status").textContent || !!done;
+          setLabel(el("install"), UAKWorkspace.t(done ? "Continue" : "Install the kit"));
+          if (adopt) el("repair").hidden = true;
+          drawWindow("install", folderName(data.target) + " · " + UAKWorkspace.t(done ? "what was written" : "what will be written"), done ? adoptRows(k, folderName(data.target), true, done.kept) : installRows(data),
+            done ? [[done.files, "new files"], [done.proposals, done.proposals === "1" ? "proposal for you" : "proposals for you"], ["0", "files of yours changed"]] : installFigs(data));
+          // The end of an install moves the page on (render): after an adoption it comes back at once, before anything is painted,
+          // and waits here, so that the person sees how many proposals there are.
+          if (done && adoptWaits) {
+            adoptWaits = false;
+            Promise.resolve().then(function () { if (currentScreen !== "install") show("install", true, "replace"); });
+          }
+        }
+        function installFigs(data) {
+          var k = kitFiles(data), tools = [String(k.tools.length), "tools"];
+          return adopting(data) ? [tools, ["0", "files of yours changed"], ["0", "commits made"]] : [[k.total ? "~" + k.total : "–", "files added"], tools, ["0", "files replaced"]];
         }
         function installRows(data) {
+          if (adopting(data)) return adoptRows(kitFiles(data), folderName(data.target));
           var k = kitFiles(data), f = k.files, rows = [["", folderName(data.target) + "/", ""]];
           rows.push(["add", "  .uak/ " + UAKWorkspace.t("engine, docs, templates"), f.base ? "~" + f.base : ""]);
           var names = { claude: "Claude Code", codex: "Codex", cursor: "Cursor", gemini: "Gemini CLI" };
@@ -150,8 +301,7 @@
           setLabel(el("unblock-again"), UAKWorkspace.t(wrong ? "Check project folder again" : "Check again"));
         }
         function drawProjectWindow(data) {
-          var k = kitFiles(data);
-          drawWindow("project", folderName(data.target) + " · " + UAKWorkspace.t("what will be written"), installRows(data), [[k.total ? "~" + k.total : "–", "files added"], [String(k.tools.length), "tools"], ["0", "files replaced"]]);
+          drawWindow("project", folderName(data.target) + " · " + UAKWorkspace.t("what will be written"), installRows(data), installFigs(data));
         }
 
 
