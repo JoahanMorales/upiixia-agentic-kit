@@ -431,7 +431,7 @@ def clock_awk(r, name, awk, unit, slow=""):
     more = ("function t475_srand(  was) { was = T475_SEED; %ssrand(); if (T475_N < 900) T475_N++; "
             "T475_SEED = substr(sprintf(\"%%.0f\", srand()), 1, 10) * %d + int(T475_N * %d / 1000); return was }" % (wait, unit, unit))
     (d / "awk").write_text(NL.join(["#!" + Path(r.bash).as_posix(), "more='" + more + "'", "a=() NL=$'\\n'", "for x; do", "  case $x in",
-                                    "    *'srand()'*) x=${x//'srand()'/'t475_srand()'}$NL$more;;", "  esac", "  a+=(\"$x\")", "done",
+                                    "    *'srand()'*) x=$(printf '%s' \"$x\" | sed 's/srand()/t475_srand()/g')$NL$more;;", "  esac", "  a+=(\"$x\")", "done",
                                     "exec '%s' \"${a[@]}\"" % real, ""]), encoding="utf-8", newline="\n")
     (d / "awk").chmod(0o755)
     return d.as_posix()
@@ -474,26 +474,31 @@ def many_kept_texts_are_read_in_time(r):
 
 
 def a_text_past_the_limit_is_still_refused(r):
-    """The clock of the credential rule stops its awk after 3 s, whatever unit srand() counts in."""
+    """The clock of the credential rule stops its awk after the seconds it is given, whatever unit srand() counts in."""
     if WINDOWS:
         return "not on Windows: no script stands in for a program there"
     d = repo(r, "t475-late")
-    late = r.scratch / "t475-late-bin" / "bin"   # (only the clock of the whole guard stands far off: its sentence is another)
+    # A copy where the clock of the whole guard stands far off (its sentence is another), and where this rule has 4 s
+    # from its own start: what a slow machine spends before it does not count, and 3 or 4 whole seconds are left to the awk.
+    # It asks its clock four times as often, so that a text any bash is given (under 32 KB on 3.2) has more readings than seconds.
+    late = r.scratch / "t475-late-bin" / "bin"
     shutil.copytree(r.package / ".uak" / "bin", late)
-    text = (late / "guard").read_text(encoding="utf-8")
-    was = '[ "$gb_end" -gt 4 ]; then gb_end=4; fi'
-    expect(text.count(was) == 1, "%r stands there %d times" % (was, text.count(was)))
-    (late / "guard").write_text(text.replace(was, was.replace("gb_end=4", "gb_end=90")), encoding="utf-8", newline="\n")
+    for f, was, new in (("guard", '[ "$gb_end" -gt 4 ]; then gb_end=4; fi', '[ "$gb_end" -gt 4 ]; then gb_end=90; fi'),
+                        ("lib/guard_credential_paths.sh", "local gr_dl=3 ", "local gr_dl=$((SECONDS + 4)) "),
+                        ("lib/guard_credential_paths.sh", "if (STEPS < 4000) return", "if (STEPS < 1000) return")):
+        text = (late / f).read_text(encoding="utf-8")
+        expect(text.count(was) == 1, "%s: %r stands there %d times" % (f, was, text.count(was)))
+        (late / f).write_text(text.replace(was, new), encoding="utf-8", newline="\n")
     out = []
-    for unit in (1, 1000, 1000000, 1000000000):
+    for unit in (1, 1000, 1000000000):
         log = r.scratch / ("t475-late-%d" % unit)
         log.write_text("", encoding="utf-8")
         awk = clock_awk(r, "late-%d" % unit, "", unit, slow=log.as_posix())
         rc, _, err = ask(r, d, notes(24000), awk=awk, guard=late / "guard")
         n = len(log.read_text(encoding="utf-8").split())
         expect(rc == 2 and "could not finish reading this command in time (3 s)" in err, "1/%d s: rc %d %s" % (unit, rc, err[-300:]))
-        # A reading a second: the awk stops at the limit, long before the end of the text.
-        expect(n <= 5, "1/%d s: the awk went on for %d readings of a second" % (unit, n))
+        # A reading a second: the awk stops at the limit, not before it and not at the end of the text (9 readings).
+        expect(3 <= n <= 6, "1/%d s: the awk stopped after %d readings of a second" % (unit, n))
         out.append(n)
     return "readings %r" % out
 
