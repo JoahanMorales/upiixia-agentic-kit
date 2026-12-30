@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798617187
+Updated: 1798617225
 AVAILABLE: -
 CLAIMED: UAK-345 UAK-488 
 BLOCKED: -
@@ -11,7 +11,7 @@ CANCELLED: UAK-002 UAK-005 UAK-149 UAK-494 UAK-501
 
 Claims (first 24; status --task ID shows detail):
 UAK-333 | REVIEW | codex-mac | until 1798650924
-UAK-345 | CLAIMED | kit-a209 | until 1798698225
+UAK-345 | CLAIMED | kit-a209 | until 1798631625
 UAK-395 | REVIEW | codex-mac | until 1798651541
 UAK-410 | REVIEW | kit-a207 | until 1798694633
 UAK-475 | REVIEW | kit-a206 | until 1798702307
