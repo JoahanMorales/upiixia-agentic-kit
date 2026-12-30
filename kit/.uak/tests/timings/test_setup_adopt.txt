@@ -1,5 +1,5 @@
+# measured 2026-12-30 52644408397
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 54.2 s (52644408397), macos 12.7 s (52644408397), windows 35.4 s (52644408397)
 # UAK-345: two whole adoptions and its pages in Chromium on Linux; one adoption, and no browser, on Windows and macOS.
-# measured 2026-12-29 52611392709
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 50.7 s (52611392709), macos 19.2 s (52611392709), windows 34.2 s (52611392709)
-ci 64
-windows 43
+ci 68
+windows 45
