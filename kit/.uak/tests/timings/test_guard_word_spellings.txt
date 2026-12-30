@@ -1,4 +1,5 @@
+# measured 2026-12-30 52655200692
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 52.3 s (52655200692), macos 82.7 s (52655200692), windows 124.2 s (52655200692)
 # estimated 2026-12-29 52555889036
-# rule: max x 1.25 rounded up; run 52555889036 took linux 18.8 s, macos 31.4 s for 235 guard calls and windows 82 s for 121; the test now makes 559 and about 185: linux 45 s, macos 75 s, windows 125 s expected
-ci 94
-windows 157
+ci 104
+windows 156
