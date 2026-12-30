@@ -907,3 +907,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798630922 | deadline abandoned/UAK-488.rejected/1798624947 | ABANDONED | UAK-488 abandoned: owner kit-a208 not seen for 92 min; Claim kept, nothing released.
 - 1798641933 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-395 | Why: scope or criteria fixed before review
 - 1798642795 | UAK-333 | Use the real writer and verifier with stand-in command results for failure cases. Keep the end-to-end install and disabled MCP cases. | Why: The review found that ignoring exits and accepting a claim unconditionally survived. Both mutations now fail in memory.
+- 1798642988 | UAK-395 | Warn only for absence. Let the existing permissions check fail or fix a wrapper on POSIX. Use a healthy scratch repository for exact exit status. | Why: An unrelated failure could otherwise hide the false PASS reported by kit-r1. UAK-395 was amended on December 30.
