@@ -1,4 +1,4 @@
-# estimated 2026-12-29
-# rule: Linux: the local seconds of the Jetson x 1.25 until CI measures it; Windows: an estimate
-ci 41
-windows 60
+# estimated 2026-12-29 52555889036
+# rule: max x 1.25 rounded up; run 52555889036 took linux 18.8 s, macos 31.4 s for 235 guard calls and windows 82 s for 121; the test now makes 559 and about 185: linux 45 s, macos 75 s, windows 125 s expected
+ci 94
+windows 157

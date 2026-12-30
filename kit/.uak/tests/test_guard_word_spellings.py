@@ -159,9 +159,11 @@ def a_backslash_newline_joins_a_word(r):
         (G + CLEAN + " " + cut(FORCE + "-with-lease", 5), "block:clean"),
         (G + CLEAN + " " + cut(FORCE, 4) + "=x", "block:clean"),
         (G + CLEAN + " a/long/path/of/forty/characters/or/some/more " + cut(FORCE + "-with-lease", 4), "block:clean"),
+        (G + CLEAN + " " + "a" * 150 + " commit " + "b" * 60 + " " + cut(FORCE + "-with-lease", 4), "block:clean"),
         (PUSH + " " + G + CLEAN + " " + cut(FORCE + "-with-lease", 4), "block:clean"),
         (G + "commit " + cut(FORCE + "-if-includes", 10) + " -m x", "block:verify"),
         (G + PUSH + " " + cut(HARD, 1), "block:delete"),
+        ("echo " + cut(EXE, 3) + RH, "block:reset"),
         ("pu" + J + "sh -c '" + G + RESET + " " + HARD + "'", "block:reset"),
         # After = < > the second half may be a command of its own (set, which writes every variable): still refused.
         ("A=" + cut(RESET, 2), "block:?"),
@@ -175,8 +177,10 @@ def a_backslash_newline_joins_a_word(r):
         ("ls" + NL + cut(GIT, 2) + RH, "block:reset"),
         ("(cd x && " + G + PUSH + " " + cut("-f", 1) + ")", "block:force"),
         ("bash -c '" + G + PUSH + " " + cut("-f", 1) + "'", "block:force"),
+        (G + PUSH + "\t" + cut("-f", 1), "block:force"),
         (G + PUSH + " " + cut("-f", 1) + "\torigin x", "block:force"),
         (G + BRANCH + " " + cut("-fd", 2) + " feat/x", "block:branch"),
+        (G + PUSH + " origin feat/a-branch-with-a-name-of-more-than-forty-characters " + cut("-f", 1), "block:force"),
         ("gh pr --repo o/r " + cut("merge", 3) + " 3", "block:base"),
         ("echo ma" + J + "ke re" + J + "sults", "allow"),
         ("printf 'a" + B + B + "nb" + B + B + "n'", "allow"),
@@ -206,18 +210,19 @@ def a_join_never_hides_what_the_blank_showed(r):
     d = W.repo(r, "t410-floor")
     G = GIT + " "
     commands = [
-        "pkill -f node", "cd web && pkill\t-9 -xf 'node server'", "pkill" + " -9" * 14 + " -f x",
+        "pkill -f node", "cd web && pkill\t-9 -xf 'node server'",
         G + BRANCH + " -D x", G + BRANCH + " -d " + FORCE + " x", G + PUSH + " -f x", G + PUSH + " -d x",
         G + PUSH + " " + FORCE + "-with-lease", G + PUSH + " --delete x", G + PUSH + " --mirror", G + PUSH + " --prune x",
         G + PUSH + " origin a/" + NOVERIFY + " x", G + PUSH + "; " + G + CLEAN + " " + FORCE + "-with-lease",
         G + CLEAN + " -fd", G + "commit -n -m x", G + "commit " + NOVERIFY + " -m x",
         G + WT + " " + REMOVE + " -f ../w", G + RESET + " " + HARD, "rm -rf ../x", "ssh h merge .env", "gh pr merge 3",
         PUSH + " -x -c '" + G + PUSH + " -f'", "A=" + RESET, "> \"" + RESET + '"',
-        cut(GIT, 2) + " " + PUSH + " '-q' x"]
+        cut(GIT, 2) + " " + PUSH + " '-q' x", G + PUSH + " -o main$B", G + PUSH + " -q" + B + '"',
+        "gh pr " + FORCE + "-with-lease=$B", G + "-C rm config core.hooksPath -r", "rm " + "pkill -f x"]
     rows, near = {}, set()
     for c in commands:
         for i in range(1, len(c) + 1):
-            for more in ("", "/", "=", ":", "x", "n/y", "x=1", '"/y"', "$B"):
+            for more in ("", "/", "=", ":", "x", "n/y", "x=1", '"/y"', "$B") if c[i - 1] != " " else ("",):
                 rows[c[:i] + J + more + c[i:]] = c[:i] + " " + more + c[i:]
                 if more in ("", "x"):
                     near.add(c[:i] + J + more + c[i:])
@@ -233,7 +238,7 @@ def a_join_never_hides_what_the_blank_showed(r):
     rank = {"allow": 0, "ask": 1, "block": 2}
     expect(len(joined) > 100, "norm_cmd joins only %d of these commands" % len(joined))
     asked = 0
-    for c in joined[::4 if W.WINDOWS else 1]:   # (a guard call takes four times longer there; the builtins are the same)
+    for c in joined[::8 if W.WINDOWS else 1]:   # (0.7 s for each guard call there; the builtins are the same)
         got = W.answer(*W.guard(r, d, c))
         if got.startswith("block"):
             continue
