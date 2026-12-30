@@ -115,24 +115,29 @@ norm_cmd() { # sets cmd
   local J3='^-[DdfnrRxq]+$'
   # pu\<newline>sh -c "…" and pu\<newline>sh <<<: the second half alone is a shell to the rules, so it stays one.
   local JS='^( +-[A-Za-z]+)*( +-[A-Za-z]*c[ ;]| *[<\\])' JR='(^|[[:space:]/])git[[:space:]]+reset[[:space:]]+-$'
-  # JP: pkill and options only (or the last 40 characters are options only: what stands before them is not known). JF:
-  # --fo is --force to clean, branch and worktree remove, which know no --force-with-lease; git push takes --for and more.
-  local JP='pkill( +-[A-Za-z0-9]+)* *$' JQ='^[^ ]*( +-[A-Za-z0-9]+)* *$' JF='push( [^;&|()<>`\\]*)?$' JG=' (clean|branch|remove) '
+  # A flag is joined only after a command whose rule names it and a blank (JV; x/--no\<newline>-verify is no flag, and
+  # -verify is one with an f), in the last 200 characters and with no separator nor backslash between, and not where the
+  # second half is a word of its own to a rule: after git config (JK: the value of core.hooksPath) and after pkill and
+  # options (JP). --force-with-lease is an option of push alone (JF, not JG: --fo is --force to clean, branch and
+  # worktree remove); push takes --for and more.
+  local JV='[^A-Za-z0-9_.-](push|branch|clean|remove|commit|reset|rm|pkill) ([^;&|()<>`\'$NL']* )?$' JK=' config '
+  local JP='pkill( +-[A-Za-z0-9]+)* *$' JF='push( [^;&|()<>`\]*)?$' JG=' (clean|branch|remove) '
   # JM: merge is joined only after gh pr and options, where its rule refuses it: merg alone ends as rg does, a reader of
   # .env to the rules, and git merge is refused by none.
   local JC=' ;&|()<>`\'$NL; local JO="( +-[^$JC]+( +[^-$JC][^$JC]*)?)*"
   local JM="[^A-Za-z0-9_.-]gh$JO +pr$JO +\$"
-  # What ends a flag (after quotes): a blank, a separator, the end, a newline as the payload writes it.
-  local JE='^(\\*["'"'"'])*([ ;&|()<>`]|\\\\?n|$)'
+  # JE: what ends a flag (after quotes): a blank, a separator, the end, a newline as the payload writes it. JD: a word
+  # that goes on with a dollar sign or a backslash is one the guard asks about, unless an option takes it (git push -o
+  # ma\<newline>in$B): it stays in two. So a flag before an escaped quote (text nested twice) does too.
+  local JE='^["'"'"']*([ ;&|()<>`]|\\\\?n|$)' JD='^[^ ;&|()<>`]*[$\]'
   if [ "${#c}" -gt "$SHORT" ]; then   # a Makefile or Go heredoc has a tab on every line
     cmd=$(printf '%s' "$c" | awk -v J1="$J1" -v J2="$J2" -v J3="$J3" -v JR="$JR" 'BEGIN { RS = "\001"; ORS = "" }
-      # The number of the last piece that goes on the word a, the end of s (the last 40 characters before piece i), 0: none.
+      # The number of the last piece that goes on the word a, the end of s (the last 200 characters before piece i), 0: none.
       function joins(s, i, n,   a, w, b, c, d, k, h, bad, full) {
         if (s !~ /[A-Za-z0-9_-]$/) return 0
-        full = (length(s) == 40); gsub(/["\047]/, "", s); gsub(/[\t\002]/, " ", s); gsub(/\\n/, "\n", s)
+        full = (length(s) == 200); gsub(/["\047]/, "", s); gsub(/[\t\002]/, " ", s); gsub(/\\n/, "\n", s)
         if (!match(s, /(git[.])?[A-Za-z0-9_-]+$/)) return 0
-        a = w = substr(s, RSTART); s = substr(s, 1, RSTART - 1)
-        if (a ~ /^-/ && s ~ /[^ \n;&|()<>`\\]$/) return 0   # (x/--no\\n-verify is no flag, and -verify is one with an f)
+        a = w = substr(s, RSTART); s = (full ? "" : " ") substr(s, 1, RSTART - 1)
         if (s ~ /([=<>][ \\]*|[$])$/) return 0   # (the second half may be a command of its own there: A=re\\nset; $re is no word)
         for (k = i; ; k++) {
           if (!index(J1 J2, " " w) && w !~ /^-[DdfnrRxq]+$/) return 0   # (no word starts so: as a rule after one step)
@@ -144,6 +149,7 @@ norm_cmd() { # sets cmd
         }
         if (bad) return 0
         gsub(/[\t\002\n]/, " ", c); if (length(c) == 200) c = c "\\"
+        d = c; gsub(/\\n/, " ", d); if (d ~ /^[^ ;&|()<>`]*[$\\]/) return 0
         if (index(J1, " " w " ") && w != "merge") {
           if (!h) return k
           d = c; for (i = k + 1; i <= n && length(d) < 200; i++) d = d " " substr(P[i], 1, 200)
@@ -151,22 +157,23 @@ norm_cmd() { # sets cmd
           d = (length(d) < 200) ? d ";" : substr(d, 1, 200) "\\"
           return d ~ /^( +-[A-Za-z]+)*( +-[A-Za-z]*c[ ;]| *[<\\])/ ? 0 : k
         }
-        h = (c ~ /^(\\*["\047])*([ ;&|()<>`]|\\n|$)/)
-        if (w == "merge") return (h && ((full ? "" : " ") s) ~ /[^A-Za-z0-9_.-]gh( +-[^ ;&|()<>`\\\n]+( +[^- ;&|()<>`\\\n][^ ;&|()<>`\\\n]*)?)* +pr( +-[^ ;&|()<>`\\\n]+( +[^- ;&|()<>`\\\n][^ ;&|()<>`\\\n]*)?)* +$/) ? k : 0
+        h = (c ~ /^["\047]*([ ;&|()<>`]|\\n|$)/)
+        if (w == "merge") return (h && s ~ /[^A-Za-z0-9_.-]gh( +-[^ ;&|()<>`\\\n]+( +[^- ;&|()<>`\\\n][^ ;&|()<>`\\\n]*)?)* +pr( +-[^ ;&|()<>`\\\n]+( +[^- ;&|()<>`\\\n][^ ;&|()<>`\\\n]*)?)* +$/) ? k : 0
         if (w == "--hard" && a == "-") return (h && (s a) ~ JR) ? k : 0
+        if (s !~ /[^A-Za-z0-9_.-](push|branch|clean|remove|commit|reset|rm|pkill) ([^;&|()<>`\\\n]* )?$/ || index(s, " config ")) return 0
         if (index(J2, " " w " ")) {
           if (w !~ /e-/) return h ? k : 0
-          if (a ~ /^--for(ce?)?$/ || (a == "--fo" && (s !~ /push( [^;&|()<>`\\\n]*)?$/ || s ~ / (clean|branch|remove) /))) return 0
+          if (a ~ /^--for(ce?)?$/ || s !~ /push( [^;&|()<>`\\\n]*)?$/ || s ~ / (clean|branch|remove) /) return 0
           return (h || c ~ /^=/) ? k : 0
         }
-        if (a ~ /f$/ && (s ~ /pkill( +-[A-Za-z0-9]+)* *$/ || (full && s ~ /^[^ ]*( +-[A-Za-z0-9]+)* *$/))) return 0
+        if (a ~ /f$/ && s ~ /pkill( +-[A-Za-z0-9]+)* *$/) return 0
         return (h && a ~ /^-/ && w ~ J3) ? k : 0
       }
       { gsub(/\\\\n/, "\001"); gsub(/\\\n/, "\001"); gsub(/\\t/, "\t"); n = split($0, P, /\001/); g = 0; t = ""
         for (i = 1; i <= n; i++) {
           if (i > 1 && i > g) { printf " "; t = t " " }
-          k = length(P[i]); t = (k < 40) ? t P[i] : substr(P[i], k - 39)
-          if (k < 40 && length(t) > 40) t = substr(t, length(t) - 39)
+          k = length(P[i]); t = (k < 200) ? t P[i] : substr(P[i], k - 199)
+          if (k < 200 && length(t) > 200) t = substr(t, length(t) - 199)
           if (i < n && i >= g && P[i + 1] ~ /^[A-Za-z0-9_.-]/) g = joins(t, i + 1, n)
           gsub(/\t/, " ", P[i]); printf "%s", P[i]
         } }')
@@ -177,13 +184,12 @@ norm_cmd() { # sets cmd
     c=${c//"$bs$NL"/"$bs$bs"n}; c=${c//"$bs"t/ }; c=${c//$'\t'/ }; o=   # kit-lint: ok (at most SHORT chars)
     while case "$c" in *"$bs$bs"n*) true;; *) false;; esac; do
       w=${c%%"$bs$bs"n*}; r=${c#"$w$bs$bs"n}; c=$r; o=$o$w; a= k=
-      s=$o f=; [ "${#s}" -lt 40 ] || { s=${s:$((${#s} - 40))}; f=1; }
-      s=${s//[\"\']/}; s=${s//$'\002'/ }; s=${s//"$bs"n/$NL}   # kit-lint: ok (40 characters)
+      s=$o f=; [ "${#s}" -lt 200 ] || { s=${s:$((${#s} - 200))}; f=1; }
+      s=${s//[\"\']/}; s=${s//$'\002'/ }; s=${s//"$bs"n/$NL}   # kit-lint: ok (200 characters)
       ! [[ $s =~ (git[.])?[A-Za-z0-9_-]+$ ]] || a=${BASH_REMATCH[0]}
       case "$o" in *[A-Za-z0-9_-]) ;; *) a=;; esac; case "$r" in [A-Za-z0-9_.-]*) ;; *) a=;; esac
-      s=${s%"$a"}
+      s=${s%"$a"}; [ -n "$f" ] || s=" $s"
       ! [[ $s =~ ([=\<\>][\ \\]*|[$])$ ]] || a=
-      case "$a" in -*) case "$s" in *[!\ \;\&\|\(\)\<\>\`\\"$NL"]) a=;; esac;; esac
       w=$a
       while [ -n "$a" ]; do
         b=${r%%[!A-Za-z0-9_.-]*}; r=${r#"$b"}; w=$w$b
@@ -195,19 +201,21 @@ norm_cmd() { # sets cmd
       done
       if [ -n "$a" ]; then
         d=${r:0:200}; [ "${#r}" -le 200 ] || d=$d$bs
-        d=${d//$'\002'/ }; d=${d//"$NL"/ }
-        if [[ $J1 = *" $w "* ]] && [ "$w" != merge ]; then
+        d=${d//$'\002'/ }; d=${d//"$NL"/ }; b=${d//"$bs$bs"n/ }; b=${b//"$bs"n/ }   # kit-lint: ok (200 characters)
+        if [[ $b =~ $JD ]]; then a=
+        elif [[ $J1 = *" $w "* ]] && [ "$w" != merge ]; then
           if [ -n "$k" ]; then
             d=${d//[\"\']/}; d=${d//"$bs$bs"n/ }; d=${d//"$bs"n/;}';'   # kit-lint: ok (200 characters)
             ! [[ $d =~ $JS ]] || a=
           fi
         elif ! [[ $d =~ $JE ]] && case "$w$d" in *e-*=*) [ "${d#=}" = "$d" ];; esac; then a=
-        elif [ "$w" = merge ]; then [ -n "$f" ] || s=" $s"; [[ $s =~ $JM ]] || a=
+        elif [ "$w" = merge ]; then [[ $s =~ $JM ]] || a=
         elif [ "$a$w" = ---hard ]; then [[ $s$a =~ $JR ]] || a=
+        elif ! [[ $s =~ $JV ]] || [[ $s = *$JK* ]]; then a=
         elif [[ $J2 = *" $w "* ]]; then
-          case "$w" in *e-*) case "$a" in --for|--forc|--force) a=;; --fo) [[ $s =~ $JF ]] && ! [[ $s =~ $JG ]] || a=;; esac;; esac
+          case "$w" in *e-*) case "$a" in --for|--forc|--force) a=;; *) [[ $s =~ $JF ]] && ! [[ $s =~ $JG ]] || a=;; esac;; esac
         else
-          case "$a" in *f) if [[ $s =~ $JP ]] || { [ -n "$f" ] && [[ $s =~ $JQ ]]; }; then a=; fi;; esac
+          case "$a" in *f) ! [[ $s =~ $JP ]] || a=;; esac
           case "$a" in -*) [[ $w =~ $J3 ]] || a=;; *) a=;; esac
         fi
       fi
