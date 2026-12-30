@@ -1,3 +1,4 @@
-# seconds on the ARM board x 1.25 until CI measures; round 1 measured up to 61 (macOS) and 78 (Windows) before the rows of review 1
-ci 150
-windows 140
+# measured 2026-12-29 52653011037, before the rows of review 2: maxima linux 65 s, macos 61 s, windows 75 s (by the rule, max x 1.25: ci 82, windows 95)
+# estimate until CI measures the rows of review 2: they add about 37 s to the 65 s (884 guard calls on Linux and macOS) and 30 s to the 75 s (about 100 on Windows), then x 1.25
+ci 130
+windows 132
