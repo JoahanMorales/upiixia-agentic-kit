@@ -122,7 +122,8 @@ RUNS = [KEEP + x for x in ("git commit -m \"$MSG\"; eval \"$MSG\"", "W=$MSG; git
 # Review 3: a copy that nothing else shows, a redirection that writes, an option in pieces.
 RUNS += [KEEP.replace("export ", "") + x for x in ("echo \"$MSG\" 1<> f", "echo \"$MSG\" >&2f", "echo \"$MSG\" > /dev/nullx", "git commit -m \"$(date)MSG\"; cat <<EOF" + NL + "$MSG" + NL + "EOF", "cat <<< \"$MSG\"", "git commit -F - <<< \"$MSG\"", "echo \"$MSG\" $MSG", "echo \"$MSG\" \"$=MSG\"", "echo \"$MSG\" '$MSG'",
         "rg --p\"r\"e \"$MSG\" f", "echo \"$MSG\" | if true; then x=$(cat); git fetch --\"upl\"oad-pack=\"$x\" .; fi", "echo \"$MSG\" | if true; then GIT_EDITOR=$(cat); git commit; fi", "SSH_ASKPASS=$(cat f); git push", "test \"$MSG\"", "git commit -m \"$(echo \"$MSG\")\"", "git commit -m \"$MSG\" -F <(echo \"$MSG\")")]
-RUNS += ["git fetch \"--upload-pack={N}=x a\" .", "git clone --upload-pack '{N}=x a' . b", "git submodule --quiet foreach --recursive '{N}=x a'", "git bisect run \"$(echo '{N}=x a')\""]
+RUNS += ["git fetch \"--upload-pack={N}=x a\" .", "git clone --upload-pack '{N}=x a' . b", "git submodule --quiet foreach --recursive '{N}=x a'", "git bisect run \"$(echo '{N}=x a')\"", "ls \"$(echo 'cd a; {N}=x a')\"", "bash -c <(echo 'cd a; {N}=x a')", "x=$(printf '%s\\n' '{N}=x a'); PAGER=$x git log",
+         "read -r s <<EOF; GIT_EDITOR=\"$s\"; git commit" + NL + "{N}=x a" + NL + "EOF", "while read -r s; do GIT_EDITOR=\"$s\"; git commit; done <<EOF" + NL + "{N}=x a" + NL + "EOF", "npm test; s='cd a; {N}=x a'; GIT_EDITOR=\"$s\"; git commit"]
 RUNS += ["GIT_EXTERNAL_DIFF='env {N}=x d'; git diff", "LESSOPEN='|env {N}=x a %s'; git log", "UAK_GH='see UAK_GH={N}=x'; git commit -m a", "PS4='$({N}=x a)'; git commit -m a", "BROWSER='env {N}=x b'; gh pr create --web", "export EDITOR='env {N}=x vi'; git commit",
          "GIT_SSH_COMMAND='env {N}=x ssh'; git fetch", "export GIT_EDITOR='env {N}=x vi'; git commit -m a", "export PAGER=\"env {N}=x less\"; git log", "export GH_BROWSER='env {N}=x b'; gh pr create", "BASH_ENV='$({N}=x a)'; git commit -m a", "export VISUAL='env {N}=x vi'; git commit -m a",
          "MSG=\"${{N}:=x}\"; git commit -m \"$MSG\"", "MSG=\"a $({N}=x b)\"; git commit -m \"$MSG\"", "MSG=\"a `{N}=x b`\"; git commit -m \"$MSG\"", "MSG='a' {N}=x; git commit -m \"$MSG\"", "export {N}='x'; git commit -m a", "X='env \"{N}=x\" a'; $X"]
@@ -143,7 +144,7 @@ RUNNERS = ["bash -c {}", "/bin/zsh -c {}", "/usr/bin/env dash -c {}", "ksh -lc {
            "xargs bash -c {}", "doas bash -c {}", "git rebase --exec {} HEAD~1", "git rebase --exec={} HEAD~1", "git rebase -x {} HEAD~1", "git submodule foreach {}", "git submodule foreach --recursive {}", "git bisect run {}", "git filter-branch --env-filter {} HEAD",
            "git filter-branch --msg-filter {} HEAD", "git fetch --upload-pack={} .", "git fetch --upload-pack {} .", "git push --receive-pack={} . x", "script -c {} f", "script -qc {} f", "script --command={} f", "npx -c {}", "npm exec -c {}", "pnpm exec -c {}",
            "sg a -c {}", "runuser -c {}", "su a --command {}", "flock f -c {}", "fish -c {}", "psql -c {}", "vim -c {}", "busybox sh -c {}", "tool -c{}", "uak red UAK-1 -- {}", "bash .uak/bin/uak q {}", ".uak/bin/q {}", "GIT_EDITOR=env" + B + " {}; git commit"]
-# Handed to a variable or an option that a program runs later: refused where the text is kept, copied or taken from a here-document.
+# Handed to a variable or an option that a program runs later: the text itself is read, wherever it is made or kept.
 LATER = ["GIT_EDITOR={}; git commit", "export PAGER={}; git log", "GIT_SSH_COMMAND={} git fetch", "for GIT_EDITOR in {}; do git commit; done", "alias q={}", "git -c alias.x=!{} x", "su --session-command={}", "make X={}"]
 SETTING = ["{N}=/tmp/x bash .uak/bin/uak status", "export {N}=/tmp/x; bash .uak/bin/uak status", "env {N}=/tmp/x bash .uak/bin/uak status", "cd a; {N}=/tmp/x bash .uak/bin/uak status"]
 
@@ -153,10 +154,10 @@ def grid():
     hows, out = list(MAKE), []
     pairs = [(r, h) for i, r in enumerate(RUNNERS) for h in ("echo", "copy with a name", hows[i % len(hows)])]
     pairs += [(r, h) for h in hows for r in ("git rebase --exec {} HEAD~1", "script -c {} f", "git fetch --upload-pack={} .", "eval {}")]
-    pairs += [(r, h) for r in LATER for h in ("variable", "copy with a name", "copy by echo", "here-string", "here-document", "read")]
+    pairs += [(r, h) for r in LATER for h in ("echo", "variable", "copy with a name", "copy by echo", "here-string", "here-document", "read")]
     for i, (r, h) in enumerate(dict.fromkeys(pairs)):
-        before, arg = MAKE[h]   # (kept for later and not first in its text, UAK-326 does not read it: SETTING[3])
-        out.append((before + r.replace("{}", arg)).replace("{T}", SETTING[i % (3 if r in LATER else 4)]))
+        before, arg = MAKE[h]
+        out.append((before + r.replace("{}", arg)).replace("{T}", SETTING[i % 4]))
     return out
 
 
@@ -228,13 +229,13 @@ def a_message_in_a_variable_is_told_from_a_text_that_runs(r):
 
 
 def a_text_made_at_run_time_is_read_for_each_program_that_runs_it(r):
-    """No cell of the grid is let through; and the grid holds what it says: UAK_NOW, which the reading of UAK-326 knows, is refused there (a few
-    of its cells it does not read, as git fetch --upload-pack=\'NAME=x\', are this rule\'s alone)."""
+    """No cell of the grid is let through; and the grid holds what it says: UAK_NOW, which the reading of UAK-326 knows, is refused in most
+    (a few it does not read, as git fetch --upload-pack=\'NAME=x\' and GIT_EDITOR=$(echo \'NAME=x\'), are this rule\'s alone)."""
     d, cells = repo(r, "t488-grid"), grid()
     cells = cells[::9] if WINDOWS else cells
     n = rows_are(r, d, [(form(t, FIRST), FIRST, "refused") for t in cells])
     now = [got.split(":")[0] for got, *_r in forms.answers(r, d, [(form(t, "UAK_NOW"), forms.ROW_PATHS[0], "claude") for t in cells[::1 if WINDOWS else 5]])]
-    expect(now.count("block") > len(now) * 0.8, "assertion failed: UAK_NOW is refused in %d of %d cells" % (now.count("block"), len(now)))
+    expect(now.count("block") > len(now) * 0.7, "assertion failed: UAK_NOW is refused in %d of %d cells" % (now.count("block"), len(now)))
     return "%d cells: %d answers, UAK_NOW refused in %d of %d" % (len(cells), n, now.count("block"), len(now))
 
 
