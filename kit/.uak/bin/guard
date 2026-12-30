@@ -5913,13 +5913,14 @@ guard_rule_kit_names() {
   # first of the five names (kn_x below), the second as the second, and round again after the fifth, so that one call of assigns
   # says which is set. For a piece that may run what another one writes and holds no name: a - and its words. A ! and a name: it is set.
   # Brace groups: a word is read by its texts, at most 200 a word and 1,500 in all (BT; a word seen before costs none); past
-  # that, a name that starts and ends as the word does is taken for it.
+  # that, a name that starts and ends as the word does, and as its UAK… does, is taken for it.
   kn_s=$(printf '%s\n' "$SW" | LC_ALL=C awk -v names="$kn_l" -v two="$SWN" -v any="$kn_g" -v five="UAK_NOW UAK_HUMAN UAK_KEEP_AI_LINE UAK_DIRECT_MAIN UAK_TEST_CLOCK" '
     BEGIN { K = split(names, KN, " "); for (i = 1; i <= K; i++) IS[KN[i]] = 1; AZ = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
       split(five, FI, " "); for (i = 1; i <= 5; i++) FIVE[FI[i]] = 1 }
-    function fit(v,   i, a, z, A, N) {
+    function fit(v,   i, a, z, A, N, R) {
       i = index(v, "{"); a = substr(v, 1, i - 1); i = split(v, A, "}"); z = A[i]
-      if (i > 1) for (i = 1; i <= K; i++) { N = KN[i]; if (length(N) >= length(a) + length(z) && substr(N, 1, length(a)) == a && substr(N, length(N) - length(z) + 1) == z) return N }
+      R = match(v, /UAK[A-Za-z0-9_]*/) ? substr(v, RSTART, RLENGTH) : ""
+      if (i > 1 && length(a z R) > 2) for (i = 1; i <= K; i++) { N = KN[i]; if ((R == "" || index(N, R) == 1) && length(N) >= length(a) + length(z) && substr(N, 1, length(a)) == a && substr(N, length(N) - length(z) + 1) == z) return N }
       return v
     }
     # The name that a word with a brace group before its = gives, in its place.
