@@ -180,8 +180,8 @@ gr_cp_read() {
     }
     # Past the seconds left, or past a count of steps, the rule refuses (srand gives the clock: POSIX awk has no other).
     # The unit is not the same in every awk: seconds in most, nanoseconds in mawk 1.3.4-20260129 (Ubuntu 26.04). The size of
-    # the number tells it, whatever a later version does: the seconds since 1970 stay under 100,000,000,000 until the year
-    # 5138, and the same time in thousandths, millionths or smaller is over it since 1973. So the number is divided by 1000
+    # the number tells it, for a later version in thousandths or millionths too: the seconds since 1970 stay under
+    # 100,000,000,000 until the year 5138, and the same time in those units is over it since 1973. So it is divided by 1000
     # until it is under that (four times at most: the loop ends on any number), and whole seconds count, as in the others.
     function clock(n,   t, k) {
       STEPS += n; if (STEPS < 4000) return
