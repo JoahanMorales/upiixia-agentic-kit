@@ -1,4 +1,4 @@
-# measured 2026-12-29 52653011037, before the rows of review 2: maxima linux 65 s, macos 61 s, windows 75 s (by the rule, max x 1.25: ci 82, windows 95)
-# estimate until CI measures the rows of review 2: they add about 37 s to the 65 s (884 guard calls on Linux and macOS) and 30 s to the 75 s (about 100 on Windows), then x 1.25
-ci 130
-windows 132
+# measured 2026-12-30 52692011099, before the grid of review 3: maxima linux 80 s, macos 146 s, windows 104 s (by the rule, max x 1.25: ci 183, windows 130)
+# estimate until CI measures the grid: it adds about 28 s to the 80 s of Linux, 50 s to the 146 s of macOS (590 guard calls) and 18 s to the 104 s of Windows (about 60), then x 1.25
+ci 245
+windows 153

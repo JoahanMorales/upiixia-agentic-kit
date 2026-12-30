@@ -343,6 +343,7 @@ def a_long_line_is_answered_as_without_the_rule(r):
              "the names": head + (" ".join(NAMES) + " ") * (n // len(" ".join(NAMES) + " ")), "a mention": head.replace("GH ", "GH=; ls ") + "UAK_" * (n // 4),
              "a text kept": "s=$(cat <<'EOF'" + NL + "echo UAK_GH; ls 'a b'" + NL * 2 + ("x \"y\" $z; UAK_AGENT=a" + NL) * (n // 24) + "EOF" + NL + ")" + NL + "git commit -m \"$s\"",
              "a message kept": "MSG='a UAK_GH=x " + "UAK_ b; " * (min(n, 30000) // 8) + "'; git commit -m \"$MSG\"",
+             "a text handed on": "x=$(cat <<EOF" + NL + "a (see UAK_GH=x)" + NL + ("see UAK_GH=x; and UAK_AGENT=a b" + NL) * (n // 32) + "EOF" + NL + "); npm test",
              "a[": head.replace("GH ", "GH=; ls ") + "a[ " * (n // 3), "28 KB of exports": NL.join("export UAK_AGENT_%d=\"$UAK_TASK\" UAK_MODEL=m; echo \"UAK_GH= $UAK_BASH\"" % i for i in range(120 if WINDOWS else 400))}
     said_, late = [], []
     for name in awks(r):
