@@ -5863,9 +5863,19 @@ guard_rule_kit_names() {
         if (t ~ /=/ || t ~ /^([^=]*\/)?(export|env|declare|typeset|readonly|local|alias|command|exec|builtin|nohup|nice|time|timeout|stdbuf|setsid|xargs|sudo|doas|eval|trap|(ba|z|da|k|mk|a)?sh|git|make|then|do|else|if|while|until|!|[{])$/) CAP[++cn_] = P[j]   # kit-lint: ok (words read, not run)
       }
     }
+    # A text that comes by a pipe or a file: xargs with a program that runs a text, and ssh or busybox sh after a | (PS), may run what the line makes
+    # (echo \047cd a; NAME=x b\047 | xargs -I% sh -c %), so a name with = after it anywhere counts as set.
+    function fed(t) {
+      t = substr(t, 1, 999); gsub(/["\047\\]/, "", t)
+      if (t !~ /^ *((do|then|else|if|while|until|!|[{]|time|nice|nohup|exec|command|builtin|sudo|doas|setsid|stdbuf|timeout|coproc|env|[0-9.]+[smhd]?|-[^ ]*|[A-Za-z_][A-Za-z0-9_]*=[^ ]*) +)*([^ ]*\/)?(xargs|ssh|busybox +(a|ba)?sh)( |$)/) return   # kit-lint: ok (words read, not run)
+      if (t ~ /(^|[ \/])xargs / && t !~ /[ \/](sh|bash|zsh|dash|ksh|mksh|ash|eval|ssh|trap|watch|su|script|sg|flock|runuser|npx|red|q|foreach|run)( |$)|[$][{]?(SHELL|BASH)| (-x|-[a-z]*S|--split-string|--exec?|--(upl|rece)[a-z-]*|--[a-z]*-filter)([ =]|$)|[ \/]git .*-c /) return   # kit-lint: ok (words read, not run)
+      EG = 1; print "export " g "="
+    }
     # PI: where the command at depth 0 starts. RD: a read, or the end of a loop, stands on this line, so the here-documents of the line are its text.
     function cut(   t, j) {
       t = U[d] u
+      if (!EG && g != "-" && (index(t, "xargs") || (PS == "|" && (index(t, "ssh") || index(t, "busybox"))))) fed(t)
+      if (t ~ /[^ ]/ || PS != "|") PS = (C[i] == "|" && C[i + 1] != "|" && C[i - 1] != "|") ? "|" : ""
       if (tn > 1 || !(SF ? held(t) : kept(t))) say(t)
       j = (t ~ /^ *([A-Za-z_][A-Za-z0-9_]*=[^ ]* +)*(read|mapfile|readarray|done)( |$)/); if (j) RD = 1   # kit-lint: ok (words read, not run)
       if ((SB || j) && (j = index(t, "@UAK-HS@"))) cap(substr(t, j + 8))
