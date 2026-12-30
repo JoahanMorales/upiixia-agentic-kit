@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798625393
+Updated: 1798630922
 AVAILABLE: -
 CLAIMED: UAK-345 
 BLOCKED: -
@@ -11,7 +11,7 @@ CANCELLED: UAK-002 UAK-005 UAK-149 UAK-494 UAK-501
 
 Claims (first 24; status --task ID shows detail):
 UAK-333 | REVIEW | codex-mac | until 1798650924
-UAK-345 | CLAIMED | kit-a209 | until 1798633049
+UAK-345 | CLAIMED | kit-a209 | until 1798645322
 UAK-395 | REVIEW | codex-mac | until 1798651541
 UAK-410 | REVIEW | kit-a207 | until 1798694633
 UAK-475 | REVIEW | kit-a206 | until 1798709019
@@ -19,11 +19,11 @@ UAK-488 | REVIEW | kit-a208 | until 1798711793
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798578625 | deadline abandoned/UAK-410.rejected/1798573974 | ABANDONED | UAK-410 abandoned: owner kit-a207 not seen for 104 min; Claim kept, nothing released.
-- 1798586781 | deadline lease/UAK-345/1798586584 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798594070 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-475 Paths: kit/.uak/bin/guard#strip_prose,#check_bash,#guard_rule_environment_dump, kit/.uak/docs/WHY.md#ne
 - 1798606250 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-488 | Why: scope or criteria fixed before review
 - 1798617187 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-345 Paths: kit/.uak/bin/lib/setup.py#install_command, pages/setup/js-04-screens-run-buttons.js, kit/.uak/bi
+- 1798630922 | deadline abandoned/UAK-475.rejected/1798615803 | ABANDONED | UAK-475 abandoned: owner kit-a206 not seen for 138 min; Claim kept, nothing released.
+- 1798630922 | deadline abandoned/UAK-488.rejected/1798624947 | ABANDONED | UAK-488 abandoned: owner kit-a208 not seen for 92 min; Claim kept, nothing released.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
