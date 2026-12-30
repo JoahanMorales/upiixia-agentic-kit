@@ -4098,6 +4098,9 @@ function landing(data, saved, wanted) {
           saved = saved || readSaved(data.target);
           var resume = data.resume || {}, g = data.guidance || {}, mode = modeOf(data);
           if (data.path === "join" && data.installed) return "join"; // UAK-163: the repository decides, not a choice
+          // UAK-345: a refused adoption wrote nothing: it is offered again on Install, never as an update of the team's files. A mode
+          // in the settings means that the kit got there another way since (a terminal), and then the refusal is old.
+          if (data.error && adoptRefusal(data) && !(data.settings || {}).Mode) return "install";
           if (!data.installed && !data.can_repair) return data.phase === "installing" ? "install" : "project";
           if (data.phase === "installing") return "install";
           if (!data.installed) return "update";
