@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798663858
+Updated: 1798668745
 AVAILABLE: -
 CLAIMED: -
 BLOCKED: -
@@ -12,7 +12,7 @@ CANCELLED: UAK-002 UAK-005 UAK-149 UAK-494 UAK-501
 Claims (first 24; status --task ID shows detail):
 UAK-333 | REVIEW | codex-mac | until 1798729228
 UAK-395 | REVIEW | codex-mac | until 1798729420
-UAK-488 | REVIEW | kit-a208 | until 1798750258
+UAK-488 | REVIEW | kit-a208 | until 1798755145
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
