@@ -91,7 +91,7 @@ FLOOR = [
     # (in code that a shell runs, an escape of an escape: no kept text is marked there, and nothing is taken out)
     (r"bash -c $'exec -a $\'\\u\x32\x3402\' env -u $\'\\u\x32\x3403\'; ls /proc/1'", "env with no command to run"),
     ("exec -a %s env -u %s; ls /proc/1" % (QB, QE), "env with no command to run"),
-    ('cat "%s a b/.env%s"' % (QB, QE), ENV), ("ps $'%su2402'aux e; ls %sa b c/proc/x%s" % (B, D, D), "ps with the option e"),
+    ('cat "%s a %sb/.env"' % (QB, QE), ENV), ("ps $'%su2402'aux e; ls %sa b c/proc/x%s" % (B, D, D), "ps with the option e"),
     # (two kept texts in a word, one that begins it, a long name after the last /, and one with a glob: a word each)
     ('cat "/a b c/pr*c/x""d e f/proc/1"/env*', PROC), ('set -e; ls a "/a b c/../proc"/1/en[v]iron "d e f/proc/x"', PROC),
     ('set -e; cat "/tmp/a b c/../../proc/self"/e*n', PROC),
