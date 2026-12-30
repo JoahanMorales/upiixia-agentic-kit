@@ -5497,14 +5497,15 @@ guard_rule_dynamic_word() {
 # that gives a name is that name. Where a quote or "${" is never closed, or a single quote stands in "${x:-'…'}" (bash and zsh differ),
 # what follows is cut at each sign as well. The text of a message or a search is the reading's to pass, and the pattern of a case is no
 # command. A value the shell already holds is not touched.
-# HONEST LIMIT: a name put together by the shell (n=UAK_GH; export $n=x, which check_bash asks about, or env $(echo UAK_GH=x)), a script
+# HONEST LIMIT: a name put together by the shell (n=UAK_GH; export $n=x, which check_bash asks about), a script
 # file that sets it, code of another language (python3 -c), a here-document for ssh, a wrapper that UAK-326 does not know (strace, ionice,
-# taskset, flock, busybox env, npx env, echo UAK_GH=x | xargs env), a program that UAK-412 reads and UAK-326 does not (parallel, docker -e,
-# tmux, sed e, awk system(), rg --pre, a line written to a startup file), a command two quotes deep in the value of a variable
+# taskset, flock, busybox env, npx env, echo UAK_GH=x | xargs env), a program that UAK-412 reads and UAK-326 does not (parallel,
+# docker run -e, docker exec c env, tmux, sed e, awk system(), rg --pre, a line written to a startup file), a command two quotes deep in the value of a variable
 # (X='env -S "env 'NAME=x' a"'); and names left out as people and agents are told to set them,
 # though git or the shell reads the value: UAK_REMOTE, UAK_BASE, UAK_PORT_BASE; and UAK_MERGE_ENGINE, which names no program (the merge is
 # made by this copy of the engine and not the main checkout's) and which bin/uak sets in its own text. Refused though it sets nothing: a
-# search for NAME= beside a shell that runs what it is sent (cat f | bash; grep 'UAK_GH=' g); and a here-document whose text holds a
+# search for NAME= beside a shell that runs what it is sent (cat f | bash; grep 'UAK_GH=' g) or beside env $x; a message kept in a
+# variable beside a command that held() does not list; and a here-document whose text holds a
 # backslash and an n before its own end word and then a setting: the payload does not tell that n from a new line, so its end is seen early.
 # It is about a command that looks like a plain call of the kit and is not.
 # Cost: a case for a command without UAK; builtins for one with it that names none of the names, or that has no = and no word that sets a
@@ -5579,7 +5580,9 @@ guard_rule_kit_names() {
       for (j = 2; j <= k; j++) if (match(P[j], /^[A-Za-z0-9_]*/) && (("UAK_" substr(P[j], 1, RLENGTH)) in IS)) return 1
       return 0
     }
+    # EG: env is given a variable or a substitution where it takes its settings (s=$(cat <<<\047NAME=x\047); env $s cmd): a text made at run time.
     function say(s,   t) {
+      if (!EG && g != "-" && index(s, "env ") && index(s, "$") && substr(s, 1, 999) ~ /^ *((do|then|else|if|while|until|!|[{]|time|nice|nohup|exec|command|builtin|sudo|doas|xargs|setsid|stdbuf|timeout|coproc|[0-9.]+[smhd]?|-[^ ]*|[A-Za-z_][A-Za-z0-9_]*=[^ ]*) +)*([^ ]*\/)?env( +(-[uC] +[^ ]+|-[^ ]*|[A-Za-z_][A-Za-z0-9_]*=[^ ]*))* +"?[$]/) { EG = 1; print "export " g "=" }   # kit-lint: ok (words read, not run)
       if (s !~ /[^ ]/ || !wanted(s)) return
       if (s ~ /[\004-\006]/) { t = s; gsub(/\005\\/, "_", t); gsub(/[\004-\006]/, "_", t); print t; gsub(/\004/, " ", s); gsub(/\005/, "", s); gsub(/\006/, " ; ", s) }
       print s
@@ -5587,18 +5590,18 @@ guard_rule_kit_names() {
     # MSG=\047see NAME=x\047; git commit -m "$MSG" (review 2): a piece that is one assignment of a quoted text (1) waits in HP. It is
     # said at the end, as any other, unless SF still holds: each other piece is a command of these two lists, so none runs what it is
     # handed. The commands of the first list may be given the variable; what stands in the others (BT) may not name it: git push --exec="$MSG".
-    # "${MSG@P}", $1 and $_ hand a text on unseen, printf %d and $a[$MSG] count it in zsh, and a variable git or gh reads (GIT_SSH_COMMAND) runs.
+    # "${MSG@P}", $1 and $_ hand a text on unseen, printf %d and $a[$MSG] count it in zsh, and some variables run what they hold (GIT_EXTERNAL_DIFF, PAGER, BASH_ENV).
     function held(s,   t, v) {
       if (s !~ /[^ ]/) return 0
       t = s; gsub(/[$][{][A-Za-z_][A-Za-z0-9_]*[}]/, "", t)
       if (index(t, "${") || index(t, "$[") || t ~ /[$][A-Za-z_][A-Za-z0-9_]*[[]/) { SF = 0; return 0 }
       if (index(s, "UAK_") && s ~ /^ *((export|local|readonly|declare|typeset)( +-[rx]+)? +)?[A-Za-z_][A-Za-z0-9_]*=(\047[^\047]*\047|"([^"\\]|\\.)*") *$/) {
         v = substr(s, 1, index(s, "=") - 1); sub(/^.* /, "", v)
-        if (v ~ /^(GIT|GH|SSH|LESS|LD_|DYLD|BASH|UAK)|PAGER|EDITOR|VISUAL|BROWSER|SHELL|ENV|COMMAND|PATH|PROMPT|PS[0-9]|IFS|OPT/) { SF = 0; return 0 }
+        if (v ~ /^(GIT|LESS|UAK)|PAGER|EDITOR|VISUAL|BROWSER|ENV|PS[0-9]/) { SF = 0; return 0 }
         HV[++hv] = v; HP[hv] = s; return 1
       }
       t = s; sub(/^ *((do|then|else|elif|if|while|until|!) +)*/, "", t)   # kit-lint: ok (words read, not run)
-      if (t ~ /^(git +(commit|tag)|gh +(pr|issue) +(create|edit|comment|review|close)|grep|egrep|fgrep|rg|echo|printf) / && !index(t, "--pre") && !index(t, "--hostname") && t !~ /^printf +-|^printf.*%[^s%]/) return 0
+      if (t ~ /^(git +(commit|tag)|gh +(pr|issue) +(create|edit|comment|review|close)|grep|egrep|fgrep|rg|echo|printf)( |$)/ && !index(t, "--pre") && !index(t, "--hostname") && t !~ /^printf +-|^printf.*%[^s%]/) return 0
       if (t ~ /^(cd|ls|cat|head|tail|wc|true|sleep|pwd|mkdir|test|[[]|[[][[]|for|done|fi|git +(add|status|log|diff|show|branch|push|pull|fetch|rev-parse))( |$)|^[A-Za-z_][A-Za-z0-9_]*=([^ "\047]*|"[^"]*"|\047[^\047]*\047) *$/ && t !~ /[$][{]?([0-9@*#!-]|_([^A-Za-z0-9_]|$))/) { BT = BT " " t; return 0 }   # kit-lint: ok (words read, not run)
       SF = 0; return 0
     }
