@@ -4729,10 +4729,13 @@ guard_rule_environment_dump() {
   way='Secrets are never printed (AGENTS.md §1.5). To know whether a variable is set without printing its value: [ -n "${NAME:-}" ] && echo set; a variable whose name holds none of KEY, TOKEN, SECRET, PASSWORD and PASSWD can be read by its name: printenv HOME.'
   em="env with no command to run, or printenv with no variable named, writes every exported variable with its value to its output: the screen, a file, the next program of a pipe or, inside \$( ) or backticks, the command around it (a variable that holds it, an argument), none of which the guard reads, so a key or token exported in this shell can be shown. $way"
   # UAK-475: a quoted text of three words or more that strip_prose keeps is read here too, between ␂ and ␃ (gk): the look
-  # for /proc reads it as one word, its blanks ␠, and every other test reads the word without it, as when it was dropped.
-  # Only in a command that names proc, environ or env and a glob; not in one that holds one of the three characters.
-  if [ -n "$f" ]; then
-    case "$GR_RAW$NL${aspt-}" in *␠*|*␂*|*␃*) ;; *proc[!a-z]*|*environ*|*env[*?[]*) gk=1;; esac
+  # for /proc reads it as one word, its blanks ␠, and every other test reads the words without it, as when it was dropped.
+  # Only in a command read as text (aspt) that names proc, environ or env and a glob; not in one that holds one of the
+  # three characters, nor in one that may spell ␂ or ␃ in $'…' (by its first byte or its number): gr_words reads those
+  # escapes, and what stands between two such marks was not read (exec -a $'\u2402' env -u $'\u2403' passed).
+  if [ -n "$f" ] && [ -n "${aspt-}" ]; then
+    case "$GR_RAW$NL$aspt" in *␠*|*␂*|*␃*) ;; *proc[!a-z]*|*environ*|*env[*?[]*) gk=1;; esac
+    case "${gk:+$GR_RAW}" in *"\$'"*) case "$GR_RAW" in *\\[xX][eE]2*|*\\[37]42*|*240[23]*) gk=;; esac;; esac
   fi
   if [ -n "$gk" ] && [ -n "${GR_KEPT-}" ]; then
     local GR_CMD=$GR_KEPT GR_WREAD= GR_WORDS=
@@ -4961,26 +4964,44 @@ guard_rule_environment_dump() {
     while :; do
     gr_words
     ((SECONDS<gb_end)) || too_late
+    # UAK-475: a line with a kept text is written without it, and before that line one of ␂ and, of each word of a path
+    # that the look for /proc below takes (read with its kept text), what follows its last /. One awk, and no word with a
+    # mark comes to the shell: ${w//␃/} took 28 s of bash 3.2 for a word of 16 KB full of ␠, which begins with the same
+    # two bytes, and ${w#*␃} and ${w%%␂*} read a long word again at each of its characters.
+    case "${gk:+$GR_WORDS}" in *␂*)
+      o=$(printf '%s\n' "$GR_WORDS" | awk '
+        !index($0, "␂") { print; next }
+        { s = $0; gsub(/␂/, "", s); gsub(/␃/, "", s); n = split(s, W, /[ \t]+/); f = 0
+          for (i = 1; i <= n; i++) {
+            if (!index(W[i], "/")) continue
+            k = split(W[i], P, "/"); s = substr(W[i], 1, length(W[i]) - length(P[k]))
+            if (P[k] != "" && (index(s, "/proc/") || (s ~ /^\// && s ~ /[*?[]/))) { if (!f) printf "␂"; f = 1; printf " %s", P[k] }
+          }
+          if (f) printf "\n"
+          n = split($0, P, "␂"); printf "%s", P[1]
+          for (i = 2; i <= n; i++) {
+            if ((k = index(P[i], "␃"))) P[i] = substr(P[i], k + length("␃")); else sub(/^[^ \t]*/, "", P[i])
+            printf "%s", P[i]
+          }
+          printf "\n" }
+        END { print "." }' 2>/dev/null) || o=
+      ((SECONDS<gb_end)) || too_late
+      case "$o" in *"$NL".) GR_WORDS=${o%??};; *) block "$af";; esac;;
+    esac
     while IFS= read -r seg; do
       ((SECONDS<gb_end)) || too_late
       read -r -a gw <<< "$seg"   # the words, as they are: no glob is expanded
       set -- ${gw[@]+"${gw[@]}"}
-      # (a segment with a kept text: the look for /proc reads its words with it and without it, every other test without)
-      gw=()
-      case "${gk:+$seg}" in *␂*)
-        for w do
-          while case "$w" in *␂*) ;; *) false;; esac; do
-            ((SECONDS<gb_end)) || too_late
-            o=${w#*␂}; case "$o" in *␃*) o=${o#*␃};; *) o=;; esac
-            w=${w%%␂*}$o; [ -n "$w" ] || continue 2
-          done
-          gw[${#gw[@]}]=$w
+      # (the last parts of the paths with a kept text, from the awk above: for the look for /proc alone)
+      case "${gk:+$seg}" in ␂*)
+        for w in "${gw[@]:1}"; do
+          ((SECONDS<gb_end)) || too_late
+          case environ in $w) block "this command reads /proc/PID/environ, the environment a process was started with: every variable with its value. $way";; esac
         done
-        set -- "$@" ${gw[@]+"${gw[@]}"};;
+        continue;;
       esac
       for w do
         ((SECONDS<gb_end)) || too_late
-        case "${gk:+$w}" in *␂*|*␃*) w=${w//␂/}; w=${w//␃/};; esac   # kit-lint: ok (one word that holds a kept text)
         case "$w" in
           */proc/*|/*[*?[]*/*)
             case environ in ${w##*/}) block "this command reads /proc/PID/environ, the environment a process was started with: every variable with its value. $way";; esac;;
@@ -4988,7 +5009,6 @@ guard_rule_environment_dump() {
             case "$GR_CMD$hk$hl" in */proc*) block "this command reads /proc/PID/environ, the environment a process was started with: every variable with its value. $way";; esac;;
         esac
       done
-      case "${gk:+$seg}" in *␂*) set -- ${gw[@]+"${gw[@]}"};; esac
       # A word that begins with # is a comment: it and the words after it are no operand (env # all prints all).
       gw=()
       for w do ((SECONDS<gb_end)) || too_late; case "$w" in '#'*) break;; esac; gw[${#gw[@]}]=$w; done
