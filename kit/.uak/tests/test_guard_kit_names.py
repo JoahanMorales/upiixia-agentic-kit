@@ -110,17 +110,56 @@ HANDED = ["MSG='fix: export {N}=x is refused'; git commit -m \"$MSG\"", "export 
           "cd k && MSG=\"a " + B + "\"b" + B + "\"; export {N}=x\"; git commit -m \"${MSG}\"", "P='export {N}='; for f in a b; do grep -n \"$P\" $f; done 2>/dev/null", "P='export {N}='; if grep -q \"$P\" f; then echo yes; fi",
           "T='a; {N}=x b'; echo \"$T\" | wc -c", "BODY='- `{N}=x cmd` is refused" + NL + "- export {N}'" + NL + "gh pr edit 3 --body \"$BODY\"", "MSG='say $({N}=x a)'; printf '%s' \"$MSG\" | git commit -F - >/dev/null",
           "export PYTEST_ADDOPTS=\"-k {N}=\"", "grep -rn env $D; grep {N}= f", "env A=$B ls; grep {N}= f", "env -u A ls $B; grep {N}= f",
-          "A=\"$(cat <<'EOF'" + NL + "export {N}=x" + NL + "EOF" + NL + ")\"; gh pr create --title a --body \"$A\""]
+          "A=\"$(cat <<'EOF'" + NL + "export {N}=x" + NL + "EOF" + NL + ")\"; gh pr create --title a --body \"$A\"",
+          # review 3
+          "MSG='export {N}=x'; (cd k && git commit -m \"a: $MSG\")", "MSG='{N}=x a'; git commit -m \"$MSG\" > /dev/null 2>& 1", "npm test; git commit -m \"$(cat <<EOF" + NL + "{N}=x is refused" + NL + "EOF" + NL + ")\"",
+          "x=1; UAK_AGENT=a bash .uak/bin/uak msg UAK-1 \"$(cat <<EOF" + NL + "{N}=x is refused" + NL + "EOF" + NL + ")\"", "npm test; python3 a.py \"$(cat <<EOF" + NL + "the setting {N}=x is refused" + NL + "EOF" + NL + ")\"",
+          "(cd k; cat > f <<EOF" + NL + "{N}=x a" + NL + "EOF" + NL + ")", "git rebase -x 'make test' HEAD~2; grep {N}= f", "git log --format=\"$x\" -c; grep {N}= f", "python3 -c \"$x\"; tar -czf \"$a\" b; grep {N}= f"]
 KEEP = "MSG='export {N}=x a'; "
 RUNS = [KEEP + x for x in ("git commit -m \"$MSG\"; eval \"$MSG\"", "W=$MSG; git commit -m \"$W\"; eval \"$W\"", "git push --exec=\"$MSG\"", "W=\"$MSG\"; git push --exec=$W", "git commit -m \"$MSG\"; git push --exec=\"$_\"", "grep() ( git push --exec=\"$1\" ); grep \"$MSG\"",
         "echo \"${MSG@P}\"", "echo \"$MSG\" > f; ls", "echo \"$MSG\" >> ~/.bashrc", "echo \"$MSG\" >& f", "$MSG", "git -c core.pager=\"$MSG\" log", "git() { eval \"$3\"; }; git commit -m \"$MSG\"", "[[ $MSG -eq 1 ]]", "[[ MSG -eq 1 ]]", "echo $((MSG))", "echo $[MSG]", "echo $a[$MSG]",
         "rg --pre \"$MSG\" x", "rg --hostname-bin \"$MSG\" x", "git grep -O\"$MSG\" x", "printf '%d' \"$MSG\"", "printf -v W %s \"$MSG\"; git push --exec \"$W\"", "for c in \"$MSG\"; do git push --exec=\"$c\"; done", "git commit -m a; {N}=y git push", "echo \"$MSG", "python3 x.py")]
+# Review 3: a copy that nothing else shows, a redirection that writes, an option in pieces.
+RUNS += [KEEP.replace("export ", "") + x for x in ("echo \"$MSG\" 1<> f", "echo \"$MSG\" >&2f", "echo \"$MSG\" > /dev/nullx", "git commit -m \"$(date)MSG\"; cat <<EOF" + NL + "$MSG" + NL + "EOF", "cat <<< \"$MSG\"", "git commit -F - <<< \"$MSG\"", "echo \"$MSG\" $MSG", "echo \"$MSG\" \"$=MSG\"", "echo \"$MSG\" '$MSG'",
+        "rg --p\"r\"e \"$MSG\" f", "echo \"$MSG\" | if true; then x=$(cat); git fetch --\"upl\"oad-pack=\"$x\" .; fi", "echo \"$MSG\" | if true; then GIT_EDITOR=$(cat); git commit; fi", "SSH_ASKPASS=$(cat f); git push", "test \"$MSG\"", "git commit -m \"$(echo \"$MSG\")\"", "git commit -m \"$MSG\" -F <(echo \"$MSG\")")]
+RUNS += ["git fetch \"--upload-pack={N}=x a\" .", "git clone --upload-pack '{N}=x a' . b", "git submodule --quiet foreach --recursive '{N}=x a'", "git bisect run \"$(echo '{N}=x a')\""]
 RUNS += ["GIT_EXTERNAL_DIFF='env {N}=x d'; git diff", "LESSOPEN='|env {N}=x a %s'; git log", "UAK_GH='see UAK_GH={N}=x'; git commit -m a", "PS4='$({N}=x a)'; git commit -m a", "BROWSER='env {N}=x b'; gh pr create --web", "export EDITOR='env {N}=x vi'; git commit",
          "GIT_SSH_COMMAND='env {N}=x ssh'; git fetch", "export GIT_EDITOR='env {N}=x vi'; git commit -m a", "export PAGER=\"env {N}=x less\"; git log", "export GH_BROWSER='env {N}=x b'; gh pr create", "BASH_ENV='$({N}=x a)'; git commit -m a", "export VISUAL='env {N}=x vi'; git commit -m a",
          "MSG=\"${{N}:=x}\"; git commit -m \"$MSG\"", "MSG=\"a $({N}=x b)\"; git commit -m \"$MSG\"", "MSG=\"a `{N}=x b`\"; git commit -m \"$MSG\"", "MSG='a' {N}=x; git commit -m \"$MSG\"", "export {N}='x'; git commit -m a", "X='env \"{N}=x\" a'; $X"]
 # A setting that env takes from a variable or a substitution: refused in quotes, allowed from a here-string (main refused UAK_NOW there).
 RUNS += ["s='{N}=x'; env $s" + CMD] + [k + e + CMD for k in ("s=$(cat <<<'{N}=x'); ", "read -r s <<< {N}=x; ", "s=$(cat <<'EOF'" + NL + "{N}=x" + NL + "EOF" + NL + ")" + NL, "for s in {N}=x; do ") for e in ("env $s", "env \"$s\"", "nice env -i A=b $s", "timeout 9 /usr/bin/env -u B \"${s}\"")]
 RUNS += ["env $(cat <<<'{N}=x')" + CMD, "env `echo {N}=x`" + CMD, "A=1 xargs env A=\"b c\" $(echo {N}=x)" + CMD]
+# Review 3 (2026-12-30), the family as a grid: how a text is made x which program runs it x where the setting sits in it. UAK_NOW was refused
+# in each cell; for a name of this rule $( ) reached the reading only where the piece named a shell, and a message kept in a variable
+# was no longer followed once it was copied. A way of making: what stands before the command, and the argument.
+MAKE = {"quotes": ("", "'{T}'"), "echo": ("", "\"$(echo '{T}')\""), "printf": ("", "\"$(printf '%s' '{T}')\""), "backticks": ("", "\"`echo '{T}'`\""), "bare": ("", "$(echo '{T}')"),
+        "here-string": ("", "\"$(cat <<< '{T}')\""), "here-document": ("", "\"$(cat <<EOF" + NL + "{T}" + NL + "EOF" + NL + ")\""), "read": ("read -r s <<< '{T}'; ", "\"$s\""),
+        "variable": ("s='{T}'; ", "\"$s\""), "copy": ("s='{T}'; w=\"$s\"; ", "\"$w\""), "copy with a name": ("s='{T}'; w=\"$s; : UAK_\"; ", "\"$w\""), "copy of a copy": ("s='{T}'; w=\"$s; : UAK_\"; v=\"$w; UAK_\"; ", "\"$v\""),
+        "copy by echo": ("s='{T}'; ", "\"$(echo \"$s\")\""), "kept copy": ("s='{T}'; w=$(printf %s \"$s\"); ", "\"$w\""), "copy by here-string": ("s='{T}'; ", "\"$(cat <<< \"$s\")\""),
+        "copy by here-document": ("s='{T}'; ", "\"$(cat <<EOF" + NL + "$s" + NL + "EOF" + NL + ")\""), "joined": ("", "\"a; $(echo '{T}')\""), "joined variable": ("s='{T}'; ", "\"a; $s\"")}
+# Every program for which the reading of UAK-326 (assigns) takes a word as code: a shell and its prefixes, eval, trap, ssh, watch, env -S,
+# git, any -c or --command that is no reader's, the kit's own runners.
+RUNNERS = ["bash -c {}", "/bin/zsh -c {}", "/usr/bin/env dash -c {}", "ksh -lc {}", "eval {}", "trap {} EXIT", "ssh h {}", "watch -n 1 {}", "env -S {}", "env --split-string={}", "echo {} | sh", "bash <<< {}", ". <(echo {})", "find . -exec sh -c {} " + B + ";",
+           "xargs bash -c {}", "doas bash -c {}", "git rebase --exec {} HEAD~1", "git rebase --exec={} HEAD~1", "git rebase -x {} HEAD~1", "git submodule foreach {}", "git submodule foreach --recursive {}", "git bisect run {}", "git filter-branch --env-filter {} HEAD",
+           "git filter-branch --msg-filter {} HEAD", "git fetch --upload-pack={} .", "git fetch --upload-pack {} .", "git push --receive-pack={} . x", "script -c {} f", "script -qc {} f", "script --command={} f", "npx -c {}", "npm exec -c {}", "pnpm exec -c {}",
+           "sg a -c {}", "runuser -c {}", "su a --command {}", "flock f -c {}", "fish -c {}", "psql -c {}", "vim -c {}", "busybox sh -c {}", "tool -c{}", "uak red UAK-1 -- {}", "bash .uak/bin/uak q {}", ".uak/bin/q {}", "GIT_EDITOR=env" + B + " {}; git commit"]
+# Handed to a variable or an option that a program runs later: refused where the text is kept, copied or taken from a here-document.
+LATER = ["GIT_EDITOR={}; git commit", "export PAGER={}; git log", "GIT_SSH_COMMAND={} git fetch", "for GIT_EDITOR in {}; do git commit; done", "alias q={}", "git -c alias.x=!{} x", "su --session-command={}", "make X={}"]
+SETTING = ["{N}=/tmp/x bash .uak/bin/uak status", "export {N}=/tmp/x; bash .uak/bin/uak status", "env {N}=/tmp/x bash .uak/bin/uak status", "cd a; {N}=/tmp/x bash .uak/bin/uak status"]
+
+
+def grid():
+    """(command template, how, who): each runner with $(echo), a copy and one more way in turn; each way with four runners and a later one."""
+    hows, out = list(MAKE), []
+    pairs = [(r, h) for i, r in enumerate(RUNNERS) for h in ("echo", "copy with a name", hows[i % len(hows)])]
+    pairs += [(r, h) for h in hows for r in ("git rebase --exec {} HEAD~1", "script -c {} f", "git fetch --upload-pack={} .", "eval {}")]
+    pairs += [(r, h) for r in LATER for h in ("variable", "copy with a name", "copy by echo", "here-string", "here-document", "read")]
+    for i, (r, h) in enumerate(dict.fromkeys(pairs)):
+        before, arg = MAKE[h]   # (kept for later and not first in its text, UAK-326 does not read it: SETTING[3])
+        out.append((before + r.replace("{}", arg)).replace("{T}", SETTING[i % (3 if r in LATER else 4)]))
+    return out
+
+
 AGENT = ["UAK_AGENT=kit-a1 UAK_HARNESS=claude-code UAK_MODEL=claude-opus-5-6 "]
 KIT = ["bash .uak/bin/uak next", "bash .uak/bin/uak status --task UAK-1 --full", "bash .uak/bin/uak claim UAK-1", "bash .uak/bin/uak done UAK-1 --pr https://x/pull/1 --evidence 'a b c' --note \"d; e\"",
        "bash .uak/bin/uak heartbeat UAK-1", "bash .uak/bin/uak msg UAK-1 --kind reply 'one (two); three'", "bash .uak/bin/wt new UAK-1 --agent kit-a1", "bash .uak/bin/uak red UAK-1 -- python3 t.py"]
@@ -186,6 +225,17 @@ def a_text_kept_in_a_variable_is_read_as_one_in_quotes(r):
 def a_message_in_a_variable_is_told_from_a_text_that_runs(r):
     d = repo(r, "t488-handed")
     return "%d answers" % rows_are(r, d, [(form(t, FIRST), FIRST, "allow") for t in HANDED] + [(form(t, FIRST), FIRST, "refused") for t in (RUNS[::3] if WINDOWS else RUNS)])
+
+
+def a_text_made_at_run_time_is_read_for_each_program_that_runs_it(r):
+    """No cell of the grid is let through; and the grid holds what it says: UAK_NOW, which the reading of UAK-326 knows, is refused there (a few
+    of its cells it does not read, as git fetch --upload-pack=\'NAME=x\', are this rule\'s alone)."""
+    d, cells = repo(r, "t488-grid"), grid()
+    cells = cells[::9] if WINDOWS else cells
+    n = rows_are(r, d, [(form(t, FIRST), FIRST, "refused") for t in cells])
+    now = [got.split(":")[0] for got, *_r in forms.answers(r, d, [(form(t, "UAK_NOW"), forms.ROW_PATHS[0], "claude") for t in cells[::1 if WINDOWS else 5]])]
+    expect(now.count("block") > len(now) * 0.8, "assertion failed: UAK_NOW is refused in %d of %d cells" % (now.count("block"), len(now)))
+    return "%d cells: %d answers, UAK_NOW refused in %d of %d" % (len(cells), n, now.count("block"), len(now))
 
 
 def the_names_an_agent_sets_still_pass(r):
@@ -321,6 +371,7 @@ def a_long_line_is_answered_as_without_the_rule(r):
 
 TESTS = [every_name_of_the_table_is_refused_in_each_form, a_mention_is_not_a_setting, the_names_an_agent_sets_still_pass,
          a_text_kept_in_a_variable_is_read_as_one_in_quotes, a_message_in_a_variable_is_told_from_a_text_that_runs,
+         a_text_made_at_run_time_is_read_for_each_program_that_runs_it,
          the_engine_ignores_an_inherited_regions_python, no_name_no_process, a_reading_that_fails_or_is_late_refuses,
          a_long_line_is_answered_as_without_the_rule]
 
