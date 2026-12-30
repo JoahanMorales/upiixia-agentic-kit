@@ -296,6 +296,31 @@
           else show("project", false);
           maybeAutoCheck(state);
         }
+        // What the first screen's form says now. Continue and the Install click both read it here: what Install shows is what it sends.
+        function readChoices() {
+          var mode = document.querySelector("input[name=mode]:checked"),
+            read = { mode: mode ? mode.value : "", harness: chosenTools(), stack: el("stack").value, solo: el("solo").checked, blackbox: el("blackbox").checked };
+          if (adopting(state)) read.adopt = true;
+          return read;
+        }
+        function drawSummary(read) {
+          var names = { claude: "Claude Code", codex: "Codex", cursor: "Cursor", gemini: "Gemini CLI" },
+            rows = [
+              ["Workflow", read.mode === "sprint" ? "Hackathon or prototype" : "Product with real users"],
+              ["Coding tools", read.harness.map(function (t) { return names[t] || t; }).join(", ")],
+              ["Team", read.solo ? "One human, independent agent reviewers" : "Multiple collaborators"],
+              ["Technology preset", el("stack").selectedOptions[0].textContent],
+              ["Kit diagnostics", read.blackbox ? "On · stored on the branch claims-box" : "Off"],
+            ];
+          el("summary").replaceChildren();
+          rows.forEach(function (row) {
+            var wrap = document.createElement("div"), term = document.createElement("dt"), value = document.createElement("dd");
+            term.textContent = row[0];
+            value.textContent = row[1];
+            wrap.append(term, value);
+            el("summary").append(wrap);
+          });
+        }
         el("workflow-form").onsubmit = function (event) {
           event.preventDefault();
           var modes = document.querySelector("input[name=mode]:checked"),
@@ -316,33 +341,19 @@
             problem.textContent = UAKWorkspace.t("Choose at least one coding tool.");
             return;
           }
-          choices = { mode: modes.value, harness: tools, stack: el("stack").value, solo: el("solo").checked, blackbox: el("blackbox").checked };
-          if (adopting(state)) choices.adopt = true;
-          var names = { claude: "Claude Code", codex: "Codex", cursor: "Cursor", gemini: "Gemini CLI" },
-            rows = [
-              ["Workflow", choices.mode === "sprint" ? "Hackathon or prototype" : "Product with real users"],
-              ["Coding tools", tools.map(function (t) { return names[t] || t; }).join(", ")],
-              ["Team", choices.solo ? "One human, independent agent reviewers" : "Multiple collaborators"],
-              ["Technology preset", el("stack").selectedOptions[0].textContent],
-              ["Kit diagnostics", choices.blackbox ? "On · stored on the branch claims-box" : "Off"],
-            ];
-          el("summary").replaceChildren();
-          rows.forEach(function (row) {
-            var wrap = document.createElement("div"), term = document.createElement("dt"), value = document.createElement("dd");
-            term.textContent = row[0];
-            value.textContent = row[1];
-            wrap.append(term, value);
-            el("summary").append(wrap);
-          });
+          choices = readChoices();
+          drawSummary(choices);
           show("install", true);
         };
         el("adopt").addEventListener("change", function () { drawScreens(state); });
         el("install").onclick = function () {
           action(this, async function () {
             if (adoptDone(state)) { show(screenFor(state), true); return false; } // adopted: the person goes on
-            if (!choices.mode) { show("project", true); return false; }
+            var now = readChoices();
+            if (!choices.mode || !now.mode || !now.harness.length) { show("project", true); return false; }
+            choices = now;
             // A refused adoption wrote nothing: the next try is an install again, never an update of files that are the team's.
-            var again = adoptTried === state.target;
+            var again = adoptRefused(state);
             adoptWaits = !!choices.adopt;
             if (choices.adopt) adoptTried = state.target;
             await api(state.can_repair && !again ? "repair" : "install", choices);

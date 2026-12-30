@@ -6,9 +6,11 @@
         function adoptOffered(data, mode, tried) {
           return mode === "marathon" && (data.detected || {}).repo === "existing" && !data.installed && (!data.can_repair || !!tried);
         }
+        // After a reload the page's memory is gone; the refusal is still in the server's state.
+        function adoptRefused(data) { return (!!data.target && adoptTried === data.target) || !!adoptRefusal(data); }
         function adopting(data) {
           var mode = document.querySelector("input[name=mode]:checked");
-          return el("adopt").checked && adoptOffered(data, mode ? mode.value : "", !!data.target && adoptTried === data.target);
+          return el("adopt").checked && adoptOffered(data, mode ? mode.value : "", adoptRefused(data));
         }
         // The installer's last line and, after it, what .uak/ADOPTION.md says of the project's own test (cut: at the page's 60 s;
         // lacks: it did not pass and its last lines name what was not found, UAK-496; absent: not run, its tool was not found).
@@ -141,8 +143,9 @@
             list.append(foundRow("Stack", d.stack ? (el("stack").querySelector('option[value="' + d.stack + '"]') || {}).textContent || d.stack : t.t("Not recognised")));
             var p = proposal(d);
             if (p) {
-              if (!modePicked && !document.querySelector("input[name=mode]:checked") && !data.can_repair) {
-                var radio = document.querySelector("input[name=mode][value=" + p.mode + "]");
+              var refused = !!adoptRefusal(data); // only Product is adopted: after a reload it is chosen again, whatever is proposed
+              if (!modePicked && !document.querySelector("input[name=mode]:checked") && (!data.can_repair || refused)) {
+                var radio = document.querySelector("input[name=mode][value=" + (refused ? "marathon" : p.mode) + "]");
                 if (radio) radio.checked = true;
               }
               el("tag-marathon").hidden = p.mode !== "marathon";
@@ -154,7 +157,7 @@
           var repair = !!data.can_repair, mode = (data.settings || {}).Mode;
           document.querySelectorAll("input[name=mode]").forEach(function (input) { if (repair && mode) { input.disabled = input.value !== mode; if (input.value === mode) input.checked = true; } });
           var picked = document.querySelector("input[name=mode]:checked");
-          el("adopt-choice").hidden = !adoptOffered(data, picked ? picked.value : "", !!data.target && adoptTried === data.target);
+          el("adopt-choice").hidden = !adoptOffered(data, picked ? picked.value : "", adoptRefused(data));
           if (adopting(data)) el("project-says").textContent = UAKWorkspace.format("Setup adds the kit's files to {folder} and changes none of yours.", { folder: proj }) + " " + UAKWorkspace.t("Nothing is committed or pushed until you publish.");
         }
         function drawInstall(data) {
@@ -168,6 +171,8 @@
             : k.total && !adopt
             ? UAKWorkspace.format("Installing adds about {n} files to {folder}. Nothing is committed or pushed.", { n: k.total, folder: folderName(data.target) })
             : UAKWorkspace.format("Installing adds the kit's files to {folder}. Nothing is committed or pushed.", { folder: folderName(data.target) });
+          var read = choices.mode && !busy && !done ? readChoices() : {}; // the browser's Back returns here without Continue
+          if (read.mode) drawSummary(read);
           var facts = el("install-facts");
           facts.replaceChildren();
           if (adopt) adoptFacts(data, done).forEach(function (row) { facts.append(row); });

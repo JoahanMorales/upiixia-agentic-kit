@@ -2562,9 +2562,11 @@ Not deployed yet. When your app is online, add its link under More.
         function adoptOffered(data, mode, tried) {
           return mode === "marathon" && (data.detected || {}).repo === "existing" && !data.installed && (!data.can_repair || !!tried);
         }
+        // After a reload the page's memory is gone; the refusal is still in the server's state.
+        function adoptRefused(data) { return (!!data.target && adoptTried === data.target) || !!adoptRefusal(data); }
         function adopting(data) {
           var mode = document.querySelector("input[name=mode]:checked");
-          return el("adopt").checked && adoptOffered(data, mode ? mode.value : "", !!data.target && adoptTried === data.target);
+          return el("adopt").checked && adoptOffered(data, mode ? mode.value : "", adoptRefused(data));
         }
         // The installer's last line and, after it, what .uak/ADOPTION.md says of the project's own test (cut: at the page's 60 s;
         // lacks: it did not pass and its last lines name what was not found, UAK-496; absent: not run, its tool was not found).
@@ -2697,8 +2699,9 @@ Not deployed yet. When your app is online, add its link under More.
             list.append(foundRow("Stack", d.stack ? (el("stack").querySelector('option[value="' + d.stack + '"]') || {}).textContent || d.stack : t.t("Not recognised")));
             var p = proposal(d);
             if (p) {
-              if (!modePicked && !document.querySelector("input[name=mode]:checked") && !data.can_repair) {
-                var radio = document.querySelector("input[name=mode][value=" + p.mode + "]");
+              var refused = !!adoptRefusal(data); // only Product is adopted: after a reload it is chosen again, whatever is proposed
+              if (!modePicked && !document.querySelector("input[name=mode]:checked") && (!data.can_repair || refused)) {
+                var radio = document.querySelector("input[name=mode][value=" + (refused ? "marathon" : p.mode) + "]");
                 if (radio) radio.checked = true;
               }
               el("tag-marathon").hidden = p.mode !== "marathon";
@@ -2710,7 +2713,7 @@ Not deployed yet. When your app is online, add its link under More.
           var repair = !!data.can_repair, mode = (data.settings || {}).Mode;
           document.querySelectorAll("input[name=mode]").forEach(function (input) { if (repair && mode) { input.disabled = input.value !== mode; if (input.value === mode) input.checked = true; } });
           var picked = document.querySelector("input[name=mode]:checked");
-          el("adopt-choice").hidden = !adoptOffered(data, picked ? picked.value : "", !!data.target && adoptTried === data.target);
+          el("adopt-choice").hidden = !adoptOffered(data, picked ? picked.value : "", adoptRefused(data));
           if (adopting(data)) el("project-says").textContent = UAKWorkspace.format("Setup adds the kit's files to {folder} and changes none of yours.", { folder: proj }) + " " + UAKWorkspace.t("Nothing is committed or pushed until you publish.");
         }
         function drawInstall(data) {
@@ -2724,6 +2727,8 @@ Not deployed yet. When your app is online, add its link under More.
             : k.total && !adopt
             ? UAKWorkspace.format("Installing adds about {n} files to {folder}. Nothing is committed or pushed.", { n: k.total, folder: folderName(data.target) })
             : UAKWorkspace.format("Installing adds the kit's files to {folder}. Nothing is committed or pushed.", { folder: folderName(data.target) });
+          var read = choices.mode && !busy && !done ? readChoices() : {}; // the browser's Back returns here without Continue
+          if (read.mode) drawSummary(read);
           var facts = el("install-facts");
           facts.replaceChildren();
           if (adopt) adoptFacts(data, done).forEach(function (row) { facts.append(row); });
@@ -4609,6 +4614,31 @@ function landing(data, saved, wanted) {
           else show("project", false);
           maybeAutoCheck(state);
         }
+        // What the first screen's form says now. Continue and the Install click both read it here: what Install shows is what it sends.
+        function readChoices() {
+          var mode = document.querySelector("input[name=mode]:checked"),
+            read = { mode: mode ? mode.value : "", harness: chosenTools(), stack: el("stack").value, solo: el("solo").checked, blackbox: el("blackbox").checked };
+          if (adopting(state)) read.adopt = true;
+          return read;
+        }
+        function drawSummary(read) {
+          var names = { claude: "Claude Code", codex: "Codex", cursor: "Cursor", gemini: "Gemini CLI" },
+            rows = [
+              ["Workflow", read.mode === "sprint" ? "Hackathon or prototype" : "Product with real users"],
+              ["Coding tools", read.harness.map(function (t) { return names[t] || t; }).join(", ")],
+              ["Team", read.solo ? "One human, independent agent reviewers" : "Multiple collaborators"],
+              ["Technology preset", el("stack").selectedOptions[0].textContent],
+              ["Kit diagnostics", read.blackbox ? "On · stored on the branch claims-box" : "Off"],
+            ];
+          el("summary").replaceChildren();
+          rows.forEach(function (row) {
+            var wrap = document.createElement("div"), term = document.createElement("dt"), value = document.createElement("dd");
+            term.textContent = row[0];
+            value.textContent = row[1];
+            wrap.append(term, value);
+            el("summary").append(wrap);
+          });
+        }
         el("workflow-form").onsubmit = function (event) {
           event.preventDefault();
           var modes = document.querySelector("input[name=mode]:checked"),
@@ -4629,33 +4659,19 @@ function landing(data, saved, wanted) {
             problem.textContent = UAKWorkspace.t("Choose at least one coding tool.");
             return;
           }
-          choices = { mode: modes.value, harness: tools, stack: el("stack").value, solo: el("solo").checked, blackbox: el("blackbox").checked };
-          if (adopting(state)) choices.adopt = true;
-          var names = { claude: "Claude Code", codex: "Codex", cursor: "Cursor", gemini: "Gemini CLI" },
-            rows = [
-              ["Workflow", choices.mode === "sprint" ? "Hackathon or prototype" : "Product with real users"],
-              ["Coding tools", tools.map(function (t) { return names[t] || t; }).join(", ")],
-              ["Team", choices.solo ? "One human, independent agent reviewers" : "Multiple collaborators"],
-              ["Technology preset", el("stack").selectedOptions[0].textContent],
-              ["Kit diagnostics", choices.blackbox ? "On · stored on the branch claims-box" : "Off"],
-            ];
-          el("summary").replaceChildren();
-          rows.forEach(function (row) {
-            var wrap = document.createElement("div"), term = document.createElement("dt"), value = document.createElement("dd");
-            term.textContent = row[0];
-            value.textContent = row[1];
-            wrap.append(term, value);
-            el("summary").append(wrap);
-          });
+          choices = readChoices();
+          drawSummary(choices);
           show("install", true);
         };
         el("adopt").addEventListener("change", function () { drawScreens(state); });
         el("install").onclick = function () {
           action(this, async function () {
             if (adoptDone(state)) { show(screenFor(state), true); return false; } // adopted: the person goes on
-            if (!choices.mode) { show("project", true); return false; }
+            var now = readChoices();
+            if (!choices.mode || !now.mode || !now.harness.length) { show("project", true); return false; }
+            choices = now;
             // A refused adoption wrote nothing: the next try is an install again, never an update of files that are the team's.
-            var again = adoptTried === state.target;
+            var again = adoptRefused(state);
             adoptWaits = !!choices.adopt;
             if (choices.adopt) adoptTried = state.target;
             await api(state.can_repair && !again ? "repair" : "install", choices);
