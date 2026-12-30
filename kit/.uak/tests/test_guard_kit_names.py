@@ -96,6 +96,26 @@ PASS = ["grep -rnE '{N}=|UAK_NOTHING=' kit", "grep -rn \"a;{N}=x\" kit | head -5
         # review 1: a pattern of case, a search beside a shell that reads its input and runs none of it, an option handed on by make
         "case \"$x\" in {N}=*|UAK_BASH=*) echo 1;; esac", "case $x in a) :;; {N}=*|b) echo 1;; esac", "cat f | bash -n; grep '{N}=' f", "sed 's/;{N}=x/a/' f | bash -n", "make test ARGS=\"-k {N}=\"",
         "bash -c 'case \"$x\" in {N}=*|b) echo 1;; esac'", "bash -c \"grep 'x|{N}=' f\"", "timeout 60 bash -c 'grep -rnE \"{N}=|UAK_BASH=\" kit'", "git grep -c '{N}='", "echo \"$(case $x in {N}=*|a) echo 1;; esac)\"", "echo \"${x#{N}=}\"; ls", "echo \"${x#'a'}\"; grep 'b;{N}=x' f", "ls # it's a note; {N}=x uak", "bash -c ls; grep -c {N}=x f"]
+# Review 2 (2026-12-29): a text kept in a variable and run in the same command, as how it is kept × how it is run ({T} the text, {S} the
+# run). Kept in a here-document it was allowed where the same text in quotes was refused, when the run was the last of the command.
+KEPT = ["s='{T}'" + NL + "{S}", "s='{T}'; {S}", "s=$(cat <<'EOF'" + NL + "{T}" + NL + "EOF" + NL + ")" + NL + "{S}", "s=$(cat <<'EOF'" + NL + "{T}" + NL + "EOF" + NL + "); {S}",
+        "s=$(cat <<EOF" + NL + "{T}" + NL + "EOF" + NL + ")" + NL + "{S}", "s=$(cat <<-EOF" + NL + T + "{T}" + NL + T + "EOF" + NL + ")" + NL + "{S}", "s=$(cat <<-'EOF'" + NL + T + "{T}" + NL + T + "EOF" + NL + "); {S}",
+        "s=\"$(cat <<EOF" + NL + "{T}" + NL + "EOF" + NL + ")\"" + NL + "{S}", "s=\"$(cat <<'EOF'" + NL + "{T}" + NL + "EOF" + NL + ")\"; {S}", "read -r -d '' s <<'EOF'" + NL + "{T}" + NL + "EOF" + NL + "{S}"]
+RUN = ["eval \"$s\"", "eval $s", "bash -c \"$s\"", "/bin/bash -c \"$s\"", "timeout 9 bash -c \"$s\"", "env bash -c \"$s\"", "env A=1 bash -c \"$s\"", "bash -lc \"$s\"", "sh -c \"$s\"", "echo \"$s\" | bash", "printf '%s' \"$s\" | sh",
+       "bash <<< \"$s\"", "cd a && eval \"$s\"", "cd a && bash -c \"$s\"", "if true; then eval \"$s\"; fi", "x=$(bash -c \"$s\")", ". <(echo \"$s\")", "nohup bash -c \"$s\" &"]
+TEXTS = ["export {N}=/tmp/x" + NL + "bash .uak/bin/uak status", "{N}=x bash .uak/bin/uak status"]
+# A text in a variable that is only handed to a command that does not run it, and what looks like one and may run or count it.
+HANDED = ["MSG='fix: export {N}=x is refused'; git commit -m \"$MSG\"", "export BODY=\"Run it as: {N}=x bash y\"; gh pr create --title a --body \"$BODY\"", "P='{N}=|UAK_BASH='; grep -E \"$P\" f",
+          "TITLE=\"guard: {N}=x\"; gh pr create --title \"$TITLE\" --body x", "export A=\"see {N}=x\"", "MSG='fix: export {N}=x'" + NL + "git add -A && git commit -m \"$MSG\" && git push 2>&1 | tail -3",
+          "cd k && MSG=\"a " + B + "\"b" + B + "\"; export {N}=x\"; git commit -m \"${MSG}\"", "P='export {N}='; for f in a b; do grep -n \"$P\" $f; done 2>/dev/null", "P='export {N}='; if grep -q \"$P\" f; then echo yes; fi",
+          "T='a; {N}=x b'; echo \"$T\" | wc -c", "BODY='- `{N}=x cmd` is refused" + NL + "- export {N}'" + NL + "gh pr edit 3 --body \"$BODY\"", "MSG='say $({N}=x a)'; printf '%s' \"$MSG\" | git commit -F - >/dev/null",
+          "A=\"$(cat <<'EOF'" + NL + "export {N}=x" + NL + "EOF" + NL + ")\"; gh pr create --title a --body \"$A\""]
+KEEP = "MSG='export {N}=x a'; "
+RUNS = [KEEP + x for x in ("git commit -m \"$MSG\"; eval \"$MSG\"", "W=$MSG; git commit -m \"$W\"; eval \"$W\"", "git push --exec=\"$MSG\"", "W=\"$MSG\"; git push --exec=$W", "git commit -m \"$MSG\"; git push --exec=\"$_\"", "grep() ( git push --exec=\"$1\" ); grep \"$MSG\"",
+        "echo \"${MSG@P}\"", "echo \"$MSG\" > f; ls", "echo \"$MSG\" >> ~/.bashrc", "echo \"$MSG\" >& f", "$MSG", "git -c core.pager=\"$MSG\" log", "git() { eval \"$3\"; }; git commit -m \"$MSG\"", "[[ $MSG -eq 1 ]]", "[[ MSG -eq 1 ]]", "echo $((MSG))", "echo $[MSG]", "echo $a[$MSG]",
+        "rg --pre \"$MSG\" x", "rg --hostname-bin \"$MSG\" x", "git grep -O\"$MSG\" x", "printf '%d' \"$MSG\"", "printf -v W %s \"$MSG\"; git push --exec \"$W\"", "for c in \"$MSG\"; do git push --exec=\"$c\"; done", "git commit -m a; {N}=y git push", "echo \"$MSG", "python3 x.py")]
+RUNS += ["GIT_SSH_COMMAND='env {N}=x ssh'; git fetch", "export GIT_EDITOR='env {N}=x vi'; git commit -m a", "export PAGER=\"env {N}=x less\"; git log", "export GH_BROWSER='env {N}=x b'; gh pr create", "BASH_ENV='$({N}=x a)'; git commit -m a", "export VISUAL='env {N}=x vi'; git commit -m a",
+         "MSG=\"${{N}:=x}\"; git commit -m \"$MSG\"", "MSG=\"a $({N}=x b)\"; git commit -m \"$MSG\"", "MSG=\"a `{N}=x b`\"; git commit -m \"$MSG\"", "MSG='a' {N}=x; git commit -m \"$MSG\"", "export {N}='x'; git commit -m a", "X='env \"{N}=x\" a'; $X"]
 AGENT = ["UAK_AGENT=kit-a1 UAK_HARNESS=claude-code UAK_MODEL=claude-opus-5-6 "]
 KIT = ["bash .uak/bin/uak next", "bash .uak/bin/uak status --task UAK-1 --full", "bash .uak/bin/uak claim UAK-1", "bash .uak/bin/uak done UAK-1 --pr https://x/pull/1 --evidence 'a b c' --note \"d; e\"",
        "bash .uak/bin/uak heartbeat UAK-1", "bash .uak/bin/uak msg UAK-1 --kind reply 'one (two); three'", "bash .uak/bin/wt new UAK-1 --agent kit-a1", "bash .uak/bin/uak red UAK-1 -- python3 t.py"]
@@ -150,6 +170,17 @@ def a_mention_is_not_a_setting(r):
     # (the last of ARGS holds a brace that the reading of UAK-326 passes by a range of numbers)
     rows = [(form(t, FIRST), FIRST, "allow") for t in (ARGS[::3] if WINDOWS else ARGS) + PASS]
     return "%d answers" % rows_are(r, d, rows)
+
+
+def a_text_kept_in_a_variable_is_read_as_one_in_quotes(r):
+    d = repo(r, "t488-kept")
+    rows = [(form(k.replace("{T}", t.replace(NL, NL + T) if "<<-" in k else t).replace("{S}", s), FIRST), FIRST, "refused") for k in KEPT for s in RUN for t in TEXTS]
+    return "%d kept x %d run x %d: %d answers" % (len(KEPT), len(RUN), len(TEXTS), rows_are(r, d, rows[::7] if WINDOWS else rows))
+
+
+def a_message_in_a_variable_is_told_from_a_text_that_runs(r):
+    d = repo(r, "t488-handed")
+    return "%d answers" % rows_are(r, d, [(form(t, FIRST), FIRST, "allow") for t in HANDED] + [(form(t, FIRST), FIRST, "refused") for t in (RUNS[::3] if WINDOWS else RUNS)])
 
 
 def the_names_an_agent_sets_still_pass(r):
@@ -254,6 +285,8 @@ def a_long_line_is_answered_as_without_the_rule(r):
     n, head = 24000 if WINDOWS else 56000, forms.HUMAN + "=1 bash .uak/bin/uak plan f.md; echo UAK_GH "
     lines = {"UAK_": head + "UAK_" * (n // 4), "UAKUAK": head + "UAKUAK" * (n // 6), "nested braces": head + "".join("UAK{,{,{,{,{,{,{,a%d}}}}}}} " % i for i in range(n // 30)),
              "the names": head + (" ".join(NAMES) + " ") * (n // len(" ".join(NAMES) + " ")), "a mention": head.replace("GH ", "GH=; ls ") + "UAK_" * (n // 4),
+             "a text kept": "s=$(cat <<'EOF'" + NL + "echo UAK_GH; ls 'a b'" + NL * 2 + ("x \"y\" $z; UAK_AGENT=a" + NL) * (n // 24) + "EOF" + NL + ")" + NL + "git commit -m \"$s\"",
+             "a message kept": "MSG='a UAK_GH=x " + "UAK_ b; " * (min(n, 30000) // 8) + "'; git commit -m \"$MSG\"",
              "a[": head.replace("GH ", "GH=; ls ") + "a[ " * (n // 3), "28 KB of exports": NL.join("export UAK_AGENT_%d=\"$UAK_TASK\" UAK_MODEL=m; echo \"UAK_GH= $UAK_BASH\"" % i for i in range(120 if WINDOWS else 400))}
     said_, late = [], []
     for name in awks(r):
@@ -282,6 +315,7 @@ def a_long_line_is_answered_as_without_the_rule(r):
 
 
 TESTS = [every_name_of_the_table_is_refused_in_each_form, a_mention_is_not_a_setting, the_names_an_agent_sets_still_pass,
+         a_text_kept_in_a_variable_is_read_as_one_in_quotes, a_message_in_a_variable_is_told_from_a_text_that_runs,
          the_engine_ignores_an_inherited_regions_python, no_name_no_process, a_reading_that_fails_or_is_late_refuses,
          a_long_line_is_answered_as_without_the_rule]
 
