@@ -5584,8 +5584,26 @@ guard_rule_kit_names() {
       if (s ~ /[\004-\006]/) { t = s; gsub(/\005\\/, "_", t); gsub(/[\004-\006]/, "_", t); print t; gsub(/\004/, " ", s); gsub(/\005/, "", s); gsub(/\006/, " ; ", s) }
       print s
     }
+    # MSG=\047see NAME=x\047; git commit -m "$MSG" (review 2): a piece that is one assignment of a quoted text (1) waits in HP. It is
+    # said at the end, as any other, unless SF still holds: each other piece is a command of these two lists, so none runs what it is
+    # handed. The commands of the first list may be given the variable; what stands in the others (BT) may not name it: git push --exec="$MSG".
+    # "${MSG@P}", $1 and $_ hand a text on unseen, printf %d and $a[$MSG] count it in zsh, and a variable git or gh reads (GIT_SSH_COMMAND) runs.
+    function held(s,   t, v) {
+      if (s !~ /[^ ]/) return 0
+      t = s; gsub(/[$][{][A-Za-z_][A-Za-z0-9_]*[}]/, "", t)
+      if (index(t, "${") || index(t, "$[") || t ~ /[$][A-Za-z_][A-Za-z0-9_]*[[]/) { SF = 0; return 0 }
+      if (index(s, "UAK_") && s ~ /^ *((export|local|readonly|declare|typeset)( +-[rx]+)? +)?[A-Za-z_][A-Za-z0-9_]*=(\047[^\047]*\047|"([^"\\]|\\.)*") *$/) {
+        v = substr(s, 1, index(s, "=") - 1); sub(/^.* /, "", v)
+        if (v ~ /^(GIT|GH|SSH|LESS|LD_|DYLD|BASH|UAK)|PAGER|EDITOR|VISUAL|BROWSER|SHELL|ENV|COMMAND|PATH|PROMPT|PS[0-9]|IFS|OPT/) { SF = 0; return 0 }
+        HV[++hv] = v; HP[hv] = s; return 1
+      }
+      t = s; sub(/^ *((do|then|else|elif|if|while|until|!) +)*/, "", t)   # kit-lint: ok (words read, not run)
+      if (t ~ /^(git +(commit|tag)|gh +(pr|issue) +(create|edit|comment|review|close)|grep|egrep|fgrep|rg|echo|printf) / && !index(t, "--pre") && !index(t, "--hostname") && t !~ /^printf +-|^printf.*%[^s%]/) return 0
+      if (t ~ /^(cd|ls|cat|head|tail|wc|true|sleep|pwd|mkdir|test|[[]|[[][[]|for|done|fi|git +(add|status|log|diff|show|branch|push|pull|fetch|rev-parse))( |$)|^[A-Za-z_][A-Za-z0-9_]*=([^ "\047]*|"[^"]*"|\047[^\047]*\047) *$/ && t !~ /[$][{]?([0-9@*#!-]|_([^A-Za-z0-9_]|$))/) { BT = BT " " t; return 0 }   # kit-lint: ok (words read, not run)
+      SF = 0; return 0
+    }
     # PI: where the command at depth 0 starts.
-    function cut() { say(U[d] u); U[d] = u = ""; m = 0; mu = 0; inw = rn = 0; cm = 1; if (!d) PI = i }
+    function cut() { if (SF && held(U[d] u)) ; else say(U[d] u); U[d] = u = ""; m = 0; mu = 0; inw = rn = 0; cm = 1; if (!d) PI = i }
     function open(k, ar) {
       U[d] = U[d] u; u = ""; m = 0
       OLD[d, 1] = st; OLD[d, 2] = as; OLD[d, 3] = mu; OLD[d, 4] = cm; OLD[d, 5] = cp; OLD[d, 6] = cn; OLD[d, 7] = pt; OLD[d, 8] = pp; OLD[d, 9] = mk; OLD[d, 10] = bl; OLD[d, 11] = vk; OLD[d, 12] = arith; OLD[d, 13] = kind; OLD[d, 14] = rn
@@ -5759,8 +5777,10 @@ guard_rule_kit_names() {
         for (j = 2; j <= k; j++) if (match(P[j], /^[A-Za-z0-9_]*/) && substr(P[j], RLENGTH + 1, 2) ~ /^(=|:=|[+]=|\[)/ && (("UAK_" substr(P[j], 1, RLENGTH)) in IS)) break
         if (j > k) { e = t; gsub(/[$][{]/, "", e); if (!index(e, "{") || !index(e, "K")) { print "."; exit } }
       }
+      SF = (g != "-" && length(s) <= 32768 && s ~ /=["\047]/); hv = 0; BT = ""
       TX[nt = 1] = s; TL[1] = 0
       for (tn = 1; tn <= nt; tn++) { LV = TL[tn]; reads(TX[tn]) }
+      for (j = 1; j <= hv; j++) if (!SF || BT ~ ("(^|[^A-Za-z0-9_])" HV[j] "([^A-Za-z0-9_]|$)")) say(HP[j])
       print "."
     }
     function reads(s,   j, k, x, t, e) {
@@ -5876,6 +5896,7 @@ guard_rule_kit_names() {
           }
           i++; while (C[i] ~ /^[<>&|]$/) i++
           while (C[i] == " " || C[i] == T) i++
+          if (SF && (c == ">" || C[i - 1] == ">") && !(C[i - 1] == "&" && C[i] ~ /^[0-9-]$/)) { t = ""; for (k = i; k < i + 9; k++) t = t C[k]; if (t != "/dev/null") SF = 0 }   # (a file may be run)
           mu = 1; continue
         }
         plain()
@@ -5886,6 +5907,7 @@ guard_rule_kit_names() {
       while (d) shut()
       endw(); cut()
       if (e) {
+        SF = 0
         for (i = e; i <= n; i++) {
           c = C[i]
           if (c == b && C[i + 1] == b && C[i + 2] == "n") { i += 2; continue }
@@ -5996,7 +6018,8 @@ guard_rule_kit_names() {
   ((SECONDS<gb_end)) || too_late
   case $NL$kn_s in *"$NL.") ;; *) block "$swfail";; esac
   # A -c counts outside code only when the text without its prose has one, as check_bash reads the five names.
-  ASGEN= ASN=' ' kn_t=
+  # (ASW: its words may be those of the last piece that check_bash read; kept, the answer of then stood and ASGEN stayed empty)
+  ASW= ASGEN= ASN=' ' kn_t=
   set -f
   for kn_w in ${swq-}; do case $kn_w in -c*|-[A-Za-z]*c*|--command|--command=*) kn_t=1; break;; esac; done
   set +f
