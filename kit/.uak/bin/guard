@@ -5509,7 +5509,8 @@ guard_rule_dynamic_word() {
 # It is about a command that looks like a plain call of the kit and is not.
 # Cost: a case for a command without UAK; builtins for one with it that names none of the names, or that has no = and no word that sets a
 # name without one (echo $UAK_GH); else two awks and shell_words. Each is linear, on every awk: no pattern that backtracks, a string that
-# grows is kept in parts, brace groups have a total bound. 59 KB on the ARM board: 0.1 to 0.6 s with mawk, up to about 1 s with busybox.
+# grows is kept in parts, brace groups have a total bound. 59 KB on the ARM board: 0.1 to 0.6 s with mawk, about 1 s with busybox (up to 2 s
+# for a text of bash -c that long); where that does not fit in what is left of the time, it is refused as too long to read.
 guard_rule_kit_names() {
   local kn_t=${ctw-$GR_RAW} kn_s= kn_g= kn_n= kn_w= kn_i= kn_k= kn_x= kn_lb='{' kn_rb='}' SW= SWN=
   local kn_l='UAK_REGIONS_PY UAK_BASH UAK_SETUP_BASH UAK_DESIGN_SHOOT UAK_GH UAK_EXTERNAL_SKILLS_GIT UAK_CALLER_GIT_SSH UAK_CALLER_GIT_SSH_COMMAND UAK_ARGV0 UAK_LOOP_AGENT UAK_S_VARS UAK_EXTERNAL_SKILLS_TSV UAK_KIT_HOME UAK_KIT_REPO UAK_KIT_URL UAK_JSON_META UAK_JSON_DATA UAK_LG_OWED UAK_FG_LOG UAK_LOCK_MINE'
