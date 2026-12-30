@@ -5,6 +5,7 @@ project with history, own tests, CI, hook, README and AGENTS.md, changes no file
 option it shows are pure functions run under node; the option, the Install screen and the count of proposals that stays until
 the person goes on are driven in Chromium (SKIP without one, rule 9 of the repository's AGENTS.md)."""
 import argparse
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -129,7 +130,7 @@ def the_page_adopts_an_existing_repository(root, tmp):
 
 # ---- the page ----------------------------------------------------------------------------------------------------------
 MAYBE = ("AGENTS.md", ".mcp.json", ".gitattributes", ".gitignore")
-PURE = ("adoptOffered", "adoptResult", "adoptRows", "adoptSays", "hooksFact")
+PURE = ("adoptOffered", "adoptResult", "adoptRows", "adoptSays", "hooksFact", "adoptRefusal")
 ADOPTED = "Adopted '/p/tienda': no file that was there was changed (394 new files, 2 proposal(s))."
 
 
@@ -235,6 +236,12 @@ def the_words_after_an_adoption_fit_what_happened(root, tmp):
     expect("to see what it is, and fix it" in says["red"]["tests"][1] and "You can continue" in says["red"]["tests"][1], "the next step: %s" % says["red"])
     expect(not any(says[n]["tests"][0] for n in ("2", "cut", "absent", "none")), "no red mark on what did not fail: %s" % says)
     expect(".uak/ADOPTION.md" in says["none"]["tests"][1], "the file is named, with or without its row: %s" % says["none"])
+    # "Nothing was written" is said for one refusal alone, the one that comes before the first file.
+    dirty = "adopt: commit or stash first: adoption compares with HEAD"
+    refused = under_node(root, """return [["x", %s], ["", %s], ["x", ""], ["x", undefined], ["x", "adopt: stopped half way: .uak/ADOPTING lists what was written"],
+      ["x", "Timed out after 120 seconds"], ["x", "it said: adopt: commit or stash first"]].map(function (e) { return !!adoptRefusal({error: e[0], details: e[1]}); });"""
+                         % (json.dumps("a line\n" + dirty), json.dumps(dirty)))
+    expect(refused == [True] + [False] * 6, "changes without a commit, and no other error: %s" % refused)
     # The kit's hook is a file the install writes: no command names it before.
     hooks = under_node(root, """return ["git hooks of its own", "Husky", ""].map(function (h) { return [hooksFact(h, false), hooksFact(h, true)]; });""")
     script = "bash .uak/githooks/pre-commit"
@@ -252,10 +259,18 @@ for target in "$@"; do :; done
 printf '%s\n' "$*" >> "$here/calls"
 sleep "$(cat "$here/wait")"
 if [ "$(cat "$here/how")" = dirty ]; then
-  echo "adopt: commit or stash first: adoption compares with HEAD (a tracked file of $target has uncommitted changes)" >&2
+  case " $* " in
+    *" --adopt "*) echo "adopt: commit or stash first: adoption compares with HEAD (a tracked file of $target has uncommitted changes)" >&2 ;;
+    *) echo "install: a file is in the way" >&2 ;;
+  esac
   exit 2
 fi
 mkdir -p "$target/.uak/bin"
+if [ "$(cat "$here/how")" = half ]; then
+  printf '.uak/bin/uak\n' > "$target/.uak/ADOPTING"
+  echo "adopt: stopped half way: .uak/ADOPTING lists what was written" >&2
+  exit 1
+fi
 printf '# Project\n\n```text\nMode: marathon\n```\n' > "$target/.uak/PROJECT.md"
 printf '#!/bin/sh\n' > "$target/.uak/bin/uak"
 cp "$here/VERSION" "$target/.uak/VERSION"
@@ -507,6 +522,124 @@ def the_option_and_the_proposals_stay_in_sight(root, tmp):
     return "browser"
 
 
+def installs(script, count, page):
+    """The installer's calls once there are COUNT and the page is done with the last."""
+    calls, until = [], time.monotonic() + 20
+    while len(calls) < count and time.monotonic() < until:
+        page.wait_for_timeout(100)
+        calls = (script.parent / "calls").read_text(encoding="utf-8").splitlines() if (script.parent / "calls").is_file() else []
+    page.wait_for_selector("#install:not([aria-busy])", state="attached", timeout=20000)
+    return calls
+
+
+def the_install_screen_and_its_request_say_the_same(root, tmp):
+    """The person goes back, changes the first screen and returns with the browser's own button, not with Continue."""
+    found = guide.chromium()
+    if not found:
+        raise NoBrowser()
+    sync_playwright, kwargs = found
+    with sync_playwright() as p:
+        browser = p.chromium.launch(args=["--no-sandbox"], **kwargs)
+        ticks, adopts, plain = "#adopt", "None will be changed", "A file that differs is saved beside it"
+        for name, before, after, says, never, sent, unsent in (
+                ("ticked", lambda g: g.uncheck(ticks), lambda g: g.check(ticks), adopts, plain, ["--adopt", "--mode marathon"], []),
+                ("unticked", lambda g: g.check(ticks), lambda g: g.uncheck(ticks), plain, adopts, ["--mode marathon"], ["--adopt"]),
+                ("product", lambda g: g.check("input[name=mode][value=sprint]"), lambda g: g.check("input[name=mode][value=marathon]"),
+                 adopts, plain, ["--adopt", "--mode marathon"], ["sprint"]),
+                ("tools", lambda g: g.check(ticks), lambda g: g.uncheck("input[name=harness][value=codex]"), adopts, ".codex/", ["--adopt", "--harness claude "], []),
+                ("none", lambda g: g.check(ticks), lambda g: [g.uncheck("input[name=harness][value=%s]" % t) for t in ("claude", "codex")], adopts, plain, None, [])):
+            (tmp / name).mkdir()
+            top = team_project(tmp / name)[0]
+            script = fake_installer(root, tmp / name / "kit", "ok")
+            with wizard.LiveServer(str(top), installer=script) as srv:
+                page = opened(browser, srv)
+                before(page)
+                chosen(page)
+                page.click("#back-from-install")
+                page.wait_for_selector("#screen-project[data-on]")
+                after(page)
+                page.evaluate("history.back()")
+                page.wait_for_selector("#screen-install[data-on]")
+                shown = page.inner_text("#screen-install")
+                expect(says in shown and never not in shown, "%s: the screen follows the form: %s" % (name, shown))
+                summary = page.evaluate("document.querySelector('#summary').textContent")
+                expect("Hackathon" not in summary and (name != "tools" or "Codex" not in summary), "%s: its summary too: %s" % (name, summary))
+                page.click("#install")
+                if sent is None:   # nothing to install for: the first screen again, and no request
+                    page.wait_for_selector("#screen-project[data-on]")
+                    expect(not (script.parent / "calls").exists(), "%s: nothing was asked" % name)
+                    continue
+                call = installs(script, 1, page)
+                expect(len(call) == 1 and all(w in call[0] + " " for w in sent) and not any(w in call[0] for w in unsent), "%s: and the request does what the screen said: %s" % (name, call))
+        browser.close()
+    return "browser"
+
+
+def a_refused_adoption_is_offered_again_after_a_reload(root, tmp):
+    found = guide.chromium()
+    if not found:
+        raise NoBrowser()
+    sync_playwright, kwargs = found
+    with sync_playwright() as p:
+        browser = p.chromium.launch(args=["--no-sandbox"], **kwargs)
+
+        @contextlib.contextmanager
+        def stopped(name, how, adopt=True):
+            """A small repository with no CI (setup proposes a hackathon there), Product by hand, an install that stops, a reload."""
+            (tmp / name).mkdir()
+            top, git, _ = team_project(tmp / name)
+            git("rm", "-rq", ".github")
+            git("commit", "-qm", "no CI")
+            script = fake_installer(root, tmp / name / "kit", how)
+            with wizard.LiveServer(str(top), installer=script) as srv:
+                page = opened(browser, srv)
+                page.check("input[name=mode][value=marathon]")
+                (page.check if adopt else page.uncheck)("#adopt")
+                chosen(page)
+                page.click("#install")
+                page.wait_for_selector("#install-result:not(:empty)", timeout=20000)
+                installs(script, 1, page)
+                seen = page.inner_text("#screen-install")
+                page.reload()
+                page.wait_for_selector("#content:not([data-loading])")
+                page.wait_for_selector("#screen-install[data-on]")
+                yield page, script, seen
+
+        for keep in (True, False):
+            with stopped("kept" if keep else "taken-away", "dirty") as (page, script, _):
+                shown = page.inner_text("#screen-install")
+                expect("not in a commit" in shown and "None will be changed" in shown and ".uak-new" not in shown and "lines added" not in shown, "after a reload: %s" % shown)
+                expect(page.inner_text("#h-install") == "Nothing was installed" and not page.is_visible("#repair"), "the same screen as before it: %s" % shown)
+                page.click("#install")   # the choices went with the page: they are confirmed again
+                page.wait_for_selector("#screen-project[data-on]")
+                expect(page.is_checked("input[name=mode][value=marathon]") and page.is_visible("#adopt-choice") and page.is_checked("#adopt"), "offered as before, and chosen")
+                if not keep:
+                    page.uncheck("#adopt")
+                else:
+                    (script.parent / "how").write_bytes(b"ok")
+                chosen(page)
+                page.click("#install")
+                calls = installs(script, 2, page)
+                expect([("--adopt" in c, "--update" in c) for c in calls] == [(True, False), (keep, False)], "adopted unless the person takes it away; nothing was written, so no repair: %s" % calls)
+                if keep:
+                    page.wait_for_selector("#adopt-proposals", timeout=15000)
+        # A plain install that stops is no refused adoption: it may have written files, and the next try repairs them.
+        with stopped("plain", "dirty", adopt=False) as (page, script, _):
+            shown = page.inner_text("#screen-install")
+            expect("None will be changed" not in shown and "Nothing was" not in shown and "Why it stopped" not in shown, "a plain install that stopped: %s" % shown)
+            page.click("#install")
+            page.wait_for_selector("#screen-project[data-on]")
+            page.check("input[name=mode][value=marathon]")
+            expect(not page.is_visible("#adopt-choice"), "and no adoption is offered over it")
+        # An adoption cut half way did write: the page never says that it did not.
+        with stopped("half", "half") as (page, _, seen):
+            for shown in (seen, page.inner_text("#screen-install")):
+                expect(not re.search("Nothing was|before it wrote|not in a commit|Why it stopped", shown), "cut half way: %s" % shown)
+                expect("Installation did not finish" in shown, "and that it stopped is said: %s" % shown)
+        browser.close()
+    return "browser"
+
+
 # Names, a class, a command and what the page reads in the installer's output: never shown as sentences.
 NOT_WORDS = ("Claude Code", "Gemini CLI", "v run-status error", "bash .uak/githooks/pre-commit", "it passes on HEAD")
 
@@ -519,7 +652,7 @@ def new_sentences_have_spanish(root, tmp):
     expect(option, "the option is in the page")
     words = [" ".join(t.split()) for t in re.findall(r">([^<>]+)<", option.group(0)) if t.strip()]
     expect(any(w.startswith("Adopt (keep every file of yours)") for w in words), "its name: %s" % words)
-    body = "\n".join(tf.page_function(code, n) for n in PURE + ("drawInstall", "drawProject", "installFigs", "adoptFacts", "adoptRefusal"))
+    body = "\n".join(tf.page_function(code, n) for n in PURE + ("drawInstall", "drawProject", "installFigs", "adoptFacts"))
     body += "\n" + "\n".join(re.findall(r"var REFUSED_ABOVE = (\"[^\"]+\")", code))
     # Every literal of those functions that reads as words (a space in it; not a selector, a path or a product's name), and each row's label.
     words += [w.strip() for w in re.findall(r'"([^"\n]+)"', body) if re.match(r" *[A-Za-z{][^/=]* [^=]*$", w) and "  ." not in w and w.strip() not in NOT_WORDS]
@@ -535,7 +668,8 @@ def new_sentences_have_spanish(root, tmp):
 
 TESTS = [install_command_builds_adopt, adopt_with_sprint_is_refused, the_install_rows_for_adoption_list_new_files_only,
          the_words_after_an_adoption_fit_what_happened, new_sentences_have_spanish,
-         the_page_adopts_an_existing_repository, the_option_and_the_proposals_stay_in_sight]
+         the_page_adopts_an_existing_repository, the_option_and_the_proposals_stay_in_sight,
+         the_install_screen_and_its_request_say_the_same, a_refused_adoption_is_offered_again_after_a_reload]
 
 
 def main():
