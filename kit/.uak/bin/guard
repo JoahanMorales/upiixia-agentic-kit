@@ -100,13 +100,129 @@ bt_marks() { # sets rs
 }
 # The command as the rules read it. JSON escapes the hook payload keeps: a backslash-newline continuation (\\ + \n)
 # and \t are spaces. Why (audit, Oct 2026): `git push \<newline> --force` and `git push<TAB>--force` passed.
+# UAK-410: but a continuation inside one of the words the git rules name (git, git.exe, gh, push, reset, --force, -D …)
+# is gone, as for the shell: git re\<newline>set --hard passed. Only there, and only where the joined word says to every
+# rule at least what the two halves said, so what the blank let a rule refuse (git push\<newline>--force, git reset
+# --hard\<newline>x) stays refused: a joined flag ends where a rule's flag ends (git push -f\<newline>x:y pushes by force
+# to the rules, -fx:y does not), and pkill -f\<newline>x stays in two (its rule wants the f last). HONEST LIMIT: other
+# words cut so (su\<newline>do, a file name, a base branch other than main and master, merge anywhere but after gh pr) are
+# read in two, as before; the five names and core.hooksPath have a reading of their own.
 norm_cmd() { # sets cmd
-  local c=$1 bs='\'
+  local c=$1 bs='\' o= a= w= r= b= k= s= d= f=
+  # Whole words and long options with their abbreviations; J3: clusters of the short flags the rules name.
+  local J1=' git git.exe gh push reset branch worktree remove clean commit merge main master claims '
+  local J2=' --fo --for --forc --force --force-with-lease --force-if-includes --ha --har --hard --mi --mir --mirr --mirro --mirror --del --dele --delet --delete --pru --prun --prune --no-verify '
+  local J3='^-[DdfnrRxq]+$'
+  # pu\<newline>sh -c "…" and pu\<newline>sh <<<: the second half alone is a shell to the rules, so it stays one.
+  local JS='^( +-[A-Za-z]+)*( +-[A-Za-z]*c[ ;]| *[<\\])' JR='(^|[[:space:]/])git[[:space:]]+reset[[:space:]]+-$'
+  # A flag is joined only after a command whose rule names it and a blank (JV; x/--no\<newline>-verify is no flag, and
+  # -verify is one with an f), in the last 200 characters and with no separator nor backslash between, and not where the
+  # second half is a word of its own to a rule: after git config (JK: the value of core.hooksPath) and after pkill and
+  # options (JP). --force-with-lease is an option of push alone (JF, not JG: --fo is --force to clean, branch and
+  # worktree remove); push takes --for and more.
+  local JV='[^A-Za-z0-9_.-](push|branch|clean|remove|commit|reset|rm|pkill) ([^;&|()<>`\'$NL']* )?$' JK=' config '
+  local JP='pkill( +-[A-Za-z0-9]+)* *$' JF='push( [^;&|()<>`\]*)?$' JG=' (clean|branch|remove) '
+  # JM: merge is joined only after gh pr and options, where its rule refuses it: merg alone ends as rg does, a reader of
+  # .env to the rules, and git merge is refused by none.
+  local JC=' ;&|()<>`\'$NL; local JO="( +-[^$JC]+( +[^-$JC][^$JC]*)?)*"
+  local JM="[^A-Za-z0-9_.-]gh$JO +pr$JO +\$"
+  # JE: what ends a flag (after quotes): a blank, a separator, the end, a newline as the payload writes it. JD: a word
+  # that goes on with a dollar sign or a backslash is one the guard asks about, unless an option takes it (git push -o
+  # ma\<newline>in$B): it stays in two. So a flag before an escaped quote (text nested twice) does too.
+  local JE='^["'"'"']*([ ;&|()<>`]|\\\\?n|$)' JD='^[^ ;&|()<>`]*[$\]'
   if [ "${#c}" -gt "$SHORT" ]; then   # a Makefile or Go heredoc has a tab on every line
-    cmd=$(printf '%s' "$c" | awk 'BEGIN { RS = "\001"; ORS = "" } { gsub(/\\\\n/, " "); gsub(/\\\n/, " "); gsub(/\\t/, " "); gsub(/\t/, " "); print }')
+    cmd=$(printf '%s' "$c" | awk -v J1="$J1" -v J2="$J2" -v J3="$J3" -v JR="$JR" 'BEGIN { RS = "\001"; ORS = "" }
+      # The number of the last piece that goes on the word a, the end of s (the last 200 characters before piece i), 0: none.
+      function joins(s, i, n,   a, w, b, c, d, k, h, bad, full) {
+        if (s !~ /[A-Za-z0-9_-]$/) return 0
+        full = (length(s) == 200); gsub(/["\047]/, "", s); gsub(/[\t\002]/, " ", s); gsub(/\\n/, "\n", s)
+        if (!match(s, /(git[.])?[A-Za-z0-9_-]+$/)) return 0
+        a = w = substr(s, RSTART); s = (full ? "" : " ") substr(s, 1, RSTART - 1)
+        if (s ~ /([=<>][ \\]*|[$])$/) return 0   # (the second half may be a command of its own there: A=re\\nset; $re is no word)
+        for (k = i; ; k++) {
+          if (!index(J1 J2, " " w) && w !~ /^-[DdfnrRxq]+$/) return 0   # (no word starts so: as a rule after one step)
+          match(P[k], /^[A-Za-z0-9_.-]*/); b = substr(P[k], 1, RLENGTH); c = substr(P[k], RLENGTH + 1, 200); w = w b
+          if (length(w) > 20) return 0
+          if (b == "sh") h = 1
+          if (b ~ /^[.-]/ && b !~ /^-((with-)?lease|verify)$/ && !(a == "-" && b == "-hard")) bad = 1
+          if (c != "" || k == n) break
+        }
+        if (bad) return 0
+        gsub(/[\t\002\n]/, " ", c); if (length(c) == 200) c = c "\\"
+        d = c; gsub(/\\n/, " ", d); if (d ~ /^[^ ;&|()<>`]*[$\\]/) return 0
+        if (index(J1, " " w " ") && w != "merge") {
+          if (!h) return k
+          d = c; for (i = k + 1; i <= n && length(d) < 200; i++) d = d " " substr(P[i], 1, 200)
+          gsub(/["\047]/, "", d); gsub(/[\t\002\n]/, " ", d); gsub(/\\n/, ";", d)
+          d = (length(d) < 200) ? d ";" : substr(d, 1, 200) "\\"
+          return d ~ /^( +-[A-Za-z]+)*( +-[A-Za-z]*c[ ;]| *[<\\])/ ? 0 : k
+        }
+        h = (c ~ /^["\047]*([ ;&|()<>`]|\\n|$)/)
+        if (w == "merge") return (h && s ~ /[^A-Za-z0-9_.-]gh( +-[^ ;&|()<>`\\\n]+( +[^- ;&|()<>`\\\n][^ ;&|()<>`\\\n]*)?)* +pr( +-[^ ;&|()<>`\\\n]+( +[^- ;&|()<>`\\\n][^ ;&|()<>`\\\n]*)?)* +$/) ? k : 0
+        if (w == "--hard" && a == "-") return (h && (s a) ~ JR) ? k : 0
+        if (s !~ /[^A-Za-z0-9_.-](push|branch|clean|remove|commit|reset|rm|pkill) ([^;&|()<>`\\\n]* )?$/ || index(s, " config ")) return 0
+        if (index(J2, " " w " ")) {
+          if (w !~ /e-/) return h ? k : 0
+          if (a ~ /^--for(ce?)?$/ || s !~ /push( [^;&|()<>`\\\n]*)?$/ || s ~ / (clean|branch|remove) /) return 0
+          return (h || c ~ /^=/) ? k : 0
+        }
+        if (a ~ /f$/ && s ~ /pkill( +-[A-Za-z0-9]+)* *$/) return 0
+        return (h && a ~ /^-/ && w ~ J3) ? k : 0
+      }
+      { gsub(/\\\\n/, "\001"); gsub(/\\\n/, "\001"); gsub(/\\t/, "\t"); n = split($0, P, /\001/); g = 0; t = ""
+        for (i = 1; i <= n; i++) {
+          if (i > 1 && i > g) { printf " "; t = t " " }
+          k = length(P[i]); t = (k < 200) ? t P[i] : substr(P[i], k - 199)
+          if (k < 200 && length(t) > 200) t = substr(t, length(t) - 199)
+          if (i < n && i >= g && P[i + 1] ~ /^[A-Za-z0-9_.-]/) g = joins(t, i + 1, n)
+          gsub(/\t/, " ", P[i]); printf "%s", P[i]
+        } }')
     gb_look
     return 0
   fi
+  case "$c" in *[A-Za-z0-9_.-]"$bs$bs"n[A-Za-z0-9_.-]*|*[A-Za-z0-9_.-]"$bs$NL"[A-Za-z0-9_.-]*)   # (the same, by builtins)
+    c=${c//"$bs$NL"/"$bs$bs"n}; c=${c//"$bs"t/ }; c=${c//$'\t'/ }; o=   # kit-lint: ok (at most SHORT chars)
+    while case "$c" in *"$bs$bs"n*) true;; *) false;; esac; do
+      w=${c%%"$bs$bs"n*}; r=${c#"$w$bs$bs"n}; c=$r; o=$o$w; a= k=
+      s=$o f=; [ "${#s}" -lt 200 ] || { s=${s:$((${#s} - 200))}; f=1; }
+      s=${s//[\"\']/}; s=${s//$'\002'/ }; s=${s//"$bs"n/$NL}   # kit-lint: ok (200 characters)
+      ! [[ $s =~ (git[.])?[A-Za-z0-9_-]+$ ]] || a=${BASH_REMATCH[0]}
+      case "$o" in *[A-Za-z0-9_-]) ;; *) a=;; esac; case "$r" in [A-Za-z0-9_.-]*) ;; *) a=;; esac
+      s=${s%"$a"}; [ -n "$f" ] || s=" $s"
+      ! [[ $s =~ ([=\<\>][\ \\]*|[$])$ ]] || a=
+      w=$a
+      while [ -n "$a" ]; do
+        b=${r%%[!A-Za-z0-9_.-]*}; r=${r#"$b"}; w=$w$b
+        [ "$b" != sh ] || k=sh
+        case "$a$bs$b" in *"$bs"-lease|*"$bs"-with-lease|*"$bs"-verify|-"$bs"-hard) ;; *"$bs"[.-]*) a=;; esac
+        [ "${#w}" -le 20 ] || a=
+        case "$J1$J2" in *" $w"*) ;; *) [[ $w =~ $J3 ]] || a=;; esac
+        case "$r" in "$bs$bs"n*) r=${r#"$bs$bs"n}; [ -n "$r" ] || break;; *) break;; esac
+      done
+      if [ -n "$a" ]; then
+        d=${r:0:200}; [ "${#r}" -le 200 ] || d=$d$bs
+        d=${d//$'\002'/ }; d=${d//"$NL"/ }; b=${d//"$bs$bs"n/ }; b=${b//"$bs"n/ }   # kit-lint: ok (200 characters)
+        if [[ $b =~ $JD ]]; then a=
+        elif [[ $J1 = *" $w "* ]] && [ "$w" != merge ]; then
+          if [ -n "$k" ]; then
+            d=${d//[\"\']/}; d=${d//"$bs$bs"n/ }; d=${d//"$bs"n/;}';'   # kit-lint: ok (200 characters)
+            ! [[ $d =~ $JS ]] || a=
+          fi
+        elif ! [[ $d =~ $JE ]] && case "$w$d" in *e-*=*) [ "${d#=}" = "$d" ];; esac; then a=
+        elif [ "$w" = merge ]; then [[ $s =~ $JM ]] || a=
+        elif [ "$a$w" = ---hard ]; then [[ $s$a =~ $JR ]] || a=
+        elif ! [[ $s =~ $JV ]] || [[ $s = *$JK* ]]; then a=
+        elif [[ $J2 = *" $w "* ]]; then
+          case "$w" in *e-*) case "$a" in --for|--forc|--force) a=;; *) [[ $s =~ $JF ]] && ! [[ $s =~ $JG ]] || a=;; esac;; esac
+        else
+          case "$a" in *f) ! [[ $s =~ $JP ]] || a=;; esac
+          case "$a" in -*) [[ $w =~ $J3 ]] || a=;; *) a=;; esac
+        fi
+      fi
+      if [ -n "$a" ]; then o=$o${w#"$a"} c=$r; else o="$o "; fi
+    done
+    c=$o$c;;
+  esac
   c=${c//"$bs$bs"n/ }; c=${c//"$bs"$'\n'/ }; c=${c//"$bs"t/ }; c=${c//$'\t'/ }
   cmd=$c
 }
@@ -2364,6 +2480,14 @@ commit_text() { # $1 the command (norm_cmd) → CT
 # (gi\t<TAB>reset is git reset). In the last reading an escaped blank keeps its backslash: `--grep=reset\ --hard` is
 # one word to the shell, so `reset\` is no subcommand; the word after it is still read as a word (as before UAK-325:
 # `git push\ -f` stays refused), and a reading before the last makes it a plain blank (eval splits the words again).
+# UAK-410: a command word git.exe (any letter case, with or without a path, C:\Program Files\… too; at the start of the
+# line, after assignments, then, do …, env, sudo, timeout, xargs, bash -c, cmd /c, ssh HOST and the like with their
+# options, or find's -exec) is given as git in both lines, so every rule reads it so; as any other word it stays. And the
+# branch rule reads the word after -C, -c, --git-dir and --work-tree up to a blank, so git -C 'a b' branch -D x passed: a
+# line where git, options of its own with their quoted or escaped values, branch and a delete flag stand has "git branch
+# -D" added at the end of its words (added, so what the rules read before is all there, and no line more).
+# HONEST LIMIT: a runner not in that list, GIT without .exe; git.exe after the first 1,000 characters of a line past
+# SHORT; and for the branch rule git or branch with a quote or a backslash inside, a line's text after 8,000 characters.
 # Returns 1, SW empty, when its awk fails or stops short.
 # Cost: builtins up to SHORT, one awk past it (bash 3.2, where SHORT is 0: always). The awk is linear on any input: a
 # line is read through its bytes (split ""), its pieces go to an array printed one by one (no string grown a piece at
@@ -2372,8 +2496,17 @@ commit_text() { # $1 the command (norm_cmd) → CT
 shell_words() { # $1 segments, one per line; $2 levels (1 or 3) → SW, SWN
   local t=$1 lv=${2:-1} T=$'\t' q="'" D='"' B='\' end=$'\001'uak-sw-end rest line raw x o c st r l v k e d u
   local P0='[\\'"'"'"$]' P2='[\\"]' P3='[\\'"'"']' cA=$'\a' cB=$'\b' cE=$'\033' cF=$'\f' cN=$'\n' cR=$'\r' cV=$'\v'
+  local y= z= h= f= n=0 XV= XS= XQ= QF= Qd= Qf= g='[Gg][Ii][Tt][.][Ee][Xx][Ee]'
   SWN=1 SW=$t
-  case "$t" in *[\\\'\"]*|*"$T"*) ;; *) return 0;; esac
+  case "$t" in *[\\\'\"]*|*"$T"*|*[Gg][Ii][Tt].[Ee][Xx][Ee]*) ;; *) return 0;; esac
+  # For the two readings of UAK-410, the same patterns in the awk (as literals: busybox compiles any other at each use)
+  # and in bash: XV an option that takes the next word, XS a word that may stand before a command; QF, Qd and Qf the flags
+  # -D, -d and -f of git branch in a text with its quotes; XQ an option of git that takes the next word.
+  XV='^-[ugCnskILPdEpFJoDRTU]$'
+  XS='^([A-Za-z_][A-Za-z0-9_]*[+]?=.*|[!{]|then|do|else|elif|if|while|until|[0-9][0-9.]*[smhd]?|\/\/?[cCkK]|(.*\/)?(command|exec|env|builtin|nice|nohup|time|timeout|setsid|stdbuf|ionice|sudo|doas|xargs|eval|watch|winpty|cmd|(ba|z|da|k)?sh)([.]exe)?|.*Program)$'
+  y='[[:space:]"'"'"']' z='([[:space:]"'"'"']|$)'
+  QF=$y'-[A-Za-z]*D[A-Za-z]*'$z Qd=$y'(-[A-Za-z]*d[A-Za-z]*|--del(e(te?)?)?)'$z Qf=$y'(-[A-Za-z]*f[A-Za-z]*|--fo(r(ce?)?)?)'$z
+  XQ='^["'"'"']?(-[Cc]|--git-dir|--work-tree)["'"'"']?[[:space:]]+'
   SWN=2
   if [ "${#t}" -gt "$SHORT" ]; then
     SW=$(printf '%s\n' "$t" | awk -v lv="$lv" 'BEGIN { q = sprintf("%c", 39); b = sprintf("%c", 92); D = sprintf("%c", 34)
@@ -2382,6 +2515,54 @@ shell_words() { # $1 segments, one per line; $2 levels (1 or 3) → SW, SWN
         ESC["t"] = T; ESC["v"] = sprintf("%c", 11); ESC[b] = b; ESC[q] = q; ESC[D] = D; ESC["?"] = "?"
         for (k = 1; k < 32; k++) CTL[sprintf("%c", k)] = 1
         CTL[sprintf("%c", 127)] = 1 }
+      # The words h with a command word git.exe as git; raw, the global, the same.
+      function sw_exe(h,   e, r, x, v, a, f) {
+        if (!index(tolower(h), "git.exe")) return h
+        e = 0; r = h
+        while (match(r, /[^ ]+/)) {
+          x = substr(r, RSTART, RLENGTH); e += RSTART + RLENGTH - 1; r = substr(r, RSTART + RLENGTH)
+          if (x ~ /^(.*[^A-Za-z0-9_ .=+:@,-]|[A-Za-z]:.*)?'"$g"'$/ || (x ~ /^Files.*'"$g"'$/ && substr(h, 1, e - length(x)) ~ /Program +$/)) {
+            r = substr(h, 1, e - length(x)) "git" r
+            # (raw only where push is its subcommand: push_dynamic reads from the first git and gives up at any other
+            # one, so git.exe submodule foreach git push origin $B, asked on main, would pass; of 1,000 characters)
+            if (match(raw, /'"$g"'( |$)/)) {
+              h = substr(raw, 1, RSTART - 1); raw = substr(raw, RSTART); x = substr(raw, 8, 1000)
+              while (match(x, /^ +-[^ ]*/)) {
+                v = (substr(x, 1, RLENGTH) ~ /^ +(-[Cc]|--git-dir|--work-tree|--namespace)$/); x = substr(x, RLENGTH + 1)
+                if (v) sub(/^ +[^ ]+/, "", x)
+              }
+              raw = h (x ~ /^ +push( |$)/ ? "git" substr(raw, 8) : raw)
+            }
+            return r
+          }
+          if (f) { if (x ~ /^-(exec|ok)(dir)?$/) f = 0; continue }
+          if (x ~ /^-/) { v = (x ~ /'"$XV"'/); continue }
+          if (v) { v = 0; continue }
+          if (x ~ /'"$XS"'/) continue
+          sub(/^.*\//, "", x)
+          if (x == "ssh" || x == "su") a = 1
+          else if (x == "find") f = 1
+          else if (a) a = 0
+          else break
+        }
+        return h
+      }
+      # 1 when the text s, quotes kept, holds git, options of its own, and branch; the value of an option is one word.
+      # bu: the pieces of values read in this text, at most 1,500 (0.13 s with the awk of busybox); a text with more is
+      # read as before UAK-410 (4 KB of git -c and a quoted value, over and over, took 3.7 s: each git reads on over the rest).
+      function sw_branch(s,   r) {
+        while (match(s, /(^|[ \t\/"\047])(git|'"$g"')["\047]?[ \t]+["\047]?-/)) {
+          r = substr(s, RSTART + RLENGTH - 2, 4000); s = substr(s, RSTART + RLENGTH); sub(/^[ \t]/, "", r)
+          while (r ~ /^["\047]?-/) {
+            if (match(r, /'"$XQ"'/)) r = substr(r, RLENGTH + 1)
+            while (++bu <= 1500 && (match(r, /^\\"[^"]*\\"/) || match(r, /^\\./) || match(r, /^"([^"\\]|\\.)*"/) || match(r, /^\047[^\047]*\047/) || match(r, /^[^ \t"\047\\]+/))) r = substr(r, RLENGTH + 1)
+            if (!match(r, /^[ \t]+/)) break
+            r = substr(r, RLENGTH + 1)
+          }
+          if (r ~ /^["\047]?branch["\047]?[ \t]/) return 1
+        }
+        return 0
+      }
       function sw_byte(v) { v = v % 256; return v ? sprintf("%c", v) : "" }
       function sw_utf8(v) {
         if (v == 0) return ""
@@ -2425,8 +2606,17 @@ shell_words() { # $1 segments, one per line; $2 levels (1 or 3) → SW, SWN
         }
         return m
       }
-      { line = $0; raw = line; gsub(/["\047]/, "", raw); gsub(/\t/, " ", raw); tab = index(line, T)
-        if (!index(line, b) && !tab && !index(line, "$" q) && !index(line, "$" D)) { print raw; print raw; next }
+      { line = $0; raw = line; gsub(/["\047]/, "", raw); gsub(/\t/, " ", raw); tab = index(line, T); y = ""
+        if (index(line, "branch") && line ~ /["\047\\]/) {   # (of a line its first 8,000 characters)
+          h = substr(line, 1, 8000)
+          if ((h ~ /'"$QF"'/ || (h ~ /'"$Qd"'/ && h ~ /'"$Qf"'/)) && sw_branch(h)) y = " git branch -D"
+        }
+        h = tolower(raw); if (index(h, b)) gsub(/\\/, "", h)
+        exe = (index(h, tab ? ".exe" : "git.exe") || index(line, "$" q))
+        if (!index(line, b) && !tab && !index(line, "$" q) && !index(line, "$" D)) {
+          h = raw; if (exe) h = sw_exe(substr(raw, 1, 1000)) substr(raw, 1001)
+          print raw; print h y; next
+        }
         for (r = 1; r <= (tab ? 2 : 1); r++) {
           n = split(line, C, ""); m = 0
           for (k = 1; k <= n; k++) {
@@ -2436,9 +2626,11 @@ shell_words() { # $1 segments, one per line; $2 levels (1 or 3) → SW, SWN
           }
           n = m
           for (l = 1; l <= lv; l++) { m = sw_level(n, l == lv); n = 0; for (k = 1; k <= m; k++) if (O[k] != "") I[++n] = O[k] }
-          print raw
-          for (k = 1; k <= n; k++) { x = I[k]; if (x == q || x == D) continue; if (x in CTL) x = " "; printf "%s", x }
-          printf "\n"
+          h = ""; k = 1
+          if (exe) { for (; k <= n && k <= 1000; k++) { x = I[k]; if (x == q || x == D) continue; if (x in CTL) x = " "; h = h x } h = sw_exe(h) }
+          print raw; printf "%s", h
+          for (; k <= n; k++) { x = I[k]; if (x == q || x == D) continue; if (x in CTL) x = " "; printf "%s", x }
+          print y
         }
       }
       END { printf "%cuak-sw-end", 1 }' 2>/dev/null) || { SW=; return 1; }
@@ -2450,8 +2642,24 @@ shell_words() { # $1 segments, one per line; $2 levels (1 or 3) → SW, SWN
   while :; do
     line=${rest%%"$NL"*}
     raw=${line//[\"\']/}; raw=${raw//"$T"/ }   # kit-lint: ok (at most SHORT chars)
-    r=0
-    case "$line" in *"$B"*|*"$T"*|*'$'[\"\']*) r=1;; *) SW=$SW$raw$NL$raw$NL;; esac
+    r=1 z=$lv y=
+    case "$line" in *"$B"*|*"$T"*|*'$'[\"\']*) z=0;; esac   # (else the line has no word to read: raw is its words)
+    case "$line" in *-*branch*) case "$line" in *[\\\'\"]*)
+      if [[ $line =~ $QF ]] || { [[ $line =~ $Qd ]] && [[ $line =~ $Qf ]]; }; then
+        x=$line
+        while [[ $x =~ (^|[[:space:]/\"\'])(git|$g)[\"\']?[[:space:]]+[\"\']?- ]]; do
+          c=${BASH_REMATCH[0]}; c=${x%%"$c"*}$c; x=${x#"$c"}; o=-$x
+          case "$c" in *[\"\']-) c=${c%-}; o=${c#"${c%?}"}$o;; esac
+          while [[ $o =~ ^[\"\']?- ]]; do
+            ! [[ $o =~ $XQ ]] || o=${o:${#BASH_REMATCH[0]}}
+            while [ "$((n += 1))" -le 1500 ] && { [[ $o =~ ^\\\"[^\"]*\\\" ]] || [[ $o =~ ^\\. ]] || [[ $o =~ ^\"([^\"\\]|\\.)*\" ]] || [[ $o =~ ^\'[^\']*\' ]] || [[ $o =~ ^[^[:space:]\"\'\\]+ ]]; }; do o=${o:${#BASH_REMATCH[0]}}; done
+            [[ $o =~ ^[[:space:]]+ ]] || break
+            o=${o:${#BASH_REMATCH[0]}}
+          done
+          if [[ $o =~ ^[\"\']?branch[\"\']?[[:space:]] ]]; then y=' git branch -D'; break; fi
+        done
+      fi;; esac;;
+    esac
     while [ "$r" -gt 0 ]; do
       if [ "$r" = 1 ]; then x=${line//"$T"/ }   # kit-lint: ok (at most SHORT chars)
       else
@@ -2462,7 +2670,7 @@ shell_words() { # $1 segments, one per line; $2 levels (1 or 3) → SW, SWN
         while case "$x" in *" $T"*|*"$T$T"*) true;; *) false;; esac; do x=${x//" $T"/"  "}; x=${x//"$T$T"/"$T "}; done   # kit-lint: ok (at most SHORT chars)
         x=${x//"$T"/"$B"t}   # kit-lint: ok (at most SHORT chars)
       fi
-      l=0
+      l=$z
       while [ "$l" -lt "$lv" ]; do
         o= st=0
         while [ -n "$x" ]; do
@@ -2511,8 +2719,33 @@ shell_words() { # $1 segments, one per line; $2 levels (1 or 3) → SW, SWN
         done
         x=$o; l=$((l + 1))
       done
-      x=${x//[\"\']/}; x=${x//[[:cntrl:]]/ }   # kit-lint: ok (at most SHORT chars)
-      SW=$SW$raw$NL$x$NL
+      if [ "$z" = "$lv" ]; then x=$raw; else x=${x//[\"\']/}; x=${x//[[:cntrl:]]/ }; fi   # kit-lint: ok (at most SHORT chars)
+      case "$x" in *[Gg][Ii][Tt].[Ee][Xx][Ee]*)
+        d= e=$x v= h= f=
+        while :; do
+          c=${e%%[! ]*}; d=$d$c; e=${e#"$c"}; c=${e%%" "*}; e=${e#"$c"}
+          [ -n "$c" ] || break
+          if [[ $c =~ ^(.*[^A-Za-z0-9_\ .=+:@,-]|[A-Za-z]:.*)?$g$ ]] || { [[ $c =~ ^Files.*$g$ ]] && [[ $d =~ Program\ +$ ]]; }; then
+            x=${d}git$e
+            if [[ $raw =~ $g([[:space:]]|$) ]]; then
+              c=${BASH_REMATCH[0]}; c=${raw%%"$c"*}; o=${raw:$((${#c} + 7))}; e=$o   # (only before push: see the awk)
+              while [[ $e =~ ^\ +-[^\ ]* ]]; do
+                l=${BASH_REMATCH[0]}; e=${e#"$l"}
+                case "${l##* }" in -[Cc]|--git-dir|--work-tree|--namespace) ! [[ $e =~ ^\ +[^\ ]+ ]] || e=${e#"${BASH_REMATCH[0]}"};; esac
+              done
+              ! [[ $e =~ ^\ +push(\ |$) ]] || raw=${c}git$o
+            fi
+            break
+          fi
+          d=$d$c
+          if [ -n "$f" ]; then case "$c" in -exec|-execdir|-ok|-okdir) f=;; esac; continue; fi
+          case "$c" in -*) v=; ! [[ $c =~ $XV ]] || v=1; continue;; esac
+          if [ -n "$v" ]; then v=; continue; fi
+          ! [[ $c =~ $XS ]] || continue
+          case "${c##*/}" in ssh|su) h=1;; find) f=1;; *) [ -n "$h" ] || break; h=;; esac
+        done;;
+      esac
+      SW=$SW$raw$NL$x$y$NL
       r=$((r + 1)); case "$line" in *"$T"*) [ "$r" -le 2 ] || r=0;; *) r=0;; esac
     done
     case "$rest" in *"$NL"*) rest=${rest#*"$NL"};; *) break;; esac
