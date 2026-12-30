@@ -5501,8 +5501,7 @@ guard_rule_dynamic_word() {
 # file that sets it, code of another language (python3 -c), a here-document for ssh, a wrapper that UAK-326 does not know (strace, ionice,
 # taskset, flock, busybox env, npx env, echo UAK_GH=x | xargs env), a program that UAK-412 reads and UAK-326 does not (parallel,
 # docker run -e, docker exec c env, tmux, sed e, awk system(), rg --pre, a line written to a startup file), a command two quotes deep in the value of a variable
-# (X='env -S "env 'NAME=x' a"'), a text that echo makes for what a program takes from a variable or a setting and runs later
-# (GIT_EDITOR=$(echo 'NAME=x cmd'), alias, git -c alias.x=), git clone -u X; and names left out as people and agents are told to set them,
+# (X='env -S "env 'NAME=x' a"'), git clone -u X; and names left out as people and agents are told to set them,
 # though git or the shell reads the value: UAK_REMOTE, UAK_BASE, UAK_PORT_BASE; and UAK_MERGE_ENGINE, which names no program (the merge is
 # made by this copy of the engine and not the main checkout's) and which bin/uak sets in its own text. Refused though it sets nothing: a
 # search for NAME= beside a shell that runs what it is sent (cat f | bash; grep 'UAK_GH=' g), beside env $x or beside any -c "$x"; a message
@@ -5590,22 +5589,23 @@ guard_rule_kit_names() {
       if (s ~ /[\004-\006]/) { t = s; gsub(/\005\\/, "_", t); gsub(/[\004-\006]/, "_", t); print t; gsub(/\004/, " ", s); gsub(/\005/, "", s); gsub(/\006/, " ; ", s) }
       print s
     }
-    # MSG=\047see NAME=x\047; git commit -m "$MSG" (review 2): a piece that is one assignment of a quoted text (1) waits in HP. It is
-    # said at the end, as any other, unless SF still holds (each other piece is a command of these two lists, so none runs what it is
-    # handed) and each $MSG in the whole text (RC) is one that stands in double quotes, in no $( ), in a command of the first list (OK).
+    # MSG=\047see NAME=x\047; git commit -m "$MSG" (review 2): a piece that is one assignment of a quoted text (kept) waits in HP. It counts at
+    # the end, as any other and as a command of its own (cap), unless SF still holds (each other piece is a command of the two lists of held,
+    # so none runs what it is handed) and each $MSG in the whole text (RC) stands in double quotes, in no $( ), in a command of the first list (OK).
     # So a copy ends it wherever it is made (review 3): W="$MSG", $(echo "$MSG"), a here-document, git push --exec="$MSG". A command of the
     # second list may not name it with no $ either: [[ MSG -eq 1 ]]. "${MSG@P}", $1 and $_ hand a text on unseen, printf %d and $a[$MSG] count
     # it in zsh, some variables run what they hold (GIT_EXTERNAL_DIFF, PAGER, BASH_ENV), and git fetch --upload-pack runs its value.
     function runvar(v) { return v ~ /^(GIT|LESS|UAK)|PAGER|EDITOR|VISUAL|BROWSER|ASKPASS|PROMPT|ENV|PS[0-9]/ }
+    function kept(s,   v) {
+      if (g == "-" || !index(s, "UAK_") || s !~ /^ *((export|local|readonly|declare|typeset)( +-[rx]+)? +)?[A-Za-z_][A-Za-z0-9_]*=(\047[^\047]*\047|"([^"\\]|\\.)*") *$/) return 0
+      v = substr(s, 1, index(s, "=") - 1); sub(/^.* /, "", v); if (runvar(v)) SF = 0
+      HV[++hv] = v; HP[hv] = s; return 1
+    }
     function held(s,   t, v, j, k, P) {
       if (s !~ /[^ ]/) return 0
       t = s; gsub(/[$][{][A-Za-z_][A-Za-z0-9_]*[}]/, "", t)
       if (index(t, "${") || index(t, "$[") || t ~ /[$][A-Za-z_][A-Za-z0-9_]*[[]/) { SF = 0; return 0 }
-      if (index(s, "UAK_") && s ~ /^ *((export|local|readonly|declare|typeset)( +-[rx]+)? +)?[A-Za-z_][A-Za-z0-9_]*=(\047[^\047]*\047|"([^"\\]|\\.)*") *$/) {
-        v = substr(s, 1, index(s, "=") - 1); sub(/^.* /, "", v)
-        if (runvar(v)) { SF = 0; return 0 }
-        HV[++hv] = v; HP[hv] = s; return 1
-      }
+      if (kept(s)) return 1
       t = s; sub(/^ *((do|then|else|elif|if|while|until|!) +)*/, "", t)   # kit-lint: ok (words read, not run)
       v = t; gsub(/["\047\\]/, "", v)
       if (t ~ /^(git +(commit|tag)|gh +(pr|issue) +(create|edit|comment|review|close)|grep|egrep|fgrep|rg|echo|printf)( |$)/ && !index(v, "--pre") && !index(v, "--hostname") && v !~ /^printf +-|^printf.*%[^s%]/) {
@@ -5618,9 +5618,9 @@ guard_rule_kit_names() {
       }
       SF = 0; return 0
     }
-    # A text that a $( ) or read takes from a here-document or a here-string is one in a variable or an argument that no quote shows:
-    # GIT_EDITOR=$(cat <<EOF …). x, its lines, count as commands of their own (CAP) where SF does not hold, as MSG=\047NAME=x\047 does; not in a
-    # message: git commit -m "$(cat <<EOF …)". Only a line that starts as a setting may: the words of its first command say so.
+    # A text that $( ) or read takes from echo, printf, a here-document or a here-string is handed on as one in a variable is: GIT_EDITOR=$(echo
+    # \047NAME=x cmd\047). x, its commands, count as said (CAP) where SF does not hold, as MSG=\047NAME=x\047 does; not in a message: git commit -m
+    # "$(cat <<EOF …)". Only one that starts as a setting may is kept: its first word says so.
     function msgcmd(t) { return substr(t, 1, 400) ~ /^ *([A-Za-z_][A-Za-z0-9_]*=[^ ]* +)*((ba)?sh +)?([^ ]*\/)?(git +(commit|tag)|gh +(pr|issue|api|release)|uak +(msg|learn|note|done|ask|approve|reject)) / }
     function cap(x,   j, k, P, t) {
       if (g == "-" || !index(x, "UAK") || (SB && msgcmd(U[d - 1]))) return
@@ -5633,9 +5633,13 @@ guard_rule_kit_names() {
     # PI: where the command at depth 0 starts. RD: a read, or the end of a loop, stands on this line, so the here-documents of the line are its text.
     function cut(   t, j) {
       t = U[d] u
-      if (!SF || tn > 1 || !held(t)) say(t)
+      if (tn > 1 || !(SF ? held(t) : kept(t))) say(t)
       j = (t ~ /^ *([A-Za-z_][A-Za-z0-9_]*=[^ ]* +)*(read|mapfile|readarray|done)( |$)/); if (j) RD = 1   # kit-lint: ok (words read, not run)
       if ((SB || j) && (j = index(t, "@UAK-HS@"))) cap(substr(t, j + 8))
+      else if (SB && t ~ /^ *((command|builtin) +)?([^ ]*\/)?(echo|printf) /) {
+        sub(/^ *((command|builtin) +)?[^ ]* +(-[neE]+ +)*/, "", t); cap(t)
+        if (sub(/^(\047[^\047]*\047|"[^"]*"|[^ ]*) +/, "", t)) cap(t)   # (after the format of printf)
+      }
       U[d] = u = ""; m = 0; mu = 0; inw = rn = 0; cm = 1; if (!d) { PI = i; gp = 0 }
     }
     # SB: the depth of the outermost $( ), ` ` or <( ) that is open, 0 with none (a plain ( ) hands its text to nobody).
@@ -5814,14 +5818,15 @@ guard_rule_kit_names() {
         for (j = 2; j <= k; j++) if (match(P[j], /^[A-Za-z0-9_]*/) && substr(P[j], RLENGTH + 1, 2) ~ /^(=|:=|[+]=|\[)/ && (("UAK_" substr(P[j], 1, RLENGTH)) in IS)) break
         if (j > k) { e = t; gsub(/[$][{]/, "", e); if (!index(e, "{") || !index(e, "K")) { print "."; exit } }
       }
-      SF = (g != "-" && length(s) <= 32768 && s ~ /=["\047]|<</); hv = gp = cn_ = 0
+      SF = (g != "-" && length(s) <= 32768 && s ~ /=["\047]|<<|[$][(]|`/); hv = gp = cn_ = 0
       if (SF) {
         k = split(s, P, /[$]/)
         for (j = 2; j <= k; j++) { match(P[j], /^[^A-Za-z0-9_ ]*/); t = substr(P[j], RLENGTH + 1, 200); match(t, /^[A-Za-z0-9_]*/); RC[substr(t, 1, RLENGTH)]++ }
       }
       TX[nt = 1] = s; TL[1] = 0
       for (tn = 1; tn <= nt; tn++) { LV = TL[tn]; reads(TX[tn]) }
-      for (j = 1; j <= hv; j++) if (!SF || RC[HV[j]] + 0 != OK[HV[j]] + 0) say(HP[j])
+      for (j = 1; j <= hv; j++) if (RC[HV[j]] + 0 != OK[HV[j]] + 0) SF = 0
+      if (!SF) for (j = 1; j <= hv; j++) { say(HP[j]); t = substr(HP[j], index(HP[j], "=") + 1); gsub(/\006/, ";", t); gsub(/\004/, " ", t); gsub(/\005/, "", t); cap(t) }
       if (!SF) for (j = 1; j <= cn_; j++) say(CAP[j])
       print "."
     }
