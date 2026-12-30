@@ -206,19 +206,11 @@ newfiles=$(git ls-files --others --exclude-standard 2>/dev/null | grep '\.uak-ne
 # scanner was silently skipped because .githooks/pre-commit lost its executable bit.
 for h in "$hooks_dir"/*; do
   # uak-region:begin own-commit-msg
-  # UAK-395: the installed-hook check above skips source wrappers. UAK-305 added commit-msg here too.
-  # Check for its absence once, even if the glob matched no files or Git ignores executable bits.
-  if [ "$hooks_dir" = .githooks ] && [ -d kit/.githooks ]; then
-    if [ ! -f .githooks/commit-msg ]; then
-      if [ -z "${own_msg_warned:-}" ]; then
-        warn ".githooks/commit-msg is missing. Restore it with git checkout origin/main -- .githooks/commit-msg"
-        own_msg_warned=yes
-      fi
-    elif [ "$h" = .githooks/commit-msg ] && [ ! -x "$h" ] && [ "$fix" = no ]; then
-      case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) break;; esac
-      warn "$h is not executable. Restore it with git checkout origin/main -- $h"
-      continue
-    fi
+  # UAK-395: UAK-305 added a source wrapper outside the installed hooks checked above.
+  # Warn once even for an empty glob. Leave the executable-bit failure and --fix to the loop below.
+  if [ "$hooks_dir" = .githooks ] && [ -d kit/.githooks ] && [ ! -f .githooks/commit-msg ] && [ -z "${own_msg_warned:-}" ]; then
+    warn ".githooks/commit-msg is missing. Restore it with git checkout origin/main -- .githooks/commit-msg"
+    own_msg_warned=yes
   fi
   # uak-region:end own-commit-msg
   [ -f "$h" ] || continue
