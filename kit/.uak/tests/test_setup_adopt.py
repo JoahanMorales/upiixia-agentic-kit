@@ -146,7 +146,7 @@ class NoBrowser(Exception):
     """A case that needs Chromium and finds none: main prints `SKIP name (no browser)`."""
 
 
-def under_node(root, scenario, lang="en"):
+def under_node(root, scenario, lang="en", more=()):
     """SCENARIO run under node with workspace.js and the page's pure functions alone (no DOM)."""
     node = shutil.which("node")
     if not node:
@@ -155,7 +155,7 @@ def under_node(root, scenario, lang="en"):
     missing = [n for n in PURE if "function %s(" % n not in code]
     expect(not missing, "the page has the functions that decide what an adoption shows: missing %s" % missing)
     sources = [(root / ".uak/bin/lib/workspace.js").read_text(encoding="utf-8"), "var UAKWorkspace = window.UAKWorkspace;"]
-    sources += re.findall(r"var OWN_HOOKS = \"[^\"]+\";", code) + [tf.page_function(code, n) for n in PURE]
+    sources += re.findall(r"var OWN_HOOKS = \"[^\"]+\";", code) + [tf.page_function(code, n) for n in PURE + tuple(more)]
     done = subprocess.run([node, "-e", tf.NODE_PROGRAM], text=True, encoding="utf-8", capture_output=True, timeout=60,
                           input=json.dumps({"language": lang, "sources": sources, "tree": [], "scenario": scenario, "reduced": False}))
     expect(done.returncode == 0, "the page's functions run: %s" % done.stderr[-1500:])
@@ -640,6 +640,119 @@ def a_refused_adoption_is_offered_again_after_a_reload(root, tmp):
     return "browser"
 
 
+def screens_of(root, states):
+    """The screen each state opens on when the address names no step: the page's own screenFor, run under node."""
+    return under_node(root, """updateSkipped = false; latestDashboard = null; var out = {}, states = %s;
+      Object.keys(states).forEach(function (name) { out[name] = screenFor(states[name], {}); }); return out;""" % json.dumps(states), more=("modeOf", "journeyStep", "screenFor"))
+
+
+def server_states(root, tmp):
+    """What the server says of one project, install after install (stand-in installer), by name."""
+    top = team_project(tmp)[0]
+    script, states = fake_installer(root, tmp / "kit", "ok"), {}
+    (script.parent / "kit/.uak").mkdir(parents=True)
+    shutil.copyfile(str(root / ".uak/VERSION"), str(script.parent / "kit/.uak/VERSION"))   # the kit this setup carries
+
+    def read(srv, name):
+        states[name] = json.loads(wizard.request(srv, "GET", "/api/status")[1].decode("utf-8"))
+
+    def look(srv, name):
+        expect(wizard.request(srv, "POST", "/api/inspect", {"target": str(top)})[0] == 200, "%s: the folder is read" % name)
+        read(srv, name)
+
+    def install(srv, name, how, busy="", ask="install", **options):
+        (script.parent / "how").write_bytes(how.encode("utf-8"))
+        (script.parent / "wait").write_bytes(b"1.5" if busy else b"0")
+        status, body, _ = wizard.request(srv, "POST", "/api/" + ask, dict(BASE, **options))
+        expect(status == 202, "%s: taken: %s %s" % (name, status, body))
+        if busy:
+            read(srv, busy)
+        srv.worker.join(60)
+        read(srv, name)
+    with wizard.LiveServer(str(top), installer=script) as srv:
+        look(srv, "not installed")
+        install(srv, "plain install refused", "dirty")
+        look(srv, "plain install refused, folder read again")
+        install(srv, "adoption refused", "dirty", adopt=True)
+        look(srv, "adoption refused, folder read again")
+        install(srv, "adoption cut half way", "half", adopt=True)
+        look(srv, "adoption cut half way, folder read again")
+        install(srv, "installed", "ok", busy="installing", ask="repair")
+        install(srv, "update stopped", "dirty", ask="repair")
+    with wizard.LiveServer(str(top), installer=script) as srv:   # setup was closed and opened again: the kit is there
+        look(srv, "installed, can be repaired")
+        (top / ".uak/VERSION").write_bytes(b"1.0.0\n")
+        look(srv, "an update is available")
+    shutil.rmtree(str(top / ".uak"))
+    with wizard.LiveServer(str(top), installer=script) as srv:   # refused, then the kit is installed in a terminal: the refusal is old
+        look(srv, "not installed")
+        install(srv, "adoption refused", "dirty", adopt=True)
+        (script.parent / "how").write_bytes(b"ok")
+        done = subprocess.run([wizard.MODULE.bash_binary(), str(script), str(top)], capture_output=True, text=True, timeout=60)
+        expect(done.returncode == 0, "the stand-in installs: %s" % done.stderr)
+        read(srv, "refused, then installed in a terminal")
+        look(srv, "refused, then installed in a terminal, folder read again")
+    return states
+
+
+def only_a_refused_adoption_opens_elsewhere(root, tmp):
+    """Where the page opens with no step in its address. Every line but the refused adoption's is what the page did before UAK-345."""
+    if not shutil.which("node"):
+        raise NoBrowser("no node")
+    states = server_states(root, tmp)
+    facts = {n: (bool(s["installed"]), bool(s["can_repair"]), s["phase"]) for n, s in states.items()}
+    expect(facts["adoption refused"] == facts["plain install refused"] == (False, True, "error"), "the server's flags do not tell them apart: %s" % facts)
+    expect(facts["installed, can be repaired"][:2] == (True, True) and states["an update is available"]["versions"]["older"], "the states are what their names say: %s" % facts)
+    expect(facts["installing"][2] == "installing" and facts["installed"] == (True, True, "installed"), "and these: %s" % facts)
+    # Words of a refusal over a kit that is there (none is known to happen) decide nothing.
+    states["installed, with a refusal's words"] = dict(states["installed, can be repaired"], error="x", details=states["adoption refused"]["details"])
+    want = {"not installed": "project", "plain install refused": "update", "plain install refused, folder read again": "project",
+            "adoption refused": "install", "adoption refused, folder read again": "install",
+            "adoption cut half way": "update", "adoption cut half way, folder read again": "update", "installing": "install",
+            "installed": "rules", "update stopped": "update", "installed, can be repaired": "rules", "an update is available": "update",
+            "refused, then installed in a terminal": "update", "refused, then installed in a terminal, folder read again": "update",
+            "installed, with a refusal's words": "rules"}
+    got = screens_of(root, states)
+    expect(got == want, "another screen than expected (state: got, expected): %s" % {n: (got.get(n), want.get(n)) for n in set(got) | set(want) if got.get(n) != want.get(n)})
+
+
+def a_new_tab_after_a_refused_adoption_offers_it_again(root, tmp):
+    """The terminal's link has no step in it: it opens Install with the refusal, and the next try adopts."""
+    found = guide.chromium()
+    if not found:
+        raise NoBrowser()
+    sync_playwright, kwargs = found
+    with sync_playwright() as p:
+        browser = p.chromium.launch(args=["--no-sandbox"], **kwargs)
+        for name, again in (("tab", False), ("read-again", True)):
+            (tmp / name).mkdir()
+            top = team_project(tmp / name)[0]
+            script = fake_installer(root, tmp / name / "kit", "dirty")
+            with wizard.LiveServer(str(top), installer=script) as srv:
+                wizard.request(srv, "POST", "/api/inspect", {"target": str(top)})
+                expect(wizard.request(srv, "POST", "/api/install", dict(BASE, adopt=True))[0] == 202, "the adoption is asked")
+                srv.worker.join(60)
+                if again:
+                    wizard.request(srv, "POST", "/api/inspect", {"target": str(top)})
+                page = browser.new_context(viewport={"width": 1280, "height": 800}, reduced_motion="reduce", locale="en-US").new_page()
+                page.goto("http://127.0.0.1:%d/#code=%s" % (srv.server_port, srv.new_code()))
+                page.wait_for_selector("#content:not([data-loading])")
+                expect(page.evaluate(SCREEN) == "install", "%s: it opens on Install, not on %s" % (name, page.evaluate(SCREEN)))
+                shown = page.inner_text("#screen-install")
+                expect("not in a commit" in shown and "None will be changed" in shown and ".uak-new" not in shown, "%s: with the refusal and the adoption: %s" % (name, shown))
+                expect(page.inner_text("#h-install") == "Nothing was installed" and not page.is_visible("#repair"), "%s: %s" % (name, shown))
+                (script.parent / "how").write_bytes(b"ok")
+                page.click("#install")
+                page.wait_for_selector("#screen-project[data-on]")
+                expect(page.is_checked("input[name=mode][value=marathon]") and page.is_visible("#adopt-choice") and page.is_checked("#adopt"), "%s: offered again, and chosen" % name)
+                chosen(page)
+                page.click("#install")
+                calls = installs(script, 2, page)
+                expect(len(calls) == 2 and all("--adopt" in c and "--update" not in c for c in calls), "%s: no plain update into the team's files: %s" % (name, calls))
+        browser.close()
+    return "browser"
+
+
 # Names, a class, a command and what the page reads in the installer's output: never shown as sentences.
 NOT_WORDS = ("Claude Code", "Gemini CLI", "v run-status error", "bash .uak/githooks/pre-commit", "it passes on HEAD")
 
@@ -669,7 +782,8 @@ def new_sentences_have_spanish(root, tmp):
 TESTS = [install_command_builds_adopt, adopt_with_sprint_is_refused, the_install_rows_for_adoption_list_new_files_only,
          the_words_after_an_adoption_fit_what_happened, new_sentences_have_spanish,
          the_page_adopts_an_existing_repository, the_option_and_the_proposals_stay_in_sight,
-         the_install_screen_and_its_request_say_the_same, a_refused_adoption_is_offered_again_after_a_reload]
+         the_install_screen_and_its_request_say_the_same, a_refused_adoption_is_offered_again_after_a_reload,
+         only_a_refused_adoption_opens_elsewhere, a_new_tab_after_a_refused_adoption_offers_it_again]
 
 
 def main():
