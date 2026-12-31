@@ -60,7 +60,7 @@ LONG = "n" * 297  # with its ending: a name of 300 characters or more
 MID = "m" * 217  # with its ending: 220 characters or more, a name most systems can hold and the readers do not take
 CLAIMS_1 = {"blackbox/2026-12-01-11111.md": "\n".join(D1) + "\n", "blackbox/2026-12-02-11111.md": "\n".join(STALE2) + "\n",
             "metrics/2026-12-01-11111.tsv": "1000000\tdayonecmd\t-\t0\t-\t5\tagent-1\ttest\n",
-            "tokens/mac-a.md": tokens("mac-a", [("HACK-001", 1000000)]), "tokens/mac-c.md": tokens("mac-c", [("HACK-009", 64000000)]),
+            "tokens/mac-a.md": tokens("mac-a", [("HACK-001", 1000000)]), "tokens/mac-c.md": tokens("mac-c", [("main", 64000000)]),
             "blackbox/2026-12-05-44444.md": "\n".join(MORNING) + "\n", "blackbox/2026-12-06-44444.md": "\n".join(GROWN[:3]) + "\n",
             "metrics/2026-12-05-44444.tsv": "1300000\tmorningcmd\t-\t0\t-\t5\tagent-1\ttest\n",
             # Committed first, and its own stamp is the later one: the file's word wins over the commit's date.
@@ -68,19 +68,19 @@ CLAIMS_1 = {"blackbox/2026-12-01-11111.md": "\n".join(D1) + "\n", "blackbox/2026
 BOX = {"blackbox/2026-12-02-11111.md": "\n".join(NEW2) + "\n", "blackbox/2026-12-03-33333.md": "\n".join(STALE3) + "\n",
        "blackbox/2026-12-02-22222.md": b"\n".join([l.encode() for l in D2 + HOSTILE] + [b"- bad \xff\xfe bytes", b""]),
        "metrics/2026-12-02-22222.tsv": "1086400\tdaytwocmd\t-\t0\t-\t5\tagent-1\ttest\n",
-       "tokens/mac-b.md": tokens("mac-b", [("HACK-002", 2000000)]), "tokens/mac-d.md": tokens("mac-d", [("HACK-008", 128000000)]),
+       "tokens/mac-b.md": tokens("mac-b", [("HACK-002", 2000000)]), "tokens/mac-d.md": tokens("mac-d", [("main", 128000000)]),
        "tokens/mac-c.md": tokens("mac-c", [("HACK-003", 4000000), ("T%s[31mX" % ESC + "B" * 300, 16000000)]),
        "blackbox/2026-12-05-44444.md": "\n".join(AFTERNOON) + "\n", "blackbox/2026-12-06-44444.md": "\n".join(GROWN) + "\n",
        "metrics/2026-12-05-44444.tsv": "1320000\tafternooncmd\t-\t0\t-\t5\tagent-1\ttest\n",
        "tokens/mac-e.md": tokens("mac-e", [("HACK-012", 500000)], "2026-12-02T11:00Z"),
-       "tokens/mac-f.md": tokens("mac-f", [("HACK-013", 1024000000)], "2026-12-02T09:00Z"),
+       "tokens/mac-f.md": tokens("mac-f", [("main", 1024000000)], "2026-12-02T09:00Z"),
        # Nothing below may reach a reader: other folders, names with `..` or odd characters, deeper paths.
        "tasks/HACK-001.md": "ID: HACK-001\nState: INTEGRATED\n", "inbox/log.md": "- 1 | 1 | x | all | note | - | planted\n",
        "tokens/a..b.md": tokens("evil", [("HACK-666", 512000000)]), "tokens/sub/deep.md": tokens("deep", [("HACK-667", 512000000)]),
        "blackbox/2026-12-02-4 4.md": bb("2026-12-02", 7, "odd name") + "\n", "blackbox/..hid.md": bb("2026-12-02", 8, "dots") + "\n"}
 CLAIMS_2 = {"blackbox/2026-12-03-33333.md": "\n".join(NEW3) + "\n", "tokens/mac-d.md": tokens("mac-d", [("HACK-004", 8000000)]),
             # Committed last, and its own stamp is the earlier one: the box copy (11:00) is read.
-            "tokens/mac-e.md": tokens("mac-e", [("HACK-014", 256000000)], "2026-12-02T09:00Z")}
+            "tokens/mac-e.md": tokens("mac-e", [("main", 256000000)], "2026-12-02T09:00Z")}
 EXPORT = "# exported\n" + D1[0] + "\n" + D2[0] + "\n"  # the old place (.uak/BLACKBOX.md): lines the branches hold too
 DRIVER = r'''
 import base64, json, os, subprocess, sys, time
@@ -366,11 +366,11 @@ def dash_snapshot_joins_both_branches(w):
            "the ledger rows of both days: %s" % sorted(k for k in files if k.startswith("metrics/")))
     expect(sorted(k for k in files if k.startswith("tokens/")) == ["tokens/mac-%s.md" % x for x in "abcdef"],
            "token files of both branches, and no file with an odd name: %s" % sorted(k for k in files if k.startswith("tokens/")))
-    expect(b"HACK-003" in files["tokens/mac-c.md"] and b"HACK-009" not in files["tokens/mac-c.md"], "tokens/mac-c.md: the newer file (claims-box) wins")
-    expect(b"HACK-004" in files["tokens/mac-d.md"] and b"HACK-008" not in files["tokens/mac-d.md"], "tokens/mac-d.md: the newer file (claims) wins")
+    expect(b"HACK-003" in files["tokens/mac-c.md"] and b"- main |" not in files["tokens/mac-c.md"], "tokens/mac-c.md: the newer file (claims-box) wins")
+    expect(b"HACK-004" in files["tokens/mac-d.md"] and b"- main |" not in files["tokens/mac-d.md"], "tokens/mac-d.md: the newer file (claims) wins")
     # The file's own `updated` stamp is asked first: it wins over the commit's date, each way.
-    expect(b"HACK-012" in files["tokens/mac-e.md"] and b"HACK-014" not in files["tokens/mac-e.md"], "tokens/mac-e.md: the box copy says 11:00, the claims copy 09:00 (committed last)")
-    expect(b"HACK-011" in files["tokens/mac-f.md"] and b"HACK-013" not in files["tokens/mac-f.md"], "tokens/mac-f.md: the claims copy says 12:00, the box copy 09:00")
+    expect(b"HACK-012" in files["tokens/mac-e.md"] and b"- main |" not in files["tokens/mac-e.md"], "tokens/mac-e.md: the box copy says 11:00, the claims copy 09:00 (committed last)")
+    expect(b"HACK-011" in files["tokens/mac-f.md"] and b"- main |" not in files["tokens/mac-f.md"], "tokens/mac-f.md: the claims copy says 12:00, the box copy 09:00")
     # claims-box holds only the black box, the ledger and the tokens: nothing else of it reaches the snapshot.
     expect(b"State: CLAIMED" in files.get("tasks/HACK-001.md", b""), "a task record on claims-box must not replace the one on claims: %r" % files.get("tasks/HACK-001.md"))
     expect(b"planted" not in files.get("inbox/log.md", b""), "inbox/ of claims-box must not be laid")
@@ -537,8 +537,8 @@ def deepening_is_bounded(w):
     # mac-d: the 128M of claims-box instead of the 8M of claims (committed later, but the 50th commit from the tip): 31.8 - 8 + 128, and
     # the bulk files of the case before when it ran.
     bulk = sum(1000 for k in s["files"] if k.startswith("tokens/bulk"))
-    expect(b"HACK-008" in s["files"]["tokens/mac-d.md"] and total == 151800000 + bulk, "past the bound the snapshot reads the box copy of tokens/mac-d.md: total %d" % total)
-    expect("Tokens: %.1fM" % (total / 1e6) in line, "past the bound the digest reads the box copy, as the snapshot does: %r against %d" % (line, total))
+    expect(b"- main |" in s["files"]["tokens/mac-d.md"] and b"HACK-004" in s["files"]["tokens/mac-d.md"] and total == 159800000 + bulk, "past the bound the snapshot reads the box copy of tokens/mac-d.md: total %d" % total)
+    expect("Tokens: %.1fM" % ((total - 8000000) / 1e6) in line, "past the bound the digest reads the box copy, as the snapshot does: %r against %d" % (line, total))
     return line[:40]
 
 
