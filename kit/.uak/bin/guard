@@ -6143,11 +6143,11 @@ guard_rule_kit_names() {
     function exact(s,   x, y, z) {
       x = raw; gsub(/\\\\/, "\002", x); if (!match(x, /"command"[ \t\r\n]*:[ \t\r\n]*"/)) return s
       x = substr(x, RSTART + RLENGTH); gsub(/\\"/, "\003", x); x = substr(x, 1, index(x, D) - 1); gsub(/\003/, D, x)
-      y = x; gsub(/\\/, "\002", y); z = s; gsub(/\\/, "\002", z); if (y != z || index(s, "\002")) return s
+      y = x; gsub(/\\/, "\002", y); z = s; gsub(/\\/, "\002", z); if (y != z) return s
       ln = 0; return x
     }
     function listed(s,   n, p, k, x, y, c, dq, e, w, m, P) {
-      if (index(s, b "r" b "n")) return 0   # (a line that ends in CR and LF: Git Bash may read the end word there)
+      if (index(s, b "r" b "n") || s ~ /[\002-\005]/) return 0   # (a line that ends in CR and LF: Git Bash may read the end word there; a sign that is written here)
       if (ln == 2) s = exact(s)
       if (!ln && filed(s)) return 1
       n = length(s); p = 1; m = NW = dq = has = PP = SN = 0; cur = ""
