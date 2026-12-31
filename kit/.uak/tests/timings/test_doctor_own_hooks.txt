@@ -1,0 +1,4 @@
+# measured 2026-12-29 52574365333
+# Linux 3.62 s, Windows 14.52 s. Include the local remote and the POSIX-only FIFO swap.
+ci 5
+windows 20

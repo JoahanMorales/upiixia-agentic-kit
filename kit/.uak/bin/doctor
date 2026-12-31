@@ -205,6 +205,14 @@ newfiles=$(git ls-files --others --exclude-standard 2>/dev/null | grep '\.uak-ne
 # Hooks must be executable where git checks the bit (macOS/Linux). Why (MLB hackathon, Codex): the pre-commit
 # scanner was silently skipped because .githooks/pre-commit lost its executable bit.
 for h in "$hooks_dir"/*; do
+  # uak-region:begin own-commit-msg
+  # UAK-395: UAK-305 added a source wrapper outside the installed hooks checked above.
+  # Warn once even for an empty glob. Leave the executable-bit failure and --fix to the loop below.
+  if [ "$hooks_dir" = .githooks ] && [ -d kit/.githooks ] && [ ! -f .githooks/commit-msg ] && [ -z "${own_msg_warned:-}" ]; then
+    warn ".githooks/commit-msg is missing. Restore it with git checkout origin/main -- .githooks/commit-msg"
+    own_msg_warned=yes
+  fi
+  # uak-region:end own-commit-msg
   [ -f "$h" ] || continue
   case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) break;; esac
   if [ ! -x "$h" ]; then
@@ -329,7 +337,7 @@ fi
 # for the settings, one to tell the version and one to import Playwright; every sentence names what to run.
 py38=; for c in python3 python py; do "$c" -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null && { py38=$c; break; }; done
 settings_py='
-import json, os, sys
+import errno, json, os, stat, sys
 mode, update_cmd, py = sys.argv[1], sys.argv[2], sys.argv[3]
 Q = chr(39)
 PROJ = ".claude/settings.json"
@@ -349,17 +357,30 @@ if not isinstance(tdata, dict) or not os.path.isdir(".claude"):
     sys.exit(0)
 restore = "tr -d " + Q + "\\r" + Q + " < " + TPL + " > " + PROJ
 again = " (then run doctor again)"
-if not os.path.lexists(PROJ):
-    say("W", PROJ + " is missing: Claude Code runs here without the kit hooks, permissions and attribution setting. Restore: " + restore + again)
-    sys.exit(0)
-if os.path.islink(PROJ) and not os.path.exists(PROJ):
-    say("W", PROJ + " is a link to " + os.readlink(PROJ) + ", which does not exist: Claude Code reads no settings from it. Restore: rm " + PROJ + " && " + restore + again)
-    sys.exit(0)
-if not os.path.isfile(PROJ):
-    say("W", PROJ + " is not a file: Claude Code reads no settings from it. Replace it with the kit" + chr(39) + "s: " + TPL)
-    sys.exit(0)
 try:
-    with open(PROJ, "rb") as fh:
+    mode_bits = os.stat(PROJ).st_mode
+except OSError as exc:
+    if exc.errno == errno.ELOOP or getattr(exc, "winerror", None) == 1921:
+        say("W", PROJ + " has a link loop. Replace the link with the settings from " + TPL)
+    elif exc.errno in (errno.ENOENT, errno.ENOTDIR) and os.path.islink(PROJ):
+        say("W", PROJ + " is a link to " + os.readlink(PROJ) + ", which does not exist: Claude Code reads no settings from it. Restore: rm " + PROJ + " && " + restore + again)
+    elif exc.errno == errno.ENOENT:
+        say("W", PROJ + " is missing: Claude Code runs here without the kit hooks, permissions and attribution setting. Restore: " + restore + again)
+    else:
+        say("W", PROJ + " cannot be read (" + str(exc.strerror) + "): Claude Code reads no settings from it")
+    sys.exit(0)
+if not stat.S_ISREG(mode_bits):
+    kind = " (FIFO)" if stat.S_ISFIFO(mode_bits) else " (directory)" if stat.S_ISDIR(mode_bits) else ""
+    say("W", PROJ + " is not a file" + kind + ": Claude Code reads no settings from it. Replace it with the kit" + Q + "s: " + TPL)
+    sys.exit(0)
+def open_settings(path, flags):
+    # A regular file may have been replaced with a FIFO since stat. Do not wait for a writer.
+    return os.open(path, flags | getattr(os, "O_NONBLOCK", 0))
+try:
+    with open(PROJ, "rb", opener=open_settings) as fh:
+        if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+            say("W", PROJ + " changed to a non-regular file. Check it and run doctor again")
+            sys.exit(0)
         raw = fh.read(131073)
     if len(raw) > 131072:  # UAK-481: the kit-rules check below says the file is larger than doctor reads; once is enough
         sys.exit(0)
