@@ -1,4 +1,4 @@
-# measured 2026-12-31 52907817040: linux 139 s, macos 211 s, windows 164 s
-# rule: max x 1.25 (264 and 205), times 1.04 for the rows of review 5 (the whole file on the Jetson: 162 s before, 168 s after)
-ci 275
-windows 213
+# measured 2026-12-31 53001216650: linux 132 s, macos 174 s, windows 135 s
+# rule: max x 1.25; round 8 adds a case of under 1 s and 32 cells of 335
+ci 217
+windows 168
