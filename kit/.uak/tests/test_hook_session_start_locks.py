@@ -741,6 +741,65 @@ start_once pace 0 bash -c 'echo x >> "$1/pace.calls"; sleep 1' _ "$gd"
     return "an empty guard older than a minute no longer blocks the job"
 
 
+def once_lock_is_published_with_its_mark_and_a_held_writer_runs_once(r):
+    """A lock is published complete: a start held between creating its temporary file and filling it never leaves an
+    empty lock that a second start judges stale. While the first writer is held, the second start takes the lock and
+    runs the job once; the held writer, on release, loses the link and does not run it again."""
+    f, w = counted_fixture(r, "ss-once-publish")
+    gd = Path(r.scratch) / "ss-once-publish-gd"
+    gd.mkdir()
+    script = once_harness(r, w, "publish.sh", r"""gd=$1 mode=${2:-}
+printf() {
+  if [ "$mode" = hold ] && [ -z "$held" ]; then
+    case "${2:-}" in *" "*" "*)
+      held=1
+      : > "$gd/held"
+      n=0
+      while [ ! -f "$gd/release" ] && [ "$n" -lt 400 ]; do sleep 0.05; n=$((n + 1)); done;;
+    esac
+  fi
+  builtin printf "$@"
+}
+start_once pace 0 bash -c 'echo x >> "$1/pace.calls"; sleep 2' _ "$gd"
+wait
+""")
+    first = subprocess.Popen([r.bash, script.as_posix(), gd.as_posix(), "hold"], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    second = None
+    try:
+        deadline = time.monotonic() + 15
+        while not (gd / "held").exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        expect((gd / "held").exists(), "the held writer reached the create/fill gap")
+        lock = gd / "uak-once.pace.running"
+        expect(not lock.exists() or lock.stat().st_size > 0,
+               "a lock is never observable empty while its writer is between create and fill")
+        second = subprocess.Popen([r.bash, script.as_posix(), gd.as_posix(), "go"], stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.monotonic() + 15
+        while bash_counts(gd, "pace")["pace"] == 0 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        expect(bash_counts(gd, "pace")["pace"] == 1, "the second start runs the job while the first writer is held")
+    finally:
+        (gd / "release").write_text("go\n", encoding="utf-8")
+        for proc in (first, second):
+            if proc is not None:
+                try:
+                    proc.wait(timeout=20)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=10)
+    deadline = time.monotonic() + 15
+    while (gd / "uak-once.pace.running").exists() and time.monotonic() < deadline:
+        time.sleep(0.1)
+    expect(bash_counts(gd, "pace")["pace"] == 1,
+           "the held writer does not run the job again after release (pace ran %d times): %r"
+           % (bash_counts(gd, "pace")["pace"], bash_counts(gd, "pace")))
+    expect(not lock.exists() and not list(gd.glob("uak-once.pace.running.*")),
+           "the lock and its temporary name are gone")
+    return "a held writer never leaves an empty lock; the job ran once"
+
+
 # moved_cases_are_the_same_cases (UAK-197): each function moved here, as its source text was in
 # test_hook_session_start_speed.py on main at 0e50f9d0 (sha256 of inspect.getsource, first 16 hex digits). Text, not an
 # AST dump: identical text is an identical AST on every Python. A case changed by this task as its fix is listed in FIXED
@@ -885,7 +944,8 @@ def moved_cases_are_the_same_cases(r):
              "clones": [t.__name__ for t in clones.TESTS], "speed": [t.__name__ for t in speed.TESTS]}
     every = [n for v in lists.values() for n in v]
     new_here = {"kill_guard_refuses_an_ancestor",   # added by UAK-197 to the speed file
-                "a_child_the_listing_missed_dies_with_the_tree"}   # added by UAK-221 to the clones file
+                "a_child_the_listing_missed_dies_with_the_tree",   # added by UAK-221 to the clones file
+                "once_lock_is_published_with_its_mark_and_a_held_writer_runs_once"}
     expect(len(every) == len(set(every)), "no case runs in two files: %s" % sorted({n for n in every if every.count(n) > 1}))
     expect(sorted(set(every) - new_here) == sorted(BEFORE), "every case of the file before the split runs once: missing %s, new %s"
            % (sorted(set(BEFORE) - set(every)), sorted(set(every) - set(BEFORE) - new_here)))
@@ -904,7 +964,8 @@ TESTS += [session_start_coalesces_aged_live_refreshes, session_start_recovers_a_
           session_start_concurrent_claims_launch_one_refresh, session_start_abandoned_handoff_cannot_run_or_release,
           hung_worker_is_killed, pace_and_map_run_once_under_ten_starts, cached_start_does_not_wait]
 TESTS += [corrupt_time_file_does_not_end_the_hook, future_time_file_is_stale, stale_lock_reclaim_runs_once,
-          once_lock_with_a_bad_time_is_stale, empty_guard_is_recovered]
+          once_lock_with_a_bad_time_is_stale, empty_guard_is_recovered,
+          once_lock_is_published_with_its_mark_and_a_held_writer_runs_once]
 TESTS += [moved_cases_are_the_same_cases]
 
 
