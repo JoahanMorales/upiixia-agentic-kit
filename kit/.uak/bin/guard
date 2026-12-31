@@ -5811,9 +5811,9 @@ guard_rule_dynamic_word() {
 # command. A value the shell already holds is not touched.
 # Then the floor (kn_floor): where none of this finds a setting, the text with UAK_NOW for the names is asked of check_bash and UAK-412, so
 # what they refuse for UAK_NOW is refused for these. It leaves out the text that a listed command only carries (carry): a search, a comment,
-# a case pattern, what echo, printf, tr, cut, wc or a sed without e prints to no program, a message, make A='-k NAME=', the text cat
-# writes to a file where every other command is one that runs none (alone), python3 -c and the like with no word that starts a program,
-# docker run and exec, xargs 'text'.
+# a case pattern, what echo, printf, tr, cut, wc or a sed that writes none prints to no program, a message (not beside PATH=… or another
+# variable that says which program its name is), make A='-k NAME=', the text cat writes to a file where every other command is one that
+# runs none (alone), docker run and exec, xargs 'text'. Code of python3, node, ruby, perl and php is read as main reads it.
 # HONEST LIMIT: a name put together by the shell (n=UAK_GH; export $n=x, which check_bash asks about), a script file that sets it (also
 # one that echo or printf writes here), code of another language (python3 -c "os.environ[…]"), a wrapper that UAK-326 does not know
 # (strace, ionice, taskset, flock, busybox env, npx env), docker run -e and docker exec c env (it runs elsewhere), git clone -u X; and
@@ -5829,7 +5829,7 @@ guard_rule_dynamic_word() {
 # more and a second check_bash. Each is linear, on every awk: no pattern that backtracks, a string that grows is kept
 # in parts, brace groups have a total bound. 59 KB on the ARM board: 0.1 to 0.6 s with mawk, about 1 s with busybox (up to 2 s for a
 # text of bash -c that long); where that does not fit in what is left of the time, it is refused as too long to read. The floor
-# takes what check_bash takes for that text with UAK_NOW: a $(cat <<E …) of more than about 28 KB with a name in it is refused as too long, as there.
+# takes what check_bash takes for that text with UAK_NOW, less the greps of assigns -m (kn_fast), and nothing for a long text that sets nothing in any way (inert).
 guard_rule_kit_names() {
   local kn_t=${ctw-$GR_RAW} kn_s= kn_r= kn_f= kn_g= kn_n= kn_w= kn_i= kn_k= kn_x= kn_lb='{' kn_rb='}' SW= SWN=
   local kn_l='UAK_REGIONS_PY UAK_BASH UAK_SETUP_BASH UAK_DESIGN_SHOOT UAK_GH UAK_EXTERNAL_SKILLS_GIT UAK_CALLER_GIT_SSH UAK_CALLER_GIT_SSH_COMMAND UAK_ARGV0 UAK_LOOP_AGENT UAK_S_VARS UAK_EXTERNAL_SKILLS_TSV UAK_KIT_HOME UAK_KIT_REPO UAK_KIT_URL UAK_JSON_META UAK_JSON_DATA UAK_LG_OWED UAK_FG_LOG UAK_LOCK_MINE'
@@ -5837,6 +5837,26 @@ guard_rule_kit_names() {
     local kn_w="run a program or write a file"
     case $1 in UAK_LOCK_MINE) kn_w="delete the files it names";; *UAK_LOCK_MINE*) kn_w="run a program, or write or delete a file";; esac
     block "$1 makes the kit $kn_w, so an agent's command does not set it. Run the command without it; a person who needs it sets it in their own shell before they start the agent."
+  }
+  # Before that second reading of a long text (in its subshell): main's own test of a piece (assigns -m, a grep, 3 ms, two for each piece that
+  # names UAK_NOW) is asked only where it could say yes. Its pattern takes NAME= at the start or after an option, an assignment or one of
+  # these words, or NAME after export, declare or typeset. (Here and not in that $( ), where bash 3.2 reads no case.)
+  kn_fast() {
+    [ "${#kn_a}" -gt "$SHORT" ] || return 0
+    eval "kn_$(declare -f assigns)"; declare -F kn_assigns > /dev/null || exit 9
+    assigns () {
+      [ "$1" = -m ] && [ "${#3}" -le 1024 ] || { kn_assigns "$@"; return; }
+      case $3 in *export*"$2"*|*declare*"$2"*|*typeset*"$2"*) kn_assigns "$@"; return;; esac   # kit-lint: ok (words read, not run)
+      local x= y=$3
+      while :; do
+        case $y in *"$2="*) ;; *) return 1;; esac
+        x=$x${y%%"$2="*}; y=${y#*"$2="}
+        case $x in *[![:space:]]*) ;; *) break;; esac
+        case $x in *[[:space:]]) x=${x%"${x##*[![:space:]]}"}; case ${x##*[[:space:]]} in -*|*=*|env|readonly|local|command|exec|nohup|time) break;; esac;; esac   # kit-lint: ok (words read, not run)
+        x="$x$2="
+      done
+      kn_assigns "$@"
+    }
   }
   # The floor (UAK-488, review 4): where the reading above finds nothing, the command is asked once more as main reads it. An awk writes
   # UAK_NOW for each of the names (quotes, backslashes and joined lines in a name stay), and check_bash itself, with UAK-412, answers that
@@ -5848,20 +5868,21 @@ guard_rule_kit_names() {
     local kn_a= kn_b= kn_c='
       BEGIN { RS = "U"; split(names, KN, " "); for (i in KN) IS[KN[i]] = 1; k = split(skip, S, /[ -]/); for (i = 1; i < k; i += 2) { IN[S[i]]++; IN[S[i + 1]]-- }; at = v = 0; p = 1
         Q = "[" sprintf("%c%c", 34, 39) "\\\\\002]*"; re = "^" Q "A" Q "K" Q "_[A-Za-z0-9_" substr(Q, 2) }
-      NR == 1 { printf "%s", $0; at = length($0); next }
+      NR == 1 { printf "%s", $0; at = length($0); w = substr($0, (at > 300) ? at - 299 : 1); next }
       { n = length($0); r = $0
         for (; k && p <= at + 1; p++) if (p in IN) v += IN[p]
         if (v <= 0) {
           gsub(/\\\\n/, "\002", r); gsub(/\\n/, "\003", r); gsub(/\\t/, "\005", r)
           if (match(r, re)) {
             x = substr(r, 1, RLENGTH); t = x; gsub(/[^A-Z0-9_a-z]/, "", t)
-            if (("U" t) in IS) {
+            # (unset NAME, a command of its own, sets nothing: main reads one in some texts of bash -c)
+            if (("U" t) in IS && !(w ~ /(^|;|\\n) *unset +([A-Za-z_][A-Za-z0-9_]* +)*$/ && substr(r, RLENGTH + 1) ~ /^ *($|[;&|]|\\n|\003|[A-Za-z_# ])/)) {
               m = index(x, "_"); t = substr(x, m + 1); gsub(/[A-Z0-9_a-z]/, "", t); r = substr(x, 1, m) "NOW" t substr(r, RLENGTH + 1)
             }
           }
           gsub(/\002/, "\\\\n", r); gsub(/\003/, "\\n", r); gsub(/\005/, "\\t", r)
         }
-        printf "U%s", r; at += n + 1 }
+        printf "U%s", r; at += n + 1; w = w "U" r; if (length(w) > 400) w = substr(w, length(w) - 300) }
       END { print "." }'
     kn_a=$(printf '%s' "$GR_RAW" | LC_ALL=C awk -v names="$kn_l" -v skip="$kn_r" "$kn_c" 2>/dev/null) || kn_a=
     case $kn_a in *.) kn_a=${kn_a%.};; *) block "$swfail";; esac
@@ -5870,8 +5891,8 @@ guard_rule_kit_names() {
     ((SECONDS<gb_end)) || too_late
     kn_b=$(trap - EXIT; set +E; trap - ERR; input=$kn_b hb_trap= GR_RUN= GUARD_HARNESS=check SUBQ=
       block() { printf '%s' "$*"; exit 2; }; ask_human() { exit 3; }
-      guard_rules() { ! declare -F guard_rule_z_code_beside > /dev/null || guard_rule_z_code_beside; }
-      check_bash "$kn_a"; exit 0)
+      guard_rules () { ! declare -F guard_rule_z_code_beside > /dev/null || guard_rule_z_code_beside; }
+      kn_fast; check_bash "$kn_a"; exit 0)
     case $? in 2) case $kn_b in UAK_NOW/*) kn_block "$1";; *) block "$kn_b";; esac;; 3) [ -n "$dyn$human_cmd$keep_cmd$direct_cmd" ] || kn_block "$1";; 0) ;; *) block "$swfail";; esac
     return 0
   }
@@ -5956,7 +5977,7 @@ guard_rule_kit_names() {
     # So a copy ends it wherever it is made (review 3): W="$MSG", $(echo "$MSG"), a here-document, git push --exec="$MSG". A command of the
     # second list may not name it with no $ either: [[ MSG -eq 1 ]]. "${MSG@P}", $1 and $_ hand a text on unseen, printf %d and $a[$MSG] count
     # it in zsh, and some variables run what they hold (GIT_EXTERNAL_DIFF, PAGER, BASH_ENV).
-    function runvar(v) { return v ~ /^(GIT|LESS|UAK)|PAGER|EDITOR|VISUAL|BROWSER|ASKPASS|PROMPT|ENV|PS[0-9]/ }
+    function runvar(v) { return v ~ /^(GIT|LESS|UAK|GH_CONFIG|XDG_CONFIG)|PAGER|EDITOR|VISUAL|BROWSER|ASKPASS|PROMPT|ENV|PS[0-9]|PATH$|^HOME$/ }
     function kept(s,   v) {
       if (g == "-" || !index(s, "UAK_") || s !~ /^ *((export|local|readonly|declare|typeset)( +-[rx]+)? +)?[A-Za-z_][A-Za-z0-9_]*=(\047[^\047]*\047|"([^"\\]|\\.)*") *$/) return 0
       v = substr(s, 1, index(s, "=") - 1); sub(/^.* /, "", v); if (runvar(v)) SF = 0
@@ -5973,7 +5994,7 @@ guard_rule_kit_names() {
         if (!SB && !index(t, "@UAK-HS@")) for (j = 1; j <= gp; j++) OK[GP[j]]++
         return 0
       }
-      if (t ~ /^(cd|ls|cat|head|tail|wc|true|sleep|pwd|mkdir|test|[[]|[[][[]|for|done|fi|git +(add|status|log|diff|show|branch|push|pull|fetch|rev-parse))( |$)|^[A-Za-z_][A-Za-z0-9_]*=([^ "\047]*|"[^"]*"|\047[^\047]*\047) *$/ && t !~ /[$][{]?([0-9@*#!-]|_([^A-Za-z0-9_]|$))/ && !(v ~ /^for / && runvar(substr(v, 5))) && !(index(v, "$") && v ~ /^[A-Za-z0-9_]+=/ && runvar(substr(v, 1, index(v, "=") - 1)))) {   # kit-lint: ok (words read, not run)
+      if (t ~ /^(cd|ls|cat|head|tail|wc|true|sleep|pwd|mkdir|test|[[]|[[][[]|for|done|fi|git +(add|status|log|diff|show|branch|push|pull|fetch|rev-parse))( |$)|^[A-Za-z_][A-Za-z0-9_]*=([^ "\047]*|"[^"]*"|\047[^\047]*\047) *$/ && t !~ /[$][{]?([0-9@*#!-]|_([^A-Za-z0-9_]|$))/ && !(v ~ /^for / && runvar(substr(v, 5))) && !(v ~ /^[A-Za-z0-9_]+=/ && (index(v, "$") || v !~ /^UAK/) && runvar(substr(v, 1, index(v, "=") - 1)))) {   # kit-lint: ok (words read, not run)
         k = split(t, P, /[^A-Za-z0-9_]+/); for (j = 1; j <= k; j++) RC[P[j]]++
         return 0
       }
@@ -6028,8 +6049,8 @@ guard_rule_kit_names() {
     }
     # Where the floor (kn_floor) does not put UAK_NOW: the places of the text that a listed command only carries. EX: a search, a
     # comment, the pattern of a case. EO: the rest, which counts only while no output can reach a program or a file. EX2: a kept message. NX: a function or
-    # an alias may stand for the command, so none counts. Each needs the whole piece to be that command, with nothing before it but keywords and the three names an agent sets; what $( ) holds in it is a
-    # piece of its own. A message, a file written by cat, code of another language with no word that starts a program: only where its
+    # an alias may stand for the command, or PATH or a variable of git or gh names another program, so none counts. Each needs the whole piece to be that command, with nothing before it but keywords and the three names an agent sets; what $( ) holds in it is a
+    # piece of its own. A message, a file written by cat: only where its
     # output goes to no other command (SB, NP: a group that is piped).
     function carry(t,   v, w, x, k) {
       if (tn > 1 || keeps(t) || WF[d] == 2) return 0
@@ -6042,15 +6063,17 @@ guard_rule_kit_names() {
       if (v ~ /^(tr|cut|wc) /) return 1
       if (x) return 0
       if (v ~ /^(echo|printf) / && v !~ /^printf +["\047]*-/) return 1
-      if (v ~ /^sed / && substr(v, 4) !~ /e|-[a-z]*f/) return 1
+      if (v ~ /^sed / && substr(v, 4) !~ /[ew]|-[A-Za-z]*[fi]/) return 1
       if (v ~ /^(git +(commit|tag)|gh +(pr|issue) +(create|edit|comment|review|close)|((ba)?sh +)?([^ ]*\/)?uak +(msg|learn|note|done|ask|approve|reject)) /) return 1
-      if (w ~ /^g?make( +[A-Za-z0-9_.-]+)* +[A-Za-z_]+=-/) return 1
+      # (a value may be a whole line of a recipe, as CC is: no sign in it, where the text has them, and an option at its start, as make takes - and @ off)
+      if (w ~ /^g?make( +[A-Za-z0-9_.-]+)* +[A-Za-z_]+=-+[A-Za-z]/ && w !~ /FLAGS|SHELL|[$]/) {
+        for (k = ST[d]; k < i && C[k] !~ /[gm]/; k++) ; for (; k < i && !(C[k] in SG) && C[k] != b; k++) ; return k >= i
+      }
       if (w ~ /^(timeout +[0-9.]+[smh]? +)?(ba|z|da|k)?sh -c / && i - ST[d] < 400) {   # (its text is no longer in the piece: see text)
         w = ""; for (k = ST[d]; k < i; k++) w = w C[k]
         return w ~ /^[;&| \nn\\]*(timeout +[0-9.]+[smh]? +)?(ba|z|da|k)?sh -c +["\047]((e|f)?grep|rg) [^;&`$<>\\\n]*$/ && w !~ /--(pre|hostname|replace)|[|] +[a-z.\/]|[|][a-z.\/]+ /
       }
       if (v ~ /^(docker|podman|nerdctl) +(run|exec) /) return 1
-      if (v ~ /^(python[0-9.]*|node|ruby|perl|php) /) return (code(v) || (v !~ /^[pn][yo]/ && (hn > HB[d] || index(v, "`")))) ? 0 : 2
       if (v ~ /^cat *$/ && (i > n || C[i] ~ /^[\n)]$/ || (C[i] == "n" && C[i - 1] == b))) return 1
       return 0
     }
@@ -6063,8 +6086,23 @@ guard_rule_kit_names() {
       for (j = 1; j <= k; j++) if (P[j] !~ /^[ ]*$/ && P[j] !~ /^ *(cat|cd|chmod|echo|false|head|ls|mkdir|printf|pwd|tail|true|wc|git +(add|commit|diff|log|show|status|tag)|gh +(pr|issue) +(create|edit|comment|view))( |$)/) return 0
       return 1
     }
+    # A text of over 2 KB in which no command can run, set or write anything: the second reading would find nothing, and it takes what the
+    # first took (2.7 s for 32 KB of export and echo with busybox). t has no quotes; it is cut at each sign, in quotes too, and each piece is
+    # echo or cat, plain assignments that hold none of the names, or the end word of a here-document. Any other sign or word: read again.
+    function inert(t,   k, j, x, P, W) {
+      gsub(/[$][{][A-Za-z0-9_]+[}]/, "$", t); if (index(t, "{")) return 0
+      while (match(t, /<<-?[A-Z][A-Z0-9_]*/)) { x = substr(t, RSTART, RLENGTH); sub(/^<<-?/, "", x); W[x] = 1; if (++k > 9) return 0; t = substr(t, 1, RSTART - 1) substr(t, RSTART + RLENGTH) }
+      if (t ~ /[<>]/) return 0
+      k = split(t, P, /[\n;&|()`]+/)
+      for (j = 1; j <= k; j++) {
+        x = P[j]; if (x ~ /^ *((echo|cat)( |$)|$)/) continue
+        gsub(/^ +| +$/, "", x); if (x in W) continue
+        if (x !~ /^(export +)?([A-Za-z_][A-Za-z0-9_]*=[^ =]* *)+$/) return 0
+        if (index(x, "UAK_")) for (t in IS) if (index(x, t)) return 0
+      }
+      return 1
+    }
     function keeps(t) { return index(t, "${") && t ~ /[$][{][A-Za-z0-9_]*(\[[^]]*\])?:?=/ }   # ${NAME:=text}
-    function code(t) { return tolower(t) ~ /system|exec|spawn|popen|process|shell|passthru|pty|%x|qx/ }
     # SB: the depth of the outermost $( ), ` ` or <( ) that is open, 0 with none (a plain ( ) hands its text to nobody).
     function open(k, ar, sb) {
       U[d] = U[d] u; u = ""; m = 0
@@ -6213,7 +6251,6 @@ guard_rule_kit_names() {
         p = i; sub_ = 0; e = 0
         while (p <= n) {
           x = p; p = line(p)
-          if (HC[hp + 1] == 2 && code(LINE)) HC[hp + 1] = 0
           if (HM[hp + 1]) tabs()
           if (LINE == HD[hp + 1]) { e = x; break }
           if ((SB || RD) && index(LINE, "UAK_")) cap(LINE)
@@ -6222,20 +6259,21 @@ guard_rule_kit_names() {
         hp++
         if (!e) continue
         if (sub_ && !HQ[hp]) { st = 4; bend = e; after = p; bd = d; return }
-        if (HC[hp] && tn == 1) { if (HC[hp] == 3) PEND[d - 1] = PEND[d - 1] " " i "-" e; else { HX[++hx] = i; HX[++hx] = e; HE[hx] = p; HT[hx] = HC[hp] } }
+        if (HC[hp] && tn == 1) { if (HC[hp] == 3) PEND[d - 1] = PEND[d - 1] " " i "-" e; else { HX[++hx] = i; HX[++hx] = e; HE[hx] = p } }
         PI = i = p
       }
       RD = 0; ST[d] = i; SEG[d] = ""
     }
     { s = s $0 }
     END {
-      t = s; gsub(/\\\\n/, "", t); gsub(/\\n/, "\n", t); gsub(/\\t/, " ", t); gsub(/["\047\\]/, "", t); k = split(t, P, /UAK_/); g = gn = "-"; e = index(t, "="); x = 0
+      t = s; gsub(/\\\\n/, "", t); gsub(/\\n/, "\n", t); gsub(/\\t/, " ", t); gsub(/[$]["\047]/, "", t); x = s; n0 = length(s); if (n0 > 2048) gsub(/\\n/, "", x); if (index(x, b)) n0 = 0; gsub(/["\047\\]/, "", t); t0 = t; k = split(t, P, /UAK_/); g = gn = "-"; e = index(t, "="); x = 0
       for (j = 2; j <= nw && !x; j++) x = index(t, KW[j])
       if (!x) nw = 1   # (none of the other words anywhere)
       for (j = 2; e && j <= k; j++) if (index(P[j], "=") && match(P[j], /^[A-Za-z0-9_]*/) && (("UAK_" substr(P[j], 1, RLENGTH)) in IS) && substr(P[j], RLENGTH + 1, 2) ~ /^(=|[+]=)/) { g = "UAK_" substr(P[j], 1, RLENGTH); break }
+      # (gn: the first that is not just read, $NAME)
       # (with no = after any: the first after export, read … in the same command, bash <<EOF with export NAME alone)
       for (j = 2; x && g == "-" && j <= k; j++) if (match(P[j], /^[A-Za-z0-9_]*/) && (("UAK_" substr(P[j], 1, RLENGTH)) in IS)) {
-        x = "UAK_" substr(P[j], 1, RLENGTH); if (gn == "-") gn = x; t = P[j - 1]; if (length(t) > 80) t = substr(t, length(t) - 80)
+        x = "UAK_" substr(P[j], 1, RLENGTH); if (gn == "-" && P[j - 1] !~ /[$][{]?[!#]?$/) gn = x; t = P[j - 1]; if (length(t) > 80) t = substr(t, length(t) - 80)
         if ((" " t) ~ /[^A-Za-z0-9_.\/-](export|read|declare|typeset|readonly|local|mapfile|readarray|getopts|for|select|printf +-v) ([^;&|()\n]* )?$/) g = x   # kit-lint: ok (words read, not run)
       }
       # (printed last, with the places of the texts that passed as kept)
@@ -6255,10 +6293,12 @@ guard_rule_kit_names() {
       # (a function or an alias of that name may run what a listed command is given; $_ hands it on)
       t = ""; k = 1; for (j = 1; j <= hx; j += 2) { t = t substr(s, k, HX[j] - k); t = t "\\n"; k = HE[j + 1] }
       t = t substr(s, k)   # (without the texts that cat writes to a file)
+      if (t ~ /(^|[^A-Za-z0-9_])(GIT_[A-Z_]*|GH_CONFIG_DIR|GH_PATH|XDG_CONFIG_HOME|[A-Z_]*(PAGER|EDITOR|BROWSER|ASKPASS)|HOME|PATH)[+]?=|(^|[^A-Za-z0-9_.\/-])hash /) NX = 1
       if (index(t, "alias ") || t ~ /[$][{]?_([^A-Za-z0-9_]|$)/ || t ~ /(grep|rg|git|gh|uak|echo|printf|cat|sed|tr|cut|wc|xargs|make|timeout|sh|docker|podman|nerdctl|python[0-9.]*|node|ruby|perl|php) *[(] *[)]/ || t ~ /function +[a-z]/) NX = 1
       gsub(/\\n/, "\n", t); k = alone(t)
-      for (j = 2; j <= hx && !NX; j += 2) if (HT[j] == 2 || k) EO = EO " " HX[j - 1] "-" HX[j]
+      for (j = 2; k && j <= hx; j += 2) EO = EO " " HX[j - 1] "-" HX[j]
       if (g != "-") gn = g
+      if (n0 > 2048 && inert(t0)) gn = "-"
       print g " " gn (NX ? "" : EX (NP ? "" : EO)) (SF ? EX2 : "")
       if (!SF) for (j = 1; j <= hv; j++) { say(HP[j]); t = substr(HP[j], index(HP[j], "=") + 1); gsub(/\006/, ";", t); gsub(/\004/, " ", t); gsub(/\005/, "", t); cap(t) }
       if (!SF) for (j = 1; j <= cn_; j++) say(CAP[j])

@@ -185,13 +185,13 @@ _FLOOR += ["python3 -c \"print('{N}=x')\"", "python3 -c \"print('a; {N}=x')\"", 
            *("MSG='{N}=x b'; " + v + "; git commit -m \"$MSG\"" for v in ("PATH=/tmp/x:$PATH", "PATH=/tmp/x", "GIT_EDITOR=/tmp/x", "GIT_CONFIG_GLOBAL=/tmp/x", "GH_PAGER=/tmp/x", "GH_CONFIG_DIR=/tmp/x", "GH_PATH=/tmp/x", "XDG_CONFIG_HOME=/tmp/x", "HOME=/tmp/x", "git() { sh \"$@\"; }", "alias git=bash", "hash -p /tmp/x git")),
            *(v + "; git commit -m 'a; {N}=x b' && bash -c ls" for v in ("PATH=/tmp/x", "export PATH=/tmp/x:$PATH", "PATH+=:/tmp/x", "GIT_CONFIG_GLOBAL=/tmp/x", "GH_CONFIG_DIR=/tmp/x", "GH_PATH=/tmp/x", "GH_PAGER=/tmp/x", "XDG_CONFIG_HOME=/tmp/x", "HOME=/tmp/x", "hash -p /tmp/x git")),
            "make CC='-k cd .; {N}=x b' f; bash -c ls", "make CC='- {N}=x b' f; bash -c ls", "make CC='-@ {N}=x b' f; bash -c ls", "make SHELL='-k {N}=x b' f; bash -c ls", "make A=\"-k $(b) {N}=x\" f; bash -c ls", "sed -i 's/^/;{N}=x /' a.sh; bash a.sh", "sed -n 's/^/;{N}=x /w a' f; bash -c ls"]
-# More than 8 KB in which no command runs or sets anything are not read twice (inert): each of these holds one that does.
-_PAD = "".join("echo \"line %d of a page: UAK_GH= $x\"" % i + NL for i in range(230))
+# More than 2 KB in which no command runs or sets anything are not read twice (inert): each of these holds one that does.
+_PAD = "".join("echo \"line %d of a page: UAK_GH= $x\"" % i + NL for i in range(60))
 _FLOOR += ["x=$(cat <<EOF" + NL + _PAD + how for how in ("export {N}=x" + NL + "EOF" + NL + ")", "{N}=x" + NL + "EOF" + NL + ")", "EOF" + NL + ")" + NL + "echo 'export {N}=x' >> ~/.bashrc", "EOF" + NL + ")" + NL + "tar -I 'env {N}=x a' -xf f")]
 # What a listed command only carries is left out of it: a search, a message, a text printed or written to a file.
 _CARRIED = ["n=$(grep -c {N}= f); echo \"$n\"", "while read -r f; do grep -c {N}= \"$f\"; done < list", "echo \"{N}: $(grep -c {N}= f)\"", "git diff | grep -c '{N}='", "tr '=' ' ' <<< '{N}=x'", "cut -d= -f1 <<< \"{N}=x\"", "make A='-k {N}=' f; bash -c ls", "sed 's/;{N}=x/a/' f; bash -c ls", "docker run -e {N}=x a", "docker exec c env {N}=x a", "xargs 'cd a; {N}=x b'",
             "cat > a.sh <<'E'" + NL + "grep() { a; }" + NL + "{N}=x" + NL + "export {N}=y" + NL + "E" + NL + "chmod +x a.sh", "echo 'a; {N}=x b'; bash -c ls", "bash -c \"grep 'x|{N}=' f\" && ls",
-            "ls; git commit -m 'a; {N}=x b' && bash -c ls", "if true; then git commit -m 'a; {N}=x b'; fi; bash -c ls", "ls; git commit -m \"a; {N}=x $(date)\" && bash -c ls", "echo 'a; {N}=x' 2>/dev/null; bash -c ls", "tr a b <<< 'a; {N}=x' 2>&1; bash -c ls", "bash -c '# server, started through a git alias, made it bare (core.bare=true)." + NL + "unset A B; unset {N}   # the last: never one a caller names (UAK-488)'", "cat > a.sh <<'E'" + NL + "{N}=x a" + NL + "E" + NL + "chmod +x a.sh && git add a.sh; git commit -m 'a; b' -m \"$x's\"",  "ls; UAK_AGENT=a uak note 'a; {N}=x' >&2 && bash -c ls"]
+            "ls; git commit -m 'a; {N}=x b' && bash -c ls", "if true; then git commit -m 'a; {N}=x b'; fi; bash -c ls", "ls; git commit -m \"a; {N}=x $(date)\" && bash -c ls", "echo 'a; {N}=x' 2>/dev/null; bash -c ls", "tr a b <<< 'a; {N}=x' 2>&1; bash -c ls", "bash -c '# server, started through a git alias, made it bare (core.bare=true)." + NL + "unset A B; unset {N}   # the last: never one a caller names (UAK-488)" + NL + "export A'", "cat > a.sh <<'E'" + NL + "{N}=x a" + NL + "E" + NL + "chmod +x a.sh && git add a.sh; git commit -m 'a; b' -m \"$x's\"",  "ls; UAK_AGENT=a uak note 'a; {N}=x' >&2 && bash -c ls"]
 
 
 def stored():
@@ -355,13 +355,38 @@ def no_name_no_process(r):
         out.append(count[0][0])
     # A long text with a name in each line is read a second time as if it were UAK_NOW, and main starts four programs for each line that names
     # that one (28 KB took over 4 s and were refused as too long). None here, however long; and none of it where no command can do anything.
-    for what, line, n, most in (("a page", "the line %d says that UAK_GH=x was seen here, and a word more", 60, 40), ("only echo and settings", "export UAK_AGENT_%d=\"$UAK_TASK\" UAK_MODEL=m; echo \"UAK_GH= $UAK_BASH\"", 130, 6)):
+    for what, line, n, most in (("a page", "the line %d says that UAK_GH=x was seen here, and a word more", 60, 40), ("only echo and settings", "export UAK_AGENT_%d=\"$UAK_TASK\" UAK_MODEL=m; echo \"UAK_GH= $UAK_BASH\"", 130, 6),
+                                ("a text that only reads it", "for f in %d; do echo $UAK_GH ${UAK_LG_OWED:-}; done", 5, 8)):
         cmd = "x=$(cat <<EOF" + NL + "".join(line % i + NL for i in range(n)) + "EOF" + NL + ")"
         count = [processes(r, d, [(at / ".uak" / "bin" / "guard").as_posix(), "bash", "claude"], bash_payload(cmd)) for at in (r.package, bare)]
         expect(all(x[1].returncode == ALLOW for x in count), "%s is allowed: %s" % (what, count[0][1].stderr[-200:]))
         expect(count[0][0] - count[1][0] <= most, "assertion failed: %s takes %d processes, without the rule %d" % (what, count[0][0], count[1][0]))
         out.append(count[0][0] - count[1][0])
-    return "%s processes, as without the rule; the last two that many more" % ", ".join(map(str, out))
+    return "%s processes, as without the rule; the last three that many more" % ", ".join(map(str, out))
+
+
+def the_answer_without_a_grep_is_the_one_of_main(r):
+    """kn_fast answers for assigns -m where its pattern cannot match: the same answer as the grep for each of these pieces."""
+    text = (r.package / ".uak" / "bin" / "guard").read_text(encoding="utf-8")
+    parts = []
+    for head, end in (("assigns() {", NL + "}" + NL), ("  kn_fast() {", NL + "  }" + NL)):
+        expect(NL + head in text, "assertion failed: the guard has no " + head)
+        at = text.index(NL + head) + 1
+        parts.append(text[at:text.index(end, at) + len(end)])
+    before = ["", " ", T, "a ", "a", "\"", "A=b ", "a A=b ", "A=b" + T, "-c ", "a -c ", "a -lc  ", "a -i ", "'", "x_"] + [w + " " for w in "export declare typeset env readonly local command exec nohup time".split()] + ["export -p ", "export A ", "export A=b ", "declare -gx ", "declare -r ", "typeset -x ", "a export ", "env -i A=b ", "env", "a UAK_NOW= ", "UAK_NOWX=1 ", "a xUAK_NOW=1 ", "xUAK_NOW=1 "]
+    lines = [b + x for b in before for x in ("UAK_NOW=1", "UAK_NOW", "UAK_NOW=1 a UAK_NOW=2")] + ["a -c UAK_NOW=1 " + "b " * 600]
+    script = r.scratch / "t488-quick.sh"
+    ask = "; for x; do if assigns -m UAK_NOW \"$x\"; then printf y; else printf n; fi; done; echo" + NL
+    script.write_text("".join(parts) + "SECONDS=0 gb_end=999 SHORT=0 kn_a=ab" + NL + ":" + ask + "kn_fast" + ask, encoding="utf-8", newline=NL)
+    out = r.run([r.bash, script.as_posix()] + (lines[::4] if WINDOWS else lines), allowed=None)
+    main, quick = (out.stdout.split(NL) + ["", ""])[:2]
+    expect(len(main) == len(quick) > 20 and "y" in main and "n" in main, "both answer each: %r %s" % (out.stdout, out.stderr[-300:]))
+    wrong = [x for x, a, b in zip(lines[::4] if WINDOWS else lines, main, quick) if a != b]
+    expect(not wrong, "assertion failed: %d of %d answers differ: %r" % (len(wrong), len(main), wrong[:9]))
+    # and it asks no grep where there is nothing to find
+    out = r.run([r.bash, "-c", "grep() { echo grep >&2; }; . \"$1\" 'a UAK_NOW=1' 'a UAK_NOW'", "_", script.as_posix()], allowed=None)
+    expect(out.stderr.count("grep") == 2, "assertion failed: a grep for a piece that cannot match: %r" % out.stderr[-200:])
+    return "%d pieces" % len(main)
 
 
 def a_reading_that_fails_or_is_late_refuses(r):
@@ -456,7 +481,7 @@ def a_long_line_is_answered_as_without_the_rule(r):
 TESTS = [every_name_of_the_table_is_refused_in_each_form, a_mention_is_not_a_setting, the_names_an_agent_sets_still_pass,
          a_text_kept_in_a_variable_is_read_as_one_in_quotes, a_message_in_a_variable_is_told_from_a_text_that_runs,
          a_text_made_at_run_time_is_read_for_each_program_that_runs_it, a_text_stored_anywhere_is_read_as_main_reads_it,
-         the_engine_ignores_an_inherited_regions_python, no_name_no_process, a_reading_that_fails_or_is_late_refuses,
+         the_engine_ignores_an_inherited_regions_python, no_name_no_process, the_answer_without_a_grep_is_the_one_of_main, a_reading_that_fails_or_is_late_refuses,
          a_long_line_is_answered_as_without_the_rule]
 
 
