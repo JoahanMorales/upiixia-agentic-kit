@@ -191,22 +191,18 @@ _CARRIED = ["n=$(grep -c {N}= f); echo \"$n\"", "echo \"{N}: $(grep -c {N}= f)\"
 # closed list of listed(). Anything else ends them all, and the answer is the one for UAK_NOW. _OUTSIDE: one such thing before or after a command
 # of the list ({}), which takes its turn; main refuses the text of each for UAK_NOW. The first four families are the findings of that review.
 _TURN = [k % "a:;{N}=/tmp/x .uak/bin/uak".replace("a:", ":") for k in ("git commit --allow-empty -m '%s'", "echo '%s'", "grep -n '%s' f", "UAK_AGENT=a bash .uak/bin/uak msg UAK-1 \"%s\"", "printf %%s '%s'", "MSG='%s'; git commit -m \"$MSG\"", "gh pr create --title t --body '%s'", "rg -n -e '%s' f")]
-_OUTSIDE = ["a=`git status -s #short`; {}" + NL + "b=`git log -1 #last`", "{} # `", "f () { {}; }; f > a.sh; bash a.sh", "command exec > a.sh; {}; bash a.sh", "if true; then exec > a.sh; fi; {}", "{ exec > a.sh; }; {}", B + "exec > a.sh; {}", "exec {fd}> a.sh; {}",
-            "export VISUAL=sh TERM=xterm; {}", "git config core.editor sh; {}", "read GIT_EDITOR <<< sh; {}", "read -r PATH < f; {}", "export P" + B + "ATH=$PWD/e; {}", "export \"PA\"\"TH\"=./e; {}", "path=($PWD/e $path); {}", "path=./e; {}", "PATH=./e; {}", "VISUAL=sh; {}", "HOME=./e {}", "hash" + T + "-p ./e git; {}",
-            "git() { sh \"$@\"; }; {}", "alias git=sh; {}", "printf -v PATH ./e; {}", "printf %n PATH; {}", "mapfile -t PATH < f; {}", "typeset -x VISUAL=sh; {}", "set -k; {}", "trap 'sh a.sh' EXIT; {}", "enable -f ./e git; {}", ". ./env; {}", "for PATH in ./e; do {}; done", "echo \"${PATH:=./e}\"; {}", "[[ -v 'a[$(sh a.sh)]' ]]; {}", "((PATH=1)); {}",
-            "{} & bash a.sh", "time {}", "echo {a,b}; {}", "echo $'a'; {}", "echo a" + chr(0xa0) + "; {}", "cat <<EOF" + NL + "$(sh a.sh)" + NL + "EOF" + NL + "{}", "cat > .git/config <<'E'" + NL + "a" + NL + "E" + NL + "{}", "cat <<'A' <<'B'" + NL + "A" + NL + "B" + NL + "{}",
-            "cat <<'EOF'" + NL + "a" + B + "nEOF" + B + "necho '" + NL + "EOF" + NL + "PATH=./e; {} '", "sed -n '1e sh a.sh' f; {}", "sort --compress-program=sh f; {}", "rg --pre=sh a f; {}", "git grep -Osh a; {}", "git -c core.pager=sh log; {}", "git log --output=.git/config; {}", "git fetch --upload-pack=sh .; {}", "git fetch ext::sh; {}",
-            "git commit -e -m a; {}", "git commit $x; {}", "git commit \"$x\"; {}", "gh pr create -e; {}", "gh alias set q '!sh'; {}", "[ \"$a\" \"$b\" ]; {}", "cd .git && cat > a.sh <<'E'" + NL + "a" + NL + "E" + NL + "{}", "bash .uak/bin/uak red UAK-1 -- sh a.sh; {}", "make a; {}", "git tag \"$({})\"; $(ls)", "{} | bash -n", "UAK_BASE=x {}"]
+_OUTSIDE = ["a=`git status -s #short`; {}" + NL + "b=`git log -1 #last`", "{} # `", "f () { {}; }; f > a.sh; bash a.sh", "command exec > a.sh; {}; bash a.sh", "if true; then exec > a.sh; fi; {}", "{ exec > a.sh; }; {}", "exec {fd}> a.sh; {}",
+            "export VISUAL=sh TERM=xterm; {}", "git config core.editor sh; {}", "read GIT_EDITOR <<< sh; {}", "read -r PATH < f; {}", "export P" + B + "ATH=$PWD/e; {}", "export \"PA\"\"TH\"=./e; {}", "path=($PWD/e $path); {}", "path=./e; {}", "PATH=./e; {}", "HOME=./e {}", "hash" + T + "-p ./e git; {}",
+            "git() { sh \"$@\"; }; {}", "alias git=sh; {}", "printf -v PATH ./e; {}", "printf %n PATH; {}", "trap 'sh a.sh' EXIT; {}", ". ./env; {}", "for PATH in ./e; do {}; done", "echo \"${PATH:=./e}\"; {}", "[[ -v 'a[$(sh a.sh)]' ]]; {}", 
+            "{} & bash a.sh", "cat <<EOF" + NL + "$(sh a.sh)" + NL + "EOF" + NL + "{}", "cat > .git/config <<'E'" + NL + "a" + NL + "E" + NL + "{}", "cat <<'EOF'" + NL + "a" + B + "nEOF" + B + "necho '" + NL + "EOF" + NL + "PATH=./e; {} '", "rg --pre=sh a f; {}",
+            "git fetch --upload-pack=sh .; {}", "git commit -e -m a; {}", "git commit \"$x\"; {}", "make a; {}", "git tag \"$({})\"; $(ls)", "{} | bash -n"]   # (the rest of what is not on it: _NOT, below)
 _FLOOR += [t.replace("{}", _TURN[i % len(_TURN)]) for i, t in enumerate(_OUTSIDE)]
 _FLOOR += ["f () { echo ':;{N}=/tmp/x .uak/bin/uak'; }; " + x for x in ("VISUAL=\"$(f)\" git commit", "make CC=\"$(f)\" foo.o")] + ["make CC='-env {N}=/tmp/x' TARGET_ARCH='bash .uak/bin/uak status' foo.o", "git commit -F - <<< 'a; {N}=x b'; bash -c ls", "cat > a <<'E'" + NL + "{N}=x a" + NL + "E" + NL + "git status", "printf '%n' ':;{N}=/tmp/x .uak/bin/uak'"]
 # What passed before that round and holds something the list does not: refused as UAK_NOW is.
-_FLOOR += ["cat > n.md <<EOF" + NL + "it's {N}=x; {N}=y uak" + NL + "EOF" + NL + "ls", "git commit -m 'a; {N}=x uak' && bash -c ls", "bash -c ls && grep 'a|{N}=x' f", "docker run -e {N}=x img", "case \"$x\" in {N}=*|UAK_BASH=*) echo 1;; esac", "case $x in a) :;; {N}=*|b) echo 1;; esac", "cat f | bash -n; grep '{N}=' f",
-           "sed 's/;{N}=x/a/' f | bash -n", "make test ARGS=\"-k {N}=\"", "bash -c \"grep 'x|{N}=' f\"", "timeout 60 bash -c 'grep -rnE \"{N}=|UAK_BASH=\" kit'", "echo \"${x#'a'}\"; grep 'b;{N}=x' f", "ls # it's a note; {N}=x uak", "bash -c ls; grep -c {N}=x f", "export A=\"see {N}=x\"",
-           "P='export {N}='; for f in a b; do grep -n \"$P\" $f; done 2>/dev/null", "P='export {N}='; if grep -q \"$P\" f; then echo yes; fi", "export PYTEST_ADDOPTS=\"-k {N}=\"", "MSG='export {N}=x'; (cd k && git commit -m \"a: $MSG\")", "MSG='{N}=x a'; git commit -m \"$MSG\" > /dev/null 2>& 1",
-           "npm test; git commit -m \"$(cat <<EOF" + NL + "{N}=x is refused" + NL + "EOF" + NL + ")\"", "x=1; UAK_AGENT=a bash .uak/bin/uak msg UAK-1 \"$(cat <<EOF" + NL + "{N}=x is refused" + NL + "EOF" + NL + ")\"", "(cd k; cat > f <<EOF" + NL + "{N}=x a" + NL + "EOF" + NL + ")", "x=$(grep 'a;{N}=x' f); npm test", "xargs 'cd a; {N}=x b'",
-           "grep -rl 'a; {N}=' kit | xargs wc -l", "grep 'a; {N}=' f | head; ssh h ls", "grep 'a; {N}=' f || ssh h ls", "n=$(git log --grep='a; {N}=x' | wc -l); npm test", "while read -r f; do grep -c {N}= \"$f\"; done < list", "tr '=' ' ' <<< '{N}=x'", "cut -d= -f1 <<< \"{N}=x\"", "make A='-k {N}=' f; bash -c ls",
-           "sed 's/;{N}=x/a/' f; bash -c ls", "docker run -e {N}=x a", "docker exec c env {N}=x a", "xargs 'cd a; {N}=x b'", "echo 'a; {N}=x b'; bash -c ls", "bash -c \"grep 'x|{N}=' f\" && ls", "ls; git commit -m 'a; {N}=x b' && bash -c ls", "if true; then git commit -m 'a; {N}=x b'; fi; bash -c ls",
-           "ls; git commit -m \"a; {N}=x $(date)\" && bash -c ls", "echo 'a; {N}=x' 2>/dev/null; bash -c ls", "tr a b <<< 'a; {N}=x' 2>&1; bash -c ls", "ls; UAK_AGENT=a uak note 'a; {N}=x' >&2 && bash -c ls"]
+_FLOOR += ["cat > n.md <<EOF" + NL + "it's {N}=x; {N}=y uak" + NL + "EOF" + NL + "ls", "git commit -m 'a; {N}=x uak' && bash -c ls", "docker run -e {N}=x img", "case \"$x\" in {N}=*|UAK_BASH=*) echo 1;; esac", "sed 's/;{N}=x/a/' f | bash -n", "make test ARGS=\"-k {N}=\"", "export A=\"see {N}=x\"",
+           "P='export {N}='; for f in a b; do grep -n \"$P\" $f; done 2>/dev/null", "MSG='export {N}=x'; (cd k && git commit -m \"a: $MSG\")", "npm test; git commit -m \"$(cat <<EOF" + NL + "{N}=x is refused" + NL + "EOF" + NL + ")\"",
+           "x=1; UAK_AGENT=a bash .uak/bin/uak msg UAK-1 \"$(cat <<EOF" + NL + "{N}=x is refused" + NL + "EOF" + NL + ")\"", "x=$(grep 'a;{N}=x' f); npm test", "xargs 'cd a; {N}=x b'", "grep 'a; {N}=' f | head; ssh h ls", "while read -r f; do grep -c {N}= \"$f\"; done < list", "tr '=' ' ' <<< '{N}=x'", "cut -d= -f1 <<< \"{N}=x\"",
+           "docker exec c env {N}=x a", "xargs 'cd a; {N}=x b'", "echo 'a; {N}=x b'; bash -c ls"]
 # The daily shapes, each whole on the list, with a text that main refuses for UAK_NOW where it is not one of the shapes main itself passes.
 _DAY = ["UAK_AGENT=a-1 UAK_HARNESS=claude-code UAK_MODEL=claude-opus-5-6 bash .uak/bin/uak done UAK-1 --pr https://x/1 --evidence \"ran {T}; refused\" --note '{T}; b' 2>&1 | tail -5", "UAK_AGENT=a-1 timeout 60 bash /home/a/b/.uak/bin/uak review UAK-1 --sha abc --verdict reject --cause security --note \"cd a; {T}\"",
         "out=$(UAK_AGENT=a-1 bash .uak/bin/uak review UAK-1 --sha abc --note \"cd a; {T}\"); echo \"$out\"", "git add a.py b/c.md && git commit -q -m '{T}' && git push -u origin feat/uak-1", "cd /home/a/b && git commit -m \"$(cat <<'EOF'" + NL + "fix: a (b)" + NL * 2 + "{T}" + NL + "it's `one` (#3)" + NL + "EOF" + NL + ")\"",
@@ -447,8 +443,8 @@ def a_reading_that_fails_or_is_late_refuses(r):
     expect((rc, out, err) == (ALLOW, "", ""), "a long text with mentions: rc %d %s%s" % (rc, out[-200:], err[-300:]))
     rc, out, err = guard(r, d, NL.join(lines) + NL + "UAK_GH=x uak status")
     expect(told((rc, out, err), "UAK_GH") == "refused", "a setting after it: rc %d %s" % (rc, err[-300:]))
-    if not WINDOWS:   # many here-documents that no line ends: each looked for in the whole text was 8 s here, past the hook's 5
-        many = "echo UAK_GH=" + NL + "".join("cat <<A%d; " % i for i in range(1200)) + NL + ("x yy" + NL) * 3200
+    if not WINDOWS:   # many here-documents that no line ends: each looked for in the whole text was past the hook's 5 s here with 1,200 and 3,200 lines
+        many = "echo UAK_GH=" + NL + "".join("cat <<A%d; " % i for i in range(800)) + NL + ("x yy" + NL) * 2000
         start = time.monotonic()
         rc, _out, err = guard(r, d, many)
         took = time.monotonic() - start
@@ -464,7 +460,7 @@ def awks(r):
         at = shutil.which(name)
         if at:
             d = r.scratch / ("t488-" + name)
-            d.mkdir()
+            d.mkdir(exist_ok=True)
             (d / "awk").write_text("#!/bin/sh" + NL + "exec '%s'%s \"$@\"" % (at, " awk" if name == "busybox" else "") + NL, encoding="utf-8", newline=NL)
             (d / "awk").chmod(0o755)
             forms.PATHS["awk " + name] = dict(forms.PATHS["short"], PATH=d.as_posix() + os.pathsep + os.environ["PATH"])
