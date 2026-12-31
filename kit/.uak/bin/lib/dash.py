@@ -212,6 +212,34 @@ def snapshot(root, claims_dir=None):
             first, then = (new, old) if claims_last(name) else (old, new)
             return first + (b"" if first.endswith(b"\n") else b"\n") + then
 
+        def token_row(line):
+            # (key, sum of the four counts) of a published token row, None for a line that is not one: the form that
+            # kept_rows of bin/tokens takes. Anyone who can push to the branch can write it.
+            p = line[2:].split(b" | ")
+            if (len(p) != 10 or line[:2] != b"- " or re.search(rb"[\x00-\x1f\x7f]", line) or any(not x or b"|" in x or x != x.strip(b" ") for x in p)
+                    or not all(re.fullmatch(rb"[0-9]{1,15}", x) for x in p[4:9])):
+                return None
+            return tuple(p[:4] + p[9:]), sum(int(x) for x in p[5:9])
+
+        def kept(newer, older):
+            # UAK-505: the newer copy, and of the older one the rows of the tasks it lacks: per key the larger, `main` from
+            # the newer alone, as a publish keeps them.
+            lines, at, total = newer.split(b"\n"), {}, {}
+            while lines and not lines[-1]:
+                lines.pop()
+            for i, got in enumerate(map(token_row, lines)):
+                if got:
+                    at[got[0]], total[got[0]] = i, got[1]
+            for line in older.split(b"\n"):
+                key, n = token_row(line) or (None, 0)
+                if key is None or key[0] == b"main" or n <= total.get(key, -1):
+                    continue
+                if key not in at:
+                    at[key] = len(lines)
+                    lines.append(b"")
+                lines[at[key]], total[key] = line, n
+            return b"\n".join(lines) + b"\n"
+
         with t:
             for m in ms:
                 if not (m.isfile() and plain.fullmatch(m.name) and ".." not in m.name):
@@ -223,11 +251,10 @@ def snapshot(root, claims_dir=None):
                         continue
                     new, old = t.extractfile(m).read(), dst.read_bytes()
                     if m.name.startswith("tokens/"):
-                        # A token file on both: the newer one, by its own stamp; equal or missing stamps: by the commit.
+                        # A token file on both: the newer one leads, by its own stamp; equal or missing stamps: by the commit.
                         a, b = said(old), said(new)
-                        if (a > b) if (a and b and a != b) else claims_last(m.name):
-                            continue
-                        dst.write_bytes(new)
+                        older = (a > b) if (a and b and a != b) else claims_last(m.name)
+                        dst.write_bytes(kept(old, new) if older else kept(new, old))
                     else:
                         dst.write_bytes(whole(m.name, old, new))
                 except (OSError, tarfile.TarError):
