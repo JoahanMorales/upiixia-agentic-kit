@@ -212,6 +212,8 @@ _DAY = ["UAK_AGENT=a-1 UAK_HARNESS=claude-code UAK_MODEL=claude-opus-5-6 bash .u
 _DAY += ["git commit -m \"$(cat <<'EOF'" + NL + "{T}" + NL + "EOF" + NL + ")\"", "grep -n '{T}' f", "rg '{T}' dir | head -5", "echo '{T}'", "cat > notes.md <<'EOF'" + NL + "{T}" + NL + "EOF",
          "UAK_AGENT=a-1 UAK_HARNESS=claude-code UAK_MODEL=m bash .uak/bin/uak msg UAK-1 --kind reply '{T}'; git add -A && git commit -m '{T}' && git push", "grep -rn '{T}' kit | wc -l; echo '{T}'; UAK_AGENT=a-1 bash .uak/bin/uak status"]
 _CARRIED += [t.replace("{T}", ":;{N}=/tmp/x .uak/bin/uak") for t in _DAY]
+# (a file and the text of a message that main refuses for UAK_NOW: only their template lets them pass)
+_CARRIED += ["cat > a.sh <<'E'" + NL + "#!/bin/bash" + NL + "export {N}=x" + NL + "bash -c \"$x\"" + NL + "E", "cat > a.md <<'E'" + NL + "`{N}=x a` and $({N}=x a)" + NL + "E" + NL, "git commit -m \"$(cat <<'E'" + NL + "make -f - <<< " + _MAKES + NL + "E" + NL + ")\""]
 # Round 6 let these through (a pipe or a variable beside a search, ls, a file written beside another command): the templates do not name them.
 _FLOOR += ["n=$(grep -c {N}= f); echo \"$n\"", "echo \"{N}: $(grep -c {N}= f)\"", "git diff | grep -c '{N}='",
             "cat > a.sh <<'E'" + NL + "grep() { a; }" + NL + "{N}=x" + NL + "export {N}=y" + NL + "E" + NL + "chmod +x a.sh", "cat > a.sh <<'E'" + NL + "{N}=x a" + NL + "E" + NL + "chmod +x a.sh && git add a.sh; git commit -m 'a; b' -m \"$x's\""]
