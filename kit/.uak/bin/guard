@@ -5811,7 +5811,7 @@ guard_rule_dynamic_word() {
 # command. A value the shell already holds is not touched.
 # Then the floor (kn_floor): where none of this finds a setting, the text with UAK_NOW for the names is asked of check_bash and UAK-412, so
 # what they refuse for UAK_NOW is refused for these. It leaves out a text that is only carried (carry): the pattern of a search, a message, what
-# echo or printf prints to the screen, the text cat writes to a file; and that only where the whole command, each piece of it, is of a short
+# echo or printf prints to no file and no pipe, the text of a here-document that cat takes; and that only where the whole command, each piece of it, is of a short
 # closed list (listed; review 5: five rounds of naming what ends an exception had each missed some). One thing that is not on the list, a
 # comment, a backtick, a function, export, make, bash, git config, an option that runs a program, and nothing is left out.
 # HONEST LIMIT: a name put together by the shell (n=UAK_GH; export $n=x, which check_bash asks about), a script file that sets it (also
@@ -6030,10 +6030,10 @@ guard_rule_kit_names() {
       if (!EG && g != "-" && (index(t, "xargs") || (PS == "|" && (index(t, "ssh") || index(t, "busybox"))))) fed(t)
       if (t ~ /[^ ]/ || PS != "|") PS = (C[i] == "|" && C[i + 1] != "|" && C[i - 1] != "|") ? "|" : ""
       if (tn == 1) {
-        k = (index(t, "UAK") || index(t, " -c ") || hn > HB[d] || PEND[d] != "") ? carry(t) : 0
-        if (k) EX = EX SEG[d] " " ST[d] "-" i PEND[d]
-        for (j = HB[d] + 1; j <= hn; j++) { HC[j] = k; if (!k && SB == d && d && t ~ /^ *cat *$/) HC[j] = 3 }
-        HB[d] = hn; WF[d] = 0; SEG[d] = PEND[d] = ""; ST[d] = i
+        k = (index(t, "UAK") || index(t, " -c ") || hn > HB[d]) ? carry(t) : 0
+        if (k) EX = EX SEG[d] " " ST[d] "-" i
+        for (j = HB[d] + 1; j <= hn; j++) HC[j] = k
+        HB[d] = hn; WF[d] = 0; SEG[d] = ""; ST[d] = i
       }
       j = hv
       if (tn > 1 || !(SF ? held(t) : kept(t))) say(t)
@@ -6048,17 +6048,14 @@ guard_rule_kit_names() {
       U[d] = u = ""; m = 0; mu = 0; inw = rn = 0; cm = 1; if (!d) { PI = i; gp = 0 }
     }
     # Where the floor (kn_floor) does not put UAK_NOW: the places of a text that a listed command only carries, and only where the whole
-    # command is of the closed list below (listed). A search; what echo or printf prints to the screen; a message; the text that cat writes
-    # to a file, or that a variable or a message takes from it by $( ) (3). EX2: a kept message. Each is the whole piece, after the three names an agent sets.
-    function carry(t,   v, x) {
-      if (tn > 1 || keeps(t) || WF[d] == 2) return 0
+    # command is of the closed list below (listed). A search; a message; what echo or printf prints to the screen or a variable; what cat
+    # takes from a here-document. EX2: a kept message. Each is the whole piece, after the three names an agent sets.
+    function carry(t,   v) {
       v = t; while (sub(/^ *(UAK_(AGENT|HARNESS|MODEL)=[A-Za-z0-9._-]* +|timeout +(-k +[0-9]+ +)?[0-9]+[smh]? +|nice +(-n +[0-9]+ +)?)/, "", v)) ;   # kit-lint: ok (words read, not run)
-      sub(/^ +/, "", v); x = index(t, "@UAK-HS@")
-      if (v ~ /^cat *$/) return !x && !SB && WF[d] && (i > n || C[i] ~ /^[\n)]$/ || (C[i] == "n" && C[i - 1] == b))
-      if (x || WF[d]) return 0   # (a file written here is left to the floor)
-      if (v ~ /^((e|f)?grep|rg|git +(grep|log)) / || msgcmd(v)) return 1
-      if (PEND[d] != "" && v ~ /^[A-Za-z][A-Za-z0-9_]*="?[$]"? *$/) return 1   # (x=$(cat <<\047E\047 …))
-      return !SB && v ~ /^(echo|printf) / && !(C[i] == "|" && C[i + 1] != "|" && C[i - 1] != "|")
+      sub(/^ +/, "", v)
+      if (v ~ /^cat *$/) return 1
+      if (WF[d]) return 0   # (what another command writes to a file is left to the floor)
+      return v ~ /^((e|f)?grep|rg|git +(grep|log)) / || msgcmd(v) || (v ~ /^(echo|printf) / && !(C[i] == "|" && C[i + 1] != "|"))
     }
     # The closed list: is the whole command s made of these shapes and nothing else? One pass; what is not named here answers no, and the
     # floor then reads as main does. Outside quotes: letters, digits, _ . / : = , @ % + - ~ ^ ! * ? [ ], blanks, $NAME, ${NAME}, $?, $( ) of
@@ -6134,8 +6131,7 @@ guard_rule_kit_names() {
     }
     # The command as the payload has it, a backslash of its text written \002 and a line end \n; it must be s, else ln stays.
     function exact(s,   x, y) {
-      x = raw; if (index(x, b "u")) return s
-      gsub(/\\\\/, "\002", x); if (!match(x, /"command"[ \t\r\n]*:[ \t\r\n]*"/)) return s
+      x = raw; gsub(/\\\\/, "\002", x); if (!match(x, /"command"[ \t\r\n]*:[ \t\r\n]*"/)) return s
       x = substr(x, RSTART + RLENGTH); gsub(/\\"/, "\003", x); x = substr(x, 1, index(x, D) - 1); gsub(/\003/, D, x)
       y = x; gsub(/\002/, b, y); if (y != s) return s
       ln = 0; return x
@@ -6213,13 +6209,12 @@ guard_rule_kit_names() {
       }
       return 1
     }
-    function keeps(t) { return index(t, "${") && t ~ /[$][{][A-Za-z0-9_]*(\[[^]]*\])?:?=/ }   # ${NAME:=text}
     # SB: the depth of the outermost $( ), ` ` or <( ) that is open, 0 with none (a plain ( ) hands its text to nobody).
     function open(k, ar, sb) {
       U[d] = U[d] u; u = ""; m = 0
       OLD[d, 1] = st; OLD[d, 2] = as; OLD[d, 3] = mu; OLD[d, 4] = cm; OLD[d, 5] = cp; OLD[d, 6] = cn; OLD[d, 7] = pt; OLD[d, 8] = pp; OLD[d, 9] = mk; OLD[d, 10] = bl; OLD[d, 11] = vk; OLD[d, 12] = arith; OLD[d, 13] = kind; OLD[d, 14] = rn
       if (tn == 1) SEG[d] = SEG[d] " " ST[d] "-" i
-      U[++d] = ""; if (sb && !SB) SB = d; ST[d] = i; SEG[d] = PEND[d] = ""; HB[d] = hn; WF[d] = 0; kind = k; arith = ar; cm = 1; st = inw = as = mu = cp = cn = pt = pp = mk = bl = vk = rn = 0
+      U[++d] = ""; if (sb && !SB) SB = d; ST[d] = i; SEG[d] = ""; HB[d] = hn; WF[d] = 0; kind = k; arith = ar; cm = 1; st = inw = as = mu = cp = cn = pt = pp = mk = bl = vk = rn = 0
     }
     function shut() { 
       cut(); d--; ST[d] = i; if (d < SB) SB = 0; st = OLD[d, 1]; as = OLD[d, 2]; mu = OLD[d, 3]; cm = OLD[d, 4]; cp = OLD[d, 5]; cn = OLD[d, 6]; pt = OLD[d, 7]; pp = OLD[d, 8]; mk = OLD[d, 9]; bl = OLD[d, 10]; vk = OLD[d, 11]; arith = OLD[d, 12]; kind = OLD[d, 13]; rn = OLD[d, 14]
@@ -6370,7 +6365,7 @@ guard_rule_kit_names() {
         hp++
         if (!e) continue
         if (sub_ && !HQ[hp]) { st = 4; bend = e; after = p; bd = d; return }
-        if (HC[hp] && tn == 1) { if (HC[hp] == 3) PEND[d - 1] = PEND[d - 1] " " i "-" e; else { HX[++hx] = i; HX[++hx] = e } }
+        if (HC[hp] && tn == 1) { HX[++hx] = i; HX[++hx] = e }
         PI = i = p
       }
       RD = 0; ST[d] = i; SEG[d] = ""
@@ -6413,7 +6408,7 @@ guard_rule_kit_names() {
       print "."
     }
     function reads(s,   j, k, x, t, e) {
-      n = split(s, C, ""); d = 0; st = 0; i = 1; tried = 0; u = ""; m = 0; hp = hn = 0; bend = 0; AMB = RB = ends = mu = as = inw = rn = VE = bl = cp = cn = pt = pp = mk = vk = arith = SB = RD = 0; kind = w = ""; split("", ENDS); U[0] = ""; cm = PI = ST[0] = 1; HB[0] = WF[0] = 0; SEG[0] = PEND[0] = ""
+      n = split(s, C, ""); d = 0; st = 0; i = 1; tried = 0; u = ""; m = 0; hp = hn = 0; bend = 0; AMB = RB = ends = mu = as = inw = rn = VE = bl = cp = cn = pt = pp = mk = vk = arith = SB = RD = 0; kind = w = ""; split("", ENDS); U[0] = ""; cm = PI = ST[0] = 1; HB[0] = WF[0] = 0; SEG[0] = ""
       while (i <= n || bend) {
         if (bend && i >= bend) {
           while (d > bd) shut()
@@ -6534,9 +6529,9 @@ guard_rule_kit_names() {
             t = ""; for (k = i; k < i + 10; k++) t = t C[k]
             if (t !~ ((x ~ /&$/) ? "^([0-9]+|-)([^A-Za-z0-9_./-]|$)" : "^/dev/null([^A-Za-z0-9_./-]|$)")) SF = 0
           }
-          if (index(x, ">") && C[i] != "(") {   # (it writes a file: 2 one that a shell or git may start with)
+          if (index(x, ">") && C[i] != "(") {   # (it writes a file)
             t = ""; for (k = i; k <= n && k < i + 200 && C[k] != " " && C[k] != "\n"; k++) t = t C[k]
-            if (t !~ ((x ~ /&$/) ? "^([0-9]+|-)([^A-Za-z0-9_./-]|$)" : "^/dev/null([^A-Za-z0-9_./-]|$)")) WF[d] = (WF[d] == 2 || t ~ /rc|env|profile|login|logout|alias|[.]git\/|hooks\//) ? 2 : 1
+            if (t !~ ((x ~ /&$/) ? "^([0-9]+|-)([^A-Za-z0-9_./-]|$)" : "^/dev/null([^A-Za-z0-9_./-]|$)")) WF[d] = 1
           }
           mu = 1; continue
         }
