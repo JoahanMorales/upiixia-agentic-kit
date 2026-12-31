@@ -324,3 +324,6 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-amend-488-in-time.md`](v71-amend-488-in-time.md) | v7.1 amend: UAK-488 answers in time and reads a setting wherever main reads one | written 2026-12-29 |
 | [`v71-amend-488-stored-text.md`](v71-amend-488-stored-text.md) | v7.1 amend: UAK-488 reads a text kept through a here-document as it reads one kept in quotes | written 2026-12-29 |
 | [`v71-amend-345-refused-lands-on-install.md`](v71-amend-345-refused-lands-on-install.md) | v7.1 amend: UAK-345, a refused adoption never lands on Update | written 2026-12-30 |
+| [`v71-tokens-kept.md`](v71-tokens-kept.md) | v7.1, sixth part: a task's published tokens are not lost when its work leaves the 30 days | written 2026-12-30 |
+| [`v71-amend-395-not-executable-stays-fail.md`](v71-amend-395-not-executable-stays-fail.md) | v7.1 amend: UAK-395 keeps main's FAIL for a commit-msg hook that is not executable | written 2026-12-30 |
+| [`v71-amend-505-readers-test.md`](v71-amend-505-readers-test.md) | v7.1 amend: UAK-505 changes the lines of test_box_branch_readers.py that held the rule it replaces | written 2026-12-30 |
