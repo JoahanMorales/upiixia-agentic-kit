@@ -1,3 +1,3 @@
-ci 60
-windows 180
-# estimate (UAK-505)
+ci 7
+windows 14
+# estimate (UAK-505): 5.3 s on one Linux machine x 1.25, x 2.5 for Windows; measure on the first CI run

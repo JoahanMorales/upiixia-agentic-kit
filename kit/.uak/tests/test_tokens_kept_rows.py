@@ -128,7 +128,7 @@ def a_task_out_of_the_window_keeps_its_rows(r):
     p = Project(r, "out")
     # Two rows of one task on claims-box, one of another task only on claims, a name with an accent and a glob in it.
     box = [row("HACK-001", 1, 2, 3, 4), row("HACK-001", 5, 6, 7, 8, model="claude-y", step="review"), row("DISE\u00d1O-*", 9, 9, 9, 9)]
-    p.earlier("claims-box", box)
+    p.put("claims-box", {p.file: text_of(p.machine, OLD, box).rstrip("\n")})  # its last line without an end: nothing is joined to it
     p.earlier("claims", [row("HACK-001", 1, 1, 1, 1), row("HACK-002", 20, 0, 0, 1, harness="codex")])
     p.spent("HACK-003", 10, 0, 100, 5)
     p.spent("main", 10, 0, 200, 5)
@@ -139,7 +139,7 @@ def a_task_out_of_the_window_keeps_its_rows(r):
     fetches = len(re.findall(r"built-in: git fetch ", trace.read_text(encoding="utf-8", errors="replace")))
     expect(fetches <= 2, "one more fetch at most than claims-box's own: %d" % fetches)
     head = text.split("\n")
-    expect(re.match(r"# Tokens · machine %s · updated \d{4}-\d\d-\d\dT\d\d:\d\dZ · .*30 days" % p.machine, head[0]), "the first line keeps its form: " + head[0])
+    expect(re.match(r"# Tokens · machine %s · updated \d{4}-\d\d-\d\dT\d\d:\d\dZ · last 30 days$" % p.machine, head[0]), "the first line keeps its form: " + head[0])
     said = [l for l in head[1:] if "kept from earlier publishes" in l]
     expect(len(said) == 1 and "main" in said[0] and "last 30 days" in said[0] and not said[0].startswith(("- ", "Root: ")), "one line says what is kept: %s" % head[:8])
     expect(len([l for l in head if l.startswith("Root: ")]) == 2, "the two Root lines stay: %s" % head[:8])
@@ -247,14 +247,16 @@ def no_earlier_file_publishes_the_scan(r):
     said = "kept from earlier publishes"
     text = p.publish()  # neither branch exists
     same(text, want, "no claims-box and no claims: the scan alone")
-    expect(said in text, "the line about kept rows is there: " + text[:400])
+    expect(said not in text, "no row is kept, so no line says it: " + text[:400])
     p.put("claims-box", {p.file: b""})
     p.put("claims", {"tasks/HACK-001.md": "ID: HACK-001\n"})
     same(p.publish(), want, "an empty file on claims-box, none on claims: the scan alone")
     # A folder with the name of the file on claims is no file to read.
     p.put("claims-box", {p.file: b""})
     p.put("claims", {p.file + "/x.md": row("HACK-009", 1, 1, 1, 1) + "\n"})
-    same(p.publish(), want, "a folder on claims: the scan alone")
+    text = p.publish()
+    same(text, want, "a folder on claims: the scan alone")
+    expect(said not in text and "last 30 days\n\nRoot: " in text, "no row is kept, so the file is the one of before: " + text[:400])
     # No remote at all: the line of a failed publish is the one of before.
     p.r.g(p.top, "config", "--unset", "remote.origin.url")
     out = p.tokens("--publish")
@@ -263,19 +265,21 @@ def no_earlier_file_publishes_the_scan(r):
 
 
 def a_merge_that_fails_loses_no_row(r):
-    """The published file is the only copy of the rows that left the window: when awk fails, nothing replaces it."""
+    """The published file is the only copy of the rows that left the window: when a program of the merge fails, nothing replaces it."""
     if os.name == "nt":
-        return "skipped: a stand-in awk on PATH is a Unix case"
+        return "skipped: a stand-in program on PATH is a Unix case"
     p = Project(r, "fails")
     p.earlier("claims-box", [row("HACK-001", 1, 2, 3, 4)])
     p.spent("HACK-002", 10, 0, 100, 5)
-    before, bindir = p.held(), p.base / "bin"
-    bindir.mkdir()
-    (bindir / "awk").write_text('#!/bin/sh\ncase " $* " in *" part="*) exit 2;; esac\nexec "%s" "$@"\n' % shutil.which("awk"), encoding="utf-8")
-    (bindir / "awk").chmod(0o755)
-    out = p.tokens("--publish", PATH="%s:%s" % (bindir, r.env["PATH"]))
-    expect("could not publish: the rows published before could not be read" in out.stderr, "it says why: " + out.stdout + out.stderr)
-    expect(p.held() == before, "the published file is as it was: " + p.held())
+    before = p.held()
+    for name, call in (("awk", '*" part="*'), ("tr", "' \\000 \\001 '")):
+        bindir = p.base / ("bin-" + name)
+        bindir.mkdir()
+        (bindir / name).write_text('#!/bin/sh\ncase " $* " in %s) exit 2;; esac\nexec "%s" "$@"\n' % (call, shutil.which(name)), encoding="utf-8")
+        (bindir / name).chmod(0o755)
+        out = p.tokens("--publish", PATH="%s:%s" % (bindir, r.env["PATH"]))
+        expect("could not publish: the rows published before could not be merged" in out.stderr, "%s fails: it says why: %s" % (name, out.stdout + out.stderr))
+        expect(p.held() == before, "%s fails: the published file is as it was: %s" % (name, p.held()))
     return "nothing replaced"
 
 
