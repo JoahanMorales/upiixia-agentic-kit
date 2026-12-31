@@ -90,7 +90,7 @@ PASS = ["grep -rnE '{N}=|UAK_NOTHING=' kit", "grep -rn \"a;{N}=x\" kit | head -5
         "git commit -m \"docs: {N}=x is refused\"", "git commit -m '{N}=x'", "git commit -m 'a; {N}=x uak status' && git log -1",
         "cat > n.md <<'EOF'" + NL + "{N}=x bash .uak/bin/uak status" + NL + "EOF", "cat > n.md <<EOF" + NL + "it's {N}=x; {N}=y uak" + NL + "EOF" + NL + "ls",
         "UAK_AGENT=a-1 UAK_HARNESS=claude-code UAK_MODEL=m bash .uak/bin/uak learn \"{N}=x is refused; {N}=y uak too\"", "bash .uak/bin/uak msg UAK-1 --kind reply '({N}=x)'",
-        "gh pr create --title t --body '{N}=x; {N}=y uak'", "sed -n '/{N}=/p' kit/.uak/bin/adopt", "awk -F= '/^{N}=/ { print $2 }' f", "python3 -c \"print('a; {N}=x')\"",
+        "gh pr create --title t --body '{N}=x; {N}=y uak'", "sed -n '/{N}=/p' kit/.uak/bin/adopt", "awk -F= '/^{N}=/ { print $2 }' f",
         "ls # {N}=x uak status", "{N}_LIST=x bash .uak/bin/uak status", "X{N}=x bash .uak/bin/uak status", "echo x > {N}=y", "echo UAK_{AGENT,TASK}=x", "git commit -m \"$(cat <<'EOF'" + NL + "fix: {N}=x" + NL + "{N}=x uak; {N}=y uak" + NL + "EOF" + NL + ")\"",
         "cat > f <<'EOF'" + NL + "$({N}=x uak) `{N}=x uak`" + NL + "EOF", "git commit -m 'a; {N}=x uak' && bash -c ls", "bash -c ls && grep 'a|{N}=x' f", "diff <(grep {N}= a) <(grep {N}= b)", "x=$(grep '{N}=' f); ls", "docker run -e {N}=x img", "bash .uak/bin/q rg '{N}=|b' kit", "cat f | xargs grep '{N}=;x'", "echo '{N}=x; uak' > f", "env UAK_NO{1..3}=x true", "test -z \"${N}\" && echo unset",
         # review 1: a pattern of case, a search beside a shell that reads its input and runs none of it, an option handed on by make
@@ -177,12 +177,21 @@ _FLOOR = ["tar --to-command='{N}=x a' -xf f", "tar --checkpoint=1 --checkpoint-a
           *("cat > a.sh <<'E'" + NL + "{N}=x a" + NL + "E" + NL + how for how in (
               "for f in *.sh; do bash \"$f\"; done", "mv a.sh b.sh && bash b.sh", "X=a.sh; bash $X", "BASH_ENV=a.sh; export BASH_ENV; bash -c ls", "make -f a.sh", "echo \"$x it's\"; bash a.sh; echo \"it's\"", "ls # it's" + NL + "bash a.sh # it's", "echo 'a" + B + "'; bash a.sh; echo 'b'", "echo it" + B + "'s; bash a.sh; echo " + B + "'", "echo \"{it's\"; bash a.sh; echo \"it's\"")),
           "alias tr='make -f -'" + NL + "tr a a <<< " + _MAKES,
-          "cat >> ~/.bashrc 2> e <<'E'" + NL + "export {N}=x" + NL + "E", "cat > .git/a.sh <<'E'" + NL + "{N}=x a" + NL + "E" + NL + "git commit -m a", "cat > kit/hooks/a.sh <<'E'" + NL + "{N}=x a" + NL + "E" + NL + "git commit -m a", "function grep { make -f - <<< \"$1\"; }; grep " + _MAKES, "echo \"${x:-'}\"; tar -I '{N}=x a' -xf f; echo \"'}\"", "bash --norc -c \"${HOME/*/{N}=x a}\"", "bash -c \"${zz:-cd a; UAK_" + B + NL + "{R}=x a}\"", "s=$(make A='-k cd .; {N}=x a'); make -f - <<< \"$s\"", "bash -c \"${zz:-cd a; read {N}" + NL + "a}\"", "bash -c \"${zz:-cd a;" + T + "read" + T + "{N}" + T + "b; a}\"",
+          "cat >> ~/.bashrc 2> e <<'E'" + NL + "export {N}=x" + NL + "E", "cat > .git/a.sh <<'E'" + NL + "{N}=x a" + NL + "E" + NL + "git commit -m a", "cat > kit/hooks/a.sh <<'E'" + NL + "{N}=x a" + NL + "E" + NL + "git commit -m a", "bash -c \"${zz:-cd a; unset {N}; {N}=x a}\"", "bash -c \"${zz:-cd a; read unset {N}; a}\"", "bash -c \"${zz:-cd a; read $''{N}; a}\"", "bash -c \"${zz:-cd a; unset {N}=x; a}\"", "function grep { make -f - <<< \"$1\"; }; grep " + _MAKES, "echo \"${x:-'}\"; tar -I '{N}=x a' -xf f; echo \"'}\"", "bash --norc -c \"${HOME/*/{N}=x a}\"", "bash -c \"${zz:-cd a; UAK_" + B + NL + "{R}=x a}\"", "s=$(make A='-k cd .; {N}=x a'); make -f - <<< \"$s\"", "bash -c \"${zz:-cd a; read {N}" + NL + "a}\"", "bash -c \"${zz:-cd a;" + T + "read" + T + "{N}" + T + "b; a}\"",
           "bash -c \"${zz:-cd a; read -p '" + "a long question " * 6 + "' {N}; a}\"", "grep {N} $(tar -I 'env {N}=x a' -xf f) f", "xargs -I% tar -I % -xf f <<'E'" + NL + "env {N}=x a" + NL + "E" + NL + "grep {N} f", "xargs -I% tar -I % -xf f <<E" + NL + "env {N}=x a $(ls)" + NL + "E" + NL + "grep {N} f"]
-# What a listed command only carries is left out of it: a search, a message, a text printed or written to a file, code with no word that starts a program.
-_CARRIED = ["n=$(grep -c {N}= f); echo \"$n\"", "while read -r f; do grep -c {N}= \"$f\"; done < list", "echo \"{N}: $(grep -c {N}= f)\"", "git diff | grep -c '{N}='", "node -e 'console.log(\"{N}=x\")'", "python3 -c \"print('{N}=x')\"", "tr '=' ' ' <<< '{N}=x'", "cut -d= -f1 <<< \"{N}=x\"",
-            "python3 - <<'E'" + NL + "print(\"\"\"a `{N}=x b`" + NL + "export {N}=y\"\"\")" + NL + "E", "cat > a.sh <<'E'" + NL + "grep() { a; }" + NL + "{N}=x" + NL + "export {N}=y" + NL + "E" + NL + "chmod +x a.sh", "echo 'a; {N}=x b'; bash -c ls", "bash -c \"grep 'x|{N}=' f\" && ls",
-            "ls; git commit -m 'a; {N}=x b' && bash -c ls", "if true; then git commit -m 'a; {N}=x b'; fi; bash -c ls", "ls; git commit -m \"a; {N}=x $(date)\" && bash -c ls", "echo 'a; {N}=x' 2>/dev/null; bash -c ls", "tr a b <<< 'a; {N}=x' 2>&1; bash -c ls", "cat > a.sh <<'E'" + NL + "{N}=x a" + NL + "E" + NL + "chmod +x a.sh && git add a.sh; git commit -m 'a; b' -m \"$x's\"",  "ls; UAK_AGENT=a uak note 'a; {N}=x' >&2 && bash -c ls"]
+# Decided on 2026-12-30, one by one: code of another language is read as main reads it (no list says what starts a program); a message passes no more
+# where the command also says which program its name is; a value of make that may be a line of a recipe; a sed that writes a file.
+_FLOOR += ["python3 -c \"print('{N}=x')\"", "python3 -c \"print('a; {N}=x')\"", "python3 -c 'a=1; {N}=x'", "node -e 'console.log(\"{N}=x\")'", "ruby -e 'a; {N}=x'", "perl -e 'a; {N}=x'", "php -r 'a; {N}=x'", "python3 - <<'E'" + NL + "import a" + NL + "a.b('''" + NL + "{N}=x a''')" + NL + "E", "node - <<'E'" + NL + "a; {N}=x" + NL + "E",
+           *("MSG='{N}=x b'; " + v + "; git commit -m \"$MSG\"" for v in ("PATH=/tmp/x:$PATH", "PATH=/tmp/x", "GIT_EDITOR=/tmp/x", "GIT_CONFIG_GLOBAL=/tmp/x", "GH_PAGER=/tmp/x", "GH_CONFIG_DIR=/tmp/x", "GH_PATH=/tmp/x", "XDG_CONFIG_HOME=/tmp/x", "HOME=/tmp/x", "git() { sh \"$@\"; }", "alias git=bash", "hash -p /tmp/x git")),
+           *(v + "; git commit -m 'a; {N}=x b' && bash -c ls" for v in ("PATH=/tmp/x", "export PATH=/tmp/x:$PATH", "PATH+=:/tmp/x", "GIT_CONFIG_GLOBAL=/tmp/x", "GH_CONFIG_DIR=/tmp/x", "GH_PATH=/tmp/x", "GH_PAGER=/tmp/x", "XDG_CONFIG_HOME=/tmp/x", "HOME=/tmp/x", "hash -p /tmp/x git")),
+           "make CC='-k cd .; {N}=x b' f; bash -c ls", "make CC='- {N}=x b' f; bash -c ls", "make CC='-@ {N}=x b' f; bash -c ls", "make SHELL='-k {N}=x b' f; bash -c ls", "make A=\"-k $(b) {N}=x\" f; bash -c ls", "sed -i 's/^/;{N}=x /' a.sh; bash a.sh", "sed -n 's/^/;{N}=x /w a' f; bash -c ls"]
+# More than 8 KB in which no command runs or sets anything are not read twice (inert): each of these holds one that does.
+_PAD = "".join("echo \"line %d of a page: UAK_GH= $x\"" % i + NL for i in range(230))
+_FLOOR += ["x=$(cat <<EOF" + NL + _PAD + how for how in ("export {N}=x" + NL + "EOF" + NL + ")", "{N}=x" + NL + "EOF" + NL + ")", "EOF" + NL + ")" + NL + "echo 'export {N}=x' >> ~/.bashrc", "EOF" + NL + ")" + NL + "tar -I 'env {N}=x a' -xf f")]
+# What a listed command only carries is left out of it: a search, a message, a text printed or written to a file.
+_CARRIED = ["n=$(grep -c {N}= f); echo \"$n\"", "while read -r f; do grep -c {N}= \"$f\"; done < list", "echo \"{N}: $(grep -c {N}= f)\"", "git diff | grep -c '{N}='", "tr '=' ' ' <<< '{N}=x'", "cut -d= -f1 <<< \"{N}=x\"", "make A='-k {N}=' f; bash -c ls", "sed 's/;{N}=x/a/' f; bash -c ls", "docker run -e {N}=x a", "docker exec c env {N}=x a", "xargs 'cd a; {N}=x b'",
+            "cat > a.sh <<'E'" + NL + "grep() { a; }" + NL + "{N}=x" + NL + "export {N}=y" + NL + "E" + NL + "chmod +x a.sh", "echo 'a; {N}=x b'; bash -c ls", "bash -c \"grep 'x|{N}=' f\" && ls",
+            "ls; git commit -m 'a; {N}=x b' && bash -c ls", "if true; then git commit -m 'a; {N}=x b'; fi; bash -c ls", "ls; git commit -m \"a; {N}=x $(date)\" && bash -c ls", "echo 'a; {N}=x' 2>/dev/null; bash -c ls", "tr a b <<< 'a; {N}=x' 2>&1; bash -c ls", "bash -c '# server, started through a git alias, made it bare (core.bare=true)." + NL + "unset A B; unset {N}   # the last: never one a caller names (UAK-488)'", "cat > a.sh <<'E'" + NL + "{N}=x a" + NL + "E" + NL + "chmod +x a.sh && git add a.sh; git commit -m 'a; b' -m \"$x's\"",  "ls; UAK_AGENT=a uak note 'a; {N}=x' >&2 && bash -c ls"]
 
 
 def stored():
@@ -229,11 +238,11 @@ def told(got, name):
     return "refused" if rc == BLOCK and said(name) in err and not out.strip() else "rc %d: %s%s" % (rc, out[-200:], err[-300:])
 
 
-def rows_are(r, d, rows, harness="claude"):
-    """rows: (command, name, want), each on the paths of this system."""
-    wrong, n = [], 0
-    calls = [(cmd, path, harness) for cmd, _n, _w in rows for path in forms.ROW_PATHS]
-    meant = [(cmd, name, want, path) for cmd, name, want in rows for path in forms.ROW_PATHS]
+def rows_are(r, d, rows, harness="claude", by=0):
+    """rows: (command, name, want), each on the paths of this system; by: on one of them in turn, and the turn moves on after each BY rows."""
+    wrong, n, paths = [], 0, forms.ROW_PATHS
+    meant = [(cmd, name, want, path) for i, (cmd, name, want) in enumerate(rows) for path in ([paths[(i + i // by) % len(paths)]] if by else paths)]
+    calls = [(cmd, path, harness) for cmd, _n, _w, path in meant]
     for (cmd, name, want, path), (_a, *got) in zip(meant, forms.answers(r, d, calls)):
         n += 1
         if told(got, name) != want:
@@ -268,7 +277,7 @@ def a_mention_is_not_a_setting(r):
 def a_text_kept_in_a_variable_is_read_as_one_in_quotes(r):
     d = repo(r, "t488-kept")
     rows = [(form(k.replace("{T}", t.replace(NL, NL + T) if "<<-" in k else t).replace("{S}", s), FIRST), FIRST, "refused") for k in KEPT for s in RUN for t in TEXTS]
-    return "%d kept x %d run x %d: %d answers" % (len(KEPT), len(RUN), len(TEXTS), rows_are(r, d, rows[::7] if WINDOWS else rows))
+    return "%d kept x %d run x %d: %d answers" % (len(KEPT), len(RUN), len(TEXTS), rows_are(r, d, rows[::7] if WINDOWS else rows, by=2 * len(RUN) + 1))
 
 
 def a_message_in_a_variable_is_told_from_a_text_that_runs(r):
@@ -281,7 +290,7 @@ def a_text_made_at_run_time_is_read_for_each_program_that_runs_it(r):
     (a few it does not read, as git fetch --upload-pack=\'NAME=x\' and GIT_EDITOR=$(echo \'NAME=x\'), are this rule\'s alone)."""
     d, cells = repo(r, "t488-grid"), grid()
     cells = cells[::9] if WINDOWS else cells
-    n = rows_are(r, d, [(form(t, FIRST), FIRST, "refused") for t in cells])
+    n = rows_are(r, d, [(form(t, FIRST), FIRST, "refused") for t in cells], by=3)
     now = [got.split(":")[0] for got, *_r in forms.answers(r, d, [(form(t, "UAK_NOW"), forms.ROW_PATHS[0], "claude") for t in cells[::1 if WINDOWS else 5]])]
     expect(now.count("block") > len(now) * 0.7, "assertion failed: UAK_NOW is refused in %d of %d cells" % (now.count("block"), len(now)))
     return "%d cells: %d answers, UAK_NOW refused in %d of %d" % (len(cells), n, now.count("block"), len(now))
@@ -344,7 +353,15 @@ def no_name_no_process(r):
         expect(all(x[1].returncode == ALLOW for x in count), "%r is allowed: %s" % (cmd, count[0][1].stderr[-200:]))
         expect(count[0][0] == count[1][0], "assertion failed: %r takes %d processes, without the rule %d" % (cmd, count[0][0], count[1][0]))
         out.append(count[0][0])
-    return "%s processes, as without the rule" % ", ".join(map(str, out))
+    # A long text with a name in each line is read a second time as if it were UAK_NOW, and main starts four programs for each line that names
+    # that one (28 KB took over 4 s and were refused as too long). None here, however long; and none of it where no command can do anything.
+    for what, line, n, most in (("a page", "the line %d says that UAK_GH=x was seen here, and a word more", 60, 40), ("only echo and settings", "export UAK_AGENT_%d=\"$UAK_TASK\" UAK_MODEL=m; echo \"UAK_GH= $UAK_BASH\"", 130, 6)):
+        cmd = "x=$(cat <<EOF" + NL + "".join(line % i + NL for i in range(n)) + "EOF" + NL + ")"
+        count = [processes(r, d, [(at / ".uak" / "bin" / "guard").as_posix(), "bash", "claude"], bash_payload(cmd)) for at in (r.package, bare)]
+        expect(all(x[1].returncode == ALLOW for x in count), "%s is allowed: %s" % (what, count[0][1].stderr[-200:]))
+        expect(count[0][0] - count[1][0] <= most, "assertion failed: %s takes %d processes, without the rule %d" % (what, count[0][0], count[1][0]))
+        out.append(count[0][0] - count[1][0])
+    return "%s processes, as without the rule; the last two that many more" % ", ".join(map(str, out))
 
 
 def a_reading_that_fails_or_is_late_refuses(r):
