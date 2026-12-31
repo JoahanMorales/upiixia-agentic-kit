@@ -6,7 +6,7 @@
 - Why: The review found that ignoring exits and accepting a claim unconditionally survived. Both mutations now fail in memory.
 - Failing: None. Both mutations caught in seven scenarios. Real Codex config unchanged.
 - Commands: python3 kit/.uak/tests/test_codex_quickstart.py && python3 kit/.uak/tests/test_readme.py && python3 scripts/kit_lint.py && python3 scripts/codex_proof.py quickstart
-- Next: Another agent reviews https://github.com/JoahanMorales/upiixia-agentic-kit/pull/478; run .uak/bin/smoke
+- Next: Integrated in main: unknown (recorded by JoahanMorales)
 
 ## History
 - 1798519053 | CLAIMED | codex-mac | claim; next: the paragraph of docs/GUIDE.md that starts "Then, in your coding tool"; the block goes after it; lessons shown #319,#15,#13,#12; ahead on UAK-330's handed-in commit d8dadbb | Harness: codex | Model: gpt-6.3-astra
@@ -20,3 +20,4 @@
 - 1798642795 | REVIEW | codex-mac | checkpoint; next: Review the new head of PR #478. Then finish the UAK-395 amendment. | Harness: codex | Model: gpt-6.3-astra
 - 1798642828 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/478; evidence: macOS Python 3.12.15 at 10e7f998b834f3e20812fdb04da8323ddea4e281. python3 kit/.uak/tests/test_codex_quickstart.py && python3 kit/.uak/tests/test_readme.py passed 7/7 and 12/12. Seven mutation checks, doctor trust, two proof writer checks, Python 3.8 scan and kit_lint passed. Live quickstart PASS 6.1s on this SHA https://github.com/JoahanMorales/upiixia-agentic-kit/pull/478#issuecomment-8224872050. Hook approval remains manual. · red at d8dadbb: FAIL the_codex_block_is_at_most_fifteen_lines (AssertionError: expected one marked Codex quick start); reviewer: - | Harness: codex | Model: gpt-6.3-astra
 - 1798699853 | REVIEW | kit-r1 | review; approve; SHA 10e7f998b834f3e20812fdb04da8323ddea4e281; reviewer kit-r1 (checks green) | Harness: claude-code | Model: claude-opus-5-6
+- 1798711037 | INTEGRATED | JoahanMorales | integrate; recorded by JoahanMorales; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/478; merged unknown; proof ancestry; Merge-Commit unknown: no merge of UAK-333 on main: the first commit with this tip is another task's merge and none names UAK-333 | Harness: unknown | Model: unknown
