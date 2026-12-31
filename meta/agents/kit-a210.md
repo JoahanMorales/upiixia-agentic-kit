@@ -1,0 +1,13 @@
+# kit-a210
+Agent: kit-a210
+Started: 1798694243
+Events: 1
+Events-Since-Checkpoint: 1
+Checkpoints: 0
+Sessions: 1
+Last-Checkpoint: 0
+Human: JoahanMorales
+Last-Session: kit-a210-1798694241
+Updated: 1798694243
+Machine: 89398
+Machine-Seen: 1798694243

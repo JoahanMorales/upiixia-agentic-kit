@@ -1,9 +1,9 @@
 # STATE
 
 Phase: execution
-Updated: 1798694174
+Updated: 1798694243
 AVAILABLE: -
-CLAIMED: -
+CLAIMED: UAK-505 
 BLOCKED: -
 REVIEW: UAK-333 UAK-395 UAK-488 
 INTEGRATED: (446; last 12) ... UAK-491 UAK-492 UAK-493 UAK-495 UAK-496 UAK-497 UAK-498 UAK-499 UAK-500 UAK-502 UAK-503 UAK-504 
@@ -13,6 +13,7 @@ Claims (first 24; status --task ID shows detail):
 UAK-333 | REVIEW | codex-mac | until 1798729228
 UAK-395 | REVIEW | codex-mac | until 1798729420
 UAK-488 | REVIEW | kit-a208 | until 1798779286
+UAK-505 | CLAIMED | kit-a210 | until 1798708643
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
