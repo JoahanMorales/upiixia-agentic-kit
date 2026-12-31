@@ -1,4 +1,4 @@
-# measured 2026-12-30 52795515136: maxima linux 110 s, macos 219 s, windows 142 s
-# rule: max x 1.25, and 45 s (Windows: 22 s) more for the case added since (a_text_stored_anywhere_is_read_as_main_reads_it: a tenth of the time of the rest on the Jetson)
-ci 320
-windows 200
+# measured 2026-12-30 52872497377: maxima linux 186 s, macos 274 s, windows 123 s
+# rule: max x 1.25, after the rows were made fewer (the cases that macOS runs: 176 s before, 152 s after on the Jetson, so 274 x 0.864 x 1.25; Windows as measured)
+ci 296
+windows 154
