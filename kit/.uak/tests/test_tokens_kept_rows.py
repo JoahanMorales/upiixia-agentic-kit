@@ -222,9 +222,12 @@ def a_line_that_is_no_row_is_not_copied(r):
 def the_dashboard_reads_both_branches(r):
     p = Project(r, "dash")
     older = [row("HACK-001", 1, 2, 3, 4), row("HACK-002", 0, 0, 0, 500, sessions=2), row("HACK-003", 1, 1, 1, 1),
+             row("HACK-005", 1, 1, 1, 1, sessions=900),  # more sessions, fewer tokens: sessions are not in the sum
+             row("HACK-006", 0, 0, 0, 50),               # as many tokens as the newer one: the newer stays
              row("main", 9000, 0, 0, 0, step="lead"), row("main", 8, 0, 0, 0, model="claude-gone", step="lead")]
-    newer = [row("HACK-002", 300, 0, 0, 0), row("HACK-003", 300, 0, 0, 0), row("HACK-004", 6, 0, 0, 0), row("main", 7, 0, 0, 0, step="lead")]
-    want = [older[0], older[1], newer[1], newer[2], newer[3]]
+    newer = [row("HACK-002", 300, 0, 0, 0), row("HACK-003", 300, 0, 0, 0), row("HACK-004", 6, 0, 0, 0), row("main", 7, 0, 0, 0, step="lead"),
+             row("HACK-005", 300, 0, 0, 0), row("HACK-006", 50, 0, 0, 0)]
+    want = [older[0], older[1]] + newer[1:]
     # The newer file by its own stamp, on either branch.
     for first, then in (("claims", "claims-box"), ("claims-box", "claims")):
         p.earlier(first, older, stamp=OLD)
@@ -232,7 +235,7 @@ def the_dashboard_reads_both_branches(r):
         text, by_task = p.dash()
         same(text, want, "the older file on %s: per key the larger, main from the newer file" % first)
         expect(text.startswith("# Tokens · machine %s · updated %s " % (p.machine, NEW)), "the head is the newer file's: " + text[:90])
-        expect(by_task == {"HACK-001": 10, "HACK-002": 500, "HACK-003": 300, "HACK-004": 6, "main": 7}, "what the page shows: %s" % by_task)
+        expect(by_task == {"HACK-001": 10, "HACK-002": 500, "HACK-003": 300, "HACK-004": 6, "HACK-005": 300, "HACK-006": 50, "main": 7}, "what the page shows: %s" % by_task)
     # A newer file whose last line has no end is not joined to the first kept row.
     p.put("claims", {p.file: text_of(p.machine, NEW, newer).rstrip("\n")})
     same(p.dash()[0], want, "a last line without its end")
@@ -283,6 +286,38 @@ def a_merge_that_fails_loses_no_row(r):
     return "nothing replaced"
 
 
+def a_file_half_built_is_not_published(r):
+    """Every other step that builds the file: without its check the file goes out with no rows, without the scan's or with a broken head."""
+    if os.name == "nt":
+        return "skipped: a stand-in program on PATH is a Unix case"
+    p = Project(r, "half-built")
+    p.earlier("claims-box", [row("HACK-001", 1, 2, 3, 4)])
+    p.spent("HACK-002", 10, 0, 100, 5)
+    tip = lambda: r.g(p.remote, "rev-parse", "refs/heads/claims-box").stdout
+    before, held, wrong = tip(), p.held(), []
+    steps = (("cat", '*"/kept "*', 1, "the file to publish could not be written"),
+             ("sed", '*"s/^/- /"*', 1, "the rows of the scan could not be written"),
+             ("cmp", '*"/kept "*', 2, "the head of the file could not be made"),
+             ("date", '*"+%Y-%m-%dT%H:%MZ "*', 1, "the head of the file could not be made"),
+             ("git", '*" hash-object --stdin "*', 128, "the head of the file could not be made"),
+             ("cksum", '*', 1, "the number of this machine could not be made"))
+    for name, call, code, why in steps:
+        bindir = p.base / ("bin-" + name)
+        bindir.mkdir()
+        (bindir / name).write_text('#!/bin/sh\ncase " $* " in %s) exit %d;; esac\nexec "%s" "$@"\n' % (call, code, shutil.which(name)), encoding="utf-8")
+        (bindir / name).chmod(0o755)
+        out = p.tokens("--publish", PATH="%s:%s" % (bindir, r.env["PATH"]))
+        if "TOKENS: could not publish: " + why not in out.stderr or "TOKENS: published" in out.stdout:
+            wrong.append("%s fails: it does not say why: %s" % (name, (out.stdout + out.stderr).strip()))
+        if tip() != before:
+            wrong.append("%s fails: the branch changed, rows now: %s" % (name, rows_of(p.held())))
+            r.g(p.remote, "update-ref", "refs/heads/claims-box", before.strip())
+    expect(not wrong, "\n".join(wrong))
+    expect(p.held() == held, "the published file is as it was: " + p.held())
+    same(p.publish(), [row("HACK-001", 1, 2, 3, 4), row("HACK-002", 10, 0, 100, 5)], "with the programs back the publish works")
+    return "%d steps, nothing replaced" % len(steps)
+
+
 def a_row_that_ends_in_a_cr_is_not_copied_when_awk_drops_it(r):
     """The gawk of Git for Windows drops a CR before a newline (CI run 52914891927), so the row looked well-formed there."""
     if os.name == "nt":
@@ -301,7 +336,7 @@ def a_row_that_ends_in_a_cr_is_not_copied_when_awk_drops_it(r):
 
 TESTS = [a_task_out_of_the_window_keeps_its_rows, a_task_half_in_the_window_never_goes_down, main_is_the_new_scan_alone,
          a_line_that_is_no_row_is_not_copied, the_dashboard_reads_both_branches, no_earlier_file_publishes_the_scan,
-         a_merge_that_fails_loses_no_row, a_row_that_ends_in_a_cr_is_not_copied_when_awk_drops_it]
+         a_merge_that_fails_loses_no_row, a_file_half_built_is_not_published, a_row_that_ends_in_a_cr_is_not_copied_when_awk_drops_it]
 
 
 def main():
