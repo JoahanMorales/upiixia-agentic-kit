@@ -6,7 +6,7 @@
 - Why: An unrelated failure could otherwise hide the false PASS reported by kit-r1. UAK-395 was amended on December 30.
 - Failing: The strengthened test caught the old WARN. Both swap mutants were detected. All final checks passed on macOS.
 - Commands: python3 kit/.uak/tests/test_doctor_own_hooks.py && python3 kit/.uak/tests/test_hooks_health.py && python3 kit/.uak/tests/test_doctor_stability.py && python3 kit/.uak/tests/test_doctor_kit_home_and_size.py && python3 kit/.uak/tests/test_python38_compat.py && python3 scripts/kit_lint.py
-- Next: Another agent reviews https://github.com/JoahanMorales/upiixia-agentic-kit/pull/485; run .uak/bin/smoke
+- Next: Integrated in main: unknown (recorded by JoahanMorales)
 
 ## History
 - 1798564736 | CLAIMED | codex-mac | claim; next: the `for hk in pre-commit pre-push commit-msg` loop of kit/.uak/bin/doctor (its commit-msg skip goes into the new block `own-commit-msg`), then `settings_py`, the one place doctor opens .claude/settings.json; lessons shown #333,#327,#141,#15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
@@ -17,3 +17,4 @@
 - 1798642988 | CLAIMED | codex-mac | checkpoint; next: Independent review of #485 and #478. Monitor CI and further requests. No main merge. | Harness: codex | Model: gpt-6.3-astra
 - 1798643020 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/485; evidence: macOS Python 3.12.15 at 8e40b246afa09bd7770a41f99f8ebf21a15ab1de: python3 kit/.uak/tests/test_doctor_own_hooks.py && python3 kit/.uak/tests/test_hooks_health.py 2/2 and 5/5 passed. Doctor stability 11/11, home and size 3/3, Python 3.8 scan 2/2 and kit_lint passed. The non-executable wrapper is the only failure in its fixture and exits 1. Both FIFO swap mutants detected. All three special paths took 0.35s each. · red at 78c3b8d: FAIL the_own_commit_msg_hook_missing_is_said (AssertionError: expected one actionable WARN for .githooks/commit-msg (mis; reviewer: - | Harness: codex | Model: gpt-6.3-astra
 - 1798700251 | REVIEW | kit-r2 | review; approve; SHA 8e40b246afa09bd7770a41f99f8ebf21a15ab1de; reviewer kit-r2 (checks green) | Harness: claude-code | Model: claude-opus-5-6
+- 1798711048 | INTEGRATED | JoahanMorales | integrate; recorded by JoahanMorales; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/485; merged unknown; proof ancestry; Merge-Commit unknown: no merge of UAK-395 on main: the first commit with this tip is another task's merge and none names UAK-395 | Harness: unknown | Model: unknown
