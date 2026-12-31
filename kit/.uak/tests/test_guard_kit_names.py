@@ -186,7 +186,7 @@ _FLOOR += ["x=$(cat <<EOF" + NL + _PAD + how for how in ("export {N}=x" + NL + "
 # What a listed command only carries is left out of it: a search, a message, a text printed or written to a file.
 _CARRIED = ["bash -c '# server, started through a git alias, made it bare (core.bare=true)." + NL + "unset A B; unset {N}   # the last: never one a caller names (UAK-488)" + NL + "export A'"]
 # Review 5 (2026-12-31), the exceptions turned round: a text that a command only carries is left out of the floor where the WHOLE command is made of the
-# closed list of listed(). Anything else ends them all, and the answer is the one for UAK_NOW. _OUTSIDE: one such thing before or after a command
+# templates of listed(). Anything else ends them all, and the answer is the one for UAK_NOW. _OUTSIDE: one such thing before or after a command
 # of the list ({}), which takes its turn; main refuses the text of each for UAK_NOW. The first four families are the findings of that review.
 _TURN = [k % "a:;{N}=/tmp/x .uak/bin/uak".replace("a:", ":") for k in ("git commit --allow-empty -m '%s'", "echo '%s'", "grep -n '%s' f", "UAK_AGENT=a bash .uak/bin/uak msg UAK-1 \"%s\"", "printf %%s '%s'", "MSG='%s'; git commit -m \"$MSG\"", "gh pr create --title t --body '%s'", "rg -n -e '%s' f")]
 _OUTSIDE = ["a=`git status -s #short`; {}" + NL + "b=`git log -1 #last`", "{} # `", "f () { {}; }; f > a.sh; bash a.sh", "command exec > a.sh; {}; bash a.sh", "if true; then exec > a.sh; fi; {}", "{ exec > a.sh; }; {}", "exec {fd}> a.sh; {}",

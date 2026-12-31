@@ -5811,9 +5811,10 @@ guard_rule_dynamic_word() {
 # command. A value the shell already holds is not touched.
 # Then the floor (kn_floor): where none of this finds a setting, the text with UAK_NOW for the names is asked of check_bash and UAK-412, so
 # what they refuse for UAK_NOW is refused for these. It leaves out a text that is only carried (carry): the pattern of a search, a message, what
-# echo or printf prints to no file and no pipe, the text of a here-document that cat takes; and that only where the whole command, each piece of it, is of a short
-# closed list (listed; review 5: five rounds of naming what ends an exception had each missed some). One thing that is not on the list, a
-# comment, a backtick, a function, export, make, bash, git config, an option that runs a program, and nothing is left out.
+# echo or printf prints, the text of a here-document that cat takes; and that only where the whole command is one of a few templates (listed).
+# Reviews 1 to 5 each found ways that a list of what ends an exception had missed; review 6 found that in a list of the programs that may stand
+# there some run the text or write it over the kit (nice -n $x, sed with e, git -C .$x, rg -rg --pre=, cd and cat). So a template names each
+# word: a file is written only by a command that does nothing else, and beside a message, a search or a print no file is written.
 # HONEST LIMIT: a name put together by the shell (n=UAK_GH; export $n=x, which check_bash asks about), a script file that sets it (also
 # one that echo or printf writes here), code of another language (python3 -c "os.environ[…]"), a wrapper that UAK-326 does not know
 # (strace, ionice, taskset, flock, busybox env, npx env), docker run -e and docker exec c env (it runs elsewhere), git clone -u X; and
@@ -5822,7 +5823,7 @@ guard_rule_dynamic_word() {
 # and which bin/uak sets in its own text. Refused though it sets nothing: a search for NAME= beside a shell that runs what it is sent (cat f | bash; grep 'UAK_GH=' g), beside env $x or beside any -c "$x"; a message
 # kept in a variable beside a command that held() does not list, or used in another way than it passes; and a here-document whose text holds a
 # backslash and an n before its own end word and then a setting: the payload does not tell that n from a new line, so its end is seen early;
-# and what the floor refuses as main refuses UAK_NOW: a carried text in or beside a loop, a group, a comment or a program that is not on the list.
+# and what the floor refuses as main refuses UAK_NOW: a carried text in or beside anything that no template names (ls, cd, 2>&1, a pipe to tail, a loop, a comment).
 # It is about a command that looks like a plain call of the kit and is not.
 # Cost: a case for a command without UAK; builtins for one with it that names none of the names, or that has no = and no word that sets a
 # name without one (echo $UAK_GH); else two awks and shell_words, and for the floor one or two
@@ -5861,7 +5862,7 @@ guard_rule_kit_names() {
   # The floor (UAK-488, review 4): where the reading above finds nothing, the command is asked once more as main reads it. An awk writes
   # UAK_NOW for each of the names (quotes, backslashes and joined lines in a name stay), and check_bash itself, with UAK-412, answers that
   # text in a subshell. What it refuses, or would ask about, is refused here: so a text kept in a default, an array, a function or a loop
-  # needs no rule of its own. Only the places that the first awk lists (carry, in a command that listed() takes) keep their name. No answer from the awk: refused.
+  # needs no rule of its own. Only the places that the first awk lists (carry, in a command that is a template: listed) keep their name. No answer from the awk: refused.
   kn_floor() { # $1 the name
     [ "$1" != - ] && [ -z "${RCB-}" ] || return 0
     time_left; [ "$gb_l" -gt 2000 ] || [ $((${#GR_RAW} * 20 / 1000)) -le "$gb_l" ] || too_late would   # (two awks of busybox, 10 us a character)
@@ -5934,7 +5935,7 @@ guard_rule_kit_names() {
   # (GIT_SSH_COMMAND="env NAME=x ssh").
   kn_w=; [ "$kn_x" != 2 ] || kn_w=$'\001'$input
   kn_s=$(printf '%s%s' "$GR_RAW" "$kn_w" | LC_ALL=C awk -v names="$kn_l" -v ln="$kn_x" '
-    BEGIN { KM = "msg|learn|note|done|ask|approve|reject|review|checkpoint|decision|bb|followup|release|handover"; PR = "^([A-Za-z0-9_./:=,@%+~^!*?[-]|\\])+"; NQ = "[^A-Za-z0-9_./:=,@%+-]+"; RS = "\001"; q = sprintf("%c", 39); D = sprintf("%c", 34); b = sprintf("%c", 92); T = sprintf("%c", 9)
+    BEGIN { KM = "msg|learn|note|done|ask|approve|reject|review|checkpoint|decision|bb|followup|release|handover"; PR = "^[A-Za-z0-9_./:=,@%+-]+"; NQ = "[^" substr(PR, 3); PC2 = "[A-Za-z0-9_./-]"; KP = "^([A-Za-z0-9_./]" PC2 "*/)?[.]uak/bin/uak$"; RS = "\001"; q = sprintf("%c", 39); D = sprintf("%c", 34); b = sprintf("%c", 92); T = sprintf("%c", 9)
       k = split(names, KN, " "); for (i = 1; i <= k; i++) IS[KN[i]] = 1
       nw = split("= read export printf declare typeset local mapfile getopts for select let", KW, " ")   # kit-lint: ok (words read, not run)
       k = split("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./-,:@%", P, ""); for (i = 1; i <= k; i++) PL[P[i]] = PB[P[i]] = 1; PB["{"] = PB["}"] = 1
@@ -6033,7 +6034,7 @@ guard_rule_kit_names() {
         k = (index(t, "UAK") || index(t, " -c ") || hn > HB[d]) ? carry(t) : 0
         if (k) EX = EX SEG[d] " " ST[d] "-" i
         for (j = HB[d] + 1; j <= hn; j++) HC[j] = k
-        HB[d] = hn; WF[d] = 0; SEG[d] = ""; ST[d] = i
+        HB[d] = hn; SEG[d] = ""; ST[d] = i
       }
       j = hv
       if (tn > 1 || !(SF ? held(t) : kept(t))) say(t)
@@ -6047,87 +6048,92 @@ guard_rule_kit_names() {
       else if (SB && (j = index(t, " ; ")) && !msgcmd(t) && t !~ /^ *([^ ]*\/)?((e|f)?grep|rg|git +(grep|log)) /) cap(substr(t, j))   # (awk \047BEGIN { print "a; NAME=x" }\047)
       U[d] = u = ""; m = 0; mu = 0; inw = rn = 0; cm = 1; if (!d) { PI = i; gp = 0 }
     }
-    # Where the floor (kn_floor) does not put UAK_NOW: the places of a text that a listed command only carries, and only where the whole
-    # command is of the closed list below (listed). A search; a message; what echo or printf prints to the screen or a variable; what cat
-    # takes from a here-document. EX2: a kept message. Each is the whole piece, after the three names an agent sets.
+    # Where the floor (kn_floor) does not put UAK_NOW: the places of a text that a command only carries, and only where the whole command is
+    # one of the templates below (listed). A search; a message; what echo or printf prints; what cat takes from a here-document. EX2: a kept
+    # message. Each is the whole piece, after the three names an agent sets.
     function carry(t,   v) {
-      v = t; while (sub(/^ *(UAK_(AGENT|HARNESS|MODEL)=[A-Za-z0-9._-]* +|timeout +(-k +[0-9]+ +)?[0-9]+[smh]? +|nice +(-n +[0-9]+ +)?)/, "", v)) ;   # kit-lint: ok (words read, not run)
+      v = t; while (sub(/^ *(UAK_(AGENT|HARNESS|MODEL)=[A-Za-z0-9._-]* +|timeout +[0-9]+ +)/, "", v)) ;   # kit-lint: ok (words read, not run)
       sub(/^ +/, "", v)
       if (v ~ /^cat *$/) return 1
-      if (WF[d]) return 0   # (what another command writes to a file is left to the floor)
-      return v ~ /^((e|f)?grep|rg|git +(grep|log)) / || msgcmd(v) || (v ~ /^(echo|printf) / && !(C[i] == "|" && C[i + 1] != "|"))
+      return v ~ /^((e|f)?grep|rg|git +(grep|log)) / || msgcmd(v) || v ~ /^(echo|printf) /
     }
-    # The closed list: is the whole command s made of these shapes and nothing else? One pass; what is not named here answers no, and the
-    # floor then reads as main does. Outside quotes: letters, digits, _ . / : = , @ % + - ~ ^ ! * ? [ ], blanks, $NAME, ${NAME}, $?, $( ) of
-    # listed pieces, the cuts ; && || | and a line end, > >> 2> < and one <<\047WORD\047. So no comment, backtick, group, function, keyword, &, brace,
-    # backslash, $\047…\047, <( ) or <<<. In "…" the same $. ln: the text holds a backslash and an n that is no line end. Then it
-    # is read from the payload (exact), where the two differ; where that is not to be had, no line may end outside quotes. A word is kept short: \001 stands for what its quotes hold that is no plain
-    # character, \002 for a $ in double quotes, \003 for one outside, whose value the shell cuts into words.
-    # (PR and NQ, the plain characters, are strings: the awk of busybox takes the backslash of \/ between brackets for one of them.)
-    function add(y) { if (length(cur) < 300) { gsub(NQ, "\001", y); cur = cur y } else if (cur !~ /\001$/) cur = cur "\001"; has = 1 }
-    function endword() {
-      if (has && rd) { if (rd == 1 ? !written(cur) : cur ~ /[^A-Za-z0-9_.\/~+\001-\003-]/) return 0; rd = 0 }
-      else if (has) WD[ld, ++NW[ld]] = cur
-      else if (rd) return 0
-      cur = ""; has = 0; return 1
-    }
-    # A file that a listed command may write: a plain name with one of these endings, in no folder that starts with a dot but .github, so
-    # none that git, gh or a shell reads as its settings or runs.
-    function written(w) {
-      if (w == "/dev/null") return 1
-      sub(/^[\002\003]\//, "", w); sub(/^(.*\/)?[.]github\//, "", w); WR = 1
-      return w ~ /^[A-Za-z0-9_.\/~+-]+[.](md|txt|log|out|json|toml|ya?ml|csv|tsv|sql|html?|css|svg|xml|m?js|jsx|tsx?|py|sh|go|rs|java|c|h|diff|patch)$/ && w !~ /(^|\/)([.][A-Za-z0-9_]|(config|hosts)[.]|(hooks|etc)\/)/
-    }
-    # The words of a program from i on: ov an option that takes the next word, oo one that takes none; any other option answers no. A word
-    # that the shell makes ($x, * at its start) could be an option, so with strict it stands only where an option takes it.
-    function words(i, ov, oo, strict,   w, v) {
-      for (; i <= NW[ld]; i++) {
-        w = WD[ld, i]
-        if (v) { if (w ~ /^-/ && !index(w, "\001") || index(w, "\003")) return 0; v = 0 }
-        else if (w ~ ("^(" ov ")$")) v = 1
-        else if (w ~ /^-/) { if (w !~ ("^(" oo ")$")) return 0 }
-        else if (strict && (w ~ /^[\002*?[]/ || index(w, "\003"))) return 0
+    # The templates: is the whole command s one of these and nothing else? What is not named here answers no, and the floor then reads as
+    # main does. Either cat > PATH <<\047WORD\047, its text and WORD, alone (filed); or pieces joined by ; && || and line ends, each a call of
+    # the kit, git or gh with a message or to look, NAME=\047text\047, echo or printf, and one search, which alone may have a pipe behind it
+    # (piece). Outside quotes only letters, digits and _ . / : = , @ % + - and blanks; a variable only as $NAME or ${NAME} in double quotes;
+    # $( ) only as the text "$(cat <<\047WORD\047 … WORD )". ln: the text holds a backslash and an n that is no line end: then it is read from the payload
+    # (exact), where the two differ; where that is not to be had, no line may end outside quotes. In a word \001 stands for what its quotes
+    # hold that is no plain character, \002 for a variable, \003 for the place where a quote opens, \004 for that text, \005 for what a word of over
+    # 300 characters holds after them: a word with one of these is taken only where the lists below say so.
+    # (PC2 is a string: the awk of busybox takes the backslash of \/ between brackets for one of them.)
+    function add(y) { if (length(cur) < 300) { gsub(NQ, "\001", y); cur = cur y } else if (cur !~ /\005$/) cur = cur "\005"; has = 1 }
+    function mark(y) { add(""); if (cur !~ /\005$/) cur = cur y }
+    function endword() { if (has) WD[++NW] = cur; cur = ""; has = 0 }
+    # The words from i on. ot: options that take a text, on: a number, ov: a plain value; oo: options that take none. Any other word that starts
+    # with - answers no, and so does a word that is no option, unless pos.
+    function words(i, ot, on, ov, oo, pos,   w, v) {
+      for (; i <= NW; i++) {
+        w = WD[i]; gsub(/\003/, "", w)
+        if (v == 1) { if (w ~ /^-|.\004|\004./) return 0; v = 0 }
+        else if (v == 2) { if (w !~ /^[0-9]+$/) return 0; v = 0 }
+        else if (v || w !~ /^-/) { if (w ~ /^-|[\002\004\005]/ || (!v && !pos)) return 0; v = 0 }
+        else if (w ~ ("^(" ot ")$")) v = 1
+        else if (w ~ ("^(" on ")$")) v = 2
+        else if (w ~ ("^(" ov ")$")) v = 3
+        else if (w !~ ("^(" oo ")$")) return 0
       }
       return !v
     }
-    function piece(   i, h, x) {
-      i = 1; x = "^([A-Za-z][0-9]?|(msg|title|body|note|text|out|res|tmp|dir|file|files|sha|branch|url|pattern|name|desc|reason|summary|evidence|MSG|TITLE|BODY|NOTE|TEXT|OUT|TMP|DIR|FILE|FILES|ID|SHA|BRANCH|PR|RUN|PATTERN|REASON|SUMMARY|EVIDENCE)[0-9]?)="
-      if (WD[ld, 1] ~ x) { for (; i <= NW[ld]; i++) if (WD[ld, i] !~ x) return 0; return !HF[ld] }
-      while (WD[ld, i] ~ /^UAK_(AGENT|HARNESS|MODEL)=[A-Za-z0-9._-]*$/ && i < NW[ld]) i++
-      if (WD[ld, i] == "timeout") { i++; if (WD[ld, i] == "-k") i += 2; if (WD[ld, i++] !~ /^[0-9]+[smh]?$/) return 0 }
-      if (WD[ld, i] == "nice") { i++; if (WD[ld, i] == "-n") i += 2 }
-      h = WD[ld, i++]
-      if (h == "bash") { h = WD[ld, i++]; if (h !~ /[.]uak\/bin\/uak$/) return 0 }
-      if (h ~ /^([A-Za-z0-9_.\/~-]*\/)?[.]uak\/bin\/uak$/) return !HF[ld] && WD[ld, i] ~ ("^(" KM "|status|next|inbox|heartbeat|brief|wait|pace|tokens|digest|recall)$")
-      if (h == "cat") return 1
-      if (HF[ld]) return 0
-      if (h == "cd") { if (WD[ld, i] ~ /(^|\/)[.][A-Za-z0-9_]|[\001-\003]/) CDX = 1; return 1 }
-      if (h ~ /^(echo|ls|pwd|true|false|head|tail|wc|cut|tr|mkdir|chmod|date|basename|dirname|sleep)$/) return 1
-      if (h == "printf") { x = WD[ld, i]; gsub(/%[sb%]/, "", x); return x !~ /^-|[%\002\003]/ && length(x) < 200 }   # (%n sets a name, and %d counts what it is given)
-      if (h == "sort") return words(i, "-[kt]", "-[bdfghinrsuVz0-9,.kt]+", 1)
-      if (h == "sed") return WD[ld, i] == "-n" && WD[ld, i + 1] ~ /^[0-9,p\001]+$/ && words(i + 2, "-", "-", 1)
-      if (h == "[" || h == "test") {
-        x = NW[ld] - (h == "["); if (h == "[" && WD[ld, x + 1] != "]") return 0
-        return (x == i + 1 && WD[ld, i] ~ /^-[defhrswxzn]$/) || (x == i + 2 && WD[ld, i + 1] ~ /^!?=$/)
+    # What echo and printf are given: anything but a lone - or -- and the text of a here-document.
+    function shown(   i) { for (i = 2; i <= NW; i++) if (WD[i] ~ /\004|^\003*--?$/) return 0; return 1 }
+    # One piece, which ends at the sign c: what is not returned here is no. PP: it stands behind the pipe of the search. SN: how many searches there were.
+    function piece(c,   i, h, x, p) {
+      p = PP; PP = (c == "|"); h = WD[1]; x = "x"; WD[NW + 1] = ""   # (x: no option, as each starts with -)
+      if (p && NW == 2 && (h == "head" && WD[2] ~ /^-[0-9]+$/ || h == "wc" && WD[2] == "-l")) return !PP
+      i = (h == "git" && WD[2] == "grep") ? 3 : (h ~ /^((e|f)?grep|rg)$/) ? 2 : 0
+      if (i) return (p ? !PP : ++SN < 2) && words(i, x, "-[ABCm]", (h == "rg") ? "-[egt]" : "-e", "-[nilcHwvoFq]|-in|-ni" ((h == "rg") ? "" : "|-[hsxErR]|-r[nlciE]|-nr|-nE|-rnE|--include=[^\002-\005]+"), 1)
+      if (p || PP) return 0
+      if (h == "echo") return shown()
+      if (h == "printf") { x = WD[2]; gsub(/%[sb%]/, "", x); return NW > 1 && shown() && x !~ /^\003*-|[%\002\005]/ }   # (%n sets a name, and %d counts what it is given)
+      if (h ~ /^([A-Za-z][0-9]?|msg|title|body|note|text|reason|summary|evidence|MSG|TITLE|BODY|NOTE|TEXT|REASON|SUMMARY|EVIDENCE)=/) return NW == 1
+      for (i = 1; WD[i] ~ /^UAK_(AGENT|HARNESS|MODEL)=[A-Za-z0-9._-]+$/; i++) ;
+      if (WD[i] == "timeout" && WD[i + 1] ~ /^[0-9]+$/) i += 2
+      if (WD[i] == "bash") i++
+      if (WD[i] ~ KP) {
+        if (WD[i + 1] !~ ("^(" KM "|status|next|inbox|heartbeat|brief|wait|pace|tokens|digest|recall)$")) return 0
+        for (i += 2; i <= NW; i++) {   # (each word may be its text; an option is one of these, none of which runs or loads a thing)
+          x = WD[i]; gsub(/\003/, "", x)
+          if (x ~ /.\004|\004./ || x ~ /^-/ && x !~ /^--(task|pr|evidence|note|sha|verdict|cause|done|decision|why|fails|commands|next|kind|path|title|option|class|reversible|authorized|search|to|for|timeout|learn|start|stop|full|fresh|summary|ack|all|peek)$/) return 0
+        }
+        return 1
       }
       if (h == "git") {
-        while (WD[ld, i] == "-C" || WD[ld, i] == "--no-pager") { if (WD[ld, i++] == "-C" && WD[ld, i++] !~ /^[A-Za-z0-9_.\/~\001\002]/) return 0 }
-        h = WD[ld, i++]
-        if (h == "commit") return words(i, "-[aqsv]*m|-F|--file|--message", "-[aqsv]+|--|--message=.*|--(all|amend|no-edit|allow-empty|quiet|signoff)", 1)
-        if (h == "tag") return words(i, "-a?m|--message", "-[al]|--list|--message=.*", 1)
-        if (h == "add") return words(i, "-", "-[Aufnv]+|--|--all|--update", 1)
-        if (h == "checkout" || h == "switch") return words(i, "-[bc]", "-q|--", 1)
-        if (h ~ /^(status|diff|log|show|branch|rev-parse)$/) return words(i, "-[nSG]", "-[0-9abpqrsuvwzEi]+|-[nSGU].+|--|--(oneline|(num|short)?stat|name-only|name-status|cached|staged|short|porcelain|quiet|all|graph|decorate|no-color|reverse|(no-)?merges|follow|no-patch|abbrev-ref|abbrev-commit|show-toplevel|show-current|verify|check)|--(pretty|format|grep|author|since|until|max-count|diff-filter)=.*", 1)
-        if (h ~ /^(push|fetch|pull)$/) { for (x = i; x <= NW[ld]; x++) if (WD[ld, x] ~ /::|[^A-Za-z0-9_.\/:+-]/) return 0; return words(i, "-", "-[uqv]+|--(quiet|tags|prune|ff-only|set-upstream)", 1) }
-        if (h != "grep") return 0
-        h = "rg"
+        h = WD[2]
+        if (h == "commit") return words(3, "-m|-am|--message", x, x, "-[aqs]|--(all|quiet|signoff|amend|no-edit|allow-empty)", 0)
+        if (h == "tag") return words(3, "-m|--message", x, x, "-[al]|--list", 1)
+        if (h == "add") return words(3, x, x, x, "-[Au]|--(all|update)", 1)
+        if (h ~ /^(checkout|switch)$/) return words(3, x, x, (h == "switch") ? "-c" : "-b", "-q", 1)
+        if (h ~ /^(diff|log|show)$/) return words(3, x, "-n", "-[SG]|--grep", "-[0-9]+|-[ps]|--(oneline|stat|shortstat|numstat|name-only|name-status|cached|staged|all|graph|decorate|no-color|reverse|no-merges|no-patch)", 1)
+        if (h ~ /^(status|branch|rev-parse)$/) return words(3, x, x, x, (h == "status") ? "-s|-b|-sb|--short|--porcelain" : (h == "branch") ? "-[arv]|-vv|--(list|all|show-current)" : "--(short|abbrev-ref|show-toplevel|verify)", 1)
+        if (h !~ /^(push|fetch|pull)$/) return 0
+        # (the first is the name of a remote, never an address, which may name a program)
+        p = 0; for (i = 3; i <= NW; i++) if (WD[i] !~ /^-/ && WD[i] !~ (p++ ? "^[A-Za-z0-9_][A-Za-z0-9_./:-]*$" : "^[A-Za-z0-9_][A-Za-z0-9_-]*$")) return 0
+        return words(3, x, x, x, "-[uq]|--(quiet|tags|prune|ff-only|set-upstream)", 1)
       }
-      if (h ~ /^((e|f)?grep|rg)$/) return words(i, "-[A-NP-Za-z]*[efmABCgtT]|--(glob|type|include|exclude|exclude-dir|regexp|max-count|context)", "-[A-NP-Za-z0-9]+|-[efmABCgtT].+|--|--(colou?r|glob|type|include|exclude|exclude-dir|regexp|max-count|context|after-context|before-context)=.*|--(no-heading|hidden|count|files-with-matches|line-number|ignore-case|word-regexp|fixed-strings|extended-regexp|only-matching|quiet|cached)", h == "rg")
       if (h != "gh") return 0
-      h = WD[ld, i] " " WD[ld, i + 1]; i += 2
-      if (h == "pr review") return words(i, "-[bFR]|--(body|body-file|repo)", "-[acr]|--(approve|comment|request-changes)|--(body|repo)=.*", 1)
-      if (h ~ /^(pr|issue) (create|edit|comment|close|view|list|status|checks|diff)$|^run (list|view)$/) return words(i, "-[tbBHRlamFLsqASr]|--(title|body|body-file|base|head|repo|label|add-label|remove-label|assignee|add-assignee|reviewer|milestone|limit|state|json|jq|search|author|reason|branch|job)" ((h ~ /close$/) ? "|-c|--comment" : ""), "-[df]|--(draft|fill|comments|name-only|edit-last|log|log-failed|required|watch|title|body|base|head|repo|label|limit|state|json|jq|search)(=.*)?", 1)
-      return 0
+      h = WD[2] " " WD[3]
+      if (h ~ /^(pr|issue) (create|edit|comment|close)$|^pr review$/) return words(4, "-b|--body" ((h ~ /(create|edit)$/) ? "|-t|--title" : (h ~ /close$/) ? "|--comment" : ""), x, "--(base|head|repo|label|add-label|remove-label|assignee|add-assignee|reviewer|add-reviewer|milestone)", (h == "pr review") ? "--(approve|comment|request-changes)" : "--draft", 1)
+      if (h ~ /^(pr|issue) (view|list|status)$|^pr (checks|diff)$|^run (list|view)$/) return words(4, x, "--limit|--job", "--(repo|state|json|branch|base|head|label|author|assignee)", "--(comments|name-only|log|log-failed)", 1)
+    }
+    # cat > PATH <<\047WORD\047, its text and WORD, and nothing after it. PATH: a plain relative name with one of these endings, in no folder that
+    # starts with a dot but .github/ at its start, and in no node_modules.
+    function filed(s,   A, w, e) {
+      match(s, "^cat > " PC2 "+ <<\047[A-Za-z0-9_]+\047\\\\n")   # (no match: no path, and no below)
+      split(substr(s, 1, RLENGTH - 3), A, " "); s = "\\n" substr(s, RLENGTH + 1) "\\n"
+      w = tolower(A[3]); sub(/^[.]github\//, "", w)
+      if (w ~ /^\/|^-|(^|\/)([.]|node_modules\/)/ || w !~ /[.](md|txt|log|out|json|toml|ya?ml|csv|tsv|sql|html?|css|svg|xml|m?js|jsx|tsx?|py|sh|go|rs|java|c|h|diff|patch)$/) return 0
+      w = "\\n" substr(A[4], 4) "\\n"; e = index(s, w)
+      return e && substr(s, e + length(w)) ~ /^(\\n)*$/
     }
     # The command as the payload has it, a backslash of its text written \002 and a line end \n; it must be s, else ln stays.
     function exact(s,   x, y) {
@@ -6136,62 +6142,55 @@ guard_rule_kit_names() {
       y = x; gsub(/\002/, b, y); if (y != s) return s
       ln = 0; return x
     }
-    function listed(s,   n, p, k, x, y, c, dq, hd, e) {
+    function listed(s,   n, p, k, x, y, c, dq, e, w, m) {
+      if (index(s, b "r" b "n")) return 0   # (a line that ends in CR and LF: Git Bash may read the end word there)
       if (ln == 2) s = exact(s)
-      n = length(s); p = 1; ld = dq = has = rd = WR = CDX = NHD = 0; cur = hd = ""; NW[0] = HF[0] = 0
+      if (!ln && filed(s)) return 1
+      n = length(s); p = 1; m = NW = dq = has = PP = SN = 0; cur = ""
       while (p <= n) {
         x = substr(s, p, 300)
         if (dq) {
           k = match(x, /["\\$`\002]/) ? RSTART : length(x) + 1
           if (k > 1) { add(substr(x, 1, k - 1)); p += k - 1; continue }
-        } else if (match(x, PR)) { cur = cur substr(x, 1, RLENGTH); has = 1; p += RLENGTH; continue }
-        c = substr(x, 1, 1); y = substr(x, 2, 1)
-        if (c == "$") {
-          if (y == "(") { if (hd != "" || rd || substr(x, 3, 1) == "(") return 0; LC[ld] = cur; LQ[ld] = dq; ld++; NW[ld] = HF[ld] = dq = has = 0; cur = ""; p += 2; continue }
-          if (match(x, /^[$]([{][A-Za-z][A-Za-z0-9_]*[}]|[A-Za-z][A-Za-z0-9_]*|[?])/)) { if (substr(x, RLENGTH + 1, 1) == "[" || RLENGTH > 200) return 0; cur = cur (dq ? "\002" : "\003"); has = 1; p += RLENGTH; continue }
-          if (!dq || y !~ /^[ "]/) return 0
+        } else if (match(x, PR)) { if (!has && index(x, "=") == 1) return 0; add(substr(x, 1, RLENGTH)); p += RLENGTH; continue }   # (zsh writes a path for =ls)
+        c = substr(x, 1, 1)
+        if (dq && c == "$") {
+          if (match(x, /^[$]([{][A-Za-z][A-Za-z0-9_]*[}]|[A-Za-z][A-Za-z0-9_]*)/)) { if (substr(x, RLENGTH + 1, 1) == "[" || RLENGTH > 200) return 0; mark("\002"); p += RLENGTH; continue }
+          if (substr(x, 2, 1) !~ /^[ "]/) return 0
           add(c); p++; continue
         }
         if (dq) {
           if (c == D) { dq = 0; p++; continue }
-          if (c == "`" || (hd != "" && c == b && y == "n")) return 0
+          if (c == "`") return 0
           add("\001"); p += 2; continue
         }
-        if (c == D) { dq = has = 1; p++; continue }
-        if (c == q) {
-          for (p++; ; p += 300) {
-            y = substr(s, p, 301); x = substr(y, 1, 300); if (x == "") return 0
-            if (k = index(x, q)) x = y = substr(x, 1, k - 1)
-            if (hd != "" && index(y, b "n")) return 0
-            add(x); if (k) break
+        if (c == D) {
+          if (!has && match(x, /^"[$][(]cat <<\047[A-Za-z0-9_]+\047\\n/)) {
+            w = "\\n" substr(x, 11, RLENGTH - 13) "\\n"; p += RLENGTH; x = "\\n" substr(s, p); e = index(x, w)
+            if (ln || !e || substr(x, e + length(w), 2) != ")" D || substr(x, 3, 1) == "-" || ++m > 9) return 0
+            # (bash 3.2 ends the $( ) at a ) of the text that has no ( it sees before it, and runs what follows: a pair on one line,
+            # with no quote or } in it, is seen whole or not at all)
+            x = substr(x, 1, e); gsub(/[\\\002][(]/, "", x); for (k = 0; k < 2; k++) gsub(/[(][^()"\047`\\}]*[)]/, "", x); if (index(x, ")")) return 0
+            cur = "\004"; has = 1; p += e + length(w) - 1; continue
           }
+          mark("\003"); dq = 1; p++; continue
+        }
+        if (c == q) {
+          mark("\003")
+          for (p++; ; p += 300) { x = substr(s, p, 300); if (x == "") return 0; if (k = index(x, q)) x = substr(x, 1, k - 1); add(x); if (k) break }
           p += k; continue
         }
-        if (c == " ") { if (has && !endword()) return 0; p++; continue }
-        if (c == ">" || c == "<") {
-          if (cur ~ /^[0-9]$/ && has) { cur = ""; has = 0 }
-          if ((has && !endword()) || rd) return 0
-          if (c == "<" && y == "<") {
-            if (hd != "" || ln || !match(x, /^<< ?(\047[A-Za-z0-9_]+\047|"[A-Za-z0-9_]+")/)) return 0
-            hd = substr(x, 3, RLENGTH - 2); gsub(/[ "\047]/, "", hd); HF[ld] = 1; p += RLENGTH; continue
-          }
-          if (c == ">" && match(x, /^>&[12]/)) { p += 3; if (substr(s, p, 1) !~ /^[ ;|\\)\n]?$/) return 0; continue }
-          rd = (c == ">") ? 1 : 2; p += (c == ">" && y == ">") ? 2 : 1; continue
-        }
-        # what is left ends a piece: ; && || | ) or a line
-        if (c == b && y == "n") { c = "\n"; p++ }
-        if (index("&", c) && y != "&") return 0
-        if (!index(";&|)\n", c) || !endword() || (c == "\n" && ln)) return 0
-        if (NW[ld] ? !piece() : (HF[ld] || (c != "\n" && c != ")"))) return 0
-        NW[ld] = HF[ld] = 0; p++
-        if (c == ")") { if (!ld || hd != "") return 0; ld--; dq = LQ[ld]; cur = LC[ld] (dq ? "\002" : "\003"); has = 1; continue }
-        if (c == "&" || (c == "|" && y == "|")) p++
-        if (c != "\n" || hd == "") continue
-        e = index("\\n" substr(s, p) "\\n", "\\n" hd "\\n"); if (!e || ++NHD > 9) return 0   # (the text of the here-document, up to its line)
-        p += e - 1 + length(hd); hd = ""
+        if (c == " ") { endword(); p++; continue }
+        # what is left ends a piece: ; && || a line, or the pipe of a search
+        if (c == b && substr(x, 2, 1) == "n" && !ln) { c = "\n"; p++ }
+        y = substr(x, 2, 1); endword()
+        if (!index(";&|\n", c) || (c == "&" && y != "&")) return 0
+        if (c == "|" && y == "|" || c == "&") { c = ";"; p++ }
+        if (NW ? !piece(c) : c != "\n" || PP) return 0
+        NW = 0; p++
       }
-      if (ld || dq || hd != "" || !endword()) return 0
-      return (NW[0] ? piece() : !HF[0]) && !(WR && CDX)
+      endword()
+      return !dq && (NW ? piece("") : !PP)
     }
     # A text of over 2 KB in which no command can run, set or write anything: the second reading would find nothing, and it takes what the
     # first took (2.7 s for 32 KB of export and echo with busybox). t has no quotes; it is cut at each sign, in quotes too, and each piece is
@@ -6214,7 +6213,7 @@ guard_rule_kit_names() {
       U[d] = U[d] u; u = ""; m = 0
       OLD[d, 1] = st; OLD[d, 2] = as; OLD[d, 3] = mu; OLD[d, 4] = cm; OLD[d, 5] = cp; OLD[d, 6] = cn; OLD[d, 7] = pt; OLD[d, 8] = pp; OLD[d, 9] = mk; OLD[d, 10] = bl; OLD[d, 11] = vk; OLD[d, 12] = arith; OLD[d, 13] = kind; OLD[d, 14] = rn
       if (tn == 1) SEG[d] = SEG[d] " " ST[d] "-" i
-      U[++d] = ""; if (sb && !SB) SB = d; ST[d] = i; SEG[d] = ""; HB[d] = hn; WF[d] = 0; kind = k; arith = ar; cm = 1; st = inw = as = mu = cp = cn = pt = pp = mk = bl = vk = rn = 0
+      U[++d] = ""; if (sb && !SB) SB = d; ST[d] = i; SEG[d] = ""; HB[d] = hn; kind = k; arith = ar; cm = 1; st = inw = as = mu = cp = cn = pt = pp = mk = bl = vk = rn = 0
     }
     function shut() { 
       cut(); d--; ST[d] = i; if (d < SB) SB = 0; st = OLD[d, 1]; as = OLD[d, 2]; mu = OLD[d, 3]; cm = OLD[d, 4]; cp = OLD[d, 5]; cn = OLD[d, 6]; pt = OLD[d, 7]; pp = OLD[d, 8]; mk = OLD[d, 9]; bl = OLD[d, 10]; vk = OLD[d, 11]; arith = OLD[d, 12]; kind = OLD[d, 13]; rn = OLD[d, 14]
@@ -6408,7 +6407,7 @@ guard_rule_kit_names() {
       print "."
     }
     function reads(s,   j, k, x, t, e) {
-      n = split(s, C, ""); d = 0; st = 0; i = 1; tried = 0; u = ""; m = 0; hp = hn = 0; bend = 0; AMB = RB = ends = mu = as = inw = rn = VE = bl = cp = cn = pt = pp = mk = vk = arith = SB = RD = 0; kind = w = ""; split("", ENDS); U[0] = ""; cm = PI = ST[0] = 1; HB[0] = WF[0] = 0; SEG[0] = ""
+      n = split(s, C, ""); d = 0; st = 0; i = 1; tried = 0; u = ""; m = 0; hp = hn = 0; bend = 0; AMB = RB = ends = mu = as = inw = rn = VE = bl = cp = cn = pt = pp = mk = vk = arith = SB = RD = 0; kind = w = ""; split("", ENDS); U[0] = ""; cm = PI = ST[0] = 1; HB[0] = 0; SEG[0] = ""
       while (i <= n || bend) {
         if (bend && i >= bend) {
           while (d > bd) shut()
@@ -6528,10 +6527,6 @@ guard_rule_kit_names() {
           if (SF && index(x, ">")) {   # (a file may be run; 2>&1 writes none, 1<> f and >&2f do)
             t = ""; for (k = i; k < i + 10; k++) t = t C[k]
             if (t !~ ((x ~ /&$/) ? "^([0-9]+|-)([^A-Za-z0-9_./-]|$)" : "^/dev/null([^A-Za-z0-9_./-]|$)")) SF = 0
-          }
-          if (index(x, ">") && C[i] != "(") {   # (it writes a file)
-            t = ""; for (k = i; k <= n && k < i + 200 && C[k] != " " && C[k] != "\n"; k++) t = t C[k]
-            if (t !~ ((x ~ /&$/) ? "^([0-9]+|-)([^A-Za-z0-9_./-]|$)" : "^/dev/null([^A-Za-z0-9_./-]|$)")) WF[d] = 1
           }
           mu = 1; continue
         }
