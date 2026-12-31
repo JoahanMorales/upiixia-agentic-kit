@@ -214,6 +214,19 @@ _DAY = ["UAK_AGENT=a-1 UAK_HARNESS=claude-code UAK_MODEL=claude-opus-5-6 bash .u
         "cat > docs/a.md <<'EOF'" + NL + "# it's" + NL + "{T}" + NL + "EOF" + NL + "git add docs/a.md && git commit -m \"docs: a\"", "BODY=$(cat <<'EOF'" + NL + "{T}" + NL + "EOF" + NL + ")" + NL + "gh pr comment 12 --body \"$BODY\"", "MSG='{T}'; git commit -m \"$MSG\"", "git log --oneline -5 -S'{T}' -- kit",
         "printf '%s\\n' '{T}'; [ -n \"$x\" ] && git -C \"$W\" status -s"]
 _CARRIED += [t.replace("{T}", ":;{N}=/tmp/x .uak/bin/uak") for t in _DAY]
+# The closed list itself (listed in the awk of the rule), asked with no guard round it: one awk for all the rows, so each condition has a row of its own.
+# Outside the list, each for one thing in it; {X} is a second piece that is on it.
+_NOT = ["ls >", "ls > ; ls", "ls > > a.md", "ls < a > b", "a=1 ls", "ls a=1; PATH=a", "IFS=a", "ENV=a", "GIT_DIR=a", "A_B=c", "ab=c", "a=1 PATH=b", "timeout x ls", "timeout -s KILL 5 ls", "timeout 5 sh a", "nice sh a", "bash a.sh", "bash echo a", "bash x/uak msg a", "bash $x/.uak/bin/uak msg a", "sh .uak/bin/uak msg a", "uak msg a", "bash .uak/bin/uak red a", "bash .uak/bin/uak plan a", "bash .uak/bin/uak $x",
+        "bash .uak/bin/uak msg a <<'E'" + NL + "a" + NL + "E", "UAK_RAW=1 bash .uak/bin/uak status", "UAK_AGENT=$(ls) bash .uak/bin/uak status", "UAK_AGENT=a", "wc <<'E'" + NL + "a" + NL + "E", "a=b <<'E'" + NL + "a" + NL + "E", "<<'E'" + NL + "a" + NL + "E", "[ -n a", "[ -n a b", "[ a b ]", "[ -v a ]", "[ a -eq b ]", "test -n", "[ a = b c ]",
+        "git -C -x status", "git -C $x status", "git -p log", "git", "git stash", "git config a b", "git rebase -x a", "gh", "gh api a", "gh pr merge 1", "gh release create a", "gh pr create -T a", "gh pr view --web", "gh pr review 1 --comment -b \"$x\" -w", "gh pr create -F -", "gh pr create --comment a", "gh pr create --body $x", "gh pr edit \"$x\"", "gh pr close 1 --comment -e", "xyz", "./ls", "\"$x\"", "$x a", "env ls", "if ls; then ls; fi", "for a in b; do ls; done", "! ls", "time ls", "command ls", "exec ls", "eval ls", "source a", ". a", "export A=b", "local A=b", "read a", "alias a=b", "hash ls", "set -e", "tee a", "awk a", "xargs ls", "find .", "python3 a", "make", "cp a b", "mv a b", "ln a b", "rm a",
+        "cat <<'E' 'a" + NL + "b'" + NL + "E", "cat <<'E' \"a" + NL + "b\"" + NL + "E", "cat <<'E' $(ls" + NL + "E" + NL + ")", "$(cat <<'E')" + NL + "a" + NL + "E", "cat <<'E'", "echo $(cat <<'E')" + NL + "a" + NL + "E", "cat <<'E'" + NL + "a", "cat <<'E'" + NL + "a" + NL + "E ", "cat <<E" + NL + "a" + NL + "E", "cat << " + B + "E" + NL + "a" + NL + "E", "cat <<-'E'" + NL + "a" + NL + "E", "cat <<'A' <<'B'" + NL + "A" + NL + "B", "cat <<< a", "cat <(ls)", "ls > >(cat)",
+        "echo $((1))", "echo $[1]", "echo > $(ls)", "ls < $(sh ls)", "echo $a[1]", "echo $" + "a" * 299 + "[1]", "echo \"$a[1]\"", "echo \"${a[1]}\"", "echo ${a:-b}", "echo \"${a:=b}\"", "echo $1", "echo \"$@\"", "echo $_", "echo \"$_\"", "echo $'a'", "echo $\"a\"", "echo `ls`", "echo \"`ls`\"", "echo 'a", "echo \"a", "echo \"$(ls", "echo $(ls", "echo $(sh a)", "echo \"$(sh a)\"", "echo \"$(ls; sh a)\"", "echo $(ls \"$(sh a)\")", "echo a)", "echo a" + B + "b", "echo " + B + NL + "a", "echo a" + T + "b", "echo a" + chr(13), "echo a" + chr(11), "echo a" + chr(0xa0), "echo é", "echo {a,b}", "echo a # b", "echo a#b", "# a", "(ls)", "{ ls; }", "f() { ls; }", "a=(b)", "ls *(e:a:)",
+        "ls & ls", "ls &", "ls |& cat", "ls ;; ls", "; ls", "ls | | ls", "ls; ; ls", "&& ls", "ls >| a.md", "ls &> a.md", "ls >&1b", "ls >&a", "ls 2>&1a", "ls {a}> b.md", "ls > a", "ls > a .md", "ls > .a.md", "ls > .git/a.md", "ls > a/.b/c.md", "ls > hooks/a.sh", "ls > /etc/a.sh", "ls > config.yml", "ls > a/hosts.yml", "ls > a.mk", "ls > $a", "ls > \"$a\"", "ls > *.md", "ls > ~/.bashrc", "ls < $a*'\"'", "cd .git; ls > a.md", "cd \"$x\" && cat > a.sh <<'E'" + NL + "a" + NL + "E", "ls > .git/config",
+        "sort -o a b", "sort --compress-program=a b", "sort $x", "sort \"$x\"", "sed s/a/b/ f", "sed -n 1e f", "sed -n '1w a' f", "sed -n 1p -i f", "sed -n 1p -e a f", "sed -i a f", "printf -v a b", "printf \"$x\" a", "printf $x a", "printf %d a", "printf '%n' a", "printf '%(a)T' a", "printf '" + "a" * 400 + "%n' b", "git commit -e -m a", "git commit --edit", "git commit -m", "git commit -m $x", "git commit -m -e", "git commit -F -", "git commit -t a", "git commit -c a", "git commit $x", "git commit \"$x\"", "git commit *", "git commit -m a --no-verify", "git tag -d a", "git tag \"$x\"", "git add -i", "git add -e", "git checkout -f", "git checkout \"$x\"", "git switch --discard-changes a",
+        "git log --output=a", "git log --ext-diff", "git diff --textconv", "git diff -Oa", "git log \"$x\"", "git push --exec=a b", "git push --receive-pack=a", "git push --force", "git fetch --upload-pack=a b", "git fetch ext::a", "git fetch 'a b'", "git fetch \"$x\"", "git pull --rebase=a", "git grep -Oa b", "git grep -nOa b", "git grep --open-files-in-pager=a b", "git grep \"$x\"", "rg --pre a b", "rg --pre=a b", "rg --hostname-bin a b", "rg \"$x\" a", "rg $x a", "grep --a b"]
+_YES = [d.replace("{T}", "a; b") for d in _DAY if "`" not in d and B not in d] + ["ls", "", "ls" + NL * 2 + "ls;", "ls &&" + NL + "ls", "ls > a.md 2>&1", "ls 2> /dev/null | cat", "a=1 2> /dev/null", "ls >> a/b-c.txt", "cat < a", "ls > .github/a.yml", "ls > \"$D/a.md\"", "cd a && ls > b.md", "a=1 b=$c", "a1='b c'", "x=\"$(ls | head -1)\"", "MSG=$(cat <<'E'" + NL + "f() { `a`; } # b" + NL + "E" + NL + ")", "git -C \"$W\" --no-pager log -5 --format='%h %s'",
+        "git commit -qam 'a'", "git commit --amend --no-edit", "git commit -m \"a " + B + "\"b" + B + "\" " + B + "$c " + B + "`d" + B + "`\"", "git add -A", "git tag -a v1 -m a", "git checkout -b a", "git push -u origin a:b", "git fetch -q origin main", "git grep -n a -- b", "grep -rn --include='*.py' -e \"$x\" .", "grep \"$x\" f", "rg -n -e \"$x\" f", "rg -tpy -A3 a", "sort -k2 -n a", "sort -t , a", "sed -n '1,20p' a", "sed -n 5p a", "[ -n \"$x\" ]", "test \"$a\" = b", "[ a != b ]", "echo \"$?\" $?", "echo \"costs 5 $\"", "echo '" + "a b" * 400 + "'", "echo \"" + "a b" * 400 + "\" ${x}", "nice -n 5 ls", "timeout -k 2 30 ls", "gh pr view 3 --json title --jq '.title'",
+        "gh pr review 3 --approve --body ok", "gh pr close 3 --comment 'a b'", "gh run list --limit 3", "gh issue list", "printf '%s\\n' a".replace("\\n", " "), "bash .uak/bin/uak next", "./.uak/bin/uak inbox"]
 
 
 def stored():
@@ -459,6 +472,31 @@ def awks(r):
     return out
 
 
+def the_closed_list_takes_these_shapes_and_no_other(r):
+    """listed(), cut out of the rule, for each row on each awk of this system."""
+    text = (r.package / ".uak" / "bin" / "guard").read_text(encoding="utf-8")
+    head, end = "awk -v names=\"$kn_l\" -v ln=\"$kn_x\" '" + NL, "' 2>/dev/null) || kn_s="
+    expect(head in text and "function listed(" in text, "assertion failed: the rule has no closed list")
+    code = text[text.index(head) + len(head):]
+    code = code[:code.index(end)]
+    a, z = code.index("    ln == 2 && NR > 1"), code.index("    function reads(")
+    code = code[:a].replace("RS = \"\\001\"", "RS = \"\\036\"", 1) + "{ ln = /^1/; printf \"%s\", listed(substr($0, 2)) ? \"y\" : \"n\" }" + NL + code[z:]
+    at = r.scratch / "t488-listed.awk"
+    at.write_text(code, encoding="utf-8", newline=NL)
+    # (the last two: a text with a backslash and an n that may be no line end, and no payload to tell)
+    rows = [(x, "n") for x in _NOT] + [(x + "; ls", "n") for x in _NOT if NL not in x and "#" not in x and not x.endswith(("&", ";"))] + [(x, "y") for x in _YES] + [("ls" + NL + "ls", "n"), ("cat <<'E'" + NL + "a" + NL + "E", "n")]
+    sent = r.scratch / "t488-listed.txt"
+    sent.write_bytes(chr(30).join(("1" if i > len(rows) - 3 else "=") + x.replace(NL, B + "n").replace(T, B + "t").replace(chr(13), B + "r") for i, (x, _) in enumerate(rows)).encode("utf-8"))
+    names = awks(r)
+    for name in names:
+        env = dict(os.environ, LC_ALL="C", **{k: v for k, v in forms.PATHS["awk " + name].items() if k == "PATH"})
+        out = r.run([r.bash, "-c", "awk -v names=UAK_GH -v ln= -f \"$1\" \"$2\"", "_", at.as_posix(), sent.as_posix()], env=env, allowed=None)
+        expect(len(out.stdout) == len(rows), "%s answers each row: %d of %d %s" % (name, len(out.stdout), len(rows), out.stderr[-300:]))
+        wrong = ["%r is %s the list" % (x, "on" if got == "y" else "not on") for (x, want), got in zip(rows, out.stdout) if want != got]
+        expect(not wrong, "assertion failed: %d of %d rows with %s: %s" % (len(wrong), len(rows), name, " | ".join(wrong[:12])))
+    return "%d rows, %d awks" % (len(rows), len(names))
+
+
 def a_long_line_is_answered_as_without_the_rule(r):
     """Review 1: 56 KB of UAK_ after a name took 8 s with mawk (a pattern that backtracks), past the 5 s of the hook, and the
     command ran unread. Each line is asked with the rule and in a copy where it does nothing: the same answer, at most 2.5 s later
@@ -504,6 +542,7 @@ TESTS = [every_name_of_the_table_is_refused_in_each_form, a_mention_is_not_a_set
          a_text_kept_in_a_variable_is_read_as_one_in_quotes, a_message_in_a_variable_is_told_from_a_text_that_runs,
          a_text_made_at_run_time_is_read_for_each_program_that_runs_it, a_text_stored_anywhere_is_read_as_main_reads_it,
          the_engine_ignores_an_inherited_regions_python, no_name_no_process, the_answer_without_a_grep_is_the_one_of_main, a_reading_that_fails_or_is_late_refuses,
+         the_closed_list_takes_these_shapes_and_no_other,
          a_long_line_is_answered_as_without_the_rule]
 
 
