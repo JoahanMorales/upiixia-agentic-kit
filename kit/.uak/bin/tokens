@@ -308,12 +308,13 @@ kept_rows() { # SCAN PUBLISHED... (each in the form of the file); not 0 when a p
       END { for (i = 1; i <= n; i++) print row[i] }' part=scan "$scan" part=published - )
 }
 publish_rows() {
-  local url ok=1 rel attempt who mail heads= base= rc=
+  local url ok=1 rel attempt who mail heads= base= rc= id= same= stamp= root= root_wt=
   PUB_WHY= PUB_UNREACHED=no PUB_SAME=no
   . "$here/lib/box.sh" || { PUB_WHY="lib/box.sh is missing: run the kit's installer again with --update"; return 1; }
   url=$(git -C "$top" config --get "remote.$REMOTE.url") || { PUB_WHY="no remote $REMOTE"; return 1; }
   case "$url" in /*|[A-Za-z]:*|*://*|*@*:*) ;; *) url="$main/$url";; esac
-  rel="tokens/$(machine).md"
+  id=$(machine) && [ -n "$id" ] || { PUB_WHY="the number of this machine could not be made"; return 1; }
+  rel="tokens/$id.md"
   # The checkout's identity, as the claims transactions take it (lib/tx.sh remote_setup), else the agent and
   # uak@localhost; GIT_AUTHOR_* and GIT_COMMITTER_* still win (UAK-352).
   who=$(git -C "$top" config user.name 2>/dev/null || true); [ -n "$who" ] || who=${UAK_AGENT:-uak}
@@ -344,18 +345,22 @@ publish_rows() {
     if [ "$attempt" = 1 ]; then
       git -C "$top" fetch -q --no-tags "$REMOTE" "+refs/heads/claims:refs/uak/tokens-claims" 2>/dev/null &&
         git -C "$top" cat-file blob "refs/uak/tokens-claims:$rel" > "$tmp/claims-old" 2>/dev/null || : > "$tmp/claims-old"
-      sed 's/|/ | /g; s/^/- /' "$1" > "$tmp/scan-new"
+      sed 's/|/ | /g; s/^/- /' "$1" > "$tmp/scan-new" || { PUB_WHY="the rows of the scan could not be written"; return 1; }
     fi
     # The published file is the only copy of the rows that left the window: it is not replaced when they cannot be merged.
     kept_rows "$tmp/scan-new" "$tmp/box-old" "$tmp/claims-old" > "$tmp/kept" || { PUB_WHY="the rows published before could not be merged"; return 1; }
-    { printf '# Tokens · machine %s · updated %s · last %s days\n\n' "$(machine)" "$(date -u +%Y-%m-%dT%H:%MZ)" "$since"
-      cmp -s "$tmp/scan-new" "$tmp/kept" || printf 'Rows of tasks are kept from earlier publishes, of each row the one with more tokens; `main` is the last %s days alone.\n' "$since"
-      printf 'Root: %s\nRoot: %s\n' "$(root_id "$main")" "$(root_id "$main-wt")"
-      printf 'task | harness | model | scope | sessions | input | cache_write | cache_read | output | step\n\n'
-      cat "$tmp/kept"; } > "$tmp/box-new"
+    # No step that builds the file goes unchecked: a file without its rows would replace the only copy (cmp: 0 same, 1 not).
+    same=0; cmp -s "$tmp/scan-new" "$tmp/kept" || same=$?
+    [ "$same" -le 1 ] && stamp=$(date -u +%Y-%m-%dT%H:%MZ) && root=$(root_id "$main") && root_wt=$(root_id "$main-wt") ||
+      { PUB_WHY="the head of the file could not be made"; return 1; }
+    { printf '# Tokens · machine %s · updated %s · last %s days\n\n' "$id" "$stamp" "$since" &&
+      { [ "$same" = 0 ] || printf 'Rows of tasks are kept from earlier publishes, of each row the one with more tokens; `main` is the last %s days alone.\n' "$since"; } &&
+      printf 'Root: %s\nRoot: %s\n' "$root" "$root_wt" &&
+      printf 'task | harness | model | scope | sessions | input | cache_write | cache_read | output | step\n\n' &&
+      cat "$tmp/kept"; } > "$tmp/box-new" || { PUB_WHY="the file to publish could not be written"; return 1; }
     box_put "$tmp/repo" "$rel" "$tmp/box-new" || { PUB_WHY="git could not store $rel"; return 1; }
     # Never signed: with the person's identity, commit.gpgsign would ask for a passphrase from a background hook.
-    rc=0; box_commit "$tmp/repo" "uak: tokens $(machine)" || rc=$?
+    rc=0; box_commit "$tmp/repo" "uak: tokens $id" || rc=$?
     if [ "$rc" = 2 ]; then PUB_SAME=yes ok=0; break; fi  # the branch holds this very file: there is nothing to push
     [ "$rc" = 0 ] || { PUB_WHY="git commit failed"; return 1; }
     if git -C "$tmp/repo" push -q origin "$BOX_COMMIT:refs/heads/claims-box" 2> "$tmp/pub-err"; then ok=0; break; fi
