@@ -12,6 +12,7 @@ bash 3.2); on Windows on the first alone. The forms and the mentions are those o
 name of this table in them. No command of the tables is ever run."""
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -229,6 +230,17 @@ _R6 += [d + _A + _X + "cd ..; " + run for d in ("mkdir a=; cd a=; ", "mkdir -p a
 _L = "<<'E'" + NL + "export {N}=/tmp/x" + NL + "E" + NL
 _R6 += ["d=.uak/bin/lib; cat > $d/core.sh " + _L + CMD[1:], "d=.uak/bin/lib; cat > \"$d/core.sh\" " + _L + CMD[1:], "cat > $(echo .uak/bin/lib)/core.sh " + _L + CMD[1:]] + ["cd " + o + " .uak/bin/lib; cat > core.sh " + _L + "../../../.uak/bin/uak status" for o in ("-P", "-L", "--")]
 _FLOOR += _R6
+# Review 7 (2026-12-31). A joined line lost its backslash on the way to the floor (mawk and busybox), which then read another command.
+_J = " " + B + NL + " "
+_FLOOR += ["UAK_AGENT=a awk" + _J + "'BEGIN { system(\"{N}=/tmp/x" + CMD + "\") }'", "echo UAK; sed -n" + _J + "'1e {N}=/tmp/x" + CMD + "' f", "echo U; sort --compress-program" + _J + "':;{N}=/tmp/x" + CMD + "' f",
+           "echo ': ;{N}=/tmp/x a'; bash .uak/bin/uak msg A" + _J + "--note \"$(cat <<'E'" + NL + ":;{N}=/tmp/x a" + NL + "E" + NL + ")\"; bash a.sh"]
+# And bash 3.2 is still inside "$(cat <<'E' ...)" where its text leaves a quote or a ( open: the next ) it sees ends it, wherever that stands.
+_OPEN = [("it's", "{D}; echo 'y)\"; {R} #'"), ("it's", "{D} -m 'y)\"; {R} #'"), ("it's", "{D} -m 'y)\"; export {N}=/tmp/x;" + CMD + " #'"), ("it's", "{D}; grep 'y)\"; {R} #' f"), ("it's", "{D}; a='y)\"; {R} #'"), ("it's", "{D}; echo 'y)\"; bash a.sh #'; echo ':;{N}=/tmp/x a'"),
+         ("(", "{D}; echo '\"' 'y)\"; {R} #'"), ("fix (a", "{D}; echo '\"' 'y)\"; export {N}=/tmp/x;" + CMD + " #'"), ("(", "{D} -m '\"' -m 'y)\"; {R} #'"), ("a \"b", "{D}; echo 'y)\"; {R} #'"), ("a `b", "{D}; echo '`' 'y)\"; {R} #'")]
+_OPEN = [(t, x.replace("{R}", "{N}=/tmp/x" + CMD)) for t, x in _OPEN]
+_OPEN = [x.replace("{D}", how + " \"$(cat <<'E'" + NL + t + NL + "E" + NL + ")\"") for i, (t, x) in enumerate(_OPEN) for how in (("git commit -m",) if " -m '" in x else ("git commit -m", "gh pr create --title a --body", "bash .uak/bin/uak msg A"))]
+_OPEN += ["gh pr create --title a --body \"$(cat <<'E'" + NL + "it's" + NL + "E" + NL + ")\" --label 'y)\"; {N}=/tmp/x" + CMD + " #'", "bash .uak/bin/uak msg A \"$(cat <<'E'" + NL + "it's" + NL + "E" + NL + ")\" 'y)\"; {N}=/tmp/x" + CMD + " #'"]
+_FLOOR += _OPEN
 # The templates themselves (listed in the awk of the rule), asked with no guard round it: one awk for all the rows, so each condition has a row of its own.
 # Outside them, each for one thing in it. _H: the text of a here-document as the value of a message.
 def _H(t, w="E", q="'"):
@@ -271,10 +283,14 @@ _NOT += [_FILE.replace("a.md", x) for x in ("a", ".a.md", ".git/a.md", ".uak/a.m
 _NOT += [_FILE.replace("a" + NL, "a" + NL + "E" + chr(13) + NL)]
 _NOT += [_FILE + x for x in (" ", NL + "ls", NL + "git status", "; ls", NL + "E" + NL + "ls", NL + " ")] + ["git status; " + _FILE, "git status" + NL + _FILE, " " + _FILE, _FILE.replace("<<'E'", "<<E"), _FILE.replace("<<'E'", "<<\"E\""), _FILE.replace("<<'E'", "<<-'E'"), _FILE.replace("<<'E'", "<<" + B + "E"), _FILE.replace("cat >", "cat >>"), _FILE.replace("cat >", "cat >|"), _FILE.replace("cat >", "'cat' >"), _FILE.replace("<<'E'", "<<'E' <<'F'"), _FILE + "F", _FILE[:-2],
                               _FILE.replace("cat", "tee")]
+# after the text of a here-document: no ) but the one that ends the text of another
+_NOT += [x.replace("{N}", FIRST) for x in _OPEN] + ["git commit -m " + _H("a") + x for x in (" -m 'b)'", " -m 'b (c)'", " -m \"b (c)\"", " -m \"b " + B + "" + B + ")\"", " -m \"b" + B + "\")\"", "; echo ')'", NL + "echo a" + NL + "echo ')'", " -m " + _H("b (c)"), " -m " + _H("b") + " -m 'c)'", " -m " + _H("b") + "; git tag a -m " + _H("(c)"))]
+# a program that opens an editor, and an option that a variable brings
+_NOT += ["git commit --amend", "git commit -a --amend", "git commit", "git commit -a", "git tag -a v1", "git tag v1 -a", _K + "msg a \"$x-b\"", _K + "msg a \"$x--b\"", _K + "msg a \"$x\"'--b'", "MSG='-a'", "MSG=--a", "MSG=-", "MSG=\"$x--a\"", "MSG=\"$x\"-'-a'", "MSG='-'\"$x-a\""]
 _YES = ["", "echo", "echo a" + NL * 2 + "echo b;", "echo a &&" + NL + "echo b", "echo a || echo b", "echo \"$x ${x} costs 5 $\" 'b' -n", "echo '" + _S + "' \"" + _S + "$x\"", "echo a--b --c", "echo \"a " + B + "\"b" + B + "\" " + B + "$c " + B + "`d" + B + "`\"", "echo '$(a) `b` $x'", "echo a=b 'c;d'e\"f|g\"", "printf 'a %s %b %%' \"$x\" '%n'", "printf '%s" + B + "n' a", "printf \"%s\" a",
-        "a=b", "a1='b c'", "MSG=\"see $x\"", "MSG='-a'", "REASON=\"\"", "MSG='a'; git commit -m \"$MSG\"", "MSG='a'" + NL + "T=\"$MSG b\"" + NL + "echo \"$T\"",
+        "a=b", "a1='b c'", "MSG=\"see $x\"", "MSG='- a b'", "MSG='a --b'", "MSG='-**a**'", "REASON=\"\"", "MSG='a'; git commit -m \"$MSG\"", "MSG='a'" + NL + "T=\"$MSG b\"" + NL + "echo \"$T\"",
         _K + "status", _K + "msg a 'b; c' --kind reply", "UAK_AGENT=a-1 UAK_HARNESS=c UAK_MODEL=m.5 timeout 60 bash /a/b-c/.uak/bin/uak review A-1 --sha a --verdict reject --cause b --note \"a $x\"", ".uak/bin/uak inbox --all", "./.uak/bin/uak next", "../a/.uak/bin/uak next", _K + "done A-1 --pr b --evidence " + _H("a") + " --note 'c'", _K + "msg A-1 \"$x\"", _K + "learn '" + _S + "'", _K + "checkpoint A-1 --done a --decision b --why c --fails d --commands e --next f", "timeout 5 " + _K + "wait A-1 --for approve --timeout 3",
-        "git commit -m 'a'", "git commit -q -a -s -m a --message \"$x\"", "git commit -am 'a; b' --allow-empty", "git commit --amend --no-edit", "git commit -m '" + _S + "'", "git commit -m " + _H("fix (a): f() it's `b`" + NL * 2 + "$x \"c\" (#3)") + " && git push", "git commit -m " + _H("") + "", "git commit -m " + _H("a", "EOF_1"), "git commit -m " + _H("a E" + NL + "Eb"), "; ".join(["git commit -m " + _H("a")] * 9), "git tag -a v1 -m a", "git tag -l", "git add -A", "git add a.py b/c.md 'd e' && git commit -m a", "git checkout -b a/b", "git checkout -q main", "git switch -c a", "git push", "git push -u origin a:b", "git push origin HEAD --tags", "git fetch -q origin main", "git pull --ff-only", "git log --oneline -5 -S 'a;b' kit", "git log -n 5 --grep a", "git diff --stat a..b", "git show --name-only HEAD", "git status -s", "git status -sb", "git branch --show-current", "git branch -vv", "git rev-parse --short HEAD",
+        "git commit -m 'a'", "git commit -q -a -s -m a --message \"$x\"", "git commit -am 'a; b' --allow-empty", "git commit --amend --no-edit", "git commit -m '" + _S + "'", "git commit -m " + _H("fix (a): f() it's `b`" + NL * 2 + "$x \"c\" (#3)") + " && git push", "git commit -m " + _H("") + "", "git commit -m " + _H("a", "EOF_1"), "git commit -m " + _H("a E" + NL + "Eb"), "; ".join(["git commit -m " + _H("a")] * 9), "git commit --amend -m a", "git commit --amend --message a", "git tag -a v1 --message a", "git tag v1", "git commit -m 'b (c)'; git commit -m " + _H("it's (a)") + " -m 'c d' -m " + _H("b `c` \"d\"") + " && git push; echo \"$x\"", "git tag -a v1 -m a", "git tag -l", "git add -A", "git add a.py b/c.md 'd e' && git commit -m a", "git checkout -b a/b", "git checkout -q main", "git switch -c a", "git push", "git push -u origin a:b", "git push origin HEAD --tags", "git fetch -q origin main", "git pull --ff-only", "git log --oneline -5 -S 'a;b' kit", "git log -n 5 --grep a", "git diff --stat a..b", "git show --name-only HEAD", "git status -s", "git status -sb", "git branch --show-current", "git branch -vv", "git rev-parse --short HEAD",
         "grep 'a;b' f", "grep -n -i a b", "grep -rn --include='*.py' -e 'a b' .", "grep -A 3 -B 2 a b | head -20", "egrep a b", "fgrep a b | wc -l", "grep -E 'a|b' c | grep -v d", "rg -n -tpy a".replace("-tpy", "-t py"), "rg -g '*.sh' -C 3 'a|b' c | wc -l", "git grep -n a b | grep -c d", "git grep -rn a", "git status; grep a b | wc -l; echo c", "grep a b || echo c",
         "gh pr create --title 'a' --body " + _H("a `b`") + " --base main --head c --draft", "gh pr create -t a -b \"$x\"", "gh pr edit 3 --add-label a", "gh pr comment 3 --body 'a b' --repo a/b", "gh pr review 3 --approve --body ok", "gh pr review 3 --comment -b ok", "gh pr close 3 --comment 'a b'", "gh issue create --title a --body b", "gh issue list --state open", "gh pr view 3 --json title", "gh pr checks 3", "gh pr diff 3 --name-only", "gh run list --branch a --limit 3", "gh run view 3 --log-failed",
         _FILE, _FILE + NL, _FILE + NL * 3, _FILE.replace("a.md", "a/b-c_1.sh"), _FILE.replace("a.md", ".github/a/b.yml"), _FILE.replace("a.md", "x.a.md"), _FILE.replace(NL + "a" + NL, NL + "it's `$(b)` \"c" + NL + " E" + NL + "E " + NL), "cat > a.md <<'E'" + NL + "E", "cat > a.md <<'EOF_1'" + NL + "E" + NL + "EOF_1"]
@@ -548,6 +564,42 @@ def the_templates_take_these_shapes_and_no_other(r):
     return "%d rows, %d awks" % (len(rows), len(names))
 
 
+def the_floor_reads_the_command_itself(r):
+    """Review 7: what the floor asks about (kn_floor) is the command with UAK_NOW for the name and not a byte of it changed, on each awk of this system. A
+    backslash in the replacement of gsub is one sign to mawk and busybox and two to gawk, so the rule has none."""
+    text = (r.package / ".uak" / "bin" / "guard").read_text(encoding="utf-8")
+    rule = text[text.index("guard_rule_kit_names() {" + NL):]
+    rule = rule[:rule.index(NL + "}" + NL)]
+    head, end = "kn_c='" + NL, "'" + NL + "    kn_a="
+    code = rule[rule.index(head) + len(head):]
+    at, sent = r.scratch / "t488-floor.awk", r.scratch / "t488-floor"
+    at.write_text(code[:code.index(end)], encoding="utf-8", newline=NL)
+    sent.mkdir(exist_ok=True)
+    # {N}: the name. The guard hands on a line end as a backslash and an n, and a backslash as one (its own reading) or as two (the payload).
+    texts = ["UAK_AGENT=a awk " + B + NL + " 'BEGIN { system(\"{N}=/tmp/x a\") }'", "echo U; sed -n " + B + NL + T + "'1e {N}=x' f", "{N}=x a", "a {N}", "U {N}=x" + NL + "{N}=y U" + NL, "echo '{N}=" + B + "n U" + B + "nb'", "echo 'U" + B * 2 + "n{N}=x" + B * 2 + "'", "echo U" + B * 3 + NL + "{N}=" + B * 4 + NL + "U",
+             "U & {N}=x && b & U&" + B + "& c", "echo U" + T + "{N}=x" + T + "U" + B + "t" + B * 2 + "tb", "echo \"U " + B + "\"{N}=x" + B + "\" " + B + "$a " + B + "`b" + B + "`\" 'U'", "echo U" + chr(13) + NL + "{N}=x" + chr(13) + NL + "U" + chr(13), "echo {N}=x U" + B, B + NL + "{N}=x " + B + NL, "é U {N}=ñ" + B + NL + "U€", "{N}S=x UAK_GHOST=y X{N}=z U_{N} {N}_ {N}",
+             "a='U" + chr(2) + "b'; {N}=x" + chr(3) + "c U" + chr(5) + chr(2), "printf '%s" + B + "n' U {N}=x U%s %d", "U" + B + B + NL + "U" + B + NL + "U" + NL + "U" + B + T + "{N}", "UU{N}=UAK_" + B + NL + "U", "echo U{a,b} U[1] U* U? U$ U^ U. {N}=| U"]
+    # (a name that is joined over two lines, or has quotes in it, keeps them)
+    split = [("U ; UAK_G" + B + NL + "H=x; echo U" + B + NL + "b", "U ; UAK_NOW" + B + NL + "=x; echo U" + B + NL + "b"), ("U ; U" + B + NL + "AK_GH=x " + B + NL + "U", "U ; U" + B + NL + "AK_NOW=x " + B + NL + "U"), ("U\"AK\"_G'H'=x" + B + NL + "U", "U\"AK\"_NOW''=x" + B + NL + "U")]
+    pairs = [(t.replace("{N}", FIRST), re.sub("[{]N[}](?![A-Za-z0-9_])", "UAK_NOW", t).replace("{N}", FIRST)) for t in texts] + split
+    ways = [lambda t: t.replace(NL, B + "n").replace(T, B + "t").replace(chr(13), B + "r"), lambda t: "{\"command\":\"" + t.replace(B, B * 2).replace("\"", B + "\"").replace(NL, B + "n").replace(T, B + "t").replace(chr(13), B + "r") + "\"}" + NL]
+    rows = [(way(t), way(want)) for way in ways for t, want in pairs]
+    for i, (t, _w) in enumerate(rows):
+        (sent / ("%03d" % i)).write_bytes((t + NL).encode("utf-8"))   # (as kn_floor sends it: an awk drops a U that ends its text)
+    names = awks(r)
+    for name in names:
+        env = dict(os.environ, LC_ALL="C", **{k: v for k, v in forms.PATHS["awk " + name].items() if k == "PATH"})
+        out = r.run([r.bash, "-c", "for f in \"$2\"/*; do LC_ALL=C awk -v names=UAK_GH -v skip= -f \"$1\" < \"$f\"; printf '" + B + "036'; done", "_", at.as_posix(), sent.as_posix()], env=env, allowed=None)
+        got = out.stdout.split(chr(30))[:-1]
+        expect(len(got) == len(rows), "%s answers each text: %d of %d %s" % (name, len(got), len(rows), out.stderr[-300:]))
+        wrong = ["%r for %r" % (g, w) for g, (_t, w) in zip(got, rows) if g != w + NL + "." + NL]
+        expect(not wrong, "assertion failed: %d of %d texts changed with %s: %s" % (len(wrong), len(rows), name, " | ".join(wrong[:6])))
+    calls = re.findall(r"\bg?sub\((?:/(?:\[[^\]]*\]|\\.|[^/\\])*/|[A-Z]+), (\"(?:\\.|[^\"\\])*\"|[^,)]+)", rule)
+    expect(len(calls) == len(re.findall(r"\bg?sub\(", rule)), "assertion failed: a gsub that this test does not read")
+    expect(not [x for x in calls if B * 2 in x or x == "b"], "assertion failed: a backslash in the replacement of a gsub")
+    return "%d texts, %d awks (%s)" % (len(rows), len(names), ", ".join(names))
+
+
 def a_long_line_is_answered_as_without_the_rule(r):
     """Review 1: 56 KB of UAK_ after a name took 8 s with mawk (a pattern that backtracks), past the 5 s of the hook, and the
     command ran unread. Each line is asked with the rule and in a copy where it does nothing: the same answer, at most 2.5 s later
@@ -593,7 +645,7 @@ TESTS = [every_name_of_the_table_is_refused_in_each_form, a_mention_is_not_a_set
          a_text_kept_in_a_variable_is_read_as_one_in_quotes, a_message_in_a_variable_is_told_from_a_text_that_runs,
          a_text_made_at_run_time_is_read_for_each_program_that_runs_it, a_text_stored_anywhere_is_read_as_main_reads_it,
          the_engine_ignores_an_inherited_regions_python, no_name_no_process, the_answer_without_a_grep_is_the_one_of_main, a_reading_that_fails_or_is_late_refuses,
-         the_templates_take_these_shapes_and_no_other,
+         the_floor_reads_the_command_itself, the_templates_take_these_shapes_and_no_other,
          a_long_line_is_answered_as_without_the_rule]
 
 
