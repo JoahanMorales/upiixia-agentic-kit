@@ -5811,22 +5811,24 @@ guard_rule_dynamic_word() {
 # command. A value the shell already holds is not touched.
 # Then the floor (kn_floor): where none of this finds a setting, the text with UAK_NOW for the names is asked of check_bash and UAK-412, so
 # what they refuse for UAK_NOW is refused for these. It leaves out the text that a listed command only carries (carry): a search, a comment,
-# a case pattern, what echo, printf, tr, cut, wc or a sed without e prints to no program, a message, make A='-k NAME=', a file that cat
-# writes and this command does not run, python3 -c and the like with no word that starts a program, docker run and exec, xargs 'text'.
+# a case pattern, what echo, printf, tr, cut, wc or a sed without e prints to no program, a message, make A='-k NAME=', the text cat
+# writes to a file where every other command is one that runs none (alone), python3 -c and the like with no word that starts a program,
+# docker run and exec, xargs 'text'.
 # HONEST LIMIT: a name put together by the shell (n=UAK_GH; export $n=x, which check_bash asks about), a script file that sets it (also
 # one that echo or printf writes here), code of another language (python3 -c "os.environ[…]"), a wrapper that UAK-326 does not know
 # (strace, ionice, taskset, flock, busybox env, npx env), docker run -e and docker exec c env (it runs elsewhere), git clone -u X; and
-# names left out as people and agents are told to set them, though git or the shell reads the value: UAK_REMOTE, UAK_BASE, UAK_PORT_BASE; and UAK_MERGE_ENGINE, which names no program (the merge is
-# made by this copy of the engine and not the main checkout's) and which bin/uak sets in its own text. Refused though it sets nothing: a
-# search for NAME= beside a shell that runs what it is sent (cat f | bash; grep 'UAK_GH=' g), beside env $x or beside any -c "$x"; a message
+# names left out as people and agents are told to set them, though git or the shell reads the value: UAK_REMOTE, UAK_BASE,
+# UAK_PORT_BASE; and UAK_MERGE_ENGINE, which names no program (the merge is made by this copy of the engine and not the main checkout's)
+# and which bin/uak sets in its own text. Refused though it sets nothing: a search for NAME= beside a shell that runs what it is sent (cat f | bash; grep 'UAK_GH=' g), beside env $x or beside any -c "$x"; a message
 # kept in a variable beside a command that held() does not list, or used in another way than it passes; and a here-document whose text holds a
 # backslash and an n before its own end word and then a setting: the payload does not tell that n from a new line, so its end is seen early;
 # and what the floor refuses as main refuses UAK_NOW: x=$(cat <<E …) or a loop with NAME= in it beside any other program.
 # It is about a command that looks like a plain call of the kit and is not.
 # Cost: a case for a command without UAK; builtins for one with it that names none of the names, or that has no = and no word that sets a
 # name without one (echo $UAK_GH); else two awks and shell_words, and for the floor one or two
-# more and a second check_bash. Each is linear, on every awk: no pattern that backtracks, a string that grows is kept in parts, brace groups have a total bound. 59 KB on the ARM board: 0.1 to 0.6 s with mawk, about 1 s with busybox (up to 2 s
-# for a text of bash -c that long); where that does not fit in what is left of the time, it is refused as too long to read. The floor
+# more and a second check_bash. Each is linear, on every awk: no pattern that backtracks, a string that grows is kept
+# in parts, brace groups have a total bound. 59 KB on the ARM board: 0.1 to 0.6 s with mawk, about 1 s with busybox (up to 2 s for a
+# text of bash -c that long); where that does not fit in what is left of the time, it is refused as too long to read. The floor
 # takes what check_bash takes for that text with UAK_NOW: a $(cat <<E …) of more than about 28 KB with a name in it is refused as too long, as there.
 guard_rule_kit_names() {
   local kn_t=${ctw-$GR_RAW} kn_s= kn_r= kn_f= kn_g= kn_n= kn_w= kn_i= kn_k= kn_x= kn_lb='{' kn_rb='}' SW= SWN=
@@ -5842,6 +5844,7 @@ guard_rule_kit_names() {
   # needs no rule of its own. Only the places that the first awk lists (carry) keep their name. No answer from the awk: refused.
   kn_floor() { # $1 the name
     [ "$1" != - ] && [ -z "${RCB-}" ] || return 0
+    time_left; [ "$gb_l" -gt 2000 ] || [ $((${#GR_RAW} * 20 / 1000)) -le "$gb_l" ] || too_late would   # (two awks of busybox, 10 us a character)
     local kn_a= kn_b= kn_c='
       BEGIN { RS = "U"; split(names, KN, " "); for (i in KN) IS[KN[i]] = 1; k = split(skip, S, /[ -]/); for (i = 1; i < k; i += 2) { IN[S[i]]++; IN[S[i + 1]]-- }; at = v = 0; p = 1
         Q = "[" sprintf("%c%c", 34, 39) "\\\\\002]*"; re = "^" Q "A" Q "K" Q "_[A-Za-z0-9_" substr(Q, 2) }
@@ -6024,7 +6027,7 @@ guard_rule_kit_names() {
       U[d] = u = ""; m = 0; mu = 0; inw = rn = 0; cm = 1; if (!d) { PI = i; gp = 0 }
     }
     # Where the floor (kn_floor) does not put UAK_NOW: the places of the text that a listed command only carries. EX: a search, a
-    # comment, the pattern of a case. EO: the rest, which counts only while no output can reach a program. EX2: a kept message. NX: a function or
+    # comment, the pattern of a case. EO: the rest, which counts only while no output can reach a program or a file. EX2: a kept message. NX: a function or
     # an alias may stand for the command, so none counts. Each needs the whole piece to be that command, with nothing before it but keywords and the three names an agent sets; what $( ) holds in it is a
     # piece of its own. A message, a file written by cat, code of another language with no word that starts a program: only where its
     # output goes to no other command (SB, NP: a group that is piped).
