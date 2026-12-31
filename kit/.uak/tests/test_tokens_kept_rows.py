@@ -283,9 +283,25 @@ def a_merge_that_fails_loses_no_row(r):
     return "nothing replaced"
 
 
+def a_row_that_ends_in_a_cr_is_not_copied_when_awk_drops_it(r):
+    """The gawk of Git for Windows drops a CR before a newline (CI run 52914891927), so the row looked well-formed there."""
+    if os.name == "nt":
+        return "skipped: a stand-in program on PATH is a Unix case; here the real awk reads BAD-12"
+    p = Project(r, "cr")
+    p.earlier("claims-box", [row("HACK-001", 1, 2, 3, 4), row("BAD-12", 1, 1, 1, 1) + "\r"])
+    p.spent("HACK-002", 10, 0, 100, 5)
+    bindir = p.base / "bin-cr"
+    bindir.mkdir()
+    (bindir / "awk").write_text('#!/bin/sh\ncase " $* " in *" part="*) sed "s/$(printf \'\\015\')\\$//" | "%s" "$@";; *) exec "%s" "$@";; esac\n'
+                                % (shutil.which("awk"), shutil.which("awk")), encoding="utf-8")
+    (bindir / "awk").chmod(0o755)
+    same(p.publish(PATH="%s:%s" % (bindir, r.env["PATH"])), [row("HACK-001", 1, 2, 3, 4), row("HACK-002", 10, 0, 100, 5)], "a row that ends in a CR is no row")
+    return "one line refused"
+
+
 TESTS = [a_task_out_of_the_window_keeps_its_rows, a_task_half_in_the_window_never_goes_down, main_is_the_new_scan_alone,
          a_line_that_is_no_row_is_not_copied, the_dashboard_reads_both_branches, no_earlier_file_publishes_the_scan,
-         a_merge_that_fails_loses_no_row]
+         a_merge_that_fails_loses_no_row, a_row_that_ends_in_a_cr_is_not_copied_when_awk_drops_it]
 
 
 def main():
