@@ -6249,7 +6249,6 @@ guard_rule_kit_names() {
         k = split(s, P, /[$]/)
         for (j = 2; j <= k; j++) { match(P[j], /^[^A-Za-z0-9_ ]*/); t = substr(P[j], RLENGTH + 1, 200); match(t, /^[A-Za-z0-9_]*/); RC[substr(t, 1, RLENGTH)]++ }
       }
-      SU = (s ~ /[.](bash|zsh|profile|login|env)|rc([^A-Za-z]|$)/)   # (a file that a shell starts with is named somewhere)
       TX[nt = 1] = s; TL[1] = 0
       for (tn = 1; tn <= nt; tn++) { LV = TL[tn]; reads(TX[tn]) }
       for (j = 1; j <= hv; j++) if (RC[HV[j]] + 0 != OK[HV[j]] + 0) SF = 0
@@ -6389,9 +6388,9 @@ guard_rule_kit_names() {
             t = ""; for (k = i; k < i + 10; k++) t = t C[k]
             if (t !~ ((x ~ /&$/) ? "^([0-9]+|-)([^A-Za-z0-9_./-]|$)" : "^/dev/null([^A-Za-z0-9_./-]|$)")) SF = 0
           }
-          if (index(x, ">") && C[i] != "(") {   # (it writes a file: 2 one that a shell may start with, or a device)
+          if (index(x, ">") && C[i] != "(") {   # (it writes a file: 2 one that a shell or git may start with)
             t = ""; for (k = i; k <= n && k < i + 200 && C[k] != " " && C[k] != "\n"; k++) t = t C[k]
-            if (t !~ ((x ~ /&$/) ? "^([0-9]+|-)([^A-Za-z0-9_./-]|$)" : "^/dev/null([^A-Za-z0-9_./-]|$)")) WF[d] = (WF[d] == 2 || t ~ /\/(dev|proc)\/|rc|env|profile|login|logout|alias|[.]git\/|hooks\/|[.]ssh/ || (SU && index(t, "$"))) ? 2 : 1
+            if (t !~ ((x ~ /&$/) ? "^([0-9]+|-)([^A-Za-z0-9_./-]|$)" : "^/dev/null([^A-Za-z0-9_./-]|$)")) WF[d] = (WF[d] == 2 || t ~ /rc|env|profile|login|logout|alias|[.]git\/|hooks\//) ? 2 : 1
           }
           mu = 1; continue
         }
