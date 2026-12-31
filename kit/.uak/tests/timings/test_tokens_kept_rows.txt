@@ -1,3 +1,3 @@
-ci 7
-windows 14
-# estimate (UAK-505): 5.3 s on one Linux machine x 1.25, x 2.5 for Windows; measure on the first CI run
+ci 19
+windows 50
+# UAK-505: CI run 52914891927: Linux 3 s, macOS 15 s x 1.25; Windows 40 s x 1.25 (one case failed there)

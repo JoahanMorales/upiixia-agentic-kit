@@ -291,11 +291,12 @@ root_id() { # ABSOLUTE-PATH
 # Per key (task, harness, model, scope, step) the row with the larger sum of its four counts, the scan's when they are equal;
 # `main` from the scan alone. Anyone who can push to the branch can write a published line: it is copied, byte for byte, only
 # when it is a row of the known form (ten fields, none empty or with a blank at an end or a `|`, five counts of at most 15
-# digits, no control byte; a NUL is made another one first: the pattern does not find it). One awk for all of them.
+# digits, no control byte; a NUL and a CR are made another one first: the pattern does not find a NUL, and the gawk of
+# Git for Windows drops a CR at the end of a line before it looks). One awk for all of them.
 # Why (2026-12-30): each publish replaced the file with the last 30 days, and 193 of 454 tasks read "tokens: not published".
 kept_rows() { # SCAN PUBLISHED... (each in the form of the file); not 0 when a program failed: the rows are not whole then
   ( set -o pipefail; scan=$1; shift
-    for f; do cat "$f" && echo || exit 1; done | LC_ALL=C tr '\000' '\001' | LC_ALL=C awk -F' [|] ' '
+    for f; do cat "$f" && echo || exit 1; done | LC_ALL=C tr '\000\r' '\001\001' | LC_ALL=C awk -F' [|] ' '
       part == "scan" { n++; row[n] = $0; k = $1 "|" $2 "|" $3 "|" $4 "|" $10; at[k] = n; sum[k] = $6 + $7 + $8 + $9; next }
       NF != 10 || substr($0, 1, 2) != "- " || $1 == "- main" || /[\001-\037\177]/ { next }
       { for (i = 1; i <= 10; i++) { v = (i == 1) ? substr($1, 3) : $i

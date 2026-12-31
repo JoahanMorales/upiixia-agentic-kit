@@ -19,7 +19,7 @@ from test_hack import Runner, expect, resolve_binary
 from test_tokens_coverage import enc, remove_tree, this_machine
 
 LIMIT = 300 if os.name == "nt" else 100  # seconds of one case, all its programs together
-OLD, NEW = "2026-01-02T03:04Z", "2099-01-02T03:04Z"
+OLD, NEW = "2026-01-02T03:04Z", "2026-01-03T03:04Z"
 DRIVER = r"""
 import json, shutil, sys
 from pathlib import Path
@@ -272,7 +272,7 @@ def a_merge_that_fails_loses_no_row(r):
     p.earlier("claims-box", [row("HACK-001", 1, 2, 3, 4)])
     p.spent("HACK-002", 10, 0, 100, 5)
     before = p.held()
-    for name, call in (("awk", '*" part="*'), ("tr", "' \\000 \\001 '")):
+    for name, call in (("awk", '*" part="*'), ("tr", "' \\000\\r \\001\\001 '")):
         bindir = p.base / ("bin-" + name)
         bindir.mkdir()
         (bindir / name).write_text('#!/bin/sh\ncase " $* " in %s) exit 2;; esac\nexec "%s" "$@"\n' % (call, shutil.which(name)), encoding="utf-8")
