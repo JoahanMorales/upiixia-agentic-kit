@@ -1,4 +1,4 @@
-# measured 2026-12-31 53042193851: linux 197 s, macos 228 s, windows 176 s
-# rule: max x 1.25; round 9 adds a case of about 4 s (74 calls of the guard, 29 on Windows)
-ci 290
-windows 226
+# measured 2026-12-31 53088450440: linux 156 s, macos 223 s, windows 199 s
+# rule: max x 1.25; round 10 adds two cases of about 12 s together here, 9 % of the file (269 calls of the guard, 84 on Windows, 7 %)
+ci 304
+windows 266
