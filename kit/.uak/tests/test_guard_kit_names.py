@@ -511,6 +511,13 @@ def a_reading_that_fails_or_is_late_refuses(r):
         finally:
             r.package = own
         expect(rc == BLOCK and why in err, "%s: rc %d %s" % (what, rc, err[-300:]))
+    # (and the awk that looks for a name in pieces, with a command that the rest of the rule passes)
+    r.package = length.guard_copy(r, "t488-no-pieces", (head, head + "  awk() { case $* in *TWO*) cat > /dev/null; return 1;; *) command awk \"$@\";; esac; }" + NL))
+    try:
+        rc, _out, err = guard(r, d, PIECES_SET[1](IN_PIECES[0]))
+    finally:
+        r.package = own
+    expect(rc == BLOCK and "awk failed" in err, "assertion failed: no answer about pieces: rc %d %s" % (rc, err[-300:]))
     lines = ["echo line %d of 'a page' that names UAK_GH= and \"UAK_BASH=x; y\"" % i for i in range(60 if WINDOWS else 250)]
     rc, out, err = guard(r, d, NL.join(lines))
     expect((rc, out, err) == (ALLOW, "", ""), "a long text with mentions: rc %d %s%s" % (rc, out[-200:], err[-300:]))
@@ -553,7 +560,7 @@ def the_templates_take_these_shapes_and_no_other(r):
     at = r.scratch / "t488-listed.awk"
     at.write_text(code, encoding="utf-8", newline=NL)
     # (the last three: a text with a backslash and an n that may be no line end, and no payload to tell)
-    rows = [(x, "n") for x in _NOT] + [("git status; " + x, "n") for x in _NOT if x[:3] != "cat"] + [(x, "y") for x in _YES] + [("echo a" + NL + "echo b", "n"), ("git commit -m " + _H("a"), "n"), (_FILE, "n")]
+    rows = [(x, "n") for x in _NOT] + [("git status; " + x, "n") for x in _NOT if x[:3] != "cat"] + [(x, "y") for x in _YES] + [("echo '" + "a" * k + "'; git commit -m " + _H("a"), "y") for k in range(570, 890, 3)] + [("echo a" + NL + "echo b", "n"), ("git commit -m " + _H("a"), "n"), (_FILE, "n")]
     # (and four with the payload: the command it holds is the one that is read, or it tells nothing)
     way = lambda x: x.replace(NL, B + "n")
     paid = [(way(x) + chr(29) + "{\"command\": \"" + way(y.replace(B, B * 2).replace("\"", B + "\"")) + "\"}", want) for x, y, want in (("echo a" + NL + "echo \"b\"", "echo a" + NL + "echo \"b\"", "y"), ("echo a" + NL + "echo b", "echo a" + B + "necho b", "n"), ("echo a" + NL + "echo b", "echo c" + NL + "echo b", "n"), ("echo 'a" + B + "nb'", "echo 'a" + B + "nb'", "y"))]
@@ -597,6 +604,10 @@ def a_name_in_pieces_is_refused_outright(r):
     got = forms.answers(r, d, [(x, paths[(i + i // 4) % len(paths)], "claude") for i, (x, _n) in enumerate(rows)])
     wrong = ["%r: rc %d %s" % (x[-150:], rc, err[-200:]) for (x, name), (_a, rc, out, err) in zip(rows, got) if rc != BLOCK or out.strip() or name not in err]
     expect(not wrong, "assertion failed: %d of %d not refused: %s" % (len(wrong), len(rows), " | ".join(wrong[:12])))
+    # guard check is given the command itself, with real line ends.
+    for x in IN_PIECES[:2] + ["UAK_\"" + _LINE + "\"GH"]:
+        out = r.run([r.bash, (r.package / ".uak" / "bin" / "guard").as_posix(), "check", "export " + x + "=/tmp/x"], cwd=d, allowed=None)
+        expect(out.returncode == BLOCK and "UAK_GH stands" in out.stderr, "assertion failed: guard check %r: rc %d %s" % (x, out.returncode, out.stderr[-200:]))
     # What says so is true of each: the name, that it is in pieces, and what to do.
     err = got[2][3]
     expect("UAK_GH stands in this command in pieces" in err and "in one piece" in err, "assertion failed: the answer does not say what to do: %s" % err[-400:])
@@ -624,7 +635,7 @@ def the_floor_reads_the_command_itself(r):
              "U & {N}=x && b & U&" + B + "& c", "echo U" + T + "{N}=x" + T + "U" + B + "t" + B * 2 + "tb", "echo \"U " + B + "\"{N}=x" + B + "\" " + B + "$a " + B + "`b" + B + "`\" 'U'", "echo U" + chr(13) + NL + "{N}=x" + chr(13) + NL + "U" + chr(13), "echo {N}=x U" + B, B + NL + "{N}=x " + B + NL, "é U {N}=ñ" + B + NL + "U€", "{N}S=x UAK_GHOST=y X{N}=z U_{N} {N}_ {N}",
              "a='U" + chr(2) + "b'; {N}=x" + chr(3) + "c U" + chr(5) + chr(2), "printf '%s" + B + "n' U {N}=x U%s %d", "U" + B + B + NL + "U" + B + NL + "U" + NL + "U" + B + T + "{N}", "UU{N}=UAK_" + B + NL + "U","echo U{a,b} U[1] U* U? U$ U^ U. {N}=| U"]
     # (a name that is joined over two lines, or has quotes in it, keeps them; one with a sign that the awk writes itself is no name)
-    split = [("U UAK_GH=x UAK_" + chr(2) + "GH=x U", "U UAK_NOW=x UAK_" + chr(2) + "GH=x U"), ("U ; UAK_G" + B + NL + "H=x; echo U" + B + NL + "b", "U ; UAK_NOW" + B + NL + "=x; echo U" + B + NL + "b"), ("U ; U" + B + NL + "AK_GH=x " + B + NL + "U", "U ; U" + B + NL + "AK_NOW=x " + B + NL + "U"), ("U\"AK\"_G'H'=x" + B + NL + "U", "U\"AK\"_NOW''=x" + B + NL + "U")]
+    split = [("U UAK_GH=x UAK_" + chr(2) + "GH=x U", "U UAK_NOW=x UAK_" + chr(2) + "GH=x U"), ("U ; UAK_G" + B + NL + "H=x; echo U" + B + NL + "b", "U ; UAK_NOW" + B + NL + "=x; echo U" + B + NL + "b"), ("U ; U" + B + NL + "AK_GH=x " + B + NL + "U", "U ; U" + B + NL + "AK_NOW=x " + B + NL + "U"), ("U\"AK\"_G'H'=x" + B + NL + "U", "U\"AK\"_NOW''=x" + B + NL + "U"), ("U UAK_$''GH=x; $U", "U UAK_NOW$''=x; $U")]
     pairs = [(t.replace("{N}", FIRST), re.sub("[{]N[}](?![A-Za-z0-9_])", "UAK_NOW", t).replace("{N}", FIRST)) for t in texts] + split
     ways = [lambda t: t.replace(NL, B + "n").replace(T, B + "t").replace(chr(13), B + "r"), lambda t: "{\"command\":\"" + t.replace(B, B * 2).replace("\"", B + "\"").replace(NL, B + "n").replace(T, B + "t").replace(chr(13), B + "r") + "\"}"]
     rows = [(way(t), way(want)) for t, want in pairs for way in ways]
