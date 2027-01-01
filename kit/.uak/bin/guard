@@ -5800,6 +5800,9 @@ guard_rule_dynamic_word() {
 #     --upload-pack= is an option of git fetch and git ls-remote, and runs)
 #   write a file: UAK_JSON_META (lib/core.sh, lib/status.sh), UAK_JSON_DATA (lib/status.sh), UAK_LG_OWED (lib/ledger.sh), UAK_FG_LOG
 #     (hook; only the stand-ins of a test write it); remove files: UAK_LOCK_MINE (lib/lock.sh)
+# Three outcomes, in this order. One: no name in the command, as it stands, put together or with its escapes read: nothing is said. Two: a
+# name that is there only in pieces or through an escape: refused. Three: a name stands in it, wherever: the whole command is a template, or
+# the floor is asked. Nothing looks first whether the text seems to set a name: nine reviews each found a way past such a look.
 # How it reads: the first awk cuts the payload as the shell cuts it (quotes, comments, here-documents, redirections, $( ), backticks,
 # case … esac, "${x#…}" with quotes of its own), because gr_words cuts at a sign inside quotes too: grep 'UAK_GH=|x' f would set it. The
 # text of bash -c, eval, trap, env -S, ssh … is read again as a command of its own. shell_words reads the words of each piece, and assigns,
@@ -5809,7 +5812,7 @@ guard_rule_dynamic_word() {
 # that gives a name is that name. Where a quote or "${" is never closed, or a single quote stands in "${x:-'…'}" (bash and zsh differ),
 # what follows is cut at each sign as well. The text of a message or a search is the reading's to pass, and the pattern of a case is no
 # command. A value the shell already holds is not touched.
-# Then the floor (kn_floor): where none of this finds a setting, the text with UAK_NOW for the names is asked of check_bash and UAK-412, so
+# Then the floor (kn_floor): where none of this finds a setting, the text with UAK_NOW for each name is asked of check_bash and UAK-412, so
 # what they refuse for UAK_NOW is refused for these. It leaves out a text that is only carried (carry): the pattern of a search, a message, what
 # echo or printf prints, the text of a here-document that cat takes; and that only where the whole command is one of a few templates (listed).
 # Reviews 1 to 5 each found ways that a list of what ends an exception had missed; review 6 found that in a list of the programs that may stand
@@ -5825,12 +5828,12 @@ guard_rule_dynamic_word() {
 # backslash and an n before its own end word and then a setting: the payload does not tell that n from a new line, so its end is seen early;
 # and what the floor refuses as main refuses UAK_NOW: a carried text in or beside anything that no template names (ls, cd, 2>&1, a pipe to tail, a loop, a comment).
 # It is about a command that looks like a plain call of the kit and is not.
-# Cost: a case for a command without UAK; builtins for one with it that names none of the names, or that has no = and no word that sets a
-# name without one (echo $UAK_GH); else two awks and shell_words, and for the floor one or two
+# Cost: a few cases for a command without UAK; one awk for one in which an escape gives a letter or quotes stand inside a word of capitals; for
+# one that names a name two awks and shell_words (one awk where nothing in it could set a name), and for the floor one or two
 # more and a second check_bash. Each is linear, on every awk: no pattern that backtracks, a string that grows is kept
 # in parts, brace groups have a total bound. 59 KB on the ARM board: 0.1 to 0.6 s with mawk, about 1 s with busybox (up to 2 s for a
 # text of bash -c that long); where that does not fit in what is left of the time, it is refused as too long to read. The floor
-# takes what check_bash takes for that text with UAK_NOW, less the greps of assigns -m (kn_fast), and nothing for a long text that sets nothing in any way (inert).
+# takes what check_bash takes for that text with UAK_NOW, less the greps of assigns -m that could only say no (kn_fast, which skips no text).
 guard_rule_kit_names() {
   local kn_t=${ctw-$GR_RAW} kn_s= kn_r= kn_f= kn_g= kn_n= kn_w= kn_i= kn_k= kn_x= kn_lb='{' kn_rb='}' SW= SWN=
   local kn_l='UAK_REGIONS_PY UAK_BASH UAK_SETUP_BASH UAK_DESIGN_SHOOT UAK_GH UAK_EXTERNAL_SKILLS_GIT UAK_CALLER_GIT_SSH UAK_CALLER_GIT_SSH_COMMAND UAK_ARGV0 UAK_LOOP_AGENT UAK_S_VARS UAK_EXTERNAL_SKILLS_TSV UAK_KIT_HOME UAK_KIT_REPO UAK_KIT_URL UAK_JSON_META UAK_JSON_DATA UAK_LG_OWED UAK_FG_LOG UAK_LOCK_MINE'
@@ -5847,7 +5850,7 @@ guard_rule_kit_names() {
     eval "kn_$(declare -f assigns)"; declare -F kn_assigns > /dev/null || exit 9
     assigns () {
       [ "$1" = -m ] && [ "${#3}" -le 1024 ] || { kn_assigns "$@"; return; }
-      case $3 in *export*"$2"*|*declare*"$2"*|*typeset*"$2"*) kn_assigns "$@"; return;; esac   # kit-lint: ok (words read, not run)
+      case $3 in *"$NL"*|*export*"$2"*|*declare*"$2"*|*typeset*"$2"*) kn_assigns "$@"; return;; esac   # kit-lint: ok (words read, not run)
       local x= y=$3
       while :; do
         case $y in *"$2="*) ;; *) return 1;; esac
@@ -5860,32 +5863,19 @@ guard_rule_kit_names() {
     }
   }
   # The floor (UAK-488, review 4): where the reading above finds nothing, the command is asked once more as main reads it. An awk writes
-  # UAK_NOW for each of the names (quotes, backslashes and joined lines in a name stay), and check_bash itself, with UAK-412, answers that
+  # UAK_NOW for each of the names (one in pieces was refused before), and check_bash itself, with UAK-412, answers that
   # text in a subshell. What it refuses, or would ask about, is refused here: so a text kept in a default, an array, a function or a loop
   # needs no rule of its own. Only the places that the first awk lists (carry, in a command that is a template: listed) keep their name. No answer from the awk: refused.
   kn_floor() { # $1 the name
     [ "$1" != - ] && [ -z "${RCB-}" ] || return 0
     time_left; [ "$gb_l" -gt 2000 ] || [ $((${#GR_RAW} * 20 / 1000)) -le "$gb_l" ] || too_late would   # (two awks of busybox, 10 us a character)
     local kn_a= kn_b= kn_c='
-      function back(s,   k, i, P, o) { k = split(s, P, /\002/); o = P[1]; for (i = 2; i <= k; i++) o = o "\\\\n" P[i]; return o }
-      BEGIN { RS = "U"; split(names, KN, " "); for (i in KN) IS[KN[i]] = 1; k = split(skip, S, /[ -]/); for (i = 1; i < k; i += 2) { IN[S[i]]++; IN[S[i + 1]]-- }; at = v = 0; p = 1
-        Q = "[$" sprintf("%c%c", 34, 39) "\\\\\002]*"; re = "^" Q "A" Q "K" Q "_[A-Za-z0-9_" substr(Q, 2) }
-      NR == 1 { printf "%s", $0; at = length($0); w = substr($0, (at > 300) ? at - 299 : 1); next }
-      { n = length($0); o = r = $0
+      BEGIN { RS = "U"; split(names, KN, " "); for (i in KN) IS[KN[i]] = 1; k = split(skip, S, /[ -]/); for (i = 1; i < k; i += 2) { IN[S[i]]++; IN[S[i + 1]]-- }; at = v = 0; p = 1 }
+      NR == 1 { printf "%s", $0; at = length($0); next }
+      { n = length($0); o = $0
         for (; k && p <= at + 1; p++) if (p in IN) v += IN[p]
-        if (v <= 0) {
-          # (r is to look at, o is printed: only the name in it is written anew. No replacement holds a backslash: "\\\\n" is one of them to mawk, two to gawk)
-          gsub(/\\\\n/, "\002", r); gsub(/\\n/, "\003", r); gsub(/\\t/, "\005", r)
-          if (match(r, re)) {
-            x = substr(r, 1, RLENGTH); t = x; gsub(/[^A-Z0-9_a-z]/, "", t)
-            # (unset NAME, a command of its own, sets nothing: main reads one in some texts of bash -c)
-            if (("U" t) in IS && !(w ~ /(^|;|\\n) *unset +([A-Za-z_][A-Za-z0-9_]* +)*$/ && substr(r, RLENGTH + 1) ~ /^ *($|[;&|\n]|\\n|\003|[A-Za-z_# ])/)) {
-              m = index(x, "_"); t = substr(x, m + 1); gsub(/[A-Z0-9_a-z]/, "", t); y = back(x)
-              if (substr(o, 1, length(y)) == y) o = back(substr(x, 1, m) "NOW" t) substr(o, length(y) + 1)
-            }
-          }
-        }
-        printf "U%s", o; at += n + 1; w = w "U" o; if (length(w) > 400) w = substr(w, length(w) - 300) }
+        if (v <= 0 && match(o, /^AK_[A-Za-z0-9_]+/) && (("U" substr(o, 1, RLENGTH)) in IS)) o = "AK_NOW" substr(o, RLENGTH + 1)
+        printf "U%s", o; at += n + 1 }
       END { print "." }'
     kn_a=$(printf '%s\n' "$GR_RAW" | LC_ALL=C awk -v names="$kn_l" -v skip="$kn_r" "$kn_c" 2>/dev/null) || kn_a=
     case $kn_a in *"$NL.") kn_a=${kn_a%"$NL."};; *) block "$swfail";; esac   # (a line end is sent after the text: an awk drops a U that ends it)
@@ -5899,50 +5889,74 @@ guard_rule_kit_names() {
     case $? in 2) case $kn_b in UAK_NOW/*) kn_block "$1";; *) block "$kn_b";; esac;; 3) [ -n "$dyn$human_cmd$keep_cmd$direct_cmd" ] || kn_block "$1";; 0) ;; *) block "$swfail";; esac
     return 0
   }
-  # A name written in pieces (UAK-488, review 8): with joined lines, quotes, a $ before a quote or backslashes between its letters. The looks
-  # below and the floor want its letters together, so such a name is refused here, before any exception: the awk takes those signs out of the
-  # whole command, as the shell does and more widely, and a name that is there more often than before stands in pieces (where the command holds
-  # an = or a word that sets a name). Asked only where a U, an A and a K are each followed by the next letter or by such a sign, and one of
-  # the signs stands inside a word of capitals (a line end, \n here, is none); any other command costs these cases.
+  # Three outcomes (UAK-488, review 9), and no look at whether the text seems to set a name: nine reviews each found a way past such a look.
+  # One: no name, neither as it stands nor as the awk below writes it: nothing is said. Two: a name that is there only in pieces (joined
+  # lines, quotes, a $ before a quote or backslashes between its letters) or through an escape (\x47, \x{47}, \107, \0107, \u0047,
+  # \U00000047 for a letter, or for the = after it): refused here, before any exception. Three: a whole name, wherever it stands: one of
+  # the templates, or the floor is asked, always.
+  # The awk takes those signs out of the whole command, as the shell does and more widely, once as it is and once with the escapes written
+  # as what they give (and again with the quotes and joined lines inside an escape gone first, \x4"7"), and a name that is there more often than before stands in pieces. It is asked only where a U, an A and a K are each
+  # followed by the next letter or by such a sign and one of the signs stands inside a word of capitals (a line end, \n here, is none), or
+  # where an escape gives a letter or a 0, or stands in a command with UAK_; any other command costs these cases.
   case $GR_RAW in *U[A\"\'\\\$]*) case $GR_RAW in *A[K\"\'\\\$]*) case $GR_RAW in *K[_\"\'\\\$]*) case $GR_RAW in
-    *[A-Z_][\"\'][A-Z0-9_\"\'\$]*|*[A-Z_][\"\']\\[!n]*|*[A-Z_]\\[A-Z0-9_\"\'\\\$]*|*[A-Z_]\\"$NL"*|*[A-Z_]\$[\"\'\\]*)
-      kn_w=UAK; if [ "${#GR_RAW}" -le "$SHORT" ]; then   # (a short one without those signs holds none of the names: no awk; 0 on bash 3.2, where this is slow)
-        kn_w=${GR_RAW//'\\n'/}; kn_w=${kn_w//"\\$NL"/}; kn_w=${kn_w//[\"\'\\\$]/}   # kit-lint: ok (at most SHORT)
-        kn_x=$kn_w; kn_w=; for kn_n in $kn_l; do case $kn_x in *"$kn_n"*) kn_w=UAK; break;; esac; done; kn_x=
-      fi
-      [ -z "$kn_w" ] || kn_w=$(printf '%s' "$GR_RAW" | LC_ALL=C awk -v names="$kn_l" '
-        function count(t, g,   P, k, i, j) { k = split(t, P, /UAK_/); for (i = 2; i <= k; i++) if (substr(P[i], 1, 2) in TWO) for (j = 1; j <= n; j++) if (substr(P[i], 1, length(E[j])) == E[j]) MORE[j] += g }
-        BEGIN { RS = "\001"; n = split(names, N, " "); for (j = 1; j <= n; j++) { E[j] = substr(N[j], 5); TWO[substr(E[j], 1, 2)] = 1 }
-          nw = split("= read export printf declare typeset local mapfile getopts for select let", KW, " ") }   # kit-lint: ok (words read, not run)
-        { t = $0; count(t, -1); gsub(/\\\\n/, "", t); gsub(/\\\n/, "", t); gsub(/[$]\\*["\047]/, "", t); gsub(/["\047\\]/, "", t); count(t, 1)
-          for (j = 1; j <= nw && !sets; j++) sets = index(t, KW[j]) }
-        END { for (j = 1; j <= n && sets; j++) if (MORE[j] > 0) x = N[j]; print x "." }' 2>/dev/null) || kn_w='!'
-      case $kn_w in ''|.) ;; UAK_*.) kn_w=${kn_w%.}; kn_block "$kn_w" "$kn_w stands in this command in pieces, with a joined line, quotes or a backslash inside the name, and the guard reads it only in one piece: write it plainly, if you only mention it. ";;
-        *) block "$swfail";; esac;;
+    *[A-Z_][\"\'][A-Z0-9_\"\'\$]*|*[A-Z_][\"\']\\[!n]*|*[A-Z_]\\[A-Z0-9_\"\'\\\$xu]*|*[A-Z_]\\"$NL"*|*[A-Z_]\$[\"\'\\]*) kn_g=1;;
   esac;; esac;; esac;; esac
-  case $kn_t in *UAK*) ;; *K*"$kn_rb"*|*"$kn_lb"*K*) case $kn_t in *"$kn_lb"*) ;; *) return 0;; esac;; *) return 0;; esac
-  for kn_n in $kn_l; do case $kn_t in *"$kn_n"*) kn_s=1; break;; esac; done
-  if [ -n "$kn_s" ]; then   # a mention: a command with no = and none of the words that set a name without one sets nothing
-    case $kn_t in *=*|*\\*|*read*|*export*|*printf*|*declare*|*typeset*|*local*|*mapfile*|*getopts*|*for*|*select*|*let*) ;; *) return 0;; esac   # kit-lint: ok (words read, not run)
-  else   # a joined line, a word with a brace group or one with a backslash left in it may still make one (builtins, a word at a time)
-    case $GR_RAW in *[A-Z_]'\\n'[A-Z_]*|*[A-Z_]"\\$NL"[A-Z_]*) kn_s=1;; *"$kn_lb"*|*\\*)
-      set -f
-      for kn_w in $kn_t; do
-        ((SECONDS<gb_end)) || too_late
-        case $kn_w in *"$kn_lb"*) ;; *[A-Z_]\\*) [ "${#kn_w}" -gt 1024 ] || {
-          kn_w=${kn_w//[\"\'\\]/}; for kn_n in $kn_l; do case $kn_w in *"$kn_n"*) kn_s=1; break 2;; esac; done; continue; };; *) continue;; esac   # kit-lint: ok (at most 1,024 chars)
-        [ "${#kn_w}" -le 1024 ] || { kn_s=1; break; }
-        case $kn_w in *K*"$kn_rb"*|*"$kn_lb"*K*) ;; *) continue;; esac
-        case $kn_w in *U*|*..*) ;; *) continue;; esac
-        case $kn_w in *A*|*..*) ;; *) continue;; esac
-        case $kn_w in *_*"$kn_rb"*|*"$kn_rb"*_*) ;; *) continue;; esac
-        # what stands before its first brace ends as a name begins (or with nothing a name has)
-        kn_w=${kn_w%%"$kn_lb"*}; kn_w=${kn_w##*[!A-Za-z0-9_]}
-        case $kn_w in *UAK*) kn_w=UAK${kn_w##*UAK};; ''|*U|*UA|*[cSv]) kn_s=1; break;; *) continue;; esac
-        for kn_n in $kn_l; do case $kn_n in "$kn_w"*) kn_s=1; break 2;; esac; done
-      done
-      set +f;;
-    esac
+  case $GR_RAW in *\\[xuU0-7]*) case $GR_RAW in
+    *UAK_*|*\\[xuU][45{]*|*\\[xuU]30*|*\\[uU]0[45]*|*\\[uU]00[45]*|*\\[uU]0*30*|*\\U000*|*\\1[0-3]*|*\\01[0-3]*|*\\60*|*\\060*|*\\0060*) kn_g=2;;
+  esac;; esac
+  if [ -n "$kn_g" ]; then
+    kn_w=UAK; if [ "$kn_g" = 1 ] && [ "${#GR_RAW}" -le "$SHORT" ]; then   # (a short one without those signs holds none of the names: no awk; 0 on bash 3.2, where this is slow)
+      kn_w=${GR_RAW//'\\n'/}; kn_w=${kn_w//"\\$NL"/}; kn_w=${kn_w//[\"\'\\\$]/}   # kit-lint: ok (at most SHORT)
+      kn_x=$kn_w; kn_w=; for kn_n in $kn_l; do case $kn_x in *"$kn_n"*) kn_w=UAK; break;; esac; done; kn_x=
+    fi
+    [ -z "$kn_w" ] || kn_w=$(printf '%s' "$GR_RAW" | LC_ALL=C awk -v names="$kn_l" -v esc="${kn_g#1}" '
+      function count(t, A, g,   P, k, i, j) { k = split(t, P, /UAK_/); for (i = 2; i <= k; i++) if (substr(P[i], 1, 2) in TWO) for (j = 1; j <= n; j++) if (substr(P[i], 1, length(E[j])) == E[j]) { A[j]++; if (g && substr(P[i], length(E[j]) + 1, 2) ~ /^[+]?\002/) A[j]++ } }
+      function fold(t) { gsub(/\\\\n/, "", t); gsub(/\\\n/, "", t); gsub(/[$]\\*["\047]/, "", t); gsub(/["\047\\]/, "", t); return t }
+      # The escapes as what they give: a letter, a digit or _; \002 for a =, nothing for a NUL; any other stays.
+      function plain(t,   P, k, i, j, m, v, c, h, z, o, w) {
+        k = split(t, P, /\\/); o = P[1]; w = ""
+        for (i = 2; i <= k; i++) {
+          if (length(o) > 999) { w = w o; o = "" }
+          h = substr(P[i], 1, 1); m = (h ~ /[0-7]/) ? 3 : (h == "x") ? 2 : (h == "u") ? 4 : (h == "U") ? 8 : 0
+          if (!m) { o = o "\\" P[i]; continue }
+          z = (m == 3) ? 8 : 16; j = (m == 3) ? 1 : 2; if (m != 3 && substr(P[i], 2, 1) == "{") { j = 3; m = 9 }
+          if (h == "0" && substr(P[i], 2, 3) ~ /^(1[0-7][0-7]|0[67][0-7])/) m = 4   # \0107 of echo and printf
+          for (v = c = 0; c < m; c++) { h = index("0123456789abcdef", tolower(substr(P[i], j, 1))); if (!h || h > z || j > length(P[i])) break; v = v * z + h - 1; j++ }
+          if (!c) { o = o "\\" P[i]; continue }
+          if (v && v != 61 && !(v in CH)) { o = o "\\" P[i]; continue }
+          if (m == 9 && substr(P[i], j, 1) == "}") j++
+          h = (v == 61) ? "\002" : v ? CH[v] : ""
+          o = o h substr(P[i], j)
+        }
+        return w o
+      }
+      BEGIN { RS = "\001"; n = split(names, N, " "); for (j = 1; j <= n; j++) { E[j] = substr(N[j], 5); TWO[substr(E[j], 1, 2)] = 1 }
+        for (j = 48; j < 123; j++) if (sprintf("%c", j) ~ /[A-Za-z0-9_]/) CH[j] = sprintf("%c", j) }
+      { count($0, R, 0); count(fold($0), A, 0); t = $0; gsub(/\\\\n/, "", t); gsub(/\\\n/, "", t); gsub(/[$]?["\047]/, "", t); if (esc) { count(fold(plain($0)), B, 1); if (t != $0) count(fold(plain(t)), C, 1) } }
+      END { for (j = 1; j <= n; j++) if (A[j] > R[j] + 0 || B[j] > R[j] + 0 || C[j] > R[j] + 0) x = N[j]; print x "." }' 2>/dev/null) || kn_w='!'
+    case $kn_w in ''|.) ;; UAK_*.) kn_w=${kn_w%.}; kn_block "$kn_w" "$kn_w stands in this command in pieces or as an escape, with a joined line, quotes, a backslash or a \\x47 inside the name or for its =, and the guard reads it only in one piece: write it plainly, if you only mention it. ";;
+      *) block "$swfail";; esac
+  fi
+  kn_g= kn_s=
+  case $GR_RAW in *UAK_*) for kn_n in $kn_l; do case $GR_RAW in *"$kn_n"*) kn_s=1; break;; esac; done;; esac
+  if [ -z "$kn_s" ]; then   # no name stands there; a brace group may still make one (builtins, a word at a time)
+    case $kn_t in *"$kn_lb"*K*|*K*"$kn_rb"*) ;; *) return 0;; esac
+    case $kn_t in *"$kn_lb"*) ;; *) return 0;; esac
+    set -f
+    for kn_w in $kn_t; do
+      ((SECONDS<gb_end)) || too_late
+      case $kn_w in *"$kn_lb"*) ;; *) continue;; esac
+      [ "${#kn_w}" -le 1024 ] || { kn_s=1; break; }
+      case $kn_w in *K*"$kn_rb"*|*"$kn_lb"*K*) ;; *) continue;; esac
+      case $kn_w in *U*|*..*) ;; *) continue;; esac
+      case $kn_w in *A*|*..*) ;; *) continue;; esac
+      case $kn_w in *_*"$kn_rb"*|*"$kn_rb"*_*) ;; *) continue;; esac
+      # what stands before its first brace ends as a name begins (or with nothing a name has)
+      kn_w=${kn_w%%"$kn_lb"*}; kn_w=${kn_w##*[!A-Za-z0-9_]}
+      case $kn_w in *UAK*) kn_w=UAK${kn_w##*UAK};; ''|*U|*UA|*[cSv]) kn_s=1; break;; *) continue;; esac
+      for kn_n in $kn_l; do case $kn_n in "$kn_w"*) kn_s=1; break 2;; esac; done
+    done
+    set +f
     [ -n "$kn_s" ] || return 0
   fi
   # (fits counts a fifth of its cost under bash 4 and later, which holds for mawk and not for the awk of busybox: with half of the
@@ -6223,22 +6237,6 @@ guard_rule_kit_names() {
       endword()
       return !dq && (!m || NC == m) && (NW ? piece("") : !PP)
     }
-    # A text of over 2 KB in which no command can run, set or write anything: the second reading would find nothing, and it takes what the
-    # first took (2.7 s for 32 KB of export and echo with busybox). t has no quotes; it is cut at each sign, in quotes too, and each piece is
-    # echo, cat, grep, ls or wc, plain assignments that hold none of the names, or the end word of a here-document. Any other sign or word: read again.
-    function inert(t,   k, j, x, P, W) {
-      gsub(/[$][{][A-Za-z0-9_]+[}]/, "$", t); if (index(t, "{")) return 0
-      while (match(t, /<<-?[A-Z][A-Z0-9_]*/)) { x = substr(t, RSTART, RLENGTH); sub(/^<<-?/, "", x); W[x] = 1; if (++k > 9) return 0; t = substr(t, 1, RSTART - 1) substr(t, RSTART + RLENGTH) }
-      if (t ~ /[<>]/) return 0
-      k = split(t, P, /[\n;&|()`]+/)
-      for (j = 1; j <= k; j++) {
-        x = P[j]; if (x ~ /^ *((echo|cat|grep|ls|wc)( |$)|$)/) continue
-        gsub(/^ +| +$/, "", x); if (x in W) continue
-        if (x !~ /^(export +)?([A-Za-z_][A-Za-z0-9_]*=[^ =]* *)+$/ && x !~ /^export( +[A-Za-z0-9_][A-Za-z0-9_.$=\/-]*)+$/) return 0   # (export A="b c")
-        if (index(x, "UAK_")) for (t in IS) if (index(x, t)) return 0
-      }
-      return 1
-    }
     # SB: the depth of the outermost $( ), ` ` or <( ) that is open, 0 with none (a plain ( ) hands its text to nobody).
     function open(k, ar, sb) {
       U[d] = U[d] u; u = ""; m = 0
@@ -6403,21 +6401,24 @@ guard_rule_kit_names() {
     ln == 2 && NR > 1 { raw = raw $0; next }
     { s = s $0 }
     END {
-      t = s; gsub(/\\\\n/, "", t); gsub(/\\n/, "\n", t); gsub(/\\t/, " ", t); gsub(/[$]["\047]/, "", t); x = s; n0 = length(s); if (n0 > 2048) gsub(/\\n/, "", x); if (index(x, b)) n0 = 0; gsub(/["\047\\]/, "", t); t0 = t; k = split(t, P, /UAK_/); g = gn = "-"; e = index(t, "="); x = 0
+      t = s; gsub(/\\\\n/, "", t); gsub(/\\n/, "\n", t); gsub(/\\t/, " ", t); gsub(/[$]["\047]/, "", t); gsub(/["\047\\]/, "", t)
+      # gn: the first whole name, wherever it stands: with it the floor is asked, whatever else this finds
+      gn = "-"; k = split(s, P, /UAK_/); for (j = 2; gn == "-" && j <= k; j++) if (match(P[j], /^[A-Za-z0-9_]*/) && (("UAK_" substr(P[j], 1, RLENGTH)) in IS)) gn = "UAK_" substr(P[j], 1, RLENGTH)
+      k = split(t, P, /UAK_/); g = "-"; e = index(t, "="); x = 0
       for (j = 2; j <= nw && !x; j++) x = index(t, KW[j])
       if (!x) nw = 1   # (none of the other words anywhere)
       for (j = 2; e && j <= k; j++) if (index(P[j], "=") && match(P[j], /^[A-Za-z0-9_]*/) && (("UAK_" substr(P[j], 1, RLENGTH)) in IS) && substr(P[j], RLENGTH + 1, 2) ~ /^(=|[+]=)/) { g = "UAK_" substr(P[j], 1, RLENGTH); break }
-      # (gn: the first that is not just read, $NAME)
       # (with no = after any: the first after export, read … in the same command, bash <<EOF with export NAME alone)
       for (j = 2; x && g == "-" && j <= k; j++) if (match(P[j], /^[A-Za-z0-9_]*/) && (("UAK_" substr(P[j], 1, RLENGTH)) in IS)) {
-        x = "UAK_" substr(P[j], 1, RLENGTH); if (gn == "-" && P[j - 1] !~ /[$][{]?[!#]?$/) gn = x; t = P[j - 1]; if (length(t) > 80) t = substr(t, length(t) - 80)
+        x = "UAK_" substr(P[j], 1, RLENGTH); t = P[j - 1]; if (length(t) > 80) t = substr(t, length(t) - 80)
         if ((" " t) ~ /[^A-Za-z0-9_.\/-](export|read|declare|typeset|readonly|local|mapfile|readarray|getopts|for|select|printf +-v) ([^;&|()\n]* )?$/) g = x   # kit-lint: ok (words read, not run)
       }
       # (printed last, with the places of the texts that passed as kept)
       # Most texts end here: nothing after a name sets it, none of the words above stands anywhere, and no brace or escape makes one.
-      if (!x && !(index(s, b) && (index(s, "$" q) || index(s, "$" D)))) {
+      # (one of the templates goes on, for its places; any other goes to the floor with every name)
+      if (!x && !(gn != "-" && listed(s)) && !(index(s, b) && (index(s, "$" q) || index(s, "$" D)))) {
         for (j = 2; j <= k; j++) if (match(P[j], /^[A-Za-z0-9_]*/) && substr(P[j], RLENGTH + 1, 2) ~ /^(=|:=|[+]=|\[)/ && (("UAK_" substr(P[j], 1, RLENGTH)) in IS)) break
-        if (j > k) { e = t; gsub(/[$][{]/, "", e); if (!index(e, "{") || !index(e, "K")) { print g "\n."; exit } }
+        if (j > k) { e = t; gsub(/[$][{]/, "", e); if (!index(e, "{") || !index(e, "K")) { print g " " gn "\n."; exit } }
       }
       SF = (g != "-" && length(s) <= 32768 && s ~ /=["\047]|[$][(]|`/); hv = gp = cn_ = 0
       if (SF) {
@@ -6430,7 +6431,6 @@ guard_rule_kit_names() {
       for (j = 2; j <= hx; j += 2) EX = EX " " HX[j - 1] "-" HX[j]
       if (SF) EX = EX EX2
       if (g != "-") gn = g
-      if (n0 > 2048 && inert(t0)) gn = "-"
       print g " " gn ((gn != "-" && EX != "" && listed(s)) ? EX : "")
       if (!SF) for (j = 1; j <= hv; j++) { say(HP[j]); t = substr(HP[j], index(HP[j], "=") + 1); gsub(/\006/, ";", t); gsub(/\004/, " ", t); gsub(/\005/, "", t); cap(t) }
       if (!SF) for (j = 1; j <= cn_; j++) say(CAP[j])

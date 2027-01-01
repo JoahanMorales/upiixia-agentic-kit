@@ -482,11 +482,11 @@ def the_answer_without_a_grep_is_the_one_of_main(r):
         expect(NL + head in text, "assertion failed: the guard has no " + head)
         at = text.index(NL + head) + 1
         parts.append(text[at:text.index(end, at) + len(end)])
-    before = ["", " ", T, "a ", "a", "\"", "A=b ", "a A=b ", "A=b" + T, "-c ", "a -c ", "a -lc  ", "a -i ", "'", "x_"] + [w + " " for w in "export declare typeset env readonly local command exec nohup time".split()] + ["export -p ", "export A ", "export A=b ", "declare -gx ", "declare -r ", "typeset -x ", "a export ", "env -i A=b ", "env", "a UAK_NOW= ", "UAK_NOWX=1 ", "a xUAK_NOW=1 ", "xUAK_NOW=1 "]
+    before = ["", " ", T, "a ", "a", "\"", "A=b ", "a A=b ", "A=b" + T, "a" + NL, "a " + NL + " env ", "-c ", "a -c ", "a -lc  ", "a -i ", "'", "x_"] + [w + " " for w in "export declare typeset env readonly local command exec nohup time".split()] + ["export -p ", "export A ", "export A=b ", "declare -gx ", "declare -r ", "typeset -x ", "a export ", "env -i A=b ", "env", "a UAK_NOW= ", "UAK_NOWX=1 ", "a xUAK_NOW=1 ", "xUAK_NOW=1 "]
     lines = [b + x for b in before for x in ("UAK_NOW=1", "UAK_NOW", "UAK_NOW=1 a UAK_NOW=2")] + ["a -c UAK_NOW=1 " + "b " * 600]
     script = r.scratch / "t488-quick.sh"
     ask = "; for x; do if assigns -m UAK_NOW \"$x\"; then printf y; else printf n; fi; done; echo" + NL
-    script.write_text("".join(parts) + "SECONDS=0 gb_end=999 SHORT=0 kn_a=ab" + NL + ":" + ask + "kn_fast" + ask, encoding="utf-8", newline=NL)
+    script.write_text("".join(parts) + "SECONDS=0 gb_end=999 SHORT=0 kn_a=ab NL=$'" + B + "n'" + NL + ":" + ask + "kn_fast" + ask, encoding="utf-8", newline=NL)
     out = r.run([r.bash, script.as_posix()] + (lines[::4] if WINDOWS else lines), allowed=None)
     main, quick = (out.stdout.split(NL) + ["", ""])[:2]
     expect(len(main) == len(quick) > 20 and "y" in main and "n" in main, "both answer each: %r %s" % (out.stdout, out.stderr[-300:]))
