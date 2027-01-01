@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798787797
+Updated: 1798804880
 AVAILABLE: -
 CLAIMED: -
 BLOCKED: -
@@ -14,11 +14,11 @@ UAK-488 | REVIEW | kit-a208 | until 1798871066
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798694174 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-505 | Why: backlog without PR (Plan-Channel: claims)
 - 1798696676 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-505 Paths: kit/.uak/bin/tokens#publish_rows,#new:kept_rows, kit/.uak/bin/lib/dash.py#snapshot, kit/.uak/doc
 - 1798696685 | allow | JoahanMorales | test change: UAK-505 | Why: test_box_branch_readers.py held the rule UAK-505 replaces (token file on both branches: newer alone); 4 fixture l
 - 1798713109 | deadline abandoned/UAK-488.rejected/1798703428 | ABANDONED | UAK-488 abandoned: owner kit-a208 not seen for 159 min; Claim kept, nothing released.
 - 1798722816 | deadline abandoned/UAK-505.rejected/1798716916 | ABANDONED | UAK-505 abandoned: owner kit-a210 not seen for 112 min; Claim kept, nothing released.
+- 1798804880 | deadline abandoned/UAK-488.rejected/1798787732 | ABANDONED | UAK-488 abandoned: owner kit-a208 not seen for 336 min; Claim kept, nothing released.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
