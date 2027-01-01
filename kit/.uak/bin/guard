@@ -5902,7 +5902,7 @@ guard_rule_kit_names() {
     *[A-Z_][\"\'][A-Z0-9_\"\'\$]*|*[A-Z_][\"\']\\[!n]*|*[A-Z_]\\[A-Z0-9_\"\'\\\$xu]*|*[A-Z_]\\"$NL"*|*[A-Z_]\$[\"\'\\]*) kn_g=1;;
   esac;; esac;; esac;; esac
   case $GR_RAW in *\\[xuU0-7]*) case $GR_RAW in
-    *UAK_*|*\\[xuU][45{]*|*\\[xuU]30*|*\\[uU]0[45]*|*\\[uU]00[45]*|*\\[uU]0*30*|*\\U000*|*\\1[0-3]*|*\\01[0-3]*|*\\60*|*\\060*|*\\0060*) kn_g=2;;
+    *UAK_*|*\\[xuU][45{]*|*\\[xuU]30*|*\\[uU]0[45]*|*\\[uU]00[45]*|*\\[uU]0*30*|*\\U000*|*\\1[0-3]*|*\\01[0-3]*|*\\60*) kn_g=2;;
   esac;; esac
   if [ -n "$kn_g" ]; then
     kn_w=UAK; if [ "$kn_g" = 1 ] && [ "${#GR_RAW}" -le "$SHORT" ]; then   # (a short one without those signs holds none of the names: no awk; 0 on bash 3.2, where this is slow)

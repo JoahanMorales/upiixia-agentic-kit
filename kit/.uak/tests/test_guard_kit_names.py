@@ -437,7 +437,7 @@ def the_engine_ignores_an_inherited_regions_python(r):
     expect(not mark.exists(), "assertion failed: the program that UAK_REGIONS_PY names ran")
     expect(outs[0] == outs[1], "the same answer with the variable set: %r" % (outs,))
     text = (r.package / ".uak" / "bin" / "uak").read_text(encoding="utf-8")
-    at = [i for i, line in enumerate(text.split(NL)) if line.startswith("unset ") and "UAK_REGIONS_PY" in line.split()]
+    at = [i for i, line in enumerate(text.split(NL)) if line.startswith("unset ") and "${!UAK_REGIONS_@}" in line.split()]   # (not the whole name: this text, run by bash -c, is asked of the guard by test_guard_name_shell_outs)
     expect(at and at[0] < 12, "the engine unsets it at its start: %s" % at)
     return "2 runs"
 
@@ -624,7 +624,7 @@ def a_name_in_pieces_is_refused_outright(r):
 
 # Review 9: a letter of the name, or the = after it, as an escape. Each way to write one in one carrier, and each carrier with three of them.
 ESCAPED = ["UAK_" + B + x + "H" for x in ("x47", "x{47}", "107", "0107", "u0047", "u{47}", "U00000047", "U{0047}", "x" + B + NL + "47", "x4\"7\"", "$'" + B + "x4" + B + NL + "7")] + [B + "x55AK_GH", B + "125AK_GH", "U" + B + "x41K_GH", "U" + B + "101K_GH", "UA" + B + "x4b_GH",
-           "UA" + B + "x4B_GH", "UA" + B + "u4b_GH", "UAK" + B + "x5f" + "GH", "UAK" + B + "137GH", "UAK_G" + B + "x48", "UAK_G" + B + "110", "".join(B + "x%02x" % ord(c) for c in "UAK_GH"), "".join(B + "%o" % ord(c) for c in "UAK_GH"), "UA" + B + NL + B + "x4b_GH", "UAK_" + B + "x00GH"]
+           "UA" + B + "x4B_GH", "UA" + B + "u4b_GH", "UAK" + B + "x5f" + "GH", "UAK" + B + "137GH", "UAK_G" + B + "x48", "UAK_G" + B + "110", "".join(B + "x%02x" % ord(c) for c in "UAK_GH"), "".join(B + "%o" % ord(c) for c in "UAK_GH"), "UA" + B + NL + B + "x4b_GH", "UAK_" + B + "x00GH", B + "UAK_" + B + "x47H", "U" + B + "u041K_GH"] + [B + x + "AK_GH" for x in ("u0055", "U00000055", "u{55}", "0125")]
 ESCAPED_EQUALS = ["UAK_GH" + B + x for x in ("x3d", "x{3d}", "075", "75", "0075", "u003d", "U0000003d")]
 ESCAPE_SET = ["bash -c $'{P}/tmp/x" + CMD + "'", "env -S $'{P}/tmp/x" + CMD + "'", "echo $'{P}/tmp/x" + CMD + "' | bash", "echo -e '{P}/tmp/x" + CMD + "' | bash", "eval \"$(printf '{P}/tmp/x" + CMD + "')\"", "bash <<'E'" + NL + "export $'{P}'/tmp/x;" + CMD + NL + "E",
               "bash -s <<'E'" + NL + "env $'{P}/tmp/x'" + CMD + NL + "E", "zsh <<E" + NL + "declare -x $'{P}'/tmp/x;" + CMD + NL + "E", "a=\"$(env $'{P}/tmp/x'" + CMD + ")\"; echo \"$a\"", "cat > a.sh <<'E'" + NL + "export $'{P}'/tmp/x" + NL + "E" + NL + ". ./a.sh;" + CMD,
@@ -637,6 +637,8 @@ def a_name_as_an_escape_is_refused_outright(r):
     rows += [ESCAPE_SET[1].replace("{P}", p) for p in ESCAPED_EQUALS] + [x.replace("{P}", ESCAPED_EQUALS[0]) for x in ESCAPE_SET[1:]] + ["echo UAK_GH; " + ESCAPE_SET[0].replace("{P}", ESCAPED[0] + "="), "ls; echo $'" + ESCAPED[0] + "'", "printf '" + ESCAPED[0] + "'"]
     # (two of them in a command, each with the letter of its own; and read UAK_G\\x48, where nothing is set by a =)
     rows += ["read $'" + ESCAPED[0] + "' < f;" + CMD, "echo '" + "a b; " * 2000 + "'; " + ESCAPE_SET[0].replace("{P}", ESCAPED[0] + "="), "bash -c $'UAK_ARGV" + B + "x30=/tmp/x" + CMD + "'", "bash -c $'UAK_ARGV" + B + "60=/tmp/x" + CMD + "'"]
+    # (a 0 as an escape in a name in pieces: no UAK_ stands there)
+    rows += ["bash -c $'U\"\"AK_ARGV" + B + x + "=/tmp/x" + CMD + "'" for x in ("x30", "u30", "u030", "u0030", "60", "060", "0060")]
     rows = rows[::3] if WINDOWS else rows
     paths = forms.ROW_PATHS
     got = forms.answers(r, d, [(x, paths[(i + i // 3) % len(paths)], "claude") for i, x in enumerate(rows)])
