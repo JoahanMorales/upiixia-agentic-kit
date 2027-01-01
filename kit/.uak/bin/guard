@@ -5834,10 +5834,10 @@ guard_rule_dynamic_word() {
 guard_rule_kit_names() {
   local kn_t=${ctw-$GR_RAW} kn_s= kn_r= kn_f= kn_g= kn_n= kn_w= kn_i= kn_k= kn_x= kn_lb='{' kn_rb='}' SW= SWN=
   local kn_l='UAK_REGIONS_PY UAK_BASH UAK_SETUP_BASH UAK_DESIGN_SHOOT UAK_GH UAK_EXTERNAL_SKILLS_GIT UAK_CALLER_GIT_SSH UAK_CALLER_GIT_SSH_COMMAND UAK_ARGV0 UAK_LOOP_AGENT UAK_S_VARS UAK_EXTERNAL_SKILLS_TSV UAK_KIT_HOME UAK_KIT_REPO UAK_KIT_URL UAK_JSON_META UAK_JSON_DATA UAK_LG_OWED UAK_FG_LOG UAK_LOCK_MINE'
-  kn_block() {
+  kn_block() { # $1 the names, $2 what is said first
     local kn_w="run a program or write a file"
     case $1 in UAK_LOCK_MINE) kn_w="delete the files it names";; *UAK_LOCK_MINE*) kn_w="run a program, or write or delete a file";; esac
-    block "$1 makes the kit $kn_w, so an agent's command does not set it. Run the command without it; a person who needs it sets it in their own shell before they start the agent."
+    block "${2-}$1 makes the kit $kn_w, so an agent's command does not set it. Run the command without it; a person who needs it sets it in their own shell before they start the agent."
   }
   # Before that second reading of a long text (in its subshell): main's own test of a piece (assigns -m, a grep, 3 ms, two for each piece that
   # names UAK_NOW) is asked only where it could say yes. Its pattern takes NAME= at the start or after an option, an assignment or one of
@@ -5917,7 +5917,7 @@ guard_rule_kit_names() {
         { t = $0; count(t, -1); gsub(/\\\\n/, "", t); gsub(/\\\n/, "", t); gsub(/[$]\\*["\047]/, "", t); gsub(/["\047\\]/, "", t); count(t, 1)
           for (j = 1; j <= nw && !sets; j++) sets = index(t, KW[j]) }
         END { for (j = 1; j <= n && sets; j++) if (MORE[j] > 0) x = N[j]; print x "." }' 2>/dev/null) || kn_w='!'
-      case $kn_w in ''|.) ;; UAK_*.) block "${kn_w%.} stands in this command in pieces, with a joined line, quotes or a backslash inside the name. The guard reads it only in one piece: write it plainly. (The kit runs, loads, writes or deletes what it names, so an agent's command may mention it and does not set it.)";;
+      case $kn_w in ''|.) ;; UAK_*.) kn_w=${kn_w%.}; kn_block "$kn_w" "$kn_w stands in this command in pieces, with a joined line, quotes or a backslash inside the name, and the guard reads it only in one piece: write it plainly, if you only mention it. ";;
         *) block "$swfail";; esac;;
   esac;; esac;; esac;; esac
   case $kn_t in *UAK*) ;; *K*"$kn_rb"*|*"$kn_lb"*K*) case $kn_t in *"$kn_lb"*) ;; *) return 0;; esac;; *) return 0;; esac
