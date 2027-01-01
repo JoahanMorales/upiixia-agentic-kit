@@ -437,8 +437,10 @@ def the_engine_ignores_an_inherited_regions_python(r):
     expect(not mark.exists(), "assertion failed: the program that UAK_REGIONS_PY names ran")
     expect(outs[0] == outs[1], "the same answer with the variable set: %r" % (outs,))
     text = (r.package / ".uak" / "bin" / "uak").read_text(encoding="utf-8")
-    at = [i for i, line in enumerate(text.split(NL)) if line.startswith("unset ") and "${!UAK_REGIONS_@}" in line.split()]   # (not the whole name: this text, run by bash -c, is asked of the guard by test_guard_name_shell_outs)
-    expect(at and at[0] < 12, "the engine unsets it at its start: %s" % at)
+    lines = text.split(NL)
+    at = [i for i, line in enumerate(lines) if re.match(r"(fi; )?unset UAK_REGIONS_PY( |$)", line)]
+    lib = [i for i, line in enumerate(lines) if re.match(r"\s*[.] .*/lib/(core|json|plan|backlog)[.]sh", line)]
+    expect(at and lib and at[0] < lib[0], "the engine unsets it before the first library that could read it: %s, %s" % (at, lib[:3]))
     return "2 runs"
 
 
@@ -457,21 +459,32 @@ def no_name_no_process(r):
         expect(all(x[1].returncode == ALLOW for x in count), "%r is allowed: %s" % (cmd, count[0][1].stderr[-200:]))
         expect(count[0][0] == count[1][0], "assertion failed: %r takes %d processes, without the rule %d" % (cmd, count[0][0], count[1][0]))
         out.append(count[0][0])
-    # A command that names one is read: a search by two programs, any other by the floor as well, which asks all that main asks once more.
-    for cmd, most in (("grep -rn UAK_KIT_HOME .", 6), ("echo $UAK_GH", 15), ("unset UAK_GH", 15), ("ls; echo " + "UAK_GH " * 200, 25)):
+    # A command that names one is read: a search by two programs, any other by the floor as well, which asks once more what reads the name.
+    for cmd, most in (("grep -rn UAK_KIT_HOME .", 6), ("echo $UAK_GH", 15), ("unset UAK_GH", 15), ("ls; echo " + "UAK_GH " * 200, 15)):
         count = [processes(r, d, [(at / ".uak" / "bin" / "guard").as_posix(), "bash", "claude"], bash_payload(cmd)) for at in (r.package, bare)]
         expect(all(x[1].returncode == ALLOW for x in count), "%r is allowed: %s" % (cmd[:60], count[0][1].stderr[-200:]))
         expect(count[0][0] - count[1][0] <= most, "assertion failed: %r takes %d processes, without the rule %d" % (cmd[:60], count[0][0], count[1][0]))
     # A long text with a name in each line is read a second time as if it were UAK_NOW, and main starts four programs for each line that names
     # that one (28 KB took over 4 s and were refused as too long). None here for the lines with the name; what main starts for the others it starts twice.
     for what, line, n, most in (("a page", "the line %d says that UAK_GH=x was seen here, and a word more", 60, 40), ("only echo and settings", "export UAK_AGENT_%d=\"$UAK_TASK\" UAK_MODEL=m; echo \"UAK_GH= $UAK_BASH\"", 130, 48),
-                                ("a text that only reads it", "for f in %d; do echo $UAK_GH ${UAK_LG_OWED:-}; done", 5, 40)):
+                                ("a text that only reads it", "for f in %d; do echo $UAK_GH ${UAK_LG_OWED:-}; done", 5, 40),
+                                ("one for bash -c", "the line %d says that UAK_GH=x was seen", 60, 50)):
         cmd = "x=$(cat <<EOF" + NL + "".join(line % i + NL for i in range(n)) + "EOF" + NL + ")"
+        cmd = cmd if what != "one for bash -c" else "cd app" + NL + "bash -c '" + "".join("echo %d ${UAK_GH:-} $UAK_BASH" % i + NL for i in range(n)) + "'"
         count = [processes(r, d, [(at / ".uak" / "bin" / "guard").as_posix(), "bash", "claude"], bash_payload(cmd)) for at in (r.package, bare)]
         expect(all(x[1].returncode == ALLOW for x in count), "%s is allowed: %s" % (what, count[0][1].stderr[-200:]))
         expect(count[0][0] - count[1][0] <= most, "assertion failed: %s takes %d processes, without the rule %d" % (what, count[0][0], count[1][0]))
         out.append(count[0][0] - count[1][0])
-    return "%s processes, as without the rule; the last three that many more" % ", ".join(map(str, out))
+    # CI run 53127383838: a script for bash -c, which the rules read a second time as code, took 98 more, over 3 s under Git Bash: the floor asked
+    # the whole guard once more. It asks only what reads the names.
+    brief = (r.package / ".uak" / "bin" / "brief").read_text(encoding="utf-8")[:5000]
+    expect("UAK_LG_OWED" in brief, "assertion failed: the first 5,000 characters of bin/brief name no name of the table any more")
+    cmd = "cd app" + NL + "bash -c '" + brief.replace("'", "'" + B + "''") + "'"
+    count = [processes(r, d, [(at / ".uak" / "bin" / "guard").as_posix(), "bash", "claude"], bash_payload(cmd)) for at in (r.package, bare)]
+    expect(all(x[1].returncode == ALLOW for x in count), "5 KB of bin/brief in bash -c are allowed: %s" % count[0][1].stderr[-200:])
+    expect(count[0][0] - count[1][0] <= 17, "assertion failed: 5 KB of bin/brief in bash -c take %d processes, without the rule %d" % (count[0][0], count[1][0]))
+    out.append(count[0][0] - count[1][0])
+    return "%s processes, as without the rule; the last four that many more" % ", ".join(map(str, out))
 
 
 def the_answer_without_a_grep_is_the_one_of_main(r):
@@ -516,6 +529,13 @@ def a_reading_that_fails_or_is_late_refuses(r):
         finally:
             r.package = own
         expect(rc == BLOCK and why in err, "%s: rc %d %s" % (what, rc, err[-300:]))
+    # (the rule of the text run beside, which this one calls before its time and then not again: one that fails is no answer)
+    r.package = length.guard_copy(r, "t488-beside-fails", ("      return 0" + NL + "    };; esac" + NL, "      return 5" + NL + "    };; esac" + NL))
+    try:
+        rc, _out, err = guard(r, d, "cd app" + NL + "bash -c 'echo $UAK_GH'")
+    finally:
+        r.package = own
+    expect(rc == BLOCK and "awk failed" in err, "assertion failed: a failing rule beside: rc %d %s" % (rc, err[-300:]))
     # (and the awk that looks for a name in pieces, with a command that the rest of the rule passes)
     r.package = length.guard_copy(r, "t488-no-pieces", (head, head + "  awk() { case $* in *TWO*) cat > /dev/null; return 1;; *) command awk \"$@\";; esac; }" + NL))
     try:
@@ -662,7 +682,9 @@ MENTIONS = ["z='=/tmp/x{C}'; eval \"{N}$z\"", "z='=/tmp/x{C}'; bash -c \"{N}$z\"
             "ls; echo {N}", "env | grep {N}", "cat f | grep {N}", "printenv {N}", "echo \"${N}\"", "[ -n \"${N}\" ]", "[[ -v {N} ]] && echo yes", "if [ -z \"${{N}:-}\" ]; then{C}; fi", "unset {N};{C}", "env -u {N}{C}", "bash -c 'grep -n {N} f | head'", "bash -c 'echo \"${N}\"'", "ssh h 'echo ${N}'",
             "for f in a b; do grep -c {N} \"$f\"; done", "for n in {N} B; do grep -rn \"$n\" kit | wc -l; done", "git grep -l {N} | xargs sed -i 's/{N}/X/g'", "find . -name '*.sh' -exec grep -l {N} {} +", "python3 - <<'E'" + NL + "print('{N}')" + NL + "E", "python3 -c \"import os; print(os.environ.get('{N}'))\"",
             "git log --oneline | grep {N}", "timeout 9 python3 t.py | grep {N}", "sed -n '/{N}/p' f", "awk '/{N}/' f", "source .env; echo ${N}", "x=${N}; echo \"$x\"", "\"${N}\" --version", "cd \"${N}\" && ls", "bash \"${N}/install.sh\" .", "echo {N} >> n.txt", "echo {N} | tee -a n.txt", "make test ARGS='-k {N}'",
-            "cat > t.sh <<'E'" + NL + "echo \"${N}\"" + NL + "E" + NL + "bash t.sh", "git commit -F - <<'E'" + NL + "fix: {N} is refused" + NL + "E", "printf '%s\\n' {N} B > n.txt", "ls && cat f | grep -v {N} > o.txt", "docker run --rm u bash -c 'grep -rn {N} /w'", "ls '{N}'\"{N}\" " + B + "{N}"]
+            "cat > t.sh <<'E'" + NL + "echo \"${N}\"" + NL + "E" + NL + "bash t.sh", "git commit -F - <<'E'" + NL + "fix: {N} is refused" + NL + "E", "printf '%s\\n' {N} B > n.txt", "ls && cat f | grep -v {N} > o.txt", "docker run --rm u bash -c 'grep -rn {N} /w'", "ls '{N}'\"{N}\" " + B + "{N}",
+            # what the floor still asks of main: a pipe into a shell behind a word, the text run beside and its question, and where the name alone brings that
+            "sed s/a/b/ <<'E' | nice -n ash | cat" + NL + "export {N}$z" + NL + "E", "su -c ls; printf '%s=x' {N} > ~/.bashrc", "ksh -c 'git push origin $b'; echo {N}"]
 
 
 def every_mention_is_answered_as_main_answers_it(r):
@@ -675,6 +697,10 @@ def every_mention_is_answered_as_main_answers_it(r):
     expect(not wrong, "assertion failed: %d of %d answered otherwise: %s" % (len(wrong), len(cells), " | ".join(wrong[:20])))
     some = now.count("allow")
     expect(len(now) * 0.25 < some < len(now) * 0.75, "assertion failed: UAK_NOW is allowed in %d of %d" % (some, len(now)))
+    # (guard check has no payload; and a question of the text run beside does not hide the one about the name)
+    one = r.run([r.bash, (r.package / ".uak" / "bin" / "guard").as_posix(), "check", "printf '%s=x' UAK_GH > ~/.bashrc"], cwd=d, allowed=None)
+    two = forms.answers(r, d, [("cd app" + NL + "bash -c 'echo $UAK_GH | cat; git push origin $b'", "short", "claude")])[0]
+    expect([one.returncode, two[1]] == [BLOCK, BLOCK], "assertion failed: these two are refused: %r, %r" % (one, two))
     return "%d texts, UAK_NOW allowed in %d" % (len(cells), some)
 
 

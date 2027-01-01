@@ -5812,7 +5812,7 @@ guard_rule_dynamic_word() {
 # that gives a name is that name. Where a quote or "${" is never closed, or a single quote stands in "${x:-'…'}" (bash and zsh differ),
 # what follows is cut at each sign as well. The text of a message or a search is the reading's to pass, and the pattern of a case is no
 # command. A value the shell already holds is not touched.
-# Then the floor (kn_floor): where none of this finds a setting, the text with UAK_NOW for each name is asked of check_bash and UAK-412, so
+# Then the floor (kn_floor): where none of this finds a setting, the text with UAK_NOW for each name is asked of what reads that name in check_bash and UAK-412, so
 # what they refuse for UAK_NOW is refused for these. It leaves out a text that is only carried (carry): the pattern of a search, a message, what
 # echo or printf prints, the text of a here-document that cat takes; and that only where the whole command is one of a few templates (listed).
 # Reviews 1 to 5 each found ways that a list of what ends an exception had missed; review 6 found that in a list of the programs that may stand
@@ -5830,7 +5830,7 @@ guard_rule_dynamic_word() {
 # It is about a command that looks like a plain call of the kit and is not.
 # Cost: a few cases for a command without UAK; one awk for one in which an escape gives a letter or quotes stand inside a word of capitals; for
 # one that names a name two awks and shell_words (one awk where nothing in it could set a name), and for the floor one or two
-# more and a second check_bash. Each is linear, on every awk: no pattern that backtracks, a string that grows is kept
+# more and what of check_bash reads the five names (kn_only). Each is linear, on every awk: no pattern that backtracks, a string that grows is kept
 # in parts, brace groups have a total bound. 59 KB on the ARM board: 0.1 to 0.6 s with mawk, about 1 s with busybox (up to 2 s for a
 # text of bash -c that long); where that does not fit in what is left of the time, it is refused as too long to read. The floor
 # takes what check_bash takes for that text with UAK_NOW, less the greps of assigns -m that could only say no (kn_fast, which skips no text).
@@ -5846,7 +5846,7 @@ guard_rule_kit_names() {
   # names UAK_NOW) is asked only where it could say yes. Its pattern takes NAME= at the start or after an option, an assignment or one of
   # these words, or NAME after export, declare or typeset. (Here and not in that $( ), where bash 3.2 reads no case.)
   kn_fast() {
-    [ "${#kn_a}" -gt "$SHORT" ] || return 0
+    [ "${#kn_a}" -gt "${kn_o:-$SHORT}" ] || return 0
     eval "kn_$(declare -f assigns)"; declare -F kn_assigns > /dev/null || exit 9
     assigns () {
       [ "$1" = -m ] && [ "${#3}" -le 1024 ] || { kn_assigns "$@"; return; }
@@ -5862,6 +5862,38 @@ guard_rule_kit_names() {
       kn_assigns "$@"
     }
   }
+  # With bash 4 and later the readers take a text of up to 8,192 characters with builtins while the floor is asked, where they start a process
+  # or three each from 1,024 on (the answer is the same); not one with many escaped
+  # quotes or backticks, which a loop of check_bash and one of bt_marks read in a time that grows with their square.
+  # The floor asks one thing: what does main's reading of the five names say about this text with UAK_NOW in it? Every other rule reads the
+  # command itself, before this one or after it. So in the floor's subshell check_bash runs as it is, with what does not depend on the name
+  # answering at once: the count of the separators (the same text), commit messages (here), the files of a live wizard, each grep that
+  # check_bash itself makes but the one for a pipe into a shell (the greps of assigns -m, main's own test, are made); and it ends where its
+  # question for the clock is settled (the first gb_look after GR_RAW is set). What is left: norm_cmd, runs_code, the readers of quotes and
+  # words, assigns, and the text run beside (UAK-412). Why (CI run 53127383838): the whole guard asked twice took 205 processes for 5 KB of
+  # bin/brief in bash -c, over 3 s under Git Bash.
+  kn_short() { # $1 the text, $kn_o the SHORT of the guard
+    local kn_s=
+    SHORT=$kn_o; [ "$kn_o" != 0 ] && [ "${#1}" -le 8192 ] || return 0
+    kn_s=${1//\\[\"\'\$]/}; kn_s=${kn_s//\`/}; [ "$((${#1} - ${#kn_s}))" -gt 99 ] || SHORT=8192   # kit-lint: ok (at most 8,192)
+  }
+  kn_only() {
+    here=/dev/null
+    guard_read_bound() { GB_LATE=; kn_short "$1"; }   # (the first thing check_bash calls)
+    grep() {
+      case ${FUNCNAME[1]-} in check_bash) [ "$2" = "$aspre" ] || return 1;; *assigns) exec grep "$@";; esac   # (assigns calls it at the end of a pipe)
+      command grep "$@"
+    }
+    wizard_port_file() {   # (check_bash calls it after its own gb_look is made)
+      WZ_PF= WZ_CWDGIT= GR_RAW=
+      gb_look() { [ -z "$GR_RAW" ] || kn_end; ((SECONDS<gb_end)) || too_late; }
+    }
+  }
+  kn_end() {
+    gb_look() { ((SECONDS < gb_end)) || too_late; }
+    guard_rules; [ -z "$kn_e$dyn$human_cmd$keep_cmd$direct_cmd" ] || ask_human "${human_cmd:+UAK_HUMAN }${keep_cmd:+UAK_KEEP_AI_LINE }${direct_cmd:+UAK_DIRECT_MAIN }${dyn:+ Also: $dyn}"
+    exit 0
+  }
   # The floor (UAK-488, review 4): where the reading above finds nothing, the command is asked once more as main reads it. An awk writes
   # UAK_NOW for each of the names (one in pieces was refused before), and check_bash itself, with UAK-412, answers that
   # text in a subshell. What it refuses, or would ask about, is refused here: so a text kept in a default, an array, a function or a loop
@@ -5869,7 +5901,7 @@ guard_rule_kit_names() {
   kn_floor() { # $1 the name
     [ "$1" != - ] && [ -z "${RCB-}" ] || return 0
     time_left; [ "$gb_l" -gt 2000 ] || [ $((${#GR_RAW} * 20 / 1000)) -le "$gb_l" ] || too_late would   # (two awks of busybox, 10 us a character)
-    local kn_a= kn_b= kn_c='
+    local kn_a= kn_b= kn_d= kn_e= kn_i= kn_o=$SHORT kn_z= SHORT=$SHORT kn_c='
       BEGIN { RS = "U"; split(names, KN, " "); for (i in KN) IS[KN[i]] = 1; k = split(skip, S, /[ -]/); for (i = 1; i < k; i += 2) { IN[S[i]]++; IN[S[i + 1]]-- }; at = v = 0; p = 1 }
       NR == 1 { printf "%s", $0; at = length($0); next }
       { n = length($0); o = $0
@@ -5881,12 +5913,30 @@ guard_rule_kit_names() {
     case $kn_a in *"$NL.") kn_a=${kn_a%"$NL."};; *) block "$swfail";; esac   # (a line end is sent after the text: an awk drops a U that ends it)
     [ "$kn_a" != "$GR_RAW" ] || return 0   # no name is left outside those places
     case ${input-} in *'"command"'*) kn_b=$(printf '%s\n' "$input" | LC_ALL=C awk -v names="$kn_l" -v skip= "$kn_c" 2>/dev/null) || kn_b=; case $kn_b in *"$NL.") kn_b=${kn_b%"$NL."};; *) block "$swfail";; esac;; esac
+    # The text run beside is read for its own sake first (guard_rules would do it after this rule): its rule for credentials asks that 3 s have
+    # not gone by.
+    kn_d=$dyn$human_cmd$keep_cmd$direct_cmd
+    if declare -F guard_rule_z_code_beside > /dev/null; then
+      kn_short "$GR_RAW"
+      guard_rule_z_code_beside; kn_i=$?; [ "$kn_i" = 0 ] || block "$swfail"   # (in no condition: there bash runs no ERR trap)
+      kn_z=1
+    fi
     ((SECONDS<gb_end)) || too_late
     kn_b=$(trap - EXIT; set +E; trap - ERR; input=$kn_b hb_trap= GR_RUN= GUARD_HARNESS=check SUBQ=
       block() { printf '%s' "$*"; exit 2; }; ask_human() { exit 3; }
-      guard_rules () { ! declare -F guard_rule_z_code_beside > /dev/null || guard_rule_z_code_beside; }
-      kn_fast; check_bash "$kn_a"; exit 0)
-    case $? in 2) case $kn_b in UAK_NOW/*) kn_block "$1";; *) block "$kn_b";; esac;; 3) [ -n "$dyn$human_cmd$keep_cmd$direct_cmd" ] || kn_block "$1";; 0) ;; *) block "$swfail";; esac
+      kn_fast
+      # (UAK-412 has read the command itself above where it is there; where the name alone brings it, it is asked here, whole, and first)
+      if declare -F guard_rule_z_code_beside > /dev/null; then
+        guard_rules () { ! declare -F guard_rule_z_code_beside > /dev/null || guard_rule_z_code_beside; }
+        unset -f guard_rule_credential_paths
+      else
+        guard_rules () { :; }
+        dyn= GR_RAW=$kn_a; runs_code UAK_NOW || :; guard_rule_z_code_beside; kn_e=$dyn
+      fi
+      kn_only; check_bash "$kn_a"; exit 0)
+    kn_i=$?
+    case $kn_i in 2) case $kn_b in UAK_NOW/*) kn_block "$1";; *) block "$kn_b";; esac;; 3) [ -n "$kn_d" ] || kn_block "$1";; 0) ;; *) block "$swfail";; esac
+    [ -z "$kn_z" ] || guard_rule_z_code_beside() { return 0; }
     return 0
   }
   # Three outcomes (UAK-488, review 9), and no look at whether the text seems to set a name: nine reviews each found a way past such a look.
