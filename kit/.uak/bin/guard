@@ -5886,7 +5886,10 @@ guard_rule_kit_names() {
     }
     wizard_port_file() {   # (check_bash calls it after its own gb_look is made)
       WZ_PF= WZ_CWDGIT= GR_RAW=
-      gb_look() { [ -z "$GR_RAW" ] || kn_end; ((SECONDS<gb_end)) || too_late; }
+      gb_look() {
+        [ -z "$GR_RAW" ] || kn_end
+        ((SECONDS<gb_end)) || too_late
+      }
     }
   }
   kn_end() {

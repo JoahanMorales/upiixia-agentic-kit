@@ -773,6 +773,15 @@ def a_long_line_is_answered_as_without_the_rule(r):
                     same = took[1] < 5 and "too long for the guard" in guard(r, d, lines[what].replace("UAK_GH=", "UAK_NOW="), path="awk " + name)[2]
                 if same and (took[1] < took[0] + 2.5 or "too long for the guard" in got[1][2]):
                     break
+                # (slower than that, and answered: the floor asks main's reading of UAK_NOW, so it may take what main takes for that same text, up
+                # to the guard's own 4 s. 56 KB handed on, with busybox: 2.7 s more on a runner; main refuses its twin as too long to read)
+                r.package, start = bare, time.monotonic()
+                try:
+                    now = guard(r, d, lines[what].replace("UAK_GH", "UAK_NOW"), path="awk " + name)
+                finally:
+                    r.package = own
+                if same and took[1] < 4.5 and (time.monotonic() - start > took[1] or "too long for the guard" in now[2]):
+                    break
             else:
                 late.append("%s with %s: %s in %.1f s, without the rule %s in %.1f s %s" % (what, name, forms.answer(*got[1]), took[1], forms.answer(*got[0]), took[0], got[1][2][-200:]))
             said_.append(took[1] - took[0])
