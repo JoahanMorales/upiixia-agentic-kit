@@ -452,7 +452,7 @@ def no_name_no_process(r):
     bare = length.guard_copy(r, "t488-bare", ("guard_rule_kit_names() {", "guard_rule_kit_names() { return 0; }" + NL + "kn_unused() {"))
     out = []
     for cmd in ("ls -la src", "git status", "UAK_AGENT=x bash .uak/bin/uak status", AGENT[0] + KIT[5], "printf 'a{b}" + B + B + "nc' > f",
-                "UAK_AGENT=x bash .uak/bin/uak learn 'a {b, c} UAK_NO{d}'", "echo $UAK_GH", "grep -rn UAK_KIT_HOME .", "unset UAK_GH", "echo {OK,NOT_OK} UAK"):
+                "UAK_AGENT=x bash .uak/bin/uak learn 'a {b, c} UAK_NO{d}'", "echo $UAK_GH", "grep -rn UAK_KIT_HOME .", "unset UAK_GH", "echo {OK,NOT_OK} UAK", "UAK_AGENT=a bash .uak/bin/uak msg A \"$A\" 'it is \"OK\"' " + B + NL + " --task \"$TASK\"", "echo \"$HOME\" " + B + NL + " $'UNPACK' \"A\"'B' " + B + "C"):
         count = [processes(r, d, [(at / ".uak" / "bin" / "guard").as_posix(), "bash", "claude"], bash_payload(cmd)) for at in (r.package, bare)]
         expect(all(x[1].returncode == ALLOW for x in count), "%r is allowed: %s" % (cmd, count[0][1].stderr[-200:]))
         expect(count[0][0] == count[1][0], "assertion failed: %r takes %d processes, without the rule %d" % (cmd, count[0][0], count[1][0]))
@@ -570,6 +570,42 @@ def the_templates_take_these_shapes_and_no_other(r):
     return "%d rows, %d awks" % (len(rows), len(names))
 
 
+# Review 8: a name whose letters do not stand together in the command: one or more joined lines, $'' or $"", quotes or a backslash in it.
+_LINE = B + NL
+IN_PIECES = ["U" + _LINE + "AK_GH", "UAK_" + _LINE * 2 + "GH", "UAK_$''GH", "\"U\"$'AK_GH'", "UA" + _LINE + "K_GH", "UAK" + _LINE + "_GH", "UAK_" + _LINE + "GH", "UAK_G" + _LINE + "H",
+             "U" + _LINE * 2 + "AK_GH", "UA" + _LINE * 2 + "K_GH", "UAK" + _LINE * 2 + "_GH", "UAK_G" + _LINE * 3 + "H", "UAK_$\"\"GH", "UAK_$'GH'", "UAK_$\"GH\"", "U$''AK_GH", "UAK_" + _LINE + "$''GH", "UAK_$" + _LINE + "'GH'",
+             "$'UAK_'GH", "UA''K_GH", "UAK_" + B + "GH", "UAK_\"" + _LINE + "\"GH"]
+
+
+def _in_quotes(t):
+    return "'" + t + "'" if "'" not in t else "\"" + re.sub(r"([\\$\"])", lambda m: B + m.group(1), t) + "\""
+
+
+PIECES_SET = [lambda p: p + "=/tmp/x" + CMD, lambda p: "export " + p + "=/tmp/x;" + CMD, lambda p: "env " + p + "=/tmp/x" + CMD, lambda p: "declare -x " + p + "=/tmp/x;" + CMD, lambda p: "printf -v " + p + " /tmp/x;" + CMD,
+              lambda p: "(export " + p + "=/tmp/x;" + CMD + ")", lambda p: "bash -c " + _in_quotes("export " + p + "=/tmp/x;" + CMD), lambda p: "eval " + _in_quotes("export " + p + "=/tmp/x;" + CMD),
+              lambda p: "bash <<'E'" + NL + "export " + p + "=/tmp/x" + NL + CMD[1:] + NL + "E", lambda p: "echo " + _in_quotes("export " + p + "=/tmp/x;" + CMD) + " | bash"]
+
+
+def a_name_in_pieces_is_refused_outright(r):
+    """Through the whole guard: the first looks of the rule passed a command in which the letters of no name stand together, and the floor was never asked."""
+    d = repo(r, "t488-pieces")
+    rows = [how(p) for how in PIECES_SET for p in IN_PIECES[:4]] + [PIECES_SET[1](p) for p in IN_PIECES[4:]] + [IN_PIECES[0] + "=/tmp/x bash install.sh ."]
+    # (a whole name elsewhere in the command does not hide it; and a name that starts as another one does)
+    rows += [x + PIECES_SET[1](IN_PIECES[2]) for x in ("echo UAK_GH; ", "echo UAK_GH=x; ", "echo UAK_GH'x'; ")] + ["echo '" + "a b; " * 2000 + "'; " + PIECES_SET[1](p) for p in IN_PIECES[:3]]
+    rows = [(x, "UAK_GH") for x in (rows[::3] if WINDOWS else rows)] + [("export UAK_CALLER_GIT_SSH" + _LINE + "_COMMAND=/tmp/x;" + CMD, "UAK_CALLER_GIT_SSH_COMMAND"), ("echo 'UAK_''GH=x'", "UAK_GH")]
+    paths = forms.ROW_PATHS
+    got = forms.answers(r, d, [(x, paths[(i + i // 4) % len(paths)], "claude") for i, (x, _n) in enumerate(rows)])
+    wrong = ["%r: rc %d %s" % (x[-150:], rc, err[-200:]) for (x, name), (_a, rc, out, err) in zip(rows, got) if rc != BLOCK or out.strip() or name not in err]
+    expect(not wrong, "assertion failed: %d of %d not refused: %s" % (len(wrong), len(rows), " | ".join(wrong[:12])))
+    # What says so is true of each: the name, that it is in pieces, and what to do.
+    err = got[2][3]
+    expect("UAK_GH stands in this command in pieces" in err and "in one piece" in err, "assertion failed: the answer does not say what to do: %s" % err[-400:])
+    # Not one: pieces that no shell puts together, and a name in pieces in a command that sets nothing.
+    fine = ["echo 'UAK_' 'GH=x'", "echo \"$UAK_AGENT\" " + _LINE + " \"A=$A\"", "A=\"UAK_\"" + NL + "GH=x", "grep \"UAK_" + B + "|GH=\" f", "echo \"UAK_\"; echo \"GH=\"", "echo UAK_$''GH", "echo \"UAK_$A\"'GH='"]
+    n = rows_are(r, d, [(x, "UAK_GH", "allow") for x in fine], by=1)
+    return "%d in pieces, %d others" % (len(rows), n)
+
+
 def the_floor_reads_the_command_itself(r):
     """Review 7: what the floor asks about (kn_floor) is the command with UAK_NOW for the name and not a byte of it changed, on each awk of this system. A
     backslash in the replacement of gsub is one sign to mawk and busybox and two to gawk, so the rule has none."""
@@ -656,7 +692,7 @@ TESTS = [every_name_of_the_table_is_refused_in_each_form, a_mention_is_not_a_set
          a_text_kept_in_a_variable_is_read_as_one_in_quotes, a_message_in_a_variable_is_told_from_a_text_that_runs,
          a_text_made_at_run_time_is_read_for_each_program_that_runs_it, a_text_stored_anywhere_is_read_as_main_reads_it,
          the_engine_ignores_an_inherited_regions_python, no_name_no_process, the_answer_without_a_grep_is_the_one_of_main, a_reading_that_fails_or_is_late_refuses,
-         the_floor_reads_the_command_itself, the_templates_take_these_shapes_and_no_other,
+         a_name_in_pieces_is_refused_outright, the_floor_reads_the_command_itself, the_templates_take_these_shapes_and_no_other,
          a_long_line_is_answered_as_without_the_rule]
 
 
