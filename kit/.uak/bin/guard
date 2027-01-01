@@ -5869,7 +5869,7 @@ guard_rule_kit_names() {
     local kn_a= kn_b= kn_c='
       function back(s,   k, i, P, o) { k = split(s, P, /\002/); o = P[1]; for (i = 2; i <= k; i++) o = o "\\\\n" P[i]; return o }
       BEGIN { RS = "U"; split(names, KN, " "); for (i in KN) IS[KN[i]] = 1; k = split(skip, S, /[ -]/); for (i = 1; i < k; i += 2) { IN[S[i]]++; IN[S[i + 1]]-- }; at = v = 0; p = 1
-        Q = "[" sprintf("%c%c", 34, 39) "\\\\\002]*"; re = "^" Q "A" Q "K" Q "_[A-Za-z0-9_" substr(Q, 2) }
+        Q = "[$" sprintf("%c%c", 34, 39) "\\\\\002]*"; re = "^" Q "A" Q "K" Q "_[A-Za-z0-9_" substr(Q, 2) }
       NR == 1 { printf "%s", $0; at = length($0); w = substr($0, (at > 300) ? at - 299 : 1); next }
       { n = length($0); o = r = $0
         for (; k && p <= at + 1; p++) if (p in IN) v += IN[p]
@@ -5899,6 +5899,27 @@ guard_rule_kit_names() {
     case $? in 2) case $kn_b in UAK_NOW/*) kn_block "$1";; *) block "$kn_b";; esac;; 3) [ -n "$dyn$human_cmd$keep_cmd$direct_cmd" ] || kn_block "$1";; 0) ;; *) block "$swfail";; esac
     return 0
   }
+  # A name written in pieces (UAK-488, review 8): with joined lines, quotes, a $ before a quote or backslashes between its letters. The looks
+  # below and the floor want its letters together, so such a name is refused here, before any exception: the awk takes those signs out of the
+  # whole command, as the shell does and more widely, and a name that is there more often than before stands in pieces (where the command holds
+  # an = or a word that sets a name). Asked only where a U, an A and a K are each followed by the next letter or by such a sign, and one of
+  # the signs stands inside a word of capitals (a line end, \n here, is none); any other command costs these cases.
+  case $GR_RAW in *U[A\"\'\\\$]*) case $GR_RAW in *A[K\"\'\\\$]*) case $GR_RAW in *K[_\"\'\\\$]*) case $GR_RAW in
+    *[A-Z_][\"\'][A-Z0-9_\"\'\$]*|*[A-Z_][\"\']\\[!n]*|*[A-Z_]\\[A-Z0-9_\"\'\\\$]*|*[A-Z_]\\"$NL"*|*[A-Z_]\$[\"\'\\]*)
+      kn_w=UAK; if [ "${#GR_RAW}" -le "$SHORT" ]; then   # (a short one without those signs holds none of the names: no awk; 0 on bash 3.2, where this is slow)
+        kn_w=${GR_RAW//'\\n'/}; kn_w=${kn_w//"\\$NL"/}; kn_w=${kn_w//[\"\'\\\$]/}   # kit-lint: ok (at most SHORT)
+        kn_x=$kn_w; kn_w=; for kn_n in $kn_l; do case $kn_x in *"$kn_n"*) kn_w=UAK; break;; esac; done; kn_x=
+      fi
+      [ -z "$kn_w" ] || kn_w=$(printf '%s' "$GR_RAW" | LC_ALL=C awk -v names="$kn_l" '
+        function count(t, g,   P, k, i, j) { k = split(t, P, /UAK_/); for (i = 2; i <= k; i++) if (substr(P[i], 1, 2) in TWO) for (j = 1; j <= n; j++) if (substr(P[i], 1, length(E[j])) == E[j]) MORE[j] += g }
+        BEGIN { RS = "\001"; n = split(names, N, " "); for (j = 1; j <= n; j++) { E[j] = substr(N[j], 5); TWO[substr(E[j], 1, 2)] = 1 }
+          nw = split("= read export printf declare typeset local mapfile getopts for select let", KW, " ") }   # kit-lint: ok (words read, not run)
+        { t = $0; count(t, -1); gsub(/\\\\n/, "", t); gsub(/\\\n/, "", t); gsub(/[$]\\*["\047]/, "", t); gsub(/["\047\\]/, "", t); count(t, 1)
+          for (j = 1; j <= nw && !sets; j++) sets = index(t, KW[j]) }
+        END { for (j = 1; j <= n && sets; j++) if (MORE[j] > 0) x = N[j]; print x "." }' 2>/dev/null) || kn_w='!'
+      case $kn_w in ''|.) ;; UAK_*.) block "${kn_w%.} stands in this command in pieces, with a joined line, quotes or a backslash inside the name. The guard reads it only in one piece: write it plainly. (The kit runs, loads, writes or deletes what it names, so an agent's command may mention it and does not set it.)";;
+        *) block "$swfail";; esac;;
+  esac;; esac;; esac;; esac
   case $kn_t in *UAK*) ;; *K*"$kn_rb"*|*"$kn_lb"*K*) case $kn_t in *"$kn_lb"*) ;; *) return 0;; esac;; *) return 0;; esac
   for kn_n in $kn_l; do case $kn_t in *"$kn_n"*) kn_s=1; break;; esac; done
   if [ -n "$kn_s" ]; then   # a mention: a command with no = and none of the words that set a name without one sets nothing
@@ -6146,13 +6167,15 @@ guard_rule_kit_names() {
       y = x; gsub(/\\/, "\002", y); z = s; gsub(/\\/, "\002", z); if (y != z) return s
       ln = 0; return x
     }
+    # The 300 characters of LS from p on, by way of a window: to original-awk (macOS) a substr of a long text costs the length of that text.
+    function at(p) { if (p < LB || p + 300 > LB + 900) { LB = p; LW = substr(LS, p, 900) } return substr(LW, p - LB + 1, 300) }
     function listed(s,   n, p, k, x, y, c, dq, e, w, m, P) {
       if (index(s, b "r" b "n") || s ~ /[\002-\005]/) return 0   # (a line that ends in CR and LF: Git Bash may read the end word there; a sign that is written here)
       if (ln == 2) s = exact(s)
       if (!ln && filed(s)) return 1
-      n = length(s); p = 1; m = NW = dq = has = PP = SN = 0; cur = ""
+      n = length(s); p = 1; m = NW = dq = has = PP = SN = 0; cur = ""; LS = s; LB = n + 1
       while (p <= n) {
-        x = substr(s, p, 300)
+        x = at(p)
         if (dq) {
           k = match(x, /["\\$`\002]/) ? RSTART : length(x) + 1
           if (k > 1) { add(substr(x, 1, k - 1)); p += k - 1; continue }
@@ -6185,7 +6208,7 @@ guard_rule_kit_names() {
         }
         if (c == q) {
           mark("\003")
-          for (p++; ; p += 300) { x = substr(s, p, 300); if (x == "") return 0; if (k = index(x, q)) x = substr(x, 1, k - 1); add(x); if (k) break }
+          for (p++; ; p += 300) { x = at(p); if (x == "") return 0; if (k = index(x, q)) x = substr(x, 1, k - 1); add(x); if (k) break }
           p += k; continue
         }
         if (c == " ") { endword(); p++; continue }
@@ -6234,7 +6257,7 @@ guard_rule_kit_names() {
       if (!bl && inw && rn && w != "" && runs() && text(rn == 2)) return   # bash -c"…", env -S"…"
       if (s != 3) {   # a short one with nothing in it that matters, at once
         t = C[i]; for (j = i + 1; j < i + 99 && (C[j] in PC); j++) t = t C[j]
-        if (j <= n && C[j] == C[i]) { put(t C[i]); inw = 1; w = w "\047"; i = j + 1; return }
+        if (j <= n && C[j] == C[i]) { put(t C[i]); inw = 1; if (length(w) < 300) w = w "\047"; i = j + 1; return }
       }
       vk = 0
       if (as == 2) {

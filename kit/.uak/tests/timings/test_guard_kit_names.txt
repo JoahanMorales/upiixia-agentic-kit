@@ -1,4 +1,4 @@
-# measured 2026-12-31 53001216650: linux 132 s, macos 174 s, windows 135 s
-# rule: max x 1.25; round 8 adds a case of under 1 s and 32 cells of 335
-ci 217
-windows 168
+# measured 2026-12-31 53042193851: linux 197 s, macos 228 s, windows 176 s
+# rule: max x 1.25; round 9 adds a case of about 4 s (74 calls of the guard, 29 on Windows)
+ci 290
+windows 226
