@@ -185,7 +185,7 @@ _FLOOR += ["python3 -c \"print('{N}=x')\"", "python3 -c \"print('a; {N}=x')\"", 
 _PAD = "".join("echo \"line %d of a page: UAK_GH= $x\"" % i + NL for i in range(60))
 _FLOOR += ["x=$(cat <<EOF" + NL + _PAD + how for how in ("export {N}=x" + NL + "EOF" + NL + ")", "{N}=x" + NL + "EOF" + NL + ")", "EOF" + NL + ")" + NL + "echo 'export {N}=x' >> ~/.bashrc", "EOF" + NL + ")" + NL + "tar -I 'env {N}=x a' -xf f")]
 # What a listed command only carries is left out of it: a search, a message, a text printed or written to a file.
-_CARRIED = ["bash -c '# server, started through a git alias, made it bare (core.bare=true)." + NL + "unset A B; unset {N}   # the last: never one a caller names (UAK-488)" + NL + "export A'"]
+_CARRIED = []
 # Review 5 (2026-12-31), the exceptions turned round: a text that a command only carries is left out of the floor where the WHOLE command is made of the
 # templates of listed(). Anything else ends them all, and the answer is the one for UAK_NOW. _OUTSIDE: one such thing before or after a command
 # of the list ({}), which takes its turn; main refuses the text of each for UAK_NOW. The first four families are the findings of that review.
@@ -452,14 +452,19 @@ def no_name_no_process(r):
     bare = length.guard_copy(r, "t488-bare", ("guard_rule_kit_names() {", "guard_rule_kit_names() { return 0; }" + NL + "kn_unused() {"))
     out = []
     for cmd in ("ls -la src", "git status", "UAK_AGENT=x bash .uak/bin/uak status", AGENT[0] + KIT[5], "printf 'a{b}" + B + B + "nc' > f",
-                "UAK_AGENT=x bash .uak/bin/uak learn 'a {b, c} UAK_NO{d}'", "echo $UAK_GH", "grep -rn UAK_KIT_HOME .", "unset UAK_GH", "echo {OK,NOT_OK} UAK", "UAK_AGENT=a bash .uak/bin/uak msg A \"$A\" 'it is \"OK\"' " + B + NL + " --task \"$TASK\"", "echo \"$HOME\" " + B + NL + " $'UNPACK' \"A\"'B' " + B + "C"):
+                "UAK_AGENT=x bash .uak/bin/uak learn 'a {b, c} UAK_NO{d}'", "echo {OK,NOT_OK} UAK", "UAK_AGENT=a bash .uak/bin/uak msg A \"$A\" 'it is \"OK\"' " + B + NL + " --task \"$TASK\"", "echo \"$HOME\" " + B + NL + " $'UNPACK' \"A\"'B' " + B + "C"):
         count = [processes(r, d, [(at / ".uak" / "bin" / "guard").as_posix(), "bash", "claude"], bash_payload(cmd)) for at in (r.package, bare)]
         expect(all(x[1].returncode == ALLOW for x in count), "%r is allowed: %s" % (cmd, count[0][1].stderr[-200:]))
         expect(count[0][0] == count[1][0], "assertion failed: %r takes %d processes, without the rule %d" % (cmd, count[0][0], count[1][0]))
         out.append(count[0][0])
+    # A command that names one is read: a search by two programs, any other by the floor as well, which asks all that main asks once more.
+    for cmd, most in (("grep -rn UAK_KIT_HOME .", 6), ("echo $UAK_GH", 15), ("unset UAK_GH", 15), ("ls; echo " + "UAK_GH " * 200, 25)):
+        count = [processes(r, d, [(at / ".uak" / "bin" / "guard").as_posix(), "bash", "claude"], bash_payload(cmd)) for at in (r.package, bare)]
+        expect(all(x[1].returncode == ALLOW for x in count), "%r is allowed: %s" % (cmd[:60], count[0][1].stderr[-200:]))
+        expect(count[0][0] - count[1][0] <= most, "assertion failed: %r takes %d processes, without the rule %d" % (cmd[:60], count[0][0], count[1][0]))
     # A long text with a name in each line is read a second time as if it were UAK_NOW, and main starts four programs for each line that names
-    # that one (28 KB took over 4 s and were refused as too long). None here, however long; and none of it where no command can do anything.
-    for what, line, n, most in (("a page", "the line %d says that UAK_GH=x was seen here, and a word more", 60, 40), ("only echo and settings", "export UAK_AGENT_%d=\"$UAK_TASK\" UAK_MODEL=m; echo \"UAK_GH= $UAK_BASH\"", 130, 6),
+    # that one (28 KB took over 4 s and were refused as too long). None here for the lines with the name; what main starts for the others it starts twice.
+    for what, line, n, most in (("a page", "the line %d says that UAK_GH=x was seen here, and a word more", 60, 40), ("only echo and settings", "export UAK_AGENT_%d=\"$UAK_TASK\" UAK_MODEL=m; echo \"UAK_GH= $UAK_BASH\"", 130, 48),
                                 ("a text that only reads it", "for f in %d; do echo $UAK_GH ${UAK_LG_OWED:-}; done", 5, 8)):
         cmd = "x=$(cat <<EOF" + NL + "".join(line % i + NL for i in range(n)) + "EOF" + NL + ")"
         count = [processes(r, d, [(at / ".uak" / "bin" / "guard").as_posix(), "bash", "claude"], bash_payload(cmd)) for at in (r.package, bare)]
@@ -599,7 +604,7 @@ def a_name_in_pieces_is_refused_outright(r):
     rows = [how(p) for how in PIECES_SET for p in IN_PIECES[:4]] + [PIECES_SET[1](p) for p in IN_PIECES[4:]] + [IN_PIECES[0] + "=/tmp/x bash install.sh ."]
     # (a whole name elsewhere in the command does not hide it; and a name that starts as another one does)
     rows += [x + PIECES_SET[1](IN_PIECES[2]) for x in ("echo UAK_GH; ", "echo UAK_GH=x; ", "echo UAK_GH'x'; ")] + ["echo '" + "a b; " * 2000 + "'; " + PIECES_SET[1](p) for p in IN_PIECES[:3]]
-    rows = [(x, "UAK_GH") for x in (rows[::3] if WINDOWS else rows)] + [("export UAK_CALLER_GIT_SSH" + _LINE + "_COMMAND=/tmp/x;" + CMD, "UAK_CALLER_GIT_SSH_COMMAND"), ("echo 'UAK_''GH=x'", "UAK_GH")]
+    rows = [(x, "UAK_GH") for x in (rows[::3] if WINDOWS else rows)] + [("export UAK_CALLER_GIT_SSH" + _LINE + "_COMMAND=/tmp/x;" + CMD, "UAK_CALLER_GIT_SSH_COMMAND")] + [(x, "UAK_GH") for x in ("echo 'UAK_''GH=x'", "echo UAK_$''GH", "ls; echo 'UAK_''GH'", "grep 'UAK" + B + "_GH' f")]
     paths = forms.ROW_PATHS
     got = forms.answers(r, d, [(x, paths[(i + i // 4) % len(paths)], "claude") for i, (x, _n) in enumerate(rows)])
     wrong = ["%r: rc %d %s" % (x[-150:], rc, err[-200:]) for (x, name), (_a, rc, out, err) in zip(rows, got) if rc != BLOCK or out.strip() or name not in err]
@@ -611,10 +616,64 @@ def a_name_in_pieces_is_refused_outright(r):
     # What says so is true of each: the name, that it is in pieces, and what to do.
     err = got[2][3]
     expect("UAK_GH stands in this command in pieces" in err and "in one piece" in err, "assertion failed: the answer does not say what to do: %s" % err[-400:])
-    # Not one: pieces that no shell puts together, and a name in pieces in a command that sets nothing.
-    fine = ["echo 'UAK_' 'GH=x'", "echo \"$UAK_AGENT\" " + _LINE + " \"A=$A\"", "A=\"UAK_\"" + NL + "GH=x", "grep \"UAK_" + B + "|GH=\" f", "echo \"UAK_\"; echo \"GH=\"", "echo UAK_$''GH", "echo \"UAK_$A\"'GH='"]
+    # Not one: pieces that no shell puts together.
+    fine = ["echo 'UAK_' 'GH=x'", "echo \"$UAK_AGENT\" " + _LINE + " \"A=$A\"", "A=\"UAK_\"" + NL + "GH=x", "grep \"UAK_" + B + "|GH=\" f", "echo \"UAK_\"; echo \"GH=\"", "echo \"UAK_$A\"'GH='"]
     n = rows_are(r, d, [(x, "UAK_GH", "allow") for x in fine], by=1)
     return "%d in pieces, %d others" % (len(rows), n)
+
+
+# Review 9: a letter of the name, or the = after it, as an escape. Each way to write one in one carrier, and each carrier with three of them.
+ESCAPED = ["UAK_" + B + x + "H" for x in ("x47", "x{47}", "107", "0107", "u0047", "u{47}", "U00000047", "U{0047}", "x" + B + NL + "47", "x4\"7\"", "$'" + B + "x4" + B + NL + "7")] + [B + "x55AK_GH", B + "125AK_GH", "U" + B + "x41K_GH", "U" + B + "101K_GH", "UA" + B + "x4b_GH",
+           "UA" + B + "x4B_GH", "UA" + B + "u4b_GH", "UAK" + B + "x5f" + "GH", "UAK" + B + "137GH", "UAK_G" + B + "x48", "UAK_G" + B + "110", "".join(B + "x%02x" % ord(c) for c in "UAK_GH"), "".join(B + "%o" % ord(c) for c in "UAK_GH"), "UA" + B + NL + B + "x4b_GH", "UAK_" + B + "x00GH"]
+ESCAPED_EQUALS = ["UAK_GH" + B + x for x in ("x3d", "x{3d}", "075", "75", "0075", "u003d", "U0000003d")]
+ESCAPE_SET = ["bash -c $'{P}/tmp/x" + CMD + "'", "env -S $'{P}/tmp/x" + CMD + "'", "echo $'{P}/tmp/x" + CMD + "' | bash", "echo -e '{P}/tmp/x" + CMD + "' | bash", "eval \"$(printf '{P}/tmp/x" + CMD + "')\"", "bash <<'E'" + NL + "export $'{P}'/tmp/x;" + CMD + NL + "E",
+              "bash -s <<'E'" + NL + "env $'{P}/tmp/x'" + CMD + NL + "E", "zsh <<E" + NL + "declare -x $'{P}'/tmp/x;" + CMD + NL + "E", "a=\"$(env $'{P}/tmp/x'" + CMD + ")\"; echo \"$a\"", "cat > a.sh <<'E'" + NL + "export $'{P}'/tmp/x" + NL + "E" + NL + ". ./a.sh;" + CMD,
+              "trap $'{P}/tmp/x" + CMD + "' EXIT", "git commit -m $'{P}x'"]
+
+
+def a_name_as_an_escape_is_refused_outright(r):
+    d = repo(r, "t488-escapes")
+    rows = [ESCAPE_SET[0].replace("{P}", p + "=") for p in ESCAPED] + [x.replace("{P}", p + "=") for x in ESCAPE_SET[1:] for p in (ESCAPED[0], ESCAPED[2], ESCAPED[4])]
+    rows += [ESCAPE_SET[1].replace("{P}", p) for p in ESCAPED_EQUALS] + [x.replace("{P}", ESCAPED_EQUALS[0]) for x in ESCAPE_SET[1:]] + ["echo UAK_GH; " + ESCAPE_SET[0].replace("{P}", ESCAPED[0] + "="), "ls; echo $'" + ESCAPED[0] + "'", "printf '" + ESCAPED[0] + "'"]
+    # (two of them in a command, each with the letter of its own; and read UAK_G\\x48, where nothing is set by a =)
+    rows += ["read $'" + ESCAPED[0] + "' < f;" + CMD, "echo '" + "a b; " * 2000 + "'; " + ESCAPE_SET[0].replace("{P}", ESCAPED[0] + "="), "bash -c $'UAK_ARGV" + B + "x30=/tmp/x" + CMD + "'", "bash -c $'UAK_ARGV" + B + "60=/tmp/x" + CMD + "'"]
+    rows = rows[::3] if WINDOWS else rows
+    paths = forms.ROW_PATHS
+    got = forms.answers(r, d, [(x, paths[(i + i // 3) % len(paths)], "claude") for i, x in enumerate(rows)])
+    wrong = ["%r: rc %d %s" % (x[-120:], rc, err[-120:]) for x, (_a, rc, out, err) in zip(rows, got) if rc != BLOCK or out.strip() or " stands in this command in pieces or as an escape" not in err]
+    expect(not wrong, "assertion failed: %d of %d not refused: %s" % (len(wrong), len(rows), " | ".join(wrong[:12])))
+    # An escape that gives no letter of a name is none, beside a name or not.
+    fine = ["printf '" + B + "x1b[31mUAK_GH" + B + "x1b[0m" + B + "n'", "printf '" + B + "033[1mUAK_GH" + B + "033[0m'", "echo -e '" + B + "x41" + B + "x4b" + B + "107'", "sed 's/" + B + "(UAK_GH" + B + ")/" + B + "1x/' f", "grep 'UAK_GH" + B + "|UAK_BASH' f",
+            "grep 'UAK_GH" + B + "b' f", "printf 'UAK_" + B + "x58H'", "echo '" + B + "u2014 UAK_GH " + B + "u00e9'", "ls 'C:" + B + "x41" + B + "UAK_GH'"]
+    return "%d as an escape, %d others" % (len(rows), rows_are(r, d, [(x, FIRST, "allow") for x in fine], by=1))
+
+
+# Review 9: whatever stands beside a name, the floor is asked. Each text is answered as main's own rules answer the same text with UAK_NOW;
+# none of these is one of the templates. What main says is asked here, never written down.
+MENTIONS = ["z='=/tmp/x{C}'; eval \"{N}$z\"", "z='=/tmp/x{C}'; bash -c \"{N}$z\"", "z='=/tmp/x{C}'; bash <<< \"{N}$z\"", "z='=/tmp/x{C}'; echo \"{N}$z\" | bash", "z='=/tmp/x{C}'; bash <<E" + NL + "{N}$z" + NL + "E", "z='=/tmp/x{C}'; eval \"{N}${z}\"",
+            "env -S \"{N}$z=/tmp/x{C}\"", "env -S \"{N}${z}=/tmp/x{C}\"", "export z='=/tmp/x'; env -S \"{N}$z\"\"{C}\"", "eval \"{N}`echo =`/tmp/x{C}\"", "eval \"{N}$(echo '=/tmp/x{C}')\"", "a={N} z='=/tmp/x{C}'; bash -c \"$a$z\"", "echo '{N}:/tmp/x{C}' | tr : = | bash",
+            "eval \"{N}${z:-=}/tmp/x{C}\"", "set -- {N} =/tmp/x; eval \"$1$2{C}\"", "a=({N} =/tmp/x); eval \"${a[0]}${a[1]}{C}\"", "printf '%s=/tmp/x{C}' {N} | bash", "printf '%s%s' {N} '=/tmp/x{C}' | bash", "bash -c '$0=/tmp/x{C}' {N}", "bash -c 'export \"$1=/tmp/x\";{C}' a {N}",
+            "cat <<E | sed s/@/=/ | bash" + NL + "{N}@/tmp/x{C}" + NL + "E", "a='{N},=/tmp/x{C}'; eval \"${a//,/}\"", "xargs -I% bash -c '%=/tmp/x{C}' <<< {N}", "read {N}", "read {N} < f;{C}", "printf -v {N} x", "export {N}", "A=1; export {N};{C}", "declare -x {N}", "typeset -x {N}", "readonly {N}",
+            "for {N} in x; do{C}; done", "select {N} in x; do{C}; done", ": ${{N}:=x}", ": \"${{N}:=x}\";{C}", "set -a; . f; echo {N}", "set -a; echo '{N} x' > f; . ./f;{C}", "unset {N}; bash -c \"$_=/tmp/x{C}\"", "unset {N}; eval \"$_=/tmp/x{C}\"", "x='; unset {N} '; set -- $x; bash -c \"$3=/tmp/x{C}\"",
+            "bash -c '# server, started through a git alias, made it bare (core.bare=true)." + NL + "unset A B; unset {N}   # the last: never one a caller names (UAK-488)" + NL + "export A'", "mapfile {N} < f", "getopts a {N}", "let {N}=1", "exec {{N}}>f", "bash <<'E'" + NL + "unset {N}" + NL + "{C}" + NL + "E", "eval \"$(direnv hook bash)\"; echo {N}", "bash -c $'{N}" + B + "x20=x'", "env $'{N}" + B + "x2b=x'{C}",
+            # and what an agent types to look
+            "ls; echo {N}", "env | grep {N}", "cat f | grep {N}", "printenv {N}", "echo \"${N}\"", "[ -n \"${N}\" ]", "[[ -v {N} ]] && echo yes", "if [ -z \"${{N}:-}\" ]; then{C}; fi", "unset {N};{C}", "env -u {N}{C}", "bash -c 'grep -n {N} f | head'", "bash -c 'echo \"${N}\"'", "ssh h 'echo ${N}'",
+            "for f in a b; do grep -c {N} \"$f\"; done", "for n in {N} B; do grep -rn \"$n\" kit | wc -l; done", "git grep -l {N} | xargs sed -i 's/{N}/X/g'", "find . -name '*.sh' -exec grep -l {N} {} +", "python3 - <<'E'" + NL + "print('{N}')" + NL + "E", "python3 -c \"import os; print(os.environ.get('{N}'))\"",
+            "git log --oneline | grep {N}", "timeout 9 python3 t.py | grep {N}", "sed -n '/{N}/p' f", "awk '/{N}/' f", "source .env; echo ${N}", "x=${N}; echo \"$x\"", "\"${N}\" --version", "cd \"${N}\" && ls", "bash \"${N}/install.sh\" .", "echo {N} >> n.txt", "echo {N} | tee -a n.txt", "make test ARGS='-k {N}'",
+            "cat > t.sh <<'E'" + NL + "echo \"${N}\"" + NL + "E" + NL + "bash t.sh", "git commit -F - <<'E'" + NL + "fix: {N} is refused" + NL + "E", "printf '%s\\n' {N} B > n.txt", "ls && cat f | grep -v {N} > o.txt", "docker run --rm u bash -c 'grep -rn {N} /w'", "ls '{N}'\"{N}\" " + B + "{N}"]
+
+
+def every_mention_is_answered_as_main_answers_it(r):
+    d = repo(r, "t488-mentioned")
+    cells = [t.replace("{C}", CMD) for t in (MENTIONS[::3] if WINDOWS else MENTIONS)]
+    paths = forms.ROW_PATHS
+    got = [told(x[1:], FIRST) for x in forms.answers(r, d, [(form(t, x), paths[i % len(paths)], "claude") for i, t in enumerate(cells) for x in ("UAK_NOW", FIRST)])]
+    now, tip = got[::2], got[1::2]
+    wrong = ["%r: %s, UAK_NOW: %s" % (t, b[:60], a[:60]) for t, a, b in zip(cells, now, tip) if (a == "allow") != (b == "allow")]
+    expect(not wrong, "assertion failed: %d of %d answered otherwise: %s" % (len(wrong), len(cells), " | ".join(wrong[:20])))
+    some = now.count("allow")
+    expect(len(now) * 0.25 < some < len(now) * 0.75, "assertion failed: UAK_NOW is allowed in %d of %d" % (some, len(now)))
+    return "%d texts, UAK_NOW allowed in %d" % (len(cells), some)
 
 
 def the_floor_reads_the_command_itself(r):
@@ -634,14 +693,12 @@ def the_floor_reads_the_command_itself(r):
     texts = ["UAK_AGENT=a awk " + B + NL + " 'BEGIN { system(\"{N}=/tmp/x a\") }'", "echo U; sed -n " + B + NL + T + "'1e {N}=x' f", "{N}=x a", "a {N}", "U {N}=x" + NL + "{N}=y U" + NL, "echo '{N}=" + B + "n U" + B + "nb'", "echo 'U" + B * 2 + "n{N}=x" + B * 2 + "'", "echo U" + B * 3 + NL + "{N}=" + B * 4 + NL + "U",
              "U & {N}=x && b & U&" + B + "& c", "echo U" + T + "{N}=x" + T + "U" + B + "t" + B * 2 + "tb", "echo \"U " + B + "\"{N}=x" + B + "\" " + B + "$a " + B + "`b" + B + "`\" 'U'", "echo U" + chr(13) + NL + "{N}=x" + chr(13) + NL + "U" + chr(13), "echo {N}=x U" + B, B + NL + "{N}=x " + B + NL, "é U {N}=ñ" + B + NL + "U€", "{N}S=x UAK_GHOST=y X{N}=z U_{N} {N}_ {N}",
              "a='U" + chr(2) + "b'; {N}=x" + chr(3) + "c U" + chr(5) + chr(2), "printf '%s" + B + "n' U {N}=x U%s %d", "U" + B + B + NL + "U" + B + NL + "U" + NL + "U" + B + T + "{N}", "UU{N}=UAK_" + B + NL + "U","echo U{a,b} U[1] U* U? U$ U^ U. {N}=| U"]
-    # (a name that is joined over two lines, or has quotes in it, keeps them; one with a sign that the awk writes itself is no name)
-    split = [("U UAK_GH=x UAK_" + chr(2) + "GH=x U", "U UAK_NOW=x UAK_" + chr(2) + "GH=x U"), ("U ; UAK_G" + B + NL + "H=x; echo U" + B + NL + "b", "U ; UAK_NOW" + B + NL + "=x; echo U" + B + NL + "b"), ("U ; U" + B + NL + "AK_GH=x " + B + NL + "U", "U ; U" + B + NL + "AK_NOW=x " + B + NL + "U"), ("U\"AK\"_G'H'=x" + B + NL + "U", "U\"AK\"_NOW''=x" + B + NL + "U"), ("U UAK_$''GH=x; $U", "U UAK_NOW$''=x; $U")]
+    # (whatever stands behind it, a name is one; a name in pieces never comes here, as the rule has refused it)
+    split = [("U UAK_GH=x UAK_" + chr(2) + "GH=x U", "U UAK_NOW=x UAK_" + chr(2) + "GH=x U"), ("U UAK_GH$z\"$UAK_GH\"" + B + "x3d UAK_GH'' " + B + "UAK_GH" + B, "U UAK_NOW$z\"$UAK_NOW\"" + B + "x3d UAK_NOW'' " + B + "UAK_NOW" + B)]
     pairs = [(t.replace("{N}", FIRST), re.sub("[{]N[}](?![A-Za-z0-9_])", "UAK_NOW", t).replace("{N}", FIRST)) for t in texts] + split
     ways = [lambda t: t.replace(NL, B + "n").replace(T, B + "t").replace(chr(13), B + "r"), lambda t: "{\"command\":\"" + t.replace(B, B * 2).replace("\"", B + "\"").replace(NL, B + "n").replace(T, B + "t").replace(chr(13), B + "r") + "\"}"]
     rows = [(way(t), way(want)) for t, want in pairs for way in ways]
-    for end in ("", "; echo U", NL + "U"):   # (unset as a command of its own sets nothing and stays, but at the end of the payload)
-        t = "U {N}=x; unset UAK_GH" + end
-        rows += [(way(t.replace("{N}", FIRST)), way(t.replace("{N}", "UAK_NOW") if end or way is ways[0] else "U UAK_NOW=x; unset UAK_NOW")) for way in ways]
+    rows += [(way("U {N}=x; unset {N}" .replace("{N}", FIRST)), way("U UAK_NOW=x; unset UAK_NOW")) for way in ways]   # (unset hands the name on too: $_)
     for i, (t, _w) in enumerate(rows):
         (sent / ("%03d.%s" % (i // 2, ("raw", "json")[i % 2]))).write_bytes(t.encode("utf-8"))
     names = awks(r)
@@ -703,7 +760,7 @@ TESTS = [every_name_of_the_table_is_refused_in_each_form, a_mention_is_not_a_set
          a_text_kept_in_a_variable_is_read_as_one_in_quotes, a_message_in_a_variable_is_told_from_a_text_that_runs,
          a_text_made_at_run_time_is_read_for_each_program_that_runs_it, a_text_stored_anywhere_is_read_as_main_reads_it,
          the_engine_ignores_an_inherited_regions_python, no_name_no_process, the_answer_without_a_grep_is_the_one_of_main, a_reading_that_fails_or_is_late_refuses,
-         a_name_in_pieces_is_refused_outright, the_floor_reads_the_command_itself, the_templates_take_these_shapes_and_no_other,
+         a_name_in_pieces_is_refused_outright, a_name_as_an_escape_is_refused_outright, every_mention_is_answered_as_main_answers_it, the_floor_reads_the_command_itself, the_templates_take_these_shapes_and_no_other,
          a_long_line_is_answered_as_without_the_rule]
 
 
