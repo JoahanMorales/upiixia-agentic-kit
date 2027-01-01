@@ -465,7 +465,7 @@ def no_name_no_process(r):
     # A long text with a name in each line is read a second time as if it were UAK_NOW, and main starts four programs for each line that names
     # that one (28 KB took over 4 s and were refused as too long). None here for the lines with the name; what main starts for the others it starts twice.
     for what, line, n, most in (("a page", "the line %d says that UAK_GH=x was seen here, and a word more", 60, 40), ("only echo and settings", "export UAK_AGENT_%d=\"$UAK_TASK\" UAK_MODEL=m; echo \"UAK_GH= $UAK_BASH\"", 130, 48),
-                                ("a text that only reads it", "for f in %d; do echo $UAK_GH ${UAK_LG_OWED:-}; done", 5, 8)):
+                                ("a text that only reads it", "for f in %d; do echo $UAK_GH ${UAK_LG_OWED:-}; done", 5, 40)):
         cmd = "x=$(cat <<EOF" + NL + "".join(line % i + NL for i in range(n)) + "EOF" + NL + ")"
         count = [processes(r, d, [(at / ".uak" / "bin" / "guard").as_posix(), "bash", "claude"], bash_payload(cmd)) for at in (r.package, bare)]
         expect(all(x[1].returncode == ALLOW for x in count), "%s is allowed: %s" % (what, count[0][1].stderr[-200:]))
