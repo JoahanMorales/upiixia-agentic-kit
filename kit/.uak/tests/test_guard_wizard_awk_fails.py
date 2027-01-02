@@ -82,15 +82,15 @@ def run_awk(r, at, program, rows):
 
 
 NAMES = ["setup.py", "install.sh", "uak-wizard.key", "uak-wizard.launchers"]
-# A word and whether it may name setup.py, as a shell says: a class that never closes, an empty one, one that ends the
-# word and a range the wrong way round are plain characters.
-WORDS = [("setup[", 0), ("setup.py[", 0), ("setup.p[y", 0), ("setup.py[]", 0), ("setup.py[^]", 0), ("[]setup.py", 0), ("setup.p[^", 0), ("setup.p[a-", 0),
-         ("setup.p[[:alpha:]", 0), ("setup.p[[:alpha:", 0), ("setup.p[[.y.", 0), ("setup.p[[=", 0), ("setu[z-a].py", 0), ("setup.[z-.]y", 0), ("setup.p[", 0), ("[", 0), ("[[[[[[[[", 0), ("[s]etup.p[[.y", 0),
-         # a bad piece in a class leaves the others: the shell reads these as setup.py
-         ("[sz-a]etup.py", 1), ("[z-as]etup.py", 1), ("[^z-a]etup.py", 1), ("[!z-a]etup.py", 1), ("[s[:foo:]]etup.py", 1), ("[[.s.]]etup.py", 1),
+# A word and whether the rule takes it for setup.py. A square that is not surely a well formed class is a * from there on:
+# the signs that made it clear (quotes, a blank in them, a capital) are gone when the word is read.
+WORDS = [("setup[", 1), ("setup.p[y", 1), ("setup.py[]", 1), ("setup.py[^]", 1), ("[]setup.py", 1), ("setup.p[^", 1), ("setup.p[a-", 1), ("s{etup.py,[", 1),
+         ("setup.p[[:alpha:]", 1), ("setup.p[[:alpha:", 1), ("setup.p[[.y.", 1), ("setup.p[[=", 1), ("setu[z-a].py", 1), ("setup.[z-.]y", 1), ("[", 1), ("[[[[[[[[", 1), ("[s]etup.p[[.y", 1),
+         ("[sz-a]etup.py", 1), ("[z-as]etup.py", 1), ("[^z-a]etup.py", 1), ("[!z-a]etup.py", 1), ("[s[:foo:]]etup.py", 1), ("[[.s.]]etup.py", 1), ("[!q]etu[", 1), ("[!s]etu[", 1),
          ("[[=s=]]etup.py", 1), ("[s[:]etup.py", 1), ("setup[[.period.]]py", 1), ("[a-[.z.]]etup.py", 1), ("[[:digit:]-s]etup.py", 1),
-         # [Z-t], in the small letters the rule reads
-         ("[^z-t]etup.py", 1), ("[z-t]etup.py", 1), ("[z-p]etup.py", 0)]
+         ("[^z-t]etup.py", 1), ("[z-t]etup.py", 1), ("[z-p]etup.py", 1),
+         # what stands before the square, or a class that is surely well formed, says no
+         ("x[", 0), ("a[b", 0), ("sety[p", 0), ("setu[0-9].p[", 0), ("setup.p[y]x", 0), ("setu[a-o].py", 0), ("s[a]tup.p[", 0), ("schema[", 0), ("setupx[z-a]", 0)]
 # All that a pattern may hold: small letters, - and . (alone, in a class), what ? and * are in a pattern, the two ends.
 PATTERN = re.compile(r"\^(?:[a-z-]|\\\.|\.\*?|\[\^?(?:[a-z]-[a-z]|[a-z])*\.?-?\])*\$")
 SHELL = 'LC_ALL=C; while IFS=" " read -r a g; do if [[ $a == $g ]]; then echo 1; else echo 0; fi; done'
@@ -119,15 +119,12 @@ def a_square_that_never_closes_turns_nothing_off(r):
     started(r, START)
     started(r, "echo schema[ x; " + START)
     passes(r, "echo schema[ x; python3 app.py setup")
-    for word, yes in WORDS[-2:] if WINDOWS else WORDS[-12:]:
+    for word, yes in WORDS[-10:-7] if WINDOWS else WORDS[-18:]:
         (started if yes else passes)(r, "python3 .uak/bin/lib/" + word)
     with live(r):
         for cmd in ("echo schema[ x; cat .git/uak-wizard.key", "cat .git/uak-wizard.key a[b", "echo setup[ [z-a]; cat .git/uak-w*[]y", "cat .git/uak-wizard.[!z-a]ey"):
             rc, out, err, _ = length.ask(r, r.bash, cmd)
-            if cmd.endswith("[]y"):   # (that one names a file whose name holds the squares)
-                expect((rc, out, err) == (ALLOW, "", ""), "live, %r: rc %s %r" % (cmd, rc, err[-300:]))
-            else:
-                expect(rc == BLOCK and STARTED in err and length.READS_KEY in err, "live, %r: rc %s %r" % (cmd, rc, err[-300:]))
+            expect(rc == BLOCK and STARTED in err and length.READS_KEY in err, "live, %r: rc %s %r" % (cmd, rc, err[-300:]))
         passes(r, "cat .git/config schema[ a[b [z-a]", what="live, ")
     rnd, told = random.Random(506), []
     odd = odd_words(rnd, 300 if WINDOWS else 3000)
@@ -138,21 +135,84 @@ def a_square_that_never_closes_turns_nothing_off(r):
             program = reader(r) + "BEGIN { live = %d; GB = %d } { print (globm($1, $2) > 0) }" % (is_live, spent)
             rows = [("setup.py", w) for w, _ in WORDS] + odd
             rows += [("setup.py", "setu[" + "x" * 300), ("setup.py", "setu[]" + "p" * 300), ("setup.py", "setu[z-a" + "x" * 300 + "].py"), ("setup.py", "setup" + "[" * 300),
-                     ("setup.py", "setu[[:foo" + "x" * 300), ("setup.py", "setu[[.p.]" + "x" * 300 + "].py")]
+                     ("setup.py", "setu[[:foo" + "x" * 300), ("setup.py", "setu[[.p.]" + "x" * 300 + "].py"), ("setup.py", "sety[" + "x" * 300)]
             rc, said, err = run_awk(r, at, program, rows)
             what = "%s, live %d, %d spent" % (awk, is_live, spent)
             expect(rc == 0 and not err and len(said) == len(rows), "%s: the awk ended with %s after %d of %d words: %r" % (what, rc, len(said), len(rows), err[-300:]))
             wrong = ["%s: %s" % (w, got) for (w, yes), got in zip(WORDS, said) if int(got) != yes]
-            expect(not wrong, "%s: read otherwise than a shell does: %s" % (what, ", ".join(wrong)))
-            # (made short, a class is any one character, so the long [z-a…] may be the p)
-            expect(said[-6:] == ["0", "0", "1" if spent else "0", "0", "0", "1"], "%s: a long word: %s" % (what, said[-6:]))
+            expect(not wrong, "%s: not read as said: %s" % (what, ", ".join(wrong)))
+            expect(said[-7:] == ["1"] * 6 + ["0"], "%s: a long word: %s" % (what, said[-7:]))
             less = [x for x, got, sh in zip(odd, said[len(WORDS):], bash) if sh == "1" and got == "0"]
             expect(not less, "%s: %d words the shell reads as the name and the rule does not: %s" % (what, len(less), less[:5]))
         rc, said, err = run_awk(r, at, reader(r) + "{ print globre($2) }", odd)
         other = [x for x in said if not PATTERN.fullmatch(x)]
         expect(rc == 0 and len(said) == len(odd) and not other, "%s: patterns with more in them than the signs of a name: %s %r" % (awk, other[:5], err[-300:]))
         told.append(awk)
-    return "%d words on %s%s" % (len(odd) + len(WORDS) + 6, ", ".join(told), "; the shell's own answer for %d" % len(bash) if bash else "")
+    return "%d words on %s%s" % (len(odd) + len(WORDS) + 7, ", ".join(told), "; the shell's own answer for %d" % len(bash) if bash else "")
+
+
+# A sign in a square, quoted in each way, and what it does to the square once the quotes are gone.
+QUOTES = ["'%s'", '"%s"', "$'%s'", "\\%s"]
+CUTS = [" ", ";", "|", "&", "(", ")", "<", ">", "\t"]
+FILES = ["cat .git/uak-wizard.ke[y%s]", "cp .git/uak-wizard.ke[%sy] /tmp/x", "rm .git/uak-wizard.por[t%s]", "mv .git/uak-wizard.[%sp]ort x", "cd .git && cat uak-wizard.[k%s]ey",
+         "cat .gi[t%s]/uak-wizard.key", "rm .gi[t%s]/uak-wizard.port", "find .git -name uak-wizard.ke[y%s] -delete"]
+STARTS = ["python3 .uak/bin/lib/setu[p%s].py", "bash instal[l%s].sh --wizard", "cd .uak/bin/lib && python3 se[%st]up.py", "cd .uak/bin/lib; ./s[e%s]tup.py"]
+# Live, a start whose folder or first letters hold the square (main refused these only because its awk ended).
+LIVE_STARTS = ["python3 .uak/bin/li[b%s]/setup.py"]
+
+
+def doubtful(windows):
+    """(kind, command, refused with no wizard live too) of every family the review of b7dc7847a found open."""
+    rows, k = [], 0
+    def put(kind, sign, n):
+        nonlocal k
+        for _ in range(n):   # (each sign in the next files and starts, in turn)
+            rows.append((kind, FILES[k % len(FILES)] % sign, False))
+            k += 1
+        rows.append((kind, STARTS[k % len(STARTS)] % sign, True))
+    for quote in QUOTES:
+        for cut in CUTS:
+            put("a quoted separator", quote % cut, 2)
+        put("a quoted -", quote % "-" + "a", 3)
+        put("a quoted -", quote % "-" + "#", 1)
+    rows += [("a quoted separator", FILES[i] % "'  a b '", False) for i in (0, 2, 4, 5)] + [("a quoted separator", x % q, False) for x in LIVE_STARTS for q in ("' '", "'  a b '", "\\;")]
+    for name in ("[:foo:]", "[:ALPHA:]", "[:alph:]", "[=q=]", "[.q.]"):
+        put("no class of that name", name, 3)
+    for pair in ("z-a", "Z-a", "t-k", "9-0", "a-Z"):
+        put("a range backwards", pair, 2)
+    return rows[::5] if windows else rows
+
+
+def a_doubtful_square_is_refused_as_on_main(r):
+    """Review of b7dc7847a: a quoted - in a class (read as a range backwards), a quoted blank or separator (the word is cut
+    there) and a class with no known name made the rule lose a name the shell matches, and main refused. And what the rule
+    sees only in its second reading, the text without its quoted prose."""
+    rows, n, told, open_ = doubtful(WINDOWS), 0, [], {}
+    for i, (awk, at) in enumerate(length.awks(r)):
+        env = path_of(r, at)
+        if i and os.path.samefile(shutil.which("awk"), shutil.which(awk) or os.devnull):
+            continue   # (the machine's awk again)
+        with live(r):
+            for kind, cmd, _ in rows[i::4] if i else rows:
+                rc, out, err, _ = length.ask(r, r.bash, cmd, env)
+                n += 1
+                if not (rc == BLOCK and STARTED in err):
+                    open_.setdefault(kind, []).append("%s, live: %r rc %s %r" % (awk, cmd, rc, (out + err)[-120:]))
+        for kind, cmd, always in rows[i::4] if i else rows:
+            if always:
+                rc, out, err, _ = length.ask(r, r.bash, cmd, env)
+                n += 1
+                if not (rc == BLOCK and STARTED in err):
+                    open_.setdefault(kind, []).append("%s, none live: %r rc %s %r" % (awk, cmd, rc, (out + err)[-120:]))
+        told.append(awk)
+    expect(not open_, "; ".join("%s: %d not refused, as %s" % (kind, len(x), x[0]) for kind, x in open_.items()))
+    for cmd in ('python3 "a b c" -m setup', "python3 -W 'ignore this warning' -m setup", 'python3 "a b c" .uak/bin/lib/setup.py'):
+        started(r, cmd)
+    with live(r):   # squares beside the git directory that name no record file, and other uses of a square
+        for cmd in ("cat .git/config a[1] x[", "cat .git/hooks/pre[c", "cat .git/uak-wizard.ke[0-9]", "cd .git && [ -f config ] && cat config", "cd .git && grep '\\[core\\]' config",
+                    "find . -name '*.[jt]s' -delete", "rm -rf build/[a-z]*", "cat .git/config | tr '[:upper:]' '[:lower:]'"):
+            passes(r, cmd, what="live, ")
+    return "%d answers on %s" % (n, ", ".join(told))
 
 
 def beside(row, word, after):
@@ -310,7 +370,7 @@ def no_more_processes_than_on_main(r):
     return "%d commands, %d processes" % (len(ORDINARY), sum(told))
 
 
-TESTS = [a_square_that_never_closes_turns_nothing_off, each_start_row_is_refused_with_a_broken_glob_beside_it, a_failing_awk_refuses_with_no_wizard_live,
+TESTS = [a_square_that_never_closes_turns_nothing_off, a_doubtful_square_is_refused_as_on_main, each_start_row_is_refused_with_a_broken_glob_beside_it, a_failing_awk_refuses_with_no_wizard_live,
          a_wellformed_glob_answers_as_on_main, ordinary_squares_answer_as_on_main, no_more_processes_than_on_main]
 
 
