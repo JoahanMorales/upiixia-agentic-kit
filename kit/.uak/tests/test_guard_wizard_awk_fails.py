@@ -85,12 +85,14 @@ NAMES = ["setup.py", "install.sh", "uak-wizard.key", "uak-wizard.launchers"]
 # A word and whether it may name setup.py, as a shell says: a class that never closes, an empty one, one that ends the
 # word and a range the wrong way round are plain characters.
 WORDS = [("setup[", 0), ("setup.py[", 0), ("setup.p[y", 0), ("setup.py[]", 0), ("setup.py[^]", 0), ("[]setup.py", 0), ("setup.p[^", 0), ("setup.p[a-", 0),
-         ("setup.p[[:alpha:]", 0), ("setup.p[[:alpha:", 0), ("setup.p[[.y.", 0), ("setup.p[[=", 0), ("setu[z-a].py", 0), ("setup.[z-.]y", 0), ("setup.p[", 0), ("[", 0), ("[[[[[[[[", 0),
+         ("setup.p[[:alpha:]", 0), ("setup.p[[:alpha:", 0), ("setup.p[[.y.", 0), ("setup.p[[=", 0), ("setu[z-a].py", 0), ("setup.[z-.]y", 0), ("setup.p[", 0), ("[", 0), ("[[[[[[[[", 0), ("[s]etup.p[[.y", 0),
          # a bad piece in a class leaves the others: the shell reads these as setup.py
          ("[sz-a]etup.py", 1), ("[z-as]etup.py", 1), ("[^z-a]etup.py", 1), ("[!z-a]etup.py", 1), ("[s[:foo:]]etup.py", 1), ("[[.s.]]etup.py", 1),
-         ("[[=s=]]etup.py", 1), ("[s[:]etup.py", 1), ("setup[[.period.]]py", 1), ("[a-[.z.]]etup.py", 1),
+         ("[[=s=]]etup.py", 1), ("[s[:]etup.py", 1), ("setup[[.period.]]py", 1), ("[a-[.z.]]etup.py", 1), ("[[:digit:]-s]etup.py", 1),
          # [Z-t], in the small letters the rule reads
-         ("[z-t]etup.py", 1), ("[z-p]etup.py", 0)]
+         ("[^z-t]etup.py", 1), ("[z-t]etup.py", 1), ("[z-p]etup.py", 0)]
+# All that a pattern may hold: small letters, - and . (alone, in a class), what ? and * are in a pattern, the two ends.
+PATTERN = re.compile(r"\^(?:[a-z-]|\\\.|\.\*?|\[\^?(?:[a-z]-[a-z]|[a-z])*\.?-?\])*\$")
 SHELL = 'LC_ALL=C; while IFS=" " read -r a g; do if [[ $a == $g ]]; then echo 1; else echo 0; fi; done'
 
 
@@ -105,7 +107,7 @@ def odd_words(rnd, n):
             i = rnd.randrange(len(bits))
             c = name[i]
             inside = "".join(rnd.choice([c, c, "z-a", "a-z", "[", "]", "^", "-", ":", "[:alpha:]", "[:foo:]", "[.%s.]" % c, "[=%s=]" % c, "[:", "[.", "a",
-                                         "-z", "\u00e9", "*", "?", "]-a", "--/", "\x01", "[:punct:]", "/-"]) for _ in range(rnd.randint(0, 3)))
+                                         "-z", "\u00e9", "*", "?", "]-a", "--/", "a-~", "%s-\u00e9" % c, "\x01", "[:punct:]", "/-"]) for _ in range(rnd.randint(0, 3)))
             bits[i] = rnd.choice(["[%s]" % inside] * 6 + ["[%s" % inside, "[^%s]" % inside, "*", "?", "["])
         rows.append((name, "".join(bits)))
     return rows
@@ -136,18 +138,21 @@ def a_square_that_never_closes_turns_nothing_off(r):
             program = reader(r) + "BEGIN { live = %d; GB = %d } { print (globm($1, $2) > 0) }" % (is_live, spent)
             rows = [("setup.py", w) for w, _ in WORDS] + odd
             rows += [("setup.py", "setu[" + "x" * 300), ("setup.py", "setu[]" + "p" * 300), ("setup.py", "setu[z-a" + "x" * 300 + "].py"), ("setup.py", "setup" + "[" * 300),
-                     ("setup.py", "setu[[:foo" + "x" * 300)]
+                     ("setup.py", "setu[[:foo" + "x" * 300), ("setup.py", "setu[[.p.]" + "x" * 300 + "].py")]
             rc, said, err = run_awk(r, at, program, rows)
             what = "%s, live %d, %d spent" % (awk, is_live, spent)
             expect(rc == 0 and not err and len(said) == len(rows), "%s: the awk ended with %s after %d of %d words: %r" % (what, rc, len(said), len(rows), err[-300:]))
             wrong = ["%s: %s" % (w, got) for (w, yes), got in zip(WORDS, said) if int(got) != yes]
             expect(not wrong, "%s: read otherwise than a shell does: %s" % (what, ", ".join(wrong)))
             # (made short, a class is any one character, so the long [z-a…] may be the p)
-            expect(said[-5:] == ["0", "0", "1" if spent else "0", "0", "0"], "%s: a long word that never closes: %s" % (what, said[-5:]))
+            expect(said[-6:] == ["0", "0", "1" if spent else "0", "0", "0", "1"], "%s: a long word: %s" % (what, said[-6:]))
             less = [x for x, got, sh in zip(odd, said[len(WORDS):], bash) if sh == "1" and got == "0"]
             expect(not less, "%s: %d words the shell reads as the name and the rule does not: %s" % (what, len(less), less[:5]))
+        rc, said, err = run_awk(r, at, reader(r) + "{ print globre($2) }", odd)
+        other = [x for x in said if not PATTERN.fullmatch(x)]
+        expect(rc == 0 and len(said) == len(odd) and not other, "%s: patterns with more in them than the signs of a name: %s %r" % (awk, other[:5], err[-300:]))
         told.append(awk)
-    return "%d words on %s%s" % (len(odd) + len(WORDS) + 5, ", ".join(told), "; the shell's own answer for %d" % len(bash) if bash else "")
+    return "%d words on %s%s" % (len(odd) + len(WORDS) + 6, ", ".join(told), "; the shell's own answer for %d" % len(bash) if bash else "")
 
 
 def beside(row, word, after):
