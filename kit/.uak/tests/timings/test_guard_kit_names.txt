@@ -1,4 +1,4 @@
 # measured 2027-01-01 53127383838: linux 227 s, macos 248 s, windows 190 s
-# rule: max x 1.25
-ci 310
-windows 238
+# rule: max x 1.25; then + 15 s and + 30 s for the cases of round 11 (brace groups), an estimate until CI measures them
+ci 325
+windows 268
