@@ -1,4 +1,4 @@
-# first value, before any CI run: linux is 51 s alone on the dev machine (6-core ARM board, one awk found) x 2; windows is an
-# estimate from its shorter rows (about 70 guard calls). To be set from the first CI run that measures it
+# CI run 53259269508 (2027-01-02) took 42 s on Linux and 30 s on Windows, before the case of the doubtful squares, which adds
+# 24 s on the dev machine (6-core ARM board) and about 60 guard calls on Windows. To be set from the next run that measures it
 ci 102
 windows 90
