@@ -11,6 +11,7 @@ original-awk); the output names them.
 
 Run: python3 kit/.uak/tests/test_guard_wizard_awk_fails.py [--case NAME] [--package KIT]"""
 import argparse
+import contextlib
 import os
 import random
 import re
@@ -86,7 +87,7 @@ NAMES = ["setup.py", "install.sh", "uak-wizard.key", "uak-wizard.launchers"]
 # the signs that made it clear (quotes, a blank in them, a capital) are gone when the word is read.
 WORDS = [("setup[", 1), ("setup.p[y", 1), ("setup.py[]", 1), ("setup.py[^]", 1), ("[]setup.py", 1), ("setup.p[^", 1), ("setup.p[a-", 1), ("s{etup.py,[", 1),
          ("setup.p[[:alpha:]", 1), ("setup.p[[:alpha:", 1), ("setup.p[[.y.", 1), ("setup.p[[=", 1), ("setu[z-a].py", 1), ("setup.[z-.]y", 1), ("[", 1), ("[[[[[[[[", 1), ("[s]etup.p[[.y", 1),
-         ("[sz-a]etup.py", 1), ("[z-as]etup.py", 1), ("[^z-a]etup.py", 1), ("[!z-a]etup.py", 1), ("[s[:foo:]]etup.py", 1), ("[[.s.]]etup.py", 1), ("[!q]etu[", 1), ("[!s]etu[", 1),
+         ("[sz-a]etup.py", 1), ("[z-as]etup.py", 1), ("[^z-a]etup.py", 1), ("[!z-a]etup.py", 1), ("[s[:foo:]]etup.py", 1), ("[[.s.]]etup.py", 1), ("[!q]etu[", 1), ("[!s]etu[", 1), ("[!9]etu[", 1),
          ("[[=s=]]etup.py", 1), ("[s[:]etup.py", 1), ("setup[[.period.]]py", 1), ("[a-[.z.]]etup.py", 1), ("[[:digit:]-s]etup.py", 1),
          ("[^z-t]etup.py", 1), ("[z-t]etup.py", 1), ("[z-p]etup.py", 1),
          # what stands before the square, or a class that is surely well formed, says no
@@ -161,6 +162,22 @@ STARTS = ["python3 .uak/bin/lib/setu[p%s].py", "bash instal[l%s].sh --wizard", "
 LIVE_STARTS = ["python3 .uak/bin/li[b%s]/setup.py"]
 
 
+# One command for each way a square hides a name: (command, refused with no wizard live too).
+WAYS = [("cat .git/uak-wizard.ke[y\\]]", 0), ("cat .git/uak-wizard.ke[y']']", 0), ('cat .git/uak-wizard.ke[y"]"]', 0), ("cat .git/u[B-l]k-wizard.key", 0),
+        ("python3 .uak/bin/lib/setu[\\^p].py", 1), ('python3 "a b c" .uak/bin/lib/setu[\\^p].py', 1), ("python3 .uak/bin/lib/setu{p,[}.py", 1),
+        ("python3 .uak/bi[n' ']/lib/setup.py", 1), ("cd .uak/bin/li[b' '] && python3 setup.py", 1), ("cd .uak/bin/l[i' ']b && python3 setup.py", 1),
+        ("python3 .uak/bin/lib/[' 's]etup.py", 1), ("bash ./[' 'i]nstall.sh --wizard", 1), ("bash [' 'i]nstall.sh --wizard", 1),
+        ("cat .git/uak-wizard.ke[[:digit:]'  a b 'y]", 0), ("cat .gi[t\\-a]/uak-wizard.key", 0), ("cd .gi[t' '] && cat uak-wizard.key", 0), ("cat .[g' ']it/uak-wizard.key", 0),
+        ("find .git -name uak-wizard.por['&'t] -delete", 0), ("rm -rf .gi[t' '] .git/x", 0), ("cat .git/u[' 'a]k-wizard.key", 0), ("cp .gi[t';']/uak-wizard.port x", 0),
+        ("python3 -c 'import glob; open(glob.glob(\".git/ua[k ]-wizard.key\")[0])'", 0),
+        # seen only in the second reading, the text without its quoted prose
+        ('python3 "a b c" -m setup', 1), ("python3 -W 'ignore this warning' -m setup", 1), ('python3 "a b c" .uak/bin/lib/setup.py', 1)]
+# Squares beside the git directory that name no record file, and other uses of a square.
+NO_NAME = ["cat .git/config a[1] x[", "cat .git/hooks/pre[c", "cat .git/uak-wizard.ke[0-9]", "cd .git && [ -f config ] && cat config", "cd .git && grep '\\[core\\]' config",
+           "cd .git && tool '\\[core\\]' config", "cd .git && curl -d '{\"a\":[\"x\",\"y\"]}' http://localhost:3000/", "find . -name '*.[jt]s' -delete", "rm -rf build/[a-z]*",
+           "cat .git/config | tr '[:upper:]' '[:lower:]'"]
+
+
 def doubtful(windows):
     """(kind, command, refused with no wizard live too) of every family the review of b7dc7847a found open."""
     rows, k = [], 0
@@ -187,6 +204,13 @@ def a_doubtful_square_is_refused_as_on_main(r):
     """Review of b7dc7847a: a quoted - in a class (read as a range backwards), a quoted blank or separator (the word is cut
     there) and a class with no known name made the rule lose a name the shell matches, and main refused. And what the rule
     sees only in its second reading, the text without its quoted prose."""
+    for is_live in (False, True):
+        with live(r) if is_live else contextlib.nullcontext():
+            for cmd, always in WAYS[::4] if WINDOWS else WAYS:
+                if always or is_live:
+                    started(r, cmd, what="live, " if is_live else "")
+            for cmd in NO_NAME[::4] if WINDOWS else NO_NAME:
+                passes(r, cmd, what="live, " if is_live else "")
     rows, n, told, open_ = doubtful(WINDOWS), 0, [], {}
     for i, (awk, at) in enumerate(length.awks(r)):
         env = path_of(r, at)
@@ -206,12 +230,6 @@ def a_doubtful_square_is_refused_as_on_main(r):
                     open_.setdefault(kind, []).append("%s, none live: %r rc %s %r" % (awk, cmd, rc, (out + err)[-120:]))
         told.append(awk)
     expect(not open_, "; ".join("%s: %d not refused, as %s" % (kind, len(x), x[0]) for kind, x in open_.items()))
-    for cmd in ('python3 "a b c" -m setup', "python3 -W 'ignore this warning' -m setup", 'python3 "a b c" .uak/bin/lib/setup.py'):
-        started(r, cmd)
-    with live(r):   # squares beside the git directory that name no record file, and other uses of a square
-        for cmd in ("cat .git/config a[1] x[", "cat .git/hooks/pre[c", "cat .git/uak-wizard.ke[0-9]", "cd .git && [ -f config ] && cat config", "cd .git && grep '\\[core\\]' config",
-                    "find . -name '*.[jt]s' -delete", "rm -rf build/[a-z]*", "cat .git/config | tr '[:upper:]' '[:lower:]'"):
-            passes(r, cmd, what="live, ")
     return "%d answers on %s" % (n, ", ".join(told))
 
 
