@@ -1,0 +1,4 @@
+# CI run 53259269508 (2027-01-02) took 42 s on Linux and 30 s on Windows, before the case of the doubtful squares, which adds
+# 24 s on the dev machine (6-core ARM board) and about 60 guard calls on Windows. To be set from the next run that measures it
+ci 102
+windows 90

@@ -1820,10 +1820,12 @@ def awk_error_blocks(tmp):
         got = with_awk(repo, "git status", fail=fail)
         assert got.returncode == 0, "an unrelated command runs no wizard awk, so it passes: %r" % got.stderr
     go_dead(repo)
-    for command in ("cat .git/uak-wizard.key", "curl -s http://127.0.0.1:%d/api/run" % PORT, "git status"):
+    for command in ("cat .git/uak-wizard.key", "curl -s http://127.0.0.1:%d/api/run" % PORT):   # UAK-506
         got = with_awk(repo, command, fail=2)
-        assert got.returncode == 0 and undecided not in got.stderr, \
-            "no wizard live: the result it had before (allowed): %r -> %d %r" % (command, got.returncode, got.stderr)
+        assert got.returncode == 2 and undecided in got.stderr and "exit 2" in got.stderr and "while a wizard is live" not in got.stderr, \
+            "no wizard live, an awk error refuses too and says why: %r -> %d %r" % (command, got.returncode, got.stderr)
+    got = with_awk(repo, "git status", fail=2)
+    assert got.returncode == 0, "an unrelated command runs no wizard awk, so it passes: %r" % got.stderr
     # The real awks of this system, on a copy of the guard whose wizard program does not parse.
     broken = tmp / "broken"
     (broken / "lib").mkdir(parents=True)
@@ -1849,7 +1851,8 @@ def awk_error_blocks(tmp):
         duplicate = subprocess.run([bash_bin(), "-c", "%s 'function f(x) { return x } function f(y) { return y } BEGIN { }' </dev/null" % run],
                                    capture_output=True, text=True, env=env())
         go_dead(repo)
-        assert with_awk(repo, "cat .git/uak-wizard.key", impl=run, guard=broken / "guard").returncode == 0, name
+        got = with_awk(repo, "cat .git/uak-wizard.key", impl=run, guard=broken / "guard")   # UAK-506
+        assert got.returncode == 2 and undecided in got.stderr, "%s: a program it cannot parse refuses with no wizard live: %r" % (name, got.stderr)
         seen.append("%s (%s%s; a duplicated function name: exit %d)" % (name, path, ", " + version if version else "",
                                                                           duplicate.returncode))
     print("awk implementations exercised: " + "; ".join(seen))

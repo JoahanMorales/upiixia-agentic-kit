@@ -1185,7 +1185,7 @@ def a_long_word_with_a_glob_gets_mains_answer(r):
         bits[at:at + rnd.randrange(2)] = [rnd.choice(["*" * 260, "[%s" % want[at] + "x" * 260 + "]", "[]%s" % want[at] + "{," * 130 + "]", "*[a-z]" * 45, "x" * 260])]
         rows.append(want + " " + "".join(bits))
     told = []
-    # (a glob with a [ never closed ends the awk, here as on main: those are asked one by one below)
+    # (a glob with a [ never closed is a * from there on: those are asked one by one below)
     char = r"(?:[^\[\]]|\[(?![:.=])|\[:[a-z]+:\])"
     whole = lambda g: re.fullmatch(r"(?:[^\[]|\[\^?(?:\]%s*|%s+)\])*" % (char, char), g)
     kept = [x for x in rows if whole(x.split(" ")[1])]
@@ -1205,8 +1205,9 @@ END { print NR, yes + 0, more + 0, less + 0 }
                    "%s, %d spent: %s %r" % (awk, spent, got.stdout[-900:], got.stderr[-300:]))
             told.append("%s %s globs, %s matches, %s more" % (awk, count[0], count[1], count[2]))
             script.write_text("".join(p.group(0) for p in parts) + "{ GB = %d; print globm($1, $2) }" % spent + NL, encoding="utf-8", newline=NL)
-            for g in open_:   # (the awk stops, as on main, and the command is refused as one the guard could not decide)
-                expect(run(["setup.py " + g]).returncode != 0, "%s, %d spent: %s… is read" % (awk, spent, g[:20]))
+            for g in open_:   # (UAK-506: a * from that [ on; before, the awk stopped there)
+                got = run(["setup.py " + g])
+                expect(got.returncode == 0 and got.stdout.strip() == ("1" if g[:2] in ("[]", "[[") else "0"), "%s, %d spent: %s… ends the awk or is misread" % (awk, spent, g[:20]))
     return "%d answers, the slowest %.2f s: %s; %s%s" % (n, slow[0], slow[1], "; ".join(told), skipped(r))
 
 
