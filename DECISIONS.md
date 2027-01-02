@@ -915,3 +915,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798722816 | deadline abandoned/UAK-505.rejected/1798716916 | ABANDONED | UAK-505 abandoned: owner kit-a210 not seen for 112 min; Claim kept, nothing released.
 - 1798804880 | deadline abandoned/UAK-488.rejected/1798787732 | ABANDONED | UAK-488 abandoned: owner kit-a208 not seen for 336 min; Claim kept, nothing released.
 - 1798845412 | deadline abandoned/UAK-488.rejected/1798840991 | ABANDONED | UAK-488 abandoned: owner kit-a208 not seen for 115 min; Claim kept, nothing released.
+- 1798866813 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-506 | Why: backlog without PR (Plan-Channel: claims)
