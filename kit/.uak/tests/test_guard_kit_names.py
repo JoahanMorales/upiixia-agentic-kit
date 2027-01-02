@@ -361,7 +361,7 @@ def every_name_of_the_table_is_refused_in_each_form(r):
     rows += [(form(t, FIRST), FIRST, "refused") for t in (FORMS[::4] if WINDOWS else FORMS) + MORE + BRACES]
     rows += [("env UAK_ARGV{0..3}=x bash .uak/bin/uak status", "UAK_ARGV0", "refused"), ("env UAK_G{A..Z}=x bash .uak/bin/uak status", "UAK_GH", "refused"),
              # more texts than are read: a name that starts and ends as the word does is taken for it
-             ("env UAK_{A..Z}{A..Z}=x bash .uak/bin/uak status", "UAK_REGIONS_PY", "refused"), ("env {UAK,X}_GH=x bash .uak/bin/uak status", "UAK_GH", "refused")]
+             ("env UAK_{A..Z}{A..Z}{A..Z}=x bash .uak/bin/uak status", "UAK_REGIONS_PY", "refused"), ("env UAK_{A..Z}{A..Z}=x bash .uak/bin/uak status", "UAK_GH", "refused"), ("env {UAK,X}_GH=x bash .uak/bin/uak status", "UAK_GH", "refused")]
     rows += [(c, "UAK_GH", "refused") for c in ("printf -vUAK_G{H,X} a", "env -SUAK_G{H,X}=1 ls", "env -S{UAK,B}_GH=1 ls", "(export UAK_G{H,I})", "env -S'UAK_G{H,X}=1 ls'", "echo $(env UAK_G{H,X}=1 ls)", "env U{A,B}K_GH=1 ls", "env UA{K,B}_GH=1 ls")]
     n = rows_are(r, d, rows)
     n += rows_are(r, d, [(form(PLAIN[0], x), x, "refused") for x in (FIRST, "UAK_LOCK_MINE")], harness="codex")
@@ -374,7 +374,10 @@ def every_name_of_the_table_is_refused_in_each_form(r):
 def a_mention_is_not_a_setting(r):
     d = repo(r, "t488-mentions")
     # (the last of ARGS holds a brace that the reading of UAK-326 passes by a range of numbers)
-    rows = [(form(t, FIRST), FIRST, "allow") for t in (ARGS[::3] if WINDOWS else ARGS) + PASS]
+    texts = [form(t, FIRST) for t in (ARGS[::3] if WINDOWS else ARGS) + PASS]
+    # (three of ARGS write the name with a brace group, UAK_{GH,X}=1: a name in pieces, refused in a mention too)
+    rows = [(x, FIRST, "refused" if re.search(r"UAK_([{]GH|G[{]H),", x) else "allow") for x in texts]
+    expect(WINDOWS or len([x for x in rows if x[2] == "refused"]) == 3, "assertion failed: the mentions with a brace group are not three any more")
     return "%d answers" % rows_are(r, d, rows)
 
 
@@ -454,7 +457,7 @@ def no_name_no_process(r):
     bare = length.guard_copy(r, "t488-bare", ("guard_rule_kit_names() {", "guard_rule_kit_names() { return 0; }" + NL + "kn_unused() {"))
     out = []
     for cmd in ("ls -la src", "git status", "UAK_AGENT=x bash .uak/bin/uak status", AGENT[0] + KIT[5], "printf 'a{b}" + B + B + "nc' > f",
-                "UAK_AGENT=x bash .uak/bin/uak learn 'a {b, c} UAK_NO{d}'", "echo {OK,NOT_OK} UAK", "UAK_AGENT=a bash .uak/bin/uak msg A \"$A\" 'it is \"OK\"' " + B + NL + " --task \"$TASK\"", "echo \"$HOME\" " + B + NL + " $'UNPACK' \"A\"'B' " + B + "C"):
+                "UAK_AGENT=x bash .uak/bin/uak learn 'a {b, c} UAK_NO{d}'", "echo {OK,NOT_OK} UAK", "cp a.{txt,bak} b", "echo {1..10} {a..z} {A..Z}", "awk '{ print $1, $2 }' UA_K", "mv UA_{K,X}.txt ../d", "UAK_AGENT=a bash .uak/bin/uak msg A \"$A\" 'it is \"OK\"' " + B + NL + " --task \"$TASK\"", "echo \"$HOME\" " + B + NL + " $'UNPACK' \"A\"'B' " + B + "C"):
         count = [processes(r, d, [(at / ".uak" / "bin" / "guard").as_posix(), "bash", "claude"], bash_payload(cmd)) for at in (r.package, bare)]
         expect(all(x[1].returncode == ALLOW for x in count), "%r is allowed: %s" % (cmd, count[0][1].stderr[-200:]))
         expect(count[0][0] == count[1][0], "assertion failed: %r takes %d processes, without the rule %d" % (cmd, count[0][0], count[1][0]))
@@ -670,6 +673,49 @@ def a_name_as_an_escape_is_refused_outright(r):
     return "%d as an escape, %d others" % (len(rows), rows_are(r, d, [(x, FIRST, "allow") for x in fine], by=1))
 
 
+# Review 10: a name that a brace group gives. No K stood in the text (UA{J..L}_GH), or the group stood in a here-document: no reading saw a name, the
+# floor was not asked and the command passed, where main asks about UAK_NOW written so. Each way to make it, in carriers that take turns.
+BRACED = ["UA{J..L}_GH", "UA{L..J}_GH", "UA{J..L..1}_GH", "UA{A..Z..-2}_GH", "{T..V}AK_GH", "{A..Z}{A..Z}{A..Z}_GH", "{x,{T..V}}AK_GH", "UAK{Z..a}GH", "UAK_G{A..Z}", "UA{K,X}_GH", "UA{X,K}_GH", "{UAK,X}_GH", "{X,UAK}_GH",
+          "{U,V}AK_GH", "UAK_G{H,X}", "UAK_{GH,X}", "UAK_{A,GH}", "UAK{_GH,X}", "{UAK_,a}GH", "UAK_{,A}GH", "UAK_{A,}GH", "UAK_{a,,b}GH", "UAK{,_}GH", "U{A,B}{K,L}_GH", "U{A{K,X},B}_GH", "U{B,{A,C}K}_GH", "{{U,V}A,x}K_GH", "{UA{K,X},Y}{_GH,_Z}",
+          "UA{\"K\",X}_GH", "UA{" + B + "K,X}_GH", "UA{K,'a b'}_GH", "UA{\"}\",K}_GH", "\"UA\"{K,X}_GH", "UA{K,X}\"_GH\"", "UA{" + _LINE + "K,X}_GH", "UA{K,X}" + _LINE + "_GH", "UA" + _LINE + "{K,X}_GH", "UA{" + _LINE + "J..L}_GH", "{" + _LINE + "T..V}AK_GH", "UA{$'" + B + "x4b',X}_GH",
+          "{U,UA,UAK,UAK_}{,A,AK}{K,}{_,}GH", "UAK_G{A..H}{,_Y}", "{a,}UAK_GH", "UAK_GH{,_X}", "UAK_GH{=/a,=/b}"]
+BRACED_SET = ["bash <<'E'" + NL + "export {P}=/tmp/x;" + CMD + NL + "E", "export {P}=/tmp/x;" + CMD, "cat > a.sh <<'E'" + NL + "export {P}=/tmp/x" + NL + "E" + NL + ". ./a.sh;" + CMD, "bash <<E" + NL + "ls" + NL + "env {P}=/tmp/x" + CMD + NL + "E",
+              "env {P}=/tmp/x bash install.sh .", "bash -s <<'E'" + NL + "declare -x {P}=/tmp/x" + NL + CMD[1:] + NL + "E", "zsh <<'E'" + NL + "{ env {P}=/tmp/x" + CMD + "; }" + NL + "E"]
+BRACED_MORE = ["bash -c 'export {P}=/tmp/x;" + CMD + "'", "declare -x {P}=/tmp/x;" + CMD, "printf -v {P} /tmp/x;" + CMD, "eval \"export {P}=/tmp/x\";" + CMD, "f() { export {P}=/tmp/x; }; f;" + CMD, "bash <<'E'" + NL + "bash -c 'env {P}=/tmp/x" + CMD + "'" + NL + "E",
+               "cat > a.sh <<'E'" + NL + "env {P}=/tmp/x" + CMD + NL + "E" + NL + "bash a.sh", "echo UAK_GH; bash <<'E'" + NL + "export {P}=/tmp/x" + NL + "E", "echo '" + "a b; " * 400 + "'; export {P}=/tmp/x;" + CMD, "git commit -m 'see {P}'", "bash -c $'A=b" + B + "nexport {P}" + B + "n" + CMD[1:] + "'"]
+# (the signs of the group as escapes; and a backslash and an n after the name, in quotes: a joined line in the payload as well)
+BRACED_ESCAPES = ["bash -c $'export UA" + B + x + "K,X" + B + y + "_GH=/tmp/x;" + CMD + "'" for x, y in (("x7b", "x7d"), ("173", "175"), ("0173", "0175"), ("u007b", "u7d"), ("x{7b}", "x{7d}"))] + ["bash -c $'export UA{" + x + "}_GH=/tmp/x;" + CMD + "'" for x in ("K" + B + "x2cX", "K" + B + "054X", "J" + B + "056.L")] + [
+    "printf 'export UA{K,X}_GH" + B + B + "nA=b' > f"]
+
+
+def a_name_that_a_brace_group_gives_is_refused_outright(r):
+    d = repo(r, "t488-braces")
+    fill = lambda how, p: how.replace("{P}", p)
+    names = ["awk " + x for x in awks(r)]
+    rows = [(fill(BRACED_SET[i % len(BRACED_SET)], p), names[i % len(names)] if i % 2 else forms.ROW_PATHS[0]) for i, p in enumerate(BRACED)]
+    rows += [(fill(how, p), forms.ROW_PATHS[0]) for how, p in zip(BRACED_MORE, (BRACED[0], BRACED[9]) * len(BRACED_MORE))]
+    rows += [(x, (names + [forms.ROW_PATHS[0]])[i % (len(names) + 1)]) for i, x in enumerate(BRACED_ESCAPES)]
+    # Both faults, and a step, with each awk of this system.
+    rows += [(x, name) for name in names for x in (fill(BRACED_SET[1], BRACED[0]), fill(BRACED_SET[1], BRACED[2]), fill(BRACED_SET[0], BRACED[9]), fill(BRACED_SET[2], BRACED[13]))]
+    rows = rows[::3] if WINDOWS else rows
+    got = forms.answers(r, d, [(x, path, "claude") for x, path in rows])
+    wrong = ["%r (%s): rc %d %s" % (x[-120:], path, rc, err[-160:]) for (x, path), (_a, rc, out, err) in zip(rows, got) if rc != BLOCK or out.strip() or "UAK_GH is a name that a brace group in this command gives" not in err]
+    expect(not wrong, "assertion failed: %d of %d not refused: %s" % (len(wrong), len(rows), " | ".join(wrong[:12])))
+    # The other names, a digit from a range, and the longer of two that start alike.
+    more = [(x + "bash <<'E'" + NL + "export UAK_ARGV{" + y + "}=x" + NL + "E", "UAK_ARGV0") for x in ("", "#" * 1100 + NL) for y in ("10..0", "0..3", "-1..1..1")] + [("bash <<'E'" + NL + "export UAK_KIT_{HOME,X}=x" + NL + "E", "UAK_KIT_HOME"), ("export UAK_CALLER_GIT_{SSH_COMMAND,X}=x;" + CMD, "UAK_CALLER_GIT_SSH_COMMAND")]
+    n = len(rows) + rows_are(r, d, [(x, name, "refused") for x, name in more], by=1)
+    # Groups that give none of the names, and signs that are no group: not a word. Neither those of every day.
+    fine = ["cp a.{txt,bak} b", "mkdir -p src/{a,b}", "echo {1..10} {a..z} {A..Z}", "git diff HEAD~{1,2}", "awk '{ print $1, $2 }' f", "sed -n '/{/,/}/p' f", "echo '{\"UAK\": 1, \"GH\": {\"U\": [1, 2]}}'", "echo UAK_{AGENT,TASK}", "export UA{L,X}_GH=1 UA{B..D}_GH=1",
+            "echo UAK_{GH} {a,b}", "echo UA{K}_GH {a,b}", "echo UA${K,}_GH {a,b}", "echo {UAK_GH,UAK_TASK}", "echo ${UAK_GH}, {a,b}", "echo UAK_GH{_A,_B} UAK_{GHOST,X}", "echo UAK_, {a,b}GH", "echo UAK,x}_GH {c,d}", "echo UAK,x}_GH {c,d} " + "a" * 1100, "echo {UAK}_GH {a,b}", "gh pr view 1 --json a --jq '{K: .U, A_: 2}'"]
+    n += rows_are(r, d, [(x, FIRST, "allow") for x in (fine[::3] if WINDOWS else fine)], by=1)
+    # A text with every start of a name before a group, and then thousands of groups: told to be too long, and soon.
+    starts = " ".join(sorted({x[:k] + "{x," for x in NAMES for k in range(1, len(x))}))
+    start = time.monotonic()
+    rc, out, err = guard(r, d, "ls " + starts + ",}" * 20000)
+    expect(rc == BLOCK and "too long for the guard" in err and time.monotonic() - start < 5, "assertion failed: thousands of groups: rc %d in %.1f s %s" % (rc, time.monotonic() - start, err[-200:]))
+    return "%d answers, %d awks" % (n, len(names))
+
+
 # Review 9: whatever stands beside a name, the floor is asked. Each text is answered as main's own rules answer the same text with UAK_NOW;
 # none of these is one of the templates. What main says is asked here, never written down.
 MENTIONS = ["z='=/tmp/x{C}'; eval \"{N}$z\"", "z='=/tmp/x{C}'; bash -c \"{N}$z\"", "z='=/tmp/x{C}'; bash <<< \"{N}$z\"", "z='=/tmp/x{C}'; echo \"{N}$z\" | bash", "z='=/tmp/x{C}'; bash <<E" + NL + "{N}$z" + NL + "E", "z='=/tmp/x{C}'; eval \"{N}${z}\"",
@@ -797,7 +843,7 @@ TESTS = [every_name_of_the_table_is_refused_in_each_form, a_mention_is_not_a_set
          a_text_kept_in_a_variable_is_read_as_one_in_quotes, a_message_in_a_variable_is_told_from_a_text_that_runs,
          a_text_made_at_run_time_is_read_for_each_program_that_runs_it, a_text_stored_anywhere_is_read_as_main_reads_it,
          the_engine_ignores_an_inherited_regions_python, no_name_no_process, the_answer_without_a_grep_is_the_one_of_main, a_reading_that_fails_or_is_late_refuses,
-         a_name_in_pieces_is_refused_outright, a_name_as_an_escape_is_refused_outright, every_mention_is_answered_as_main_answers_it, the_floor_reads_the_command_itself, the_templates_take_these_shapes_and_no_other,
+         a_name_in_pieces_is_refused_outright, a_name_as_an_escape_is_refused_outright, a_name_that_a_brace_group_gives_is_refused_outright, every_mention_is_answered_as_main_answers_it, the_floor_reads_the_command_itself, the_templates_take_these_shapes_and_no_other,
          a_long_line_is_answered_as_without_the_rule]
 
 
