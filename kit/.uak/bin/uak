@@ -64,7 +64,7 @@ if [ -f "$hack_env_file" ]; then
   if IFS= read -r -d '' hack_key < "$hack_env_file"; then UAK_ENV_NUL=1; hack_env_read < <(LC_ALL=C tr '\000' '\001' < "$hack_env_file"); else hack_env_read < "$hack_env_file"; fi  # A NUL (read -d '' finds one, starting no process) is read as byte 1, a character outside the list: bash 3.2 ended the line at it (`a` NUL `b` named the agent `a` on macOS) and bash 4 dropped it (`ab`), neither with a word. UAK_ENV_NUL tells identity (lib/core.sh), never inherited.
   case $hack_skip in [0-5]) ;; 6) hack_late="${hack_late}uak: … and 1 more line of .uak-env skipped"$'\n';; *) hack_late="${hack_late}uak: … and $((hack_skip - 5)) more lines of .uak-env skipped"$'\n';; esac  # Five lines are said and the rest counted: collecting every line cost the square of their number, for every command (8,000 lines: 45 s).
   hack_word=${1:-}; [ "$hack_word" != --json ] || hack_word=${2:-}; [ -z "$hack_late" ] || case "${UAK_AGENT:-}${UAK_HUMAN:-}$(git config --get uak.agent 2>/dev/null):$hack_word" in (:claim|:heartbeat|:checkpoint|:release|:log|:done|:review|:merge|:msg|:inbox) ;; (*) printf %s "$hack_late" >&2; hack_late=;; esac  # With no identity at all these ten end in this process: what they print stays first (a refusal's first words, test_worktree_identity) and the EXIT trap below says the lines last. Any other run says them here.
-fi
+fi; unset UAK_REGIONS_PY   # the engine finds its own Python, never one a caller names (UAK-488); nothing above reads it. Here and not with the names of Git: a test asks the guard about the first 5,000 characters of this file as a command, and the guard refuses a text for a shell with this name in it.
 # uak-region:end uak-env
 LEASE=${UAK_LEASE_SECONDS:-1800}
 REMOTE=${UAK_REMOTE:-origin}
