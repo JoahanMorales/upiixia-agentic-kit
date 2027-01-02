@@ -1,0 +1,4 @@
+# first value, before any CI run: linux is 51 s alone on the dev machine (6-core ARM board, one awk found) x 2; windows is an
+# estimate from its shorter rows (about 70 guard calls). To be set from the first CI run that measures it
+ci 102
+windows 90
