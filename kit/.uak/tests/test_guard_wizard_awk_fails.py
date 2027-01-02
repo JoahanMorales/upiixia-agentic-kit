@@ -195,7 +195,11 @@ def a_failing_awk_refuses_with_no_wizard_live(r):
     at = r.scratch / "t506-fails"
     at.mkdir()
     fake, env, n = at / "awk", path_of(r, at.as_posix()), 0
-    for body, code in (("#!/bin/sh\nexit 2\n", 2), ("#!/bin/sh\nexit 1\n", 1), ("#!/bin/sh\necho runs; exit 2\n", 2), ("#!/nowhere/sh\n", None)):
+    # The first five fail for the program of this rule alone; the last two for every program, and there under bash 3.2 the
+    # reader of the hook's payload, which is an awk too, may refuse first, in words of its own.
+    alone = "#!/bin/sh\ncase \"$*\" in *'function globre('*) %%s;; esac\nexec %s \"$@\"\n" % shutil.which("awk")
+    bodies = [(alone % ("exit %d" % k), k) for k in (2, 1, 126, 127)] + [(alone % "echo runs; exit 2", 2), ("#!/bin/sh\nexit 2\n", 2), ("#!/nowhere/sh\n", None)]
+    for turn, (body, code) in enumerate(bodies):
         fake.write_text(body, encoding="utf-8")
         fake.chmod(0o755)
         for cmd in (START, "echo schema[ x; " + START, "bash install.sh --wizard", "cat docs/wizard.md"):
@@ -207,11 +211,11 @@ def a_failing_awk_refuses_with_no_wizard_live(r):
                     rc, out, err, _ = length.ask(r, r.bash, cmd, env)
                 n += 1
                 said = [x for x in err.splitlines() if "UAK_GUARD" in x]
-                expect(rc == BLOCK and not out and len(said) == 1 and UNDECIDED in said[0] and HOW in said[0]
-                       and "(exit %s" % (code or "12") in said[0] and ("while a wizard is live" in said[0]) == is_live,
+                mine = UNDECIDED in "".join(said) and "(exit %s" % (code or "12") in said[0] and ("while a wizard is live" in said[0]) == is_live
+                expect(rc == BLOCK and not out and len(said) == 1 and HOW in said[0] and (mine or turn >= 5 and "the guard could not read this command" in said[0]),
                        "%r, an awk %r, live %s: rc %s %r" % (cmd, body, is_live, rc, (out + err)[-500:]))
-        passes(r, "ls -la src", env, "an awk that fails: ")
-        passes(r, "echo a[1] b[", env, "an awk that fails: ")
+        for cmd in ("ls -la src", "echo a[1] b[") if turn < 5 else ():
+            passes(r, cmd, env, "an awk that fails: ")
     return "%d answers" % n
 
 
