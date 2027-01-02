@@ -1,8 +1,8 @@
 # STATE
 
 Phase: execution
-Updated: 1798866813
-AVAILABLE: -
+Updated: 1798866840
+AVAILABLE: UAK-506 
 CLAIMED: -
 BLOCKED: -
 REVIEW: UAK-488 
@@ -14,11 +14,11 @@ UAK-488 | REVIEW | kit-a208 | until 1798943837
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798713109 | deadline abandoned/UAK-488.rejected/1798703428 | ABANDONED | UAK-488 abandoned: owner kit-a208 not seen for 159 min; Claim kept, nothing released.
 - 1798722816 | deadline abandoned/UAK-505.rejected/1798716916 | ABANDONED | UAK-505 abandoned: owner kit-a210 not seen for 112 min; Claim kept, nothing released.
 - 1798804880 | deadline abandoned/UAK-488.rejected/1798787732 | ABANDONED | UAK-488 abandoned: owner kit-a208 not seen for 336 min; Claim kept, nothing released.
 - 1798845412 | deadline abandoned/UAK-488.rejected/1798840991 | ABANDONED | UAK-488 abandoned: owner kit-a208 not seen for 115 min; Claim kept, nothing released.
 - 1798866813 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-506 | Why: backlog without PR (Plan-Channel: claims)
+- 1798866840 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-506 Paths: kit/.uak/bin/guard#wizard_mentioned, kit/.uak/docs/WHY.md#new:row:UAK-506, kit/.uak/docs/SECURIT
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
