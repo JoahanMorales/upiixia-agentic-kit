@@ -1161,7 +1161,7 @@ def a_long_word_with_a_glob_gets_mains_answer(r):
         port.write_text("%d 41234\n" % os.getpid(), encoding="utf-8")
         for shell, (size, many), name in shells(r):
             rows = [(c, READS_KEY) for c in LONG_READS] + [(c, "This command starts the wizard" if "--wizard" in c else STARTS) for c in LONG_GLOBS]
-            rows += [("cd .git && cat " + w, READS_KEY) for w in ("u[[:low" + "z" * 5000 + "]x", "u[" + "z" * 5000)]
+            rows += [("cd .git && cat " + w, "the guard could not decide") for w in ("u[[:low" + "z" * 5000 + "]x", "u[" + "z" * 5000)]
             for k in (300, 4000, 16000):
                 for w in long_words_with_a_glob(k):
                     rows += [(LIB + "x.py a; python3 " + w, None), ("cat .git/config " + w, None)]
